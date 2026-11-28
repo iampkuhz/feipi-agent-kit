@@ -1,6 +1,6 @@
 ---
 name: feipi-video-read-url
-description: 用于按用户意图处理视频网站 URL（如 YouTube、Bilibili、小红书及分享短链）或本地视频、音频文件，覆盖下载、音频提取、字幕转写、摘要和背景扩展；在用户提供视频 URL 或本地媒体路径需要处理时触发。非媒体文件或普通网页不适用。
+description: 处理 YouTube、Bilibili、小红书视频、严道回放及本地音视频。按请求验证链接、下载视频、提取音轨或带时间戳的字幕、转写语音、生成摘要或补充背景。小红书整篇笔记交由笔记读取。
 disable-model-invocation: false
 icon: play-circle
 color: blue

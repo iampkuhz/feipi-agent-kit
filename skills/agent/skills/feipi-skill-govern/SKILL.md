@@ -1,6 +1,6 @@
 ---
 name: feipi-skill-govern
-description: 适用于创建、重构或审计 Skill。帮助作者写清何时调用、如何执行和交付什么，并验证实际任务能否得到预期结果。
+description: 创建、重构或审计 Skill，明确触发条件、执行步骤和交付结果，并用实际任务验证是否达到用户目标。
 disable-model-invocation: false
 icon: shield
 color: purple

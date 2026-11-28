@@ -1,5 +1,19 @@
 # 变更记录
 
+## 2026-11-29
+
+- feipi-skill-govern v12：明确用途、触发与交付
+- feipi-multica-manage-tasks v9：明确用途、触发与交付
+- feipi-interaction-review-output v3：明确用途、触发与交付
+- feipi-techreport-ppt-skill v8：明确用途、触发与交付
+- feipi-writing-refine-text v6：明确用途、触发与交付
+- feipi-drawio-generate-diagram v7：明确用途、触发与交付
+- feipi-mermaid-generate-diagram v6：明确用途、触发与交付
+- feipi-plantuml-generate-diagram v17：明确用途、触发与交付
+- feipi-health-maintain-family-records v3：明确用途、触发与交付
+- feipi-xiaohongshu-read-note v7：明确用途、触发与交付
+- feipi-video-read-url v22：明确用途、触发与交付
+
 ## 2026-11-28
 
 - feipi-skill-govern v11：目录、溯源复跑、取舍查重与保真、通用 Token 计数及宿主图标验收

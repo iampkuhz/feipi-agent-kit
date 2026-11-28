@@ -1,4 +1,4 @@
-version: 2
+version: 3
 interface:
   display_name: "交付交互审查"
   short_description: "审查手机与聊天渠道交付的展示、产物访问和用户操作，反馈具体问题并复核修订。"

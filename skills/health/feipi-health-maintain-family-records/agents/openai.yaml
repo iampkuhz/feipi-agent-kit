@@ -1,4 +1,4 @@
-version: 2
+version: 3
 interface:
   display_name: "家庭健康资料维护"
   short_description: "整理全家体检与就医材料，按事件更新健康记录、问题进展和偶尔测量的数据"

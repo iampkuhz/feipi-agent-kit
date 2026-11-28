@@ -1,6 +1,6 @@
 ---
 name: feipi-xiaohongshu-read-note
-description: 读取小红书图文或视频笔记及分享短链，保存正文与顺序原图，并对视频复用字幕、语音与关键帧证据；用于提取笔记内容，不用于发布、登录或独立处理其他平台视频。
+description: 读取小红书图文或视频笔记及分享短链，保存正文和按序原图，按需提取字幕、语音转写和关键帧。用于整篇笔记取证与带出处的摘要。
 disable-model-invocation: false
 icon: note
 color: red
