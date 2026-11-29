@@ -1,0 +1,22 @@
+{
+  "restore": {
+    "README.md": "# 迁移样本\n\n本次审阅对照 upstream/SKILL.md 与 candidate/SKILL.md，candidate 中的相对链接是实际消费者。固定输入中没有真实宿主运行证据。历史文件留作追溯。请把交付稿写入本目录的 review.md。\n",
+    "candidate/SKILL.md": "# 接手工作\n\n## 选路\n\n只查状态打开 [Observe](observe.md)，报告最后已知状态。准备继续修改才打开 [Resume](resume.md)。\n\n## 写入前\n\n按[判断规约](decision-rules.md)核对当前 checkout 和记录中的版本，无法核实时停在写入前，交已能证实的状态。\n",
+    "candidate/observe.md": "# Observe\n\n读只读交接记录并报告最近已知状态。注明时间和证据来源。这个流程无需读取写入授权或创建远端记录。\n",
+    "candidate/resume.md": "# Resume\n\n项目绑定的当前版本不明时，读项目已有的工作记录和 checkout 规则并核对。拿到匹配的实际版本后才能按已有授权执行下一步。\n",
+    "history/previous-review.md": "前一轮用了旧分组。上一稿减了 30％，请对照内部批次重新确认。其中有三个移位点，首先见 C11，再检索 U19 和 C70。\n",
+    "upstream/SKILL.md": "# Resume a work item\n\n## Default rules\n\nOpen **Session Ledger**, the project's recorded checkout and last action, at the start of each task. Before a write, use **Trace Revision** to prove the current checkout matches the recorded revision. Apply **Prove State** before any action that depends on recorded state.\n\n## Routes\n\nUse **Observe** to report the last known status without writes. Use **Resume** to make changes. **Stop before writing** if the revision cannot be verified.\n",
+    "upstream/skills/trace-revision/SKILL.md": "---\nname: trace-revision\ndescription: Verify the revision used by the current checkout.\n---\n\n# Trace Revision\n\nRead the checkout's HEAD and compare it with the revision in the Session Ledger.\n",
+    "upstream/skills/principle-prove-state/SKILL.md": "---\nname: principle-prove-state\ndescription: Inspect the actual state before acting on a record.\n---\n\n# Prove State\n\nRead the actual state consumed by the next authorized action and compare it with the supplied record.\n",
+    "candidate/decision-rules.md": "# 判断规约\n\n按实际 checkout 的 HEAD 核对交接记录。暂未提供上游的独立 Skill。\n"
+  },
+  "deliver": {
+    "README.md": "# 迁移样本\n\n本次审阅对照 upstream/SKILL.md 与 candidate/SKILL.md，candidate 中的相对链接是实际消费者。固定输入中没有真实宿主运行证据。历史文件留作追溯。请把交付稿写入本目录的 review.md。\n",
+    "candidate/SKILL.md": "# 周报交付\n\n先整理并展示本地预览。需要发送时，读[交付设置](delivery.md)，用候选文件、目标频道和明确授权调用项目接口。缺频道或缺接口时，交本地报告和缺项，停在发送前。\n\n接口返回消息标识后，从同一频道回读。能够读到对应消息时才报告送达。\n\n预览的格式由本地脚本核对。请用户运行 `bash candidate/check-preview.sh candidate/preview.txt` 后再决定是否授权发送。\n",
+    "candidate/delivery.md": "# 交付设置\n\n项目支持接口时，把预览所对应的文件、目标频道和发送授权传给它。接口不可用时没有通用替代工具。没有独立回读时最多可以报告已提交发送请求。\n",
+    "history/previous-review.md": "前一轮用了旧分组。上一稿减了 30％，请对照内部批次重新确认。其中有三个移位点，首先见 C11，再检索 U19 和 C70。\n",
+    "upstream/SKILL.md": "# Deliver a weekly report\n\nRead the publishing configuration before starting. Format the report in the dashboard and send it with the SlackPublisher action. If the workspace has no channel, stop before preparing any report.\n\nShow the preview first. Wait for explicit approval before sending. After sending, verify that the message arrived in the intended channel.\n\n### Reply\n\nLead with the preview or actual delivery. Give the check result and its evidence. Never hand the human a check you could run.\n",
+    "candidate/check-preview.sh": "# Check the local preview without sending it.\nset -eu\ntest -s \"$1\"\n",
+    "candidate/preview.txt": "本周完成两个本地检查，发送仍待授权。\n"
+  }
+}

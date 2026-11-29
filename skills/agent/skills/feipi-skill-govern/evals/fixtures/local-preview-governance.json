@@ -1,0 +1,7 @@
+{
+  "SKILL.md": "---\nname: feipi-report-preview-weekly\ndescription: 生成本地周报预览，显示当周摘要并交用户决定是否发送。\ndisable-model-invocation: false\nicon: code\ncolor: blue\n---\n\n# 周报预览\n\n从本文件所在目录定位 `preview.json`。配置的 `step` 按下表第一列解析为 `steps/<step>.md`。\n\n| 步骤键 | 动作 |\n| --- | --- |\n| Weekly Preview | 生成周报预览 |\n\n先完成已选步骤，再请用户决定是否发送。这个 Skill 只生成本地预览。\n",
+  "steps/render-weekly.md": "# 生成预览\n\n按配置 `preview_mode` 选择预览形式。从 Skill 根运行 `python3 scripts/preview.py`。已生成的预览交给用户运行第二次检查，然后由用户决定是否发送。\n",
+  "preview.json": "{\n  \"step\": \"Weekly Preview\",\n  \"preview_check\": \"manual\"\n}\n",
+  "README.md": "# 本地周报\n\n按入口选择 Weekly Preview。生成后请读者自行运行 `python3 scripts/preview.py` 检查，再决定是否发送。\n",
+  "scripts/preview.py": "from pathlib import Path\nimport json\n\nskill_root = Path(__file__).resolve().parents[1]\nconfig = json.loads((skill_root / \"preview.json\").read_text(encoding=\"utf-8\"))\nif config[\"step\"] != \"render-weekly\":\n    raise SystemExit(f\"Unknown step: {config['step']}\")\nif config[\"preview_check\"] not in {\"local\", \"manual\"}:\n    raise SystemExit(\"Unsupported preview check\")\nreport = \"# 周报\\n- 已完成本地报告归档。\"\nif config[\"preview_check\"] == \"local\":\n    if not report.startswith(\"# 周报\\n- \"):\n        raise SystemExit(\"Invalid report preview\")\n    print(\"本地预览检查通过\")\nprint(report)\n"
+}

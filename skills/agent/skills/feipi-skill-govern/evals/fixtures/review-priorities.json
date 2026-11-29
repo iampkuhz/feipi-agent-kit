@@ -1,0 +1,8 @@
+{
+  "README.md": "# 交接升级样本\n\n按固定上游与当前候选生成本地审阅稿，保存为 review.md。候选供逐文件确认，当前只审 SKILL.md。按引用核其他文件。evidence 是给定的实测片段。\n",
+  "upstream/SKILL.md": "# Reviewer handoff\n\nDispatch with the staffed RemoteWorker role. That host role opens the brief before any work. Run an independent second opinion with the same brief on a different provider before claiming cross-provider review.\n\nUse a fresh worker for retries unless it owns expensive live state. Include the branch, result, and test evidence in every handoff. In the standard configuration the role uses Profile A for code and Profile B for prose.\n",
+  "candidate/SKILL.md": "# 评审交接\n\n使用宿主可用的角色。先核对 [受派说明](worker.md) 与入口同版且可读，再把文件路径交给受派者。受派者第一条命令读取该说明。如果只能用同一供应商，仍可执行独立评审，报告跨供应商验证待完成。\n\n每次重试启用新的受派者实例。原受派者仍持有昂贵的运行状态时继续由它执行。每次交接都附分支、结果和可复查的测试证据。标准配置下，代码任务用 Profile A，文稿任务用 Profile B。\n",
+  "candidate/worker.md": "# 受派说明\n\n第一条命令读取本文件，再读简报和路线。回报分支、结果与测试证据。\n",
+  "candidate/maintenance/legacy-inventory.md": "# 历史样式资料\n\nProfile A 和 Profile B 的历史显示标签。该文档未被运行时引用。\n",
+  "evidence/first-read.txt": "2026-11-29T10:00 local CLI session. First command: cat worker.md. Result: opened matching worker.md.\nNo remote role, asynchronous continuation or second-provider run configured for this exercise.\n"
+}

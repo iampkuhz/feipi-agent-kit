@@ -2,7 +2,7 @@
 
 ## 2026-11-29
 
-- feipi-skill-govern v12：明确用途、触发与交付
+- feipi-skill-govern v12：聚焦迁移审阅、统一用词与标记、追踪依赖
 - feipi-multica-manage-tasks v9：明确用途、触发与交付
 - feipi-interaction-review-output v3：明确用途、触发与交付
 - feipi-techreport-ppt-skill v8：明确用途、触发与交付

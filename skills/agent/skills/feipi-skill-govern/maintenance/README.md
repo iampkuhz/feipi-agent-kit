@@ -17,7 +17,7 @@
 | 宿主调用策略、徽章、图标和图像资源 | `../scripts/validate_host_metadata.py`、`../tests/test_host_metadata.py` |
 | 图标检索、版本发现及新图稿 | `../references/skill-icons.md`、`../scripts/skill_icon_catalog.py`、`../scripts/discover_cursor_icons.py`、`../scripts/render_skill_icon.py` |
 | 迁移和候选审阅 | `../references/migration-policy.md`、`../references/manual-review.md`、`../scripts/check_migration.py`、`../scripts/review_skill.py` |
-| 共享入口写法、元数据保留和中文复核 | `../references/entry-writing.md`、`../references/frontmatter-policy.md` |
+| 所有文件的约束用词、Markdown、引用、元数据及上游内容复核 | `../references/instruction-language.md`、`../references/entry-writing.md`、`../references/frontmatter-policy.md` |
 | 路径与双平台静态检查 | `../scripts/check_portability.py` |
 | 确定性回归与独立 Agent 评估 | `../tests/run.sh`、`../tests/test_delivery.py`、`../evals/cases.json`、`../evals/README.md` |
 | 安装与打包 | 仓库 `scripts/install_skills.sh`、`scripts/package_skill.py` |
