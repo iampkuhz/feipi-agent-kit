@@ -89,6 +89,12 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 参考 [OpenWhispr 的 Homebrew 安装项](https://formulae.brew.sh/cask/openwhispr) 和
 [自定义转写接口说明](https://github.com/OpenWhispr/openwhispr/tree/main/examples/custom-asr-shim)。
 
+### Easydict 跨应用查词
+
+`./workbench install mac` 会从 `Brewfile.apps` 补装 Easydict。已有环境只补这一项时运行
+`brew install --cask easydict`。首次启动后，在 macOS「隐私与安全性」中授权 Easydict 使用辅助功能。
+双击选中一个英文单词，再按 `⌥D`，确认查词结果出现在浮窗中。
+
 ### 固定桌面应用
 
 `install mac` 还会调用 `bootstrap/desktop-extras.sh install`，补齐固定官方发布包的
