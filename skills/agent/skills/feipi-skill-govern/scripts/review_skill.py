@@ -17,6 +17,7 @@ import shutil
 from urllib.parse import unquote, urlsplit
 
 from check_delivery import digest, nonempty, require
+from validate_host_metadata import configured_icon_paths, source_library, validate_icon_file
 
 
 EXCLUDED = {"__pycache__", ".git", ".DS_Store", "node_modules"}
@@ -39,11 +40,20 @@ header small{color:#d1e8e3}.evidence{background:#edf2ee;padding:.65rem .85rem;bo
 
 def inventory(root):
     result = {}
+    library = source_library(root.resolve())
+    icons = None
     for path in sorted(root.rglob("*")):
         parts = path.relative_to(root).parts
         if EXCLUDED.intersection(parts):
             continue
-        require(not path.is_symlink(), f"审阅候选不能包含符号链接：{path}")
+        if path.is_symlink():
+            require(library is not None, f"候选含未登记的资源链接：{path}")
+            if icons is None:
+                config = root / "agents/openai.yaml"
+                require(config.is_file(), "核对图库链接需要 agents/openai.yaml")
+                icons = configured_icon_paths(root, config.read_text(encoding="utf-8"))
+            require(path.relative_to(root) in icons, f"候选含未登记的资源链接：{path}")
+            validate_icon_file(path.absolute(), library, "审阅候选图标")
         if path.is_file():
             result[path.relative_to(root).as_posix()] = digest(path)
     require("SKILL.md" in result, f"缺少 Skill 入口：{root}")

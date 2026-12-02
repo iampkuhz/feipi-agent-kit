@@ -4,8 +4,8 @@
 
 ## 已完成的治理项（仅作追溯）
 
-- `feipi-dingtalk-send-webhook` - 已落地 `skills/integration/`，旧 action-first 命名已清理
-- `feipi-video-read-url` - 三个旧 video skill 已合并至 `skills/integration/`
+- `feipi-dingtalk-send-webhook` - 已落地 `旧版 skills/integration/`，旧 action-first 命名已清理
+- `feipi-video-read-url` - 三个旧 video skill 已合并至 `旧版 skills/integration/`
 
 ## 当前待重审项
 

@@ -1,12 +1,30 @@
 import json
+import os
+import struct
 from pathlib import Path
 import sys
 import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from check_migration import validate
-from review_skill import digest, fingerprint, inventory, verify_approval
+from check_migration import load_manifest, validate
+from check_standalone_review import LocalReferences
+
+
+class StandaloneReviewTests(unittest.TestCase):
+    def test_finds_local_targets_but_ignores_quoted_source_and_web_links(self):
+        parser = LocalReferences()
+        file_uri = Path(__file__).resolve().with_name("candidate.md").as_uri()
+        parser.feed(
+            '<a href="../candidate.md">候选实物</a><a href="#candidate">候选全文</a>'
+            f'<a href="{file_uri}">绝对文件</a>'
+            '<img src="evidence.png" alt="证据">'
+            '<pre>[候选实物](../candidate.md)</pre>'
+            '<a href="https://example.com/evidence">证据</a>'
+        )
+        self.assertEqual(parser.targets, [
+            "../candidate.md", "#candidate", file_uri, "evidence.png"
+        ])
 
 
 class MigrationReviewTests(unittest.TestCase):
@@ -101,6 +119,83 @@ class MigrationReviewTests(unittest.TestCase):
         self.dep.update(kind="host", disposition="blocked", target="live browser")
         self.assertEqual(self.inspect()["driver"]["disposition"], "blocked")
 
+    def test_reserved_skill_requires_matching_inline_markers_at_both_call_sites(self):
+        caller = self.root / self.skills[0]["path"]
+        entry = caller / "SKILL.md"
+        playbook = caller / "opening.md"
+        baseline = entry.read_text(encoding="utf-8")
+        location = f"SKILL.md#L{len(baseline.splitlines()) + 1}"
+        reserved = "feipi-engineering-clean-code-diff"
+        mark = chr(96)
+        dollar = "$"
+        marker = f"{mark}{dollar}{reserved}{mark}"
+        entry.write_text(baseline + f"{marker} 待接通\n", encoding="utf-8")
+        playbook.write_text(f"{marker} 待接通\n", encoding="utf-8")
+
+        def inspect_source():
+            return validate(self.manifest, self.root, upstream_root=self.upstream)
+
+        self.dep.update(disposition="blocked", references=[location, "opening.md#L1"])
+        for invalid_target in ("", "cursor-team-kit/skills/deslop/SKILL.md"):
+            self.dep["target"] = invalid_target
+            with self.assertRaisesRegex(ValueError, "缺少 target|预留或实际 Feipi Skill ID"):
+                inspect_source()
+        self.dep["target"] = reserved
+        self.assertEqual(inspect_source()["driver"]["disposition"], "blocked")
+
+        for broken, issue in (
+            (f"{mark}{reserved}{mark} 待接通", "行内|反引号"),
+            (f"{dollar}{reserved} 待接通", "行内|反引号"),
+            (f"{mark}{dollar}feipi-engineering-clean-other-diff{mark} 待接通", "行内|反引号"),
+            (marker, "状态不符"),
+        ):
+            with self.subTest(broken=broken):
+                playbook.write_text(broken + "\n", encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, issue):
+                    inspect_source()
+
+        fence = mark * 3
+        for sample in (f"<!-- {marker} 待接通 -->", f"{fence}md {marker} 待接通"):
+            playbook.write_text(sample + "\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                inspect_source()
+        playbook.write_text(marker + "（上游 Skill，待接通）\n", encoding="utf-8")
+        self.assertEqual(inspect_source()["driver"]["disposition"], "blocked")
+        playbook.write_text(f"{fence}text\n{marker} 待接通\n{fence}\n", encoding="utf-8")
+        self.dep["references"] = [location, "opening.md#L2"]
+        with self.assertRaisesRegex(ValueError, "应定位实际正文引用"):
+            inspect_source()
+        del self.dep["references"]
+        self.assertEqual(inspect_source()["driver"]["disposition"], "blocked")
+
+        actual_marker = f"{mark}{dollar}{self.target}{mark}"
+        self.dep.update(disposition="reuse", target=self.target, references=[location, "opening.md#L1"])
+        playbook.write_text(actual_marker + "\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "行内|反引号"):
+            inspect_source()
+        entry.write_text(baseline + actual_marker + " 待接通\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "状态不符"):
+            inspect_source()
+        entry.write_text(baseline + actual_marker + "\n", encoding="utf-8")
+        installed_caller = self.install / self.caller
+        (installed_caller / entry.name).write_bytes(entry.read_bytes())
+        installed_playbook = installed_caller / playbook.name
+        installed_playbook.write_bytes(playbook.read_bytes())
+        self.assertEqual(self.inspect()["driver"]["target"], self.target)
+        installed_playbook.write_text(f"{marker} 待接通\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "行内|反引号"):
+            self.inspect()
+
+    def test_reads_one_marked_manifest_from_markdown_checklist(self):
+        checklist = self.root / "followups.md"
+        fence = chr(96) * 3
+        record = f"{fence}json migration-manifest\n{json.dumps(self.manifest)}\n{fence}\n"
+        checklist.write_text(f"# 待接通\n\n{fence}json\n{{}}\n{fence}\n\n{record}", encoding="utf-8")
+        self.assertEqual(load_manifest(checklist), self.manifest)
+        checklist.write_text(record + "\n" + record, encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "需要一个"):
+            load_manifest(checklist)
+
     def test_rejects_paths_in_source_even_before_install(self):
         caller = self.root / self.skills[0]["path"]
         config = caller / "runtime.yml"
@@ -170,39 +265,30 @@ class MigrationReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "绝对符号链接"):
             validate(self.manifest, self.root, upstream_root=self.upstream)
 
-    def test_approval_bound_to_candidate_and_review_context(self):
-        skill = self.root / self.skills[0]["path"]
-        context = self.root / "context.json"
-        context.write_text('{"verification":[]}', encoding="utf-8")
-        approval = self.root / "approval.json"
-        confirmed = fingerprint(inventory(skill), digest(context))
-        receipt = {"status": "approved", "skill": skill.name,
-                   "fingerprint": confirmed, "evidence": "test fixture confirmation"}
-        approval.write_text(json.dumps(receipt), encoding="utf-8")
-        self.assertEqual(verify_approval(skill, context, approval), confirmed)
-        context.write_text('{"verification":["new evidence"]}', encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "重新确认"):
-            verify_approval(skill, context, approval)
-        context.write_text('{"verification":[]}', encoding="utf-8")
-        (skill / "SKILL.md").write_text("changed", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "重新确认"):
-            verify_approval(skill, context, approval)
-
-    def test_approval_rejects_changed_shared_file(self):
-        skill = self.root / self.skills[0]["path"]
-        shared = self.root / "installer.py"
-        shared.write_text("published", encoding="utf-8")
-        context = self.root / "context.json"
-        context.write_text(json.dumps({"shared_diff": "+published",
-                                       "shared_files": {"installer.py": digest(shared)}}), encoding="utf-8")
-        approval = self.root / "approval.json"
-        confirmed = fingerprint(inventory(skill), digest(context))
-        approval.write_text(json.dumps({"status": "approved", "skill": skill.name,
-                                        "fingerprint": confirmed, "evidence": "test fixture"}), encoding="utf-8")
-        self.assertEqual(verify_approval(skill, context, approval, self.root), confirmed)
-        shared.write_text("changed", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "共享文件已变"):
-            verify_approval(skill, context, approval, self.root)
+    def test_source_library_icon_matches_installation_as_a_real_file(self):
+        (self.root / "skills/registry.yaml").touch()
+        (self.root / "workbench").touch()
+        library = self.root / "assets/skill-icons"
+        library.mkdir(parents=True)
+        png = library / "icon.png"
+        png.write_bytes(bytes.fromhex("89504e470d0a1a0a0000000d49484452") + struct.pack(">II", 256, 256))
+        caller = self.root / self.skills[0]["path"]
+        (caller / "agents").mkdir()
+        (caller / "agents/openai.yaml").write_text(
+            "interface:\n  icon_small: ./assets/icon.png\n  icon_large: ./assets/icon.png\n",
+            encoding="utf-8",
+        )
+        link = caller / "assets/icon.png"
+        link.parent.mkdir()
+        link.symlink_to(os.path.relpath(png, link.parent))
+        installed = self.install / self.caller / "assets/icon.png"
+        installed.parent.mkdir()
+        installed.write_bytes(png.read_bytes())
+        self.assertIn("driver", self.inspect())
+        undeclared = link.with_name("stray.png")
+        undeclared.symlink_to(os.readlink(link))
+        with self.assertRaisesRegex(ValueError, "未登记的图库链接"):
+            self.inspect()
 
 
 if __name__ == "__main__":

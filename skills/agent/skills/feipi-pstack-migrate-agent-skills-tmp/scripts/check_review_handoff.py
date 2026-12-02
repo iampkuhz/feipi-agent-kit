@@ -1,0 +1,607 @@
+#!/usr/bin/env python3
+"""校验 pstack 的会话路由、分组分派和交审证据绑定。"""
+
+import argparse
+from datetime import datetime
+from hashlib import sha256
+from itertools import combinations
+import json
+from pathlib import Path
+import re
+
+
+PARTS = {"original", "interpretation", "candidate", "review"}
+PAIR_HEADER = "## 单文件会话配对"
+CALL_STATES = {"available", "reserved", "upstream-search"}
+OCCURRENCE_KINDS = {"independent", "internal", "mention"}
+SKILL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
+CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)(.*?)(?<!`)\1(?!`)")
+UNCONNECTED = re.compile(r"[ \t]*(?:[（(，,][ \t]*(?:上游(?: Skill|检索)[，,][ \t]*)?)?待接通")
+SOURCE_NAME_DELIMITER = re.compile(r"(?<![\\`*_])(`+|\*{1,3}|_{1,3})$")
+SOURCE_SKILL_PREFIX = re.compile(r"\bskill\s+(?:named\s+)?$", re.I)
+SOURCE_SKILL_SUFFIX = re.compile(r"\s+(?:(principle)\s+)?skill\b", re.I)
+SOURCE_SKILL_ACTION = re.compile(
+    r"\b(?:apply|call|consult|invoke|load|per|read|run|use|using|via|with)\s+(?:(?:a|the)\s+)?$", re.I,
+)
+PACKAGE_DOCUMENT = r"(?:\.\.?/)*(?:(?:[\w.-]+/)+[\w.-]+\.(?:md|sql)|[\w.-]+\.sql|worker\.md|SKILL\.md)"
+LOCAL_DOCUMENT = r"(?:\./)?[\w.-]+\.md"
+DOCUMENT_PATH = rf"(?:{PACKAGE_DOCUMENT}|{LOCAL_DOCUMENT})"
+DOCUMENT_LINK = re.compile(rf"\]\(({DOCUMENT_PATH})(?:#[^\s)]+)?\)")
+EXPLICIT_DOCUMENT = re.compile(rf"(?<![\w/.-])({PACKAGE_DOCUMENT})(?![\w/-]|\.[\w.])")
+REFERENCE_LIMIT = re.compile(
+    r"\b(?:L\d+|lines?\s+\d+|steps?\s+\d+)\b|第\s*\d+(?:\s*[-–—至到]\s*\d+)?\s*[步章节]", re.I,
+)
+PROSE_BREAK = re.compile(r"[。！？；;]+|(?<=[.!?])\s+")
+SKILL_NAME = re.compile(r"""name:\s*['\"]?([a-z0-9-]+)['\"]?\s*""")
+KIT_ROOT = Path.cwd()
+MIGRATION_SKILL = "skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp"
+RULE_FILES = (
+    f"{MIGRATION_SKILL}/SKILL.md",
+    f"{MIGRATION_SKILL}/agents/openai.yaml",
+    f"{MIGRATION_SKILL}/references/intake.md",
+    f"{MIGRATION_SKILL}/references/candidate.md",
+    f"{MIGRATION_SKILL}/references/handoff.md",
+    f"{MIGRATION_SKILL}/references/sentence-review.md",
+    f"{MIGRATION_SKILL}/templates/migration-review-header.template.md",
+    f"{MIGRATION_SKILL}/templates/migration-manifest.template.json",
+    f"{MIGRATION_SKILL}/references/batch.md",
+    f"{MIGRATION_SKILL}/references/glossary.csv",
+    f"{MIGRATION_SKILL}/references/upstream-terminology.md",
+    f"{MIGRATION_SKILL}/references/verification.md",
+    f"{MIGRATION_SKILL}/scripts/load_glossary_terms.py",
+    f"{MIGRATION_SKILL}/scripts/scan_upstream_terms.py",
+    f"{MIGRATION_SKILL}/scripts/check_review_handoff.py",
+    f"{MIGRATION_SKILL}/scripts/check_migration.py",
+    f"{MIGRATION_SKILL}/scripts/kit_governance.py",
+    f"{MIGRATION_SKILL}/scripts/check_standalone_review.py",
+    f"{MIGRATION_SKILL}/scripts/count_review_tokens.py",
+    f"{MIGRATION_SKILL}/scripts/scan_sentence_repeats.py",
+    "skills/agent/skills/feipi-skill-govern/SKILL.md",
+    "skills/agent/skills/feipi-skill-govern/agents/openai.yaml",
+    "skills/agent/skills/feipi-skill-govern/references/entry-writing.md",
+    "skills/agent/skills/feipi-skill-govern/references/migration-policy.md",
+    "skills/agent/skills/feipi-skill-govern/references/workflow.md",
+    "skills/agent/skills/feipi-skill-govern/scripts/check_delivery.py",
+    "skills/agent/skills/feipi-skill-govern/scripts/check_portability.py",
+    "skills/agent/skills/feipi-skill-govern/scripts/count_tokens.py",
+    "skills/agent/skills/feipi-skill-govern/scripts/validate_host_metadata.py",
+    "skills/agent/skills/feipi-skill-govern/scripts/skill_icon_catalog.py",
+)
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def current_rule_inputs():
+    return {name: sha256((KIT_ROOT / name).read_bytes()).hexdigest() for name in RULE_FILES}
+
+
+def check_rule_inputs(record):
+    bound = record.get("rule_inputs")
+    require(isinstance(bound, dict) and set(bound) == set(RULE_FILES),
+            "缺少本轮实际加载的规约指纹；从 Kit 根运行 rule-inputs 核对")
+    for name, current in current_rule_inputs().items():
+        require(bound[name] == current, f"规约指纹已过期：{name}；重读并复验受影响条款后再绑定")
+
+
+def check_route(register, file, host, thread):
+    parts = register.read_text(encoding="utf-8").split(f"\n{PAIR_HEADER}\n")
+    require(len(parts) == 2, "台账缺少唯一的单文件会话配对章节")
+    table = parts[1].split("\n## ", 1)[0]
+    rows = re.findall(r"^\| `([^`]+)` \| `([^`]+)` \| `([^`]+)` \|", table, re.M)
+    require(len(rows) == sum(line.startswith("| `") for line in table.splitlines()),
+            "台账存在不完整的会话配对")
+    pairs = {}
+    endpoints = set()
+    for name, node, session in rows:
+        require(re.fullmatch(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", session),
+                f"需要实际会话 ID：{name}")
+        require(name not in pairs and (node, session) not in endpoints,
+                f"文件或会话有重复配对：{name}")
+        pairs[name] = (node, session)
+        endpoints.add((node, session))
+    require(pairs.get(file) == (host, thread), f"{file} 必须由台账配对的单文件会话处理")
+
+
+def checked_files(root, files, keys, label):
+    require(isinstance(files, dict) and set(files) == keys, f"{label} 文件集合不完整")
+    paths = {}
+    fingerprints = {}
+    for name, item in files.items():
+        require(isinstance(item, dict) and nonempty(item.get("path")), f"{label} 缺少 {name} 路径")
+        path = (root / item["path"]).resolve()
+        digest = sha256(path.read_bytes()).hexdigest()
+        require(item.get("sha256") == digest, f"{label} 指纹不符：{name}")
+        paths[name] = path
+        fingerprints[name] = digest
+    require(len(set(paths.values())) == len(paths), f"{label} 多项共用同一实物路径")
+    return paths, fingerprints
+
+
+def verify_candidate(path, file):
+    require(path.parts[-len(Path(file).parts):] == Path(file).parts,
+            f"候选文件路径与派发文件不一致：{file}")
+
+
+def planned_groups(plan):
+    groups = plan.get("groups")
+    require(isinstance(groups, list) and groups, "缺少语义组分派")
+    owners = {}
+    for group in groups:
+        require(isinstance(group, dict) and nonempty(group.get("id")) and nonempty(group.get("owner")),
+                "语义组缺少范围或执行者")
+        require(group["id"] not in owners, f"语义组重复：{group['id']}")
+        owners[group["id"]] = group["owner"]
+    mode = plan.get("mode")
+    require(mode in ("parallel", "serial"), "需要标明分组并行或串行")
+    if mode == "parallel":
+        require(len(set(owners.values())) > 1, "并行分组须有不同执行者")
+    else:
+        require(nonempty(plan.get("serial_reason")), "串行分组缺少实际原因")
+    return owners
+
+
+def timestamp(value):
+    require(nonempty(value), "组缺少实际执行时间")
+    time = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    require(time.utcoffset() is not None, "执行时间须包含时区")
+    return time
+
+
+def check_groups(root, runs, owners, mode):
+    require(isinstance(runs, dict) and set(runs) == set(owners), "分组回执与派工范围不一致")
+    windows = []
+    for name, run in runs.items():
+        require(isinstance(run, dict) and run.get("owner") == owners[name], f"分组执行者不符：{name}")
+        verify_evidence(root, run)
+        started = timestamp(run.get("started_at"))
+        finished = timestamp(run.get("finished_at"))
+        require(started <= finished, f"分组执行时间倒置：{name}")
+        windows.append((owners[name], started, finished))
+    if mode == "parallel":
+        require(any(a != b and max(start_a, start_b) < min(end_a, end_b)
+                    for (a, start_a, end_a), (b, start_b, end_b) in combinations(windows, 2)),
+                "分组回执未显示不同执行者实际重叠")
+
+
+def verify_evidence(root, receipt):
+    require(nonempty(receipt.get("evidence")), "缺少结果证据路径")
+    evidence = root / receipt["evidence"]
+    require(evidence.is_file() and evidence.stat().st_size > 0, f"证据不可用：{receipt['evidence']}")
+
+
+def check_sentence_review(root, receipt, artifacts):
+    require(isinstance(receipt, dict), "缺少单文件句级查重与 Token 准出回执")
+    require(receipt.get("status") == "passed", "句级复核与 Token 准出还未通过")
+    verify_evidence(root, receipt)
+    paths, _ = checked_files(root, receipt.get("reports"), PARTS - {"original"}, "句级查重报告")
+    scanners = set()
+    for name, path in paths.items():
+        report = json.loads(path.read_text(encoding="utf-8"))
+        require(isinstance(report, dict) and report.get("check") == "sentence-repeats"
+                and isinstance(report.get("pairs"), list)
+                and type(report.get("sentence_count")) is int and report["sentence_count"] >= 0,
+                f"句级查重报告格式不符：{name}")
+        require(report.get("input_sha256") == artifacts[name], f"句级查重报告未绑定终稿：{name}")
+        scanner = report.get("scanner_sha256")
+        require(isinstance(scanner, str) and re.fullmatch(r"[0-9a-f]{64}", scanner),
+                f"句级查重报告缺少扫描器指纹：{name}")
+        scanners.add(scanner)
+    require(len(scanners) == 1, "句级查重报告须使用同一版扫描器")
+
+
+def source_occurrence(lines, line, column, literal):
+    require(type(line) is int and 1 <= line <= len(lines)
+            and type(column) is int and column > 0 and nonempty(literal)
+            and lines[line - 1].startswith(literal, column - 1),
+            "独立 Skill 审计的原件行列或词形不符")
+    return line, column, literal
+
+
+def scanned_calls(report, source):
+    """Return possible independent Skill hits. Alias suffixes of the same target count once."""
+    by_line = {}
+    for row in report["lines"]:
+        require(isinstance(row, dict) and isinstance(row.get("hits"), list), "上游术语扫描行格式不符")
+        for hit in row["hits"]:
+            require(isinstance(hit, dict) and isinstance(hit.get("targets"), list), "上游术语扫描命中格式不符")
+            targets = {}
+            for target in hit["targets"]:
+                require(isinstance(target, dict), "上游术语扫描目标格式不符")
+                kind = target.get("kind")
+                if kind not in ("skill-id", "skill-short"):
+                    continue
+                label, path = target.get("label"), target.get("path")
+                require(nonempty(label) and nonempty(path), "上游术语扫描缺少独立 Skill 声明")
+                targets[path] = label if kind == "skill-id" else f"principle-{label}"
+            if targets:
+                key = source_occurrence(source, row.get("line"), hit.get("column"), hit.get("form"))
+                by_line.setdefault(key[0], {}).setdefault(key, {}).update(targets)
+
+    result = {}
+    for hits in by_line.values():
+        for (line, column, literal), targets in hits.items():
+            end = column + len(literal)
+            if any(set(targets.items()) <= set(other_targets.items())
+                   and other_column <= column and end <= other_column + len(other_text)
+                   and len(other_text) > len(literal)
+                   for (_, other_column, other_text), other_targets in hits.items()):
+                continue
+            result[line, column, literal] = set(targets.values())
+    return result
+
+
+def markdown_body(lines):
+    """Return physical lines outside the frontmatter and fenced examples."""
+    metadata_end = 0
+    if lines and lines[0].strip() == "---":
+        metadata_end = next((i for i, line in enumerate(lines[1:], 2)
+                             if line.strip() in {"---", "..."}), 0)
+    fence = ""
+    body = {}
+    comment = False
+    for index, line in enumerate(lines, 1):
+        if index <= metadata_end:
+            continue
+        if (match := FENCE.fullmatch(line)) and not comment:
+            marker, rest = match.groups()
+            if not fence:
+                fence = marker
+                continue
+            if marker.startswith(fence) and not rest.strip():
+                fence = ""
+                continue
+        if fence:
+            continue
+        visible = ""
+        while line:
+            token = "-->" if comment else "<!--"
+            before, delimiter, after = line.partition(token)
+            visible += (" " * len(before) if comment else before) + " " * len(delimiter)
+            if not delimiter:
+                break
+            comment = not comment
+            line = after
+        body[index] = visible
+    return body
+
+
+def explicit_source_skill(body, occurrence):
+    line, column, literal = occurrence
+    raw = body.get(line, "")
+    start = column - 1
+    if not raw.startswith(literal, start):
+        return False
+    if literal.startswith("$"):
+        return True
+    before = raw[:start]
+    after = raw[start + len(literal):]
+    if (marker := SOURCE_NAME_DELIMITER.search(before)) and after.startswith(marker[0]):
+        before = before[:marker.start()]
+        after = after[len(marker[0]):]
+        if (prefix := SOURCE_SKILL_PREFIX.search(before)) and SOURCE_SKILL_ACTION.search(before[:prefix.start()]):
+            return True
+    # The role word can follow the name across a Markdown soft line break.
+    suffix = SOURCE_SKILL_SUFFIX.match(after + "\n" + body.get(line + 1, ""))
+    return bool(suffix and (suffix[1] or SOURCE_SKILL_ACTION.search(before)))
+
+
+def check_call_marker(reference, body, upstream_names):
+    require(isinstance(reference, dict), "跨 Skill 调用点格式不符")
+    line, identity, state = (reference.get(key) for key in ("line", "id", "state"))
+    require(type(line) is int and line in body and isinstance(identity, str) and SKILL_ID.fullmatch(identity),
+            "跨 Skill 调用点缺少正文行号或确定的 ID")
+    require(isinstance(state, str) and state in CALL_STATES, f"跨 Skill 调用状态不符：{identity}")
+    if state == "reserved":
+        require(identity.startswith("feipi-"), f"预留目标须使用 Feipi ID：{identity}")
+    if state == "upstream-search" and upstream_names:
+        require(identity in upstream_names, f"上游检索词须使用对应独立 Skill 的准确名称：{identity}")
+    markers = [span for span in CODE_SPAN.finditer(body[line]) if span[1] == "`" and span[2] == "$" + identity]
+    require(markers, f"候选 L{line} 缺少单反引号的 `${identity}` 调用标记")
+    pending = [bool(UNCONNECTED.match(body[line], marker.end())) for marker in markers]
+    require(all(value == (state != "available") for value in pending),
+            f"候选 L{line} 的 `${identity}` 与待接通状态不符")
+    return line, identity
+
+
+def check_skill_calls(root, receipt, paths, artifacts, upstream, *, authors=()):
+    require(isinstance(receipt, dict) and type(receipt.get("version")) is int and receipt["version"] == 1,
+            "缺少 v1 跨 Skill 引用审计")
+    require(receipt.get("status") == "passed", "跨 Skill 引用人工复核尚未通过")
+    require(nonempty(receipt.get("owner")), "跨 Skill 引用审计缺少复核人")
+    require(receipt["owner"].strip() not in authors, "跨 Skill 引用须由作者、写回人之外的独立核验者复核")
+    inputs = {name: artifacts[name] for name in ("original", "candidate")}
+    require(receipt.get("inputs") == inputs, "跨 Skill 引用审计未绑定实际原件和候选")
+    verify_evidence(root, receipt)
+    scan_paths, _ = checked_files(root, {"scan": receipt.get("scan")}, {"scan"}, "跨 Skill 原件扫描")
+    report = json.loads(scan_paths["scan"].read_text(encoding="utf-8"))
+    require(isinstance(report, dict) and report.get("check") == "upstream-terms"
+            and isinstance(report.get("lines"), list)
+            and type(report.get("blobs")) is int and report["blobs"] > 0
+            and type(report.get("entry_count")) is int and report["entry_count"] > 0, "上游术语扫描报告格式不符")
+    require(report.get("input_sha256") == inputs["original"], "上游术语扫描未绑定实际原件")
+    scanner = Path(__file__).with_name("scan_upstream_terms.py")
+    require(report.get("scanner_sha256") == sha256(scanner.read_bytes()).hexdigest(),
+            "术语扫描器与交审使用的冻结版本不一致")
+    revision = upstream.partition(":")[0] if isinstance(upstream, str) else ""
+    require(re.fullmatch(r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision) and report.get("revision") == revision,
+            "上游术语扫描未绑定本次固定 Git 提交")
+    source = paths["original"].read_text(encoding="utf-8").splitlines()
+    source_body = markdown_body(source)
+    body = markdown_body(paths["candidate"].read_text(encoding="utf-8").splitlines())
+    possible = scanned_calls(report, source)
+    occurrences = receipt.get("occurrences")
+    require(isinstance(occurrences, list), "跨 Skill 审计缺少分类明细")
+    classified = set()
+    for item in occurrences:
+        require(isinstance(item, dict) and isinstance(item.get("kind"), str)
+                and item["kind"] in OCCURRENCE_KINDS and nonempty(item.get("reason")),
+                "跨 Skill 原件命中缺少对象分类或归属依据")
+        key = source_occurrence(source, item.get("source_line"), item.get("source_column"), item.get("source_text"))
+        require(key not in classified, f"跨 Skill 原件命中重复分类：L{key[0]}:{key[1]}")
+        if key in possible and explicit_source_skill(source_body, key):
+            require(item["kind"] == "independent",
+                    f"原件 L{key[0]}:{key[1]} {key[2]} 明确指向独立 Skill，候选须在对应动作保留引用")
+        classified.add(key)
+        references = item.get("candidate", [])
+        if item["kind"] == "independent":
+            require(isinstance(references, list) and references,
+                    f"独立 Skill 缺少候选执行处：L{key[0]} {key[2]}")
+            locations = [check_call_marker(reference, body, possible.get(key, set())) for reference in references]
+            require(len(locations) == len(set(locations)), f"重复声明跨 Skill 执行处：L{key[0]} {key[2]}")
+        else:
+            require(references == [], f"包内引用或普通提及不可登记成独立调用：L{key[0]} {key[2]}")
+    if missing := sorted(set(possible) - classified):
+        line, column, term = missing[0]
+        raise ValueError(f"原件 {len(missing)} 处可能的独立 Skill 引用尚未分类，首处 L{line}:{column} {term}")
+
+
+def execution_references(body, skill_calls, candidate):
+    references = {}
+    for number, line in body.items():
+        code = CODE_SPAN.finditer(line)
+        paths = {span[2].partition("#")[0] for span in code
+                 if re.fullmatch(rf"{DOCUMENT_PATH}(?:#[^\s]+)?", span[2])}
+        paths.update(DOCUMENT_LINK.findall(CODE_SPAN.sub(" ", line)))
+        for path in paths:
+            if re.fullmatch(PACKAGE_DOCUMENT, path) or (candidate.parent / path).is_file():
+                references[number, path] = None
+    for occurrence in skill_calls["occurrences"]:
+        for reference in occurrence.get("candidate", []):
+            key = reference["line"], "$" + reference["id"]
+            require(references.get(key, reference["state"]) == reference["state"],
+                    f"候选 L{key[0]} 的引用状态不一致：{key[1]}")
+            references[key] = reference["state"]
+    return references
+
+
+def reference_origin(call, source, active_line, ref):
+    number, text = call.get("source_line"), call.get("source_ref")
+    if number is None and text is None:
+        require(nonempty(call.get("added_basis")), f"{ref} 缺固定原件引用或获准新增依据")
+        return None
+    require(type(number) is int and nonempty(text) and text in source.get(number, ""),
+            f"{ref} 的原件引用位置或原词不符")
+    origin = source[number]
+    source_ref = text.split("#", 1)[0]
+    explicit_file = bool(re.fullmatch(DOCUMENT_PATH, source_ref))
+    if explicit_file:
+        original_parts = source_ref.lstrip("./")
+        actual_parts = ref.lstrip("./")
+        same_target = (original_parts == actual_parts
+                       or ("/" not in actual_parts and Path(original_parts).name == actual_parts)
+                       or ("/" not in original_parts and Path(actual_parts).name == original_parts))
+        require(same_target or nonempty(call.get("mapping")),
+                f"{source_ref} 的目标定位变更缺少迁移依据：{ref}")
+        # A source with a named scope may use a heading or a numbered range.
+        origin_tail = origin.split(text, 1)[1].lstrip("` ")
+        section = "#" in text or origin_tail.startswith(("#", "的「", "中「")) or REFERENCE_LIMIT.search(origin)
+        marker = re.search(rf"(?<![\w/.-]){re.escape(ref)}(?![\w/.-])", active_line)
+        if marker and not section:
+            before = re.split(r"[。！？；]", active_line[:marker.start()])[-1]
+            after = active_line[marker.end():].lstrip("` ")
+            after = re.split(r"[。！？；]", after, maxsplit=1)[0]
+            require(not after.startswith(("#", "的「", "中「")) and not REFERENCE_LIMIT.search(before + " " + after),
+                    f"{ref} 将固定原件的整份引用缩窄为片段")
+    return number, source_ref
+
+
+def prose_sentences(line):
+    """Ignore exact locators and short labels when looking for copied prose."""
+    text = re.sub(r"「[^」]*」", " ", CODE_SPAN.sub(" ", line))
+    text = re.sub(r"^\s*(?:(?:\d+\.|[-*+])\s+)?(?:\*\*[^*]+\*\*\s*)?", "", text)
+    sentences = ("".join(char.casefold() for char in part if char.isalnum())
+                 for part in PROSE_BREAK.split(text))
+    return {sentence for sentence in sentences if len(sentence) >= 16}
+
+
+def check_reference_review(root, record, paths, artifacts, authors):
+    candidate_path = paths["candidate"]
+    body = markdown_body(candidate_path.read_text(encoding="utf-8").splitlines())
+    source_body = markdown_body(paths["original"].read_text(encoding="utf-8").splitlines())
+    source_files = {(number, ref) for number, line in source_body.items()
+                    for ref in EXPLICIT_DOCUMENT.findall(line)}
+    expected = execution_references(body, record["skill_calls"], candidate_path)
+    receipt = record.get("reference_review")
+    require(isinstance(receipt, dict) and receipt.get("status") == "passed", "缺少通过的执行引用删项复核")
+    require(nonempty(receipt.get("owner")) and receipt["owner"].strip() not in authors,
+            "执行引用删项须由独立核验者复核")
+    required_inputs = {name: artifacts[name] for name in ("original", "candidate")}
+    require(receipt.get("inputs") == required_inputs, "执行引用删项复核未绑定实际原件和候选")
+    verify_evidence(root, receipt)
+    require(receipt.get("remaining_restatements") == [], "候选仍有目标流程复述，须回改后再交审")
+    calls = receipt.get("calls")
+    require(isinstance(calls, list), "缺少逐处执行引用复核")
+    mentions = receipt.get("mentions")
+    require(isinstance(mentions, list), "缺少原件引用的普通提及排除记录")
+    source_mentions = set()
+    for mention in mentions:
+        require(isinstance(mention, dict) and type(mention.get("source_line")) is int
+                and nonempty(mention.get("source_ref")) and nonempty(mention.get("reason")),
+                "普通提及须记录原件行、原词及排除理由")
+        origin = mention["source_line"], mention["source_ref"]
+        require(origin in source_files and origin not in source_mentions, "普通提及的原件位置无效或重复")
+        source_mentions.add(origin)
+    source_seen = set(source_mentions)
+    caller = {sentence: number for number, line in body.items() for sentence in prose_sentences(line)}
+    skill_root = candidate_path.parents[len(Path(record["file"]).parts) - 1]
+    seen = set()
+    for call in calls:
+        require(isinstance(call, dict) and type(call.get("line")) is int and nonempty(call.get("ref")),
+                "执行引用复核须定位候选实物行及引用")
+        number, ref = call["line"], call["ref"]
+        key = number, ref
+        external = call.get("kind") == "external"
+        if external:
+            line = body.get(number, "")
+            require(key not in expected
+                    and (any(span[2] == ref for span in CODE_SPAN.finditer(line)) or f"]({ref})" in line),
+                    f"候选 L{number} 的外部工具或组件缺少准确标记：{ref}")
+        require((key in expected or external) and key not in seen, f"执行引用复核位置无效或重复：候选 L{number} {ref}")
+        seen.add(key)
+        if origin := reference_origin(call, source_body, body[number], ref):
+            require(origin not in source_mentions, f"原件 L{origin[0]} 的 {origin[1]} 同时报告为普通提及和调用")
+            source_seen.add(origin)
+        require(all(nonempty(call.get(field)) for field in ("caller_rule", "active", "inactive")),
+                f"候选 L{number} {ref} 缺本地规则或命中/未命中的删项结果")
+        status = expected.get(key)
+        package_target = None
+        if status is None and not external:
+            relative = ref.startswith(("./", "../")) or not re.fullmatch(PACKAGE_DOCUMENT, ref)
+            project = call.get("project_root")
+            boundary = skill_root
+            if project is not None:
+                require(nonempty(project), f"{ref} 缺实际项目根")
+                boundary = (root / project).resolve()
+                require(boundary.is_dir(), f"{ref} 的实际项目根不可读")
+            base = candidate_path.parent if relative and project is None else boundary
+            package_target = (base / ref).resolve()
+            require(package_target.is_relative_to(boundary), f"候选 L{number} {ref} 超出声明的解析根")
+        readable = (status == "available" or (external and call.get("target") is not None)
+                    or (package_target is not None and package_target.is_file()))
+        if not readable:
+            require(call.get("target") is None and not call.get("lines") and nonempty(call.get("missing")),
+                    f"候选 L{number} {ref} 的缺入口停点缺证或被误报为已读")
+            continue
+        targets, _ = checked_files(root, {"target": call.get("target")}, {"target"}, "执行引用目标")
+        path = targets["target"]
+        if package_target is not None:
+            require(path == package_target, f"候选 L{number} {ref} 未绑定按实际路径解析的目标")
+        source = path.read_text(encoding="utf-8").splitlines()
+        if package_target is None and not external:
+            end = next((i for i, line in enumerate(source[1:], 1) if line.strip() in {"---", "..."}), 0)
+            names = [match[1] for line in source[1:end] if (match := SKILL_NAME.fullmatch(line))]
+            require(path.name == "SKILL.md" and source and source[0].strip() == "---" and names == [ref[1:]],
+                    f"候选 L{number} {ref} 的实际 Skill 入口身份不符")
+        spans = call.get("lines")
+        require(isinstance(spans, list) and spans, f"候选 L{number} {ref} 缺决定前实际读到的目标行段")
+        target_body = markdown_body(source)
+        for span in spans:
+            require(isinstance(span, list) and len(span) == 2 and all(type(x) is int for x in span)
+                    and 1 <= span[0] <= span[1] <= len(source), f"{ref} 的目标行段无效")
+            for index in range(span[0], span[1] + 1):
+                duplicated = prose_sentences(target_body.get(index, "")) & caller.keys()
+                if duplicated:
+                    duplicate_line = min(caller[sentence] for sentence in duplicated)
+                    raise ValueError(f"候选 L{duplicate_line} 复述执行引用目标 {ref} L{index}")
+    if missing := sorted(expected.keys() - seen):
+        number, ref = missing[0]
+        raise ValueError(f"候选 L{number} {ref} 缺执行引用删项复核")
+    if missing := sorted(source_files - source_seen):
+        number, ref = missing[0]
+        raise ValueError(f"原件 L{number} {ref} 缺候选引用或普通提及依据")
+
+
+def check_final(root, record, owners, file, original_digest):
+    paths, artifacts = checked_files(root, record.get("artifacts"), PARTS, "交审四件")
+    verify_candidate(paths["candidate"], file)
+    require(artifacts["original"] == original_digest, "交审原件与首稿冻结的原件指纹不一致")
+    consumers = record.get("consumers")
+    require(isinstance(consumers, dict), "须声明行为验收所用直接消费者")
+    _, consumer_hashes = checked_files(root, consumers, set(consumers), "直接消费者")
+    require("candidate" not in consumer_hashes, "candidate 是保留的行为验收输入")
+    check_groups(root, record.get("group_runs"), owners, record["plan"]["mode"])
+    checks = record.get("checks")
+    require(isinstance(checks, dict) and set(checks) == {"readthrough", "entry", "delivery"},
+            "缺少终稿试读、入口或交付检查回执")
+    required = {"readthrough": artifacts, "entry": {"candidate": artifacts["candidate"], **consumer_hashes},
+                "delivery": artifacts}
+    for name, check in checks.items():
+        require(isinstance(check, dict) and nonempty(check.get("owner")), f"{name} 缺少核验人")
+        status = check.get("status")
+        if name == "entry" and status == "bounded":
+            require(nonempty(check.get("limit")), "入口验收缺少已核范围与待验证边界")
+        else:
+            require(status == "passed", f"{name} 还未通过")
+        verify_evidence(root, check)
+        require(check.get("inputs") == required[name], f"{name} 证据未绑定当前版本")
+    require(checks["readthrough"]["owner"] not in {record["plan"]["author"], record["plan"]["writer"]},
+            "终稿试读须由独立核验者执行")
+    check_sentence_review(root, record.get("sentence_review"), artifacts)
+    authors = {record["plan"][role].strip() for role in ("author", "writer")}
+    check_skill_calls(root, record.get("skill_calls"), paths, artifacts, record.get("upstream"), authors=authors)
+    check_reference_review(root, record, paths, artifacts, authors)
+
+
+def check_record(register, packet, mode):
+    record = json.loads(packet.read_text(encoding="utf-8"))
+    require(isinstance(record, dict), "交接记录必须是 JSON 对象")
+    file, host, thread = (record.get(key) for key in ("file", "host", "thread"))
+    if mode == "skill-calls":
+        require(nonempty(file), "跨 Skill 引用检查缺少对应文件")
+        files = record.get("artifacts")
+        require(isinstance(files, dict), "跨 Skill 引用检查缺少原件和候选")
+        paths, artifacts = checked_files(packet.parent, {key: files.get(key) for key in ("original", "candidate")},
+                                         {"original", "candidate"}, "跨 Skill 原件与候选")
+        verify_candidate(paths["candidate"], file)
+        plan = record.get("plan")
+        authors = {plan[role].strip() for role in ("author", "writer")
+                   if isinstance(plan, dict) and nonempty(plan.get(role))}
+        check_skill_calls(packet.parent, record.get("skill_calls"), paths, artifacts,
+                          record.get("upstream"), authors=authors)
+        return
+    require(all(nonempty(value) for value in (file, host, thread)), "交接记录缺少文件或会话配对")
+    check_route(register, file, host, thread)
+    check_rule_inputs(record)
+    if mode == "dispatch":
+        return
+    plan = record.get("plan")
+    require(isinstance(plan, dict) and all(nonempty(plan.get(role))
+            for role in ("author", "writer", "shared_checker")),
+            "缺少作者、合成写回人或共用检查负责人")
+    owners = planned_groups(plan)
+    paths, fingerprints = checked_files(packet.parent, plan.get("first_draft"), PARTS - {"review"}, "首稿冻结")
+    verify_candidate(paths["candidate"], file)
+    if mode == "review":
+        check_final(packet.parent, record, owners, file, fingerprints["original"])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    stages = parser.add_subparsers(dest="stage", required=True)
+    for stage in ("dispatch", "plan", "review"):
+        command = stages.add_parser(stage)
+        command.add_argument("register", type=Path)
+        command.add_argument("packet", type=Path)
+    stages.add_parser("skill-calls").add_argument("packet", type=Path)
+    stages.add_parser("rule-inputs")
+    args = parser.parse_args()
+    try:
+        if args.stage == "rule-inputs":
+            print(json.dumps(current_rule_inputs(), ensure_ascii=False, indent=2))
+            return
+        check_record(getattr(args, "register", None), args.packet, args.stage)
+    except (ValueError, OSError) as error:
+        parser.exit(1, f"[FAIL] {error}\n")
+    print(f"[PASS] pstack {args.stage} 检查")
+
+
+if __name__ == "__main__":
+    main()

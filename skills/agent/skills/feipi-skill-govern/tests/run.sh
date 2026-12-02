@@ -49,12 +49,9 @@ run_case() {
     "$SKILL_DIR/references/governance-process.md"
     "$SKILL_DIR/references/governance-artifacts.md"
     "$SKILL_DIR/references/frontmatter-policy.md"
-    "$SKILL_DIR/references/reassessment-backlog.md"
     "$SKILL_DIR/references/version-changelog-policy.md"
     "$SKILL_DIR/references/development-layout.md"
     "$SKILL_DIR/references/quality-checklist.md"
-    "$SKILL_DIR/references/repo-constraints.md"
-    "$SKILL_DIR/references/anti-patterns.md"
     "$SKILL_DIR/tests/test_portability.py"
     "$SKILL_DIR/templates/SKILL.template.md"
     "$SKILL_DIR/templates/tests-run.template.sh"
@@ -246,8 +243,8 @@ PYTEST
         python3 "$installed/scripts/skill_icon_catalog.py" search --skill "$SKILL_DIR" 技能治理 >/dev/null
       )
       ;;
-    migration-and-review-tests)
-      python3 "$SKILL_DIR/tests/test_migration_review.py"
+    review-and-token-tests)
+      python3 "$SKILL_DIR/tests/test_candidate_review.py"
       python3 "$SKILL_DIR/tests/test_token_counts.py"
       ;;
     delivery-and-harness-tests)
@@ -287,7 +284,7 @@ for case_name in \
   resource-boundary-tests \
   host-metadata-tests \
   installed-validator \
-  migration-and-review-tests \
+  review-and-token-tests \
   delivery-and-harness-tests
 do
   TOTAL=$((TOTAL + 1))

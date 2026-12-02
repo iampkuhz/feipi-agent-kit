@@ -78,6 +78,44 @@ class ResourceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "运行内容引用源码维护目录"):
                 validate_resources(governor)
 
+    def test_explicit_project_reference_is_distinct_from_bundled_maintenance(self):
+        skill = Path(self.tmp.name) / "feipi-example-read-ledger"
+        skill.mkdir()
+        entry = skill / "SKILL.md"
+        for reference in ("docs/maintenance/ledger.md", "<project_root>/docs/maintenance/../ledger.md"):
+            with self.subTest(reference=reference):
+                entry.write_text(f"从 `{reference}` 读取。\n")
+                with self.assertRaisesRegex(ValueError, "源码维护目录"):
+                    validate_resources(skill)
+        entry.write_text("从 `<project_root>/docs/maintenance/ledger.md` 读取。\n")
+        validate_resources(skill)
+
+
+    def test_nested_document_links_use_the_source_file_as_base(self):
+        refs = self.skill / "references"
+        refs.mkdir()
+        guide = refs / "guide.md"
+        guide.write_text("[下一步](checked.md#步骤)\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, r"guide\.md:1.*checked\.md"):
+            validate_resources(self.skill)
+        (refs / "checked.md").write_text(
+            "## 步骤\n`[文档示例](absent.md)`\n"
+            "<!-- [已停用](old.md) -->\n"
+            "~~~md\n[示例](example.md)\n~~~\n[外部](https://example.com/spec)\n",
+            encoding="utf-8",
+        )
+        validate_resources(self.skill)
+
+    def test_entry_checks_templates(self):
+        entry = self.skill / "SKILL.md"
+        entry.write_text("从 Skill 根读取 `./templates/report.md`。\n", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "templates/report.md"):
+            validate_resources(self.skill)
+        template = self.skill / "templates/report.md"
+        template.parent.mkdir()
+        template.write_text("[成稿将填写的链接](placeholder.md)\n", encoding="utf-8")
+        validate_resources(self.skill)
+
 
 if __name__ == "__main__":
     unittest.main()

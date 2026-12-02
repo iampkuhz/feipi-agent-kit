@@ -8,6 +8,10 @@ import argparse
 import json
 from pathlib import Path
 
+from kit_governance import load_governance_scripts
+
+load_governance_scripts()
+
 from count_tokens import load_tokenizer, token_delta, tokenizer_metadata
 
 
@@ -22,7 +26,7 @@ def compare(english, chinese):
 def count_review(english, chinese, groups, tokenizer):
     texts = {"english": english, "chinese": chinese}
     lines = {side: text.splitlines(keepends=True) for side, text in texts.items()}
-    next_line = dict.fromkeys(texts, 1)
+    intervals = {side: [] for side in texts}
     counts = []
     for group in groups:
         name = group["title"]
@@ -36,21 +40,26 @@ def count_review(english, chinese, groups, tokenizer):
                 continue
             start, end = span
             if type(start) is not int or type(end) is not int or not (
-                start == next_line[side] and start <= end <= len(lines[side])
+                1 <= start <= end <= len(lines[side])
             ):
                 raise ValueError(f"{name} 的 {side} 行号有重叠、遗漏或越界：{span}")
             chunk = "".join(lines[side][start - 1:end])
             group_tokens[side] = len(tokenizer.encode_ordinary(chunk))
-            next_line[side] = end + 1
+            intervals[side].append((start, end))
         counts.append({
             "title": name,
             "english_lines": spans["english"],
             "chinese_lines": spans["chinese"],
             **compare(**group_tokens),
         })
-    for side, last in next_line.items():
-        if last != len(lines[side]) + 1:
-            raise ValueError(f"{side} 未完整覆盖全文，从第 {last} 行起尚未计入")
+    for side, spans in intervals.items():
+        next_line = 1
+        for start, end in sorted(spans):
+            if start != next_line:
+                raise ValueError(f"{side} 行号有重叠或遗漏，从第 {next_line} 行起")
+            next_line = end + 1
+        if next_line != len(lines[side]) + 1:
+            raise ValueError(f"{side} 未完整覆盖全文，从第 {next_line} 行起尚未计入")
     return {
         **tokenizer_metadata(tokenizer),
         "total": compare(*(len(tokenizer.encode_ordinary(text)) for text in texts.values())),

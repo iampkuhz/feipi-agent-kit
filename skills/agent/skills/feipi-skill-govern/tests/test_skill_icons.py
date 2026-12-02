@@ -4,16 +4,14 @@ import json
 import os
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
-from xml.etree import ElementTree as ET
 
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from discover_cursor_icons import NAME_MARKERS, discover
-from render_skill_icon import draw
 from skill_icon_catalog import bind, cursor_names, find_candidates, load_codex_catalog, search_cursor
 
 
@@ -34,7 +32,9 @@ class SkillIconTests(unittest.TestCase):
                               'disable-model-invocation: false\n"icon": code # keep\ncolor: default\n---\n正文\n',
                               encoding="utf-8")
         self.metadata = self.skill / "agents/openai.yaml"
-        self.metadata.write_text('interface:\n  icon_small: "./assets/code.png"\n'
+        self.metadata.write_text('version: 1\ninterface:\n  display_name: 审阅规则\n'
+                                 '  short_description: 核对规则\n  default_prompt: 查看规则\n'
+                                 '  icon_small: "./assets/code.png"\n'
                                  '  icon_large: "./assets/code.png"\npolicy:\n  allow_implicit_invocation: true\n'
                                  'metadata:\n  icon_small: "./assets/other.png"\n',
                                  encoding="utf-8")
@@ -60,6 +60,16 @@ class SkillIconTests(unittest.TestCase):
         self.assertIn('"icon": cross-medical # keep\ncolor: green\n---\n正文\n', self.entry.read_text())
         self.assertEqual(self.metadata.read_bytes(), old_metadata.replace(b"./assets/code.png", b"./assets/health-card.png"))
 
+    def test_lists_full_catalog_without_a_keyword(self):
+        response = subprocess.check_output([
+            sys.executable, str(SCRIPTS / "skill_icon_catalog.py"), "list", "--skill", str(self.skill),
+        ], text=True)
+        catalog = json.loads(response)
+        self.assertEqual(catalog["cursor"], sorted(cursor_names()))
+        self.assertEqual([icon["id"] for icon in catalog["codex"]], ["code", "health-card"])
+        self.assertEqual(catalog["codex"][1]["description"], "心形与随访图。")
+        self.assertEqual(Path(catalog["codex"][1]["file"]), self.library / "health-card.png")
+
     def test_replaces_removed_name_and_recovers_if_a_host_field_is_invalid(self):
         self.entry.write_text(self.entry.read_text().replace("code # keep", "deleted-icon # keep"))
         bind(self.skill, "cross-medical", "health-card", "green")
@@ -84,29 +94,6 @@ class SkillIconTests(unittest.TestCase):
         self.catalog.write_text(self.catalog.read_text().replace('["健康随访", "health records"]', '[]'))
         with self.assertRaisesRegex(ValueError, "同义词"):
             load_codex_catalog(self.library)
-
-    def test_discovery_tracks_actual_badge_consumers_in_both_layouts(self):
-        names = sorted(NAME_MARKERS | {f"fixture-{index}" for index in range(35)} | {"latency-watch"})
-        packed = " ".join("0" + name for name in names)
-        glyphs = f'"cursor-icons.ts";data="{packed}",list=decode(data);'
-        legacy = glyphs + 'badge=list;function accepts(e){return badge.includes(e)}'
-        self.assertEqual(discover(legacy.encode()), names)
-        host = ('import{CURSOR_ICON_NAMES$x as glyphs}from"./workbench.anysphere-ui.js";'
-                'badges=new Set(glyphs);function accepts(e){return badges.has(e)}').encode()
-        exported = (glyphs + 'export{list as CURSOR_ICON_NAMES$x}').encode()
-        self.assertEqual(discover(host, exported), names)
-        additions = set(names) - set(cursor_names())
-        self.assertEqual(search_cursor(sorted(additions), ["latency watch"])[0]["id"], "latency-watch")
-        with self.assertRaisesRegex(ValueError, "无法确认"):
-            discover(host.replace(b"badges.has(e)", b"true"), exported)
-
-    def test_style_uses_the_common_canvas_and_white_primary_stroke(self):
-        svg = ET.fromstring(draw("M7 8h18v16H7Z", "M9 16h14", "blue"))
-        self.assertEqual(svg.get("viewBox"), "0 0 32 32")
-        self.assertEqual(svg[0].get("rx"), "8")
-        self.assertEqual(svg[1].get("stroke-width"), "2.15")
-        self.assertEqual(svg[1][0].get("stroke"), "#fff")
-        self.assertEqual(len(svg[1]), 2)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,102 @@
+term,definition
+agent,承担目标并自主执行的工作单元。
+agents,多个承担任务的 agent。
+artifact,可保存、共享或复查的工作产物。
+artifacts,一组可复查的工作产物。
+Autonomous run,按可检验的退出条件自主推进任务的 Playbook。
+Autopilot-full,从实现到获准合入的完整 Playbook。
+Autopilot-stack,验证并交接叠栈改动的 Playbook。
+Babysit,跟进单个 PR 的检查、审阅与合入阻塞。
+base,Git 对比采用的基准或 PR 的目标分支。
+baseline,用同一口径比较的改动前基准。
+baseline trace,改动前在同一操作面采集的运行轨迹。
+benchmark,在受控条件下量化性能的测量。
+branch,指向 Git 提交并随提交推进的引用。
+Bug fix,复现并修复缺陷的 Playbook。
+Bugbot,自动审阅 PR 并提出问题的工具。
+candidate,提交审阅或核验的具体版本或方案。
+CDP trace,通过 Chrome DevTools Protocol 取得的事件轨迹。
+checkout,Git 检出动作或检出的源码目录。
+CI,自动构建、测试与检查改动的持续集成流程。
+CLI,通过命令与参数操作程序的接口。
+code-ready SHA,代码准备就绪、交给独立核验的提交 SHA。
+commit,记录一次 Git 变更的提交。
+commit SHA,标识具体 Git 提交的哈希。
+context window,模型一次能处理的上下文容量。
+contract test,核对接口或协作双方约定行为的测试。
+control-cli,操作交互式 CLI 或 TUI 的上游 Skill。
+control-ui,操作 UI、IDE 或 Electron 界面的上游 Skill。
+CPU profile,记录 CPU 采样及调用栈的性能产物。
+CPU profiling,采集 CPU 样本和调用栈的过程。
+dev server,运行开发环境应用的服务。
+diff,两份文件或两个版本之间的差异。
+dry run,演练并预览操作结果，避免实际写入。
+Eval,在受控条件下比较 agent 行为和结果的 Playbook。
+exit condition,满足后结束本轮任务的条件。
+fan-out,把独立工作分派给多个执行者。
+fixture,用于复测的固定输入、数据或环境。
+flake,同样条件下偶发的检查失败。
+forge,托管代码、PR 和审阅记录的平台。
+GC root,垃圾回收器追踪可达对象的起点。
+handoff,把任务、证据和下一步交给接手者。
+harness,用固定入口和条件驱动运行或测试的工具。
+head,本次对比或核验所针对的提交。
+heap snapshot,某一时刻的堆对象及其引用关系。
+Hillclimb,通过反复实测逐步改进同一指标的流程。
+hot path,高频执行或耗时占比高的代码路径。
+instrumentation,为程序加入采样、日志或其他运行观测点。
+Investigation,只读调查的 Playbook。
+judge,按同一评分口径评估候选的角色。
+land,把改动合入预期目标分支。
+landed,已从平台回读确认改动合入目标分支。
+main thread,统筹当前任务并接收回执的主会话。
+matching surface,故障或验证实际发生的操作入口。
+measurement harness,按固定输入和采样口径运行的测量工具。
+merge frontier,当前 PR 的合入阻塞与可合入边界。
+merge queue,按顺序等待检查和合入的队列。
+merge-ready,达到约定的合入前条件。
+Opening a PR,准备或按授权打开 PR 的 Playbook。
+owner,负责某项工作、分支或 PR 的人或角色。
+parent PR,叠栈中直接提供基线的上一层 PR。
+patch-id,用于比较 Git 补丁内容的标识。
+Perf issue,针对单次性能问题做实测和修复的 Playbook。
+Playbook,Skill 包内处理某类任务的执行流程。
+PR,托管平台上提交改动供审阅与合入的请求。
+profile,记录运行资源分布的采样产物。
+reasoning level,为模型任务选择的推理强度。
+rebase,把一组提交重放到新的 Git 基线上。
+Reference,Skill 内按需读取的参考文件。
+regression,与已知基准相比出现的行为或性能退化。
+regression gate,指标退化超过允许范围时阻止通过的检查。
+repro,再次触发故障的步骤或用例。
+restack,按依赖关系重新对齐叠栈各层的基线。
+retainer chain,使对象经强引用保持可达的引用链。
+Runtime forensics,从正在运行的异常实例取得现场证据的 Playbook。
+sandbox,限制文件、网络或其他访问范围的执行环境。
+Shipping,按授权将已通过检查的一组 PR 合入目标分支。
+Skill,带入口说明和相关资源的可调用能力包。
+smoke test,用少量关键用例确认功能基本可用的检查。
+snapshot,在某一时刻保存的状态。
+squash merge,把分支改动归并成一个提交后合入。
+stack,按依赖顺序组织的一组 PR 或提交。
+stale base,已落后于当前上游的基线。
+stop predicate,可检查且满足时触发停止的判据。
+subagent,受派处理一部分任务并回传结果的 agent。
+subagents,受派分别处理子任务的多个 subagent。
+TDD,先写失败测试再实现至通过的做法。
+token,模型计量与处理文本的基本单位。
+tokens,多个 token 或其计量数量。
+tool call,agent 发起的一次工具调用。
+tool calls,agent 发起的多次工具调用。
+trace,按运行顺序记录的事件或调用轨迹。
+Trace forensics,分析已保存的 trace、profile 或快照的 Playbook。
+transcript,可回查的会话、工具调用与结果记录。
+trunk,项目作为主要集成目标的主干分支。
+TUI,在终端中通过按键操作的文本界面。
+verdict,针对指定候选版本得出的核验结论。
+verifier,独立运行检查并给出验收结论的核验者。
+watcher,监听指定变化并发出事件或唤醒的程序。
+worker,承接实现或验证工作的执行角色。
+workers,多个承接任务的 worker。
+worktree,关联同一 Git 仓库的检出目录。
+worktrees,关联同一 Git 仓库的多个检出目录。

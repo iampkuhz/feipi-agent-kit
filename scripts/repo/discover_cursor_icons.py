@@ -5,8 +5,10 @@ import argparse
 import json
 from pathlib import Path
 import re
+import sys
 from zipfile import BadZipFile, ZipFile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'skills/agent/skills/feipi-skill-govern/scripts'))
 from skill_icon_catalog import CURSOR_NAMES, cursor_names, search_cursor
 
 

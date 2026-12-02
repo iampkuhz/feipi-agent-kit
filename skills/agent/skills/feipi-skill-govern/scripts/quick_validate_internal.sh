@@ -110,25 +110,6 @@ if not any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char
     sys.exit("SKILL.md 必须包含中文内容（检测不到中文字符）")
 PYTHON
 
-for placeholder in \
-  '{{SKILL_NAME}}' \
-  '{{SKILL_DESCRIPTION}}' \
-  '{{TITLE}}' \
-  '{{DISPLAY_NAME}}' \
-  '{{SHORT_DESCRIPTION}}' \
-  '{{DEFAULT_PROMPT}}'
-do
-  if grep -Fq "$placeholder" "$SKILL_FILE"; then
-    echo "SKILL.md 存在未替换模板占位符：$placeholder" >&2
-    exit 1
-  fi
-done
-
-if ! grep -Eq '验证|校验|测试|验收' "$SKILL_FILE"; then
-  echo "SKILL.md 必须包含至少一种验证/校验/测试要求" >&2
-  exit 1
-fi
-
 if [[ -f "$TARGET_DIR/references/.env.example" ]]; then
   echo "禁止在 skill 目录下维护 references/.env.example，请统一维护到仓库根目录 .env.example" >&2
   exit 1
@@ -160,88 +141,12 @@ if grep -Eq '[A-Za-z]:\\|\\[A-Za-z0-9._-]+' "$SKILL_FILE"; then
   exit 1
 fi
 
-while IFS= read -r resource_path; do
-  [[ -z "$resource_path" ]] && continue
-  if [[ ! -e "$TARGET_DIR/$resource_path" ]]; then
-    echo "SKILL.md 引用了不存在的路径：$resource_path" >&2
-    exit 1
-  fi
-done < <(grep -Eo '(\.\./[A-Za-z0-9._-]+/)?(references|assets|scripts)/[A-Za-z0-9._/-]+\.(md|txt|yaml|yml|json|puml|svg|png|sh|bash|py|js|mjs|cjs)' "$SKILL_FILE" | sort -u)
-
 if [[ "$BASE" != "feipi-skill-govern" ]]; then
   if grep -En 'make[[:space:]]+(new|test|validate)|bash[[:space:]]+scripts/(init_skill|validate|test)\.sh|^##[[:space:]]*维护与回归' "$SKILL_FILE" >&2; then
     echo "非 feipi-skill-govern 的 SKILL.md 禁止包含 repo 维护命令或“维护与回归”章节" >&2
     exit 1
   fi
 fi
-
-OPENAI_FILE="$TARGET_DIR/agents/openai.yaml"
-if [[ ! -f "$OPENAI_FILE" ]]; then
-  echo "缺少文件：$OPENAI_FILE" >&2
-  exit 1
-fi
-
-if ! grep -Eq '^version:[[:space:]]*[0-9]+[[:space:]]*$' "$OPENAI_FILE"; then
-  echo "agents/openai.yaml 缺少顶层整数 version 字段" >&2
-  exit 1
-fi
-
-if ! grep -Eq '^interface:' "$OPENAI_FILE"; then
-  echo "agents/openai.yaml 缺少 interface 根字段" >&2
-  exit 1
-fi
-
-for k in display_name short_description default_prompt; do
-  if ! grep -Eq "^[[:space:]]+$k:" "$OPENAI_FILE"; then
-    echo "agents/openai.yaml 缺少 $k 字段" >&2
-    exit 1
-  fi
-done
-
-for placeholder in \
-  '{{SKILL_NAME}}' \
-  '{{SKILL_DESCRIPTION}}' \
-  '{{TITLE}}' \
-  '{{DISPLAY_NAME}}' \
-  '{{SHORT_DESCRIPTION}}' \
-  '{{DEFAULT_PROMPT}}'
-do
-  if grep -Fq "$placeholder" "$OPENAI_FILE"; then
-    echo "agents/openai.yaml 存在未替换模板占位符：$placeholder" >&2
-    exit 1
-  fi
-done
-
-if ! python3 - "$OPENAI_FILE" <<'PY'
-import sys
-text = open(sys.argv[1], encoding="utf-8").read()
-if not any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in text):
-    raise SystemExit(1)
-PY
-then
-  echo "agents/openai.yaml 必须包含中文描述字段" >&2
-  exit 1
-fi
-
-TEST_SCRIPT="$TARGET_DIR/tests/run.sh"
-if [[ ! -x "$TEST_SCRIPT" ]]; then
-  echo "缺少可执行测试脚本：$TEST_SCRIPT" >&2
-  exit 1
-fi
-
-for placeholder in \
-  '{{SKILL_NAME}}' \
-  '{{SKILL_DESCRIPTION}}' \
-  '{{TITLE}}' \
-  '{{DISPLAY_NAME}}' \
-  '{{SHORT_DESCRIPTION}}' \
-  '{{DEFAULT_PROMPT}}'
-do
-  if grep -Fq "$placeholder" "$TEST_SCRIPT"; then
-    echo "tests/run.sh 存在未替换模板占位符：$placeholder" >&2
-    exit 1
-  fi
-done
 
 python3 "$SCRIPT_DIR/check_portability.py" "$TARGET_DIR"
 

@@ -1,8 +1,26 @@
 # 变更记录
 
+## 2026-12-03
+
+- feipi-skill-govern v17：收拢治理规约、校验补漏、全量图标查询
+- feipi-pstack-migrate-agent-skills-tmp v2：承接逐文件迁移规约与工具
+
+## 2026-12-02
+
+- feipi-pstack-migrate-agent-skills-tmp v1：逐份交审、扩充英文保留词、检查工具随包，项目待办专记收尾
+- feipi-skill-govern v16：保留调用范围、复核迁移规约与宿主适配
+
+## 2026-12-01
+
+- feipi-skill-govern v14：明确引用与双向溯源，补齐结构验收交接
+
+## 2026-11-30
+
+- feipi-skill-govern v13：路径与术语、移动端双语保真、候选溯源
+
 ## 2026-11-29
 
-- feipi-skill-govern v12：聚焦迁移审阅、统一用词与标记、追踪依赖
+- feipi-skill-govern v12：分层解读与保真审阅、动态压缩、跨文件及文件内并行
 - feipi-multica-manage-tasks v9：明确用途、触发与交付
 - feipi-interaction-review-output v3：明确用途、触发与交付
 - feipi-techreport-ppt-skill v8：明确用途、触发与交付

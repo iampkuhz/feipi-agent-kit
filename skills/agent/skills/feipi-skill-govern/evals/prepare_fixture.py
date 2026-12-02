@@ -17,7 +17,7 @@ def prepare(root, case="report-loss-forward-test"):
     source = Path(__file__).resolve().parent / "fixtures/report-loss"
     skill = root / "skills/collaboration/feipi-issues-build-report"
     skill.mkdir(parents=True)
-    for directory in ("scripts", "agents", "maintenance", "references", "tests"):
+    for directory in ("scripts", "agents", "assets", "maintenance", "references", "tests"):
         (skill / directory).mkdir()
     mapping = {
         "skill.md": "SKILL.md", "openai.yaml": "agents/openai.yaml",
@@ -26,6 +26,7 @@ def prepare(root, case="report-loss-forward-test"):
     }
     for original, relative in mapping.items():
         shutil.copyfile(source / original, skill / relative)
+    shutil.copyfile(source.parents[2] / "templates/code.png", skill / "assets/code.png")
     (skill / "maintenance/README.md").write_text(
         "# 维护入口\n先读 terminology.md。运行规约在 ../references/report-policy.md；"
         "实现为 ../scripts/report.py，消费者是本地报告和通知文件。测试在 ../tests/。\n", encoding="utf-8")

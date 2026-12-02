@@ -28,14 +28,11 @@ def shared_icons(skill):
     if not declares_icon and not expects_icon and skill.name != "feipi-skill-govern":
         return {}
     sys.path.insert(0, str(REPO_ROOT / "skills/agent/skills/feipi-skill-govern/scripts"))
-    from validate_host_metadata import codex_icon_path, validate_icon_file
+    from validate_host_metadata import configured_icon_paths, validate_icon_file
 
-    paths = [skill / codex_icon_path(config)]
-    if skill.name == "feipi-skill-govern":
-        paths.append(skill / "templates/code.png")
     icons = {}
-    for path in paths:
-        relative = path.relative_to(skill)
+    for relative in configured_icon_paths(skill, config):
+        path = skill / relative
         validate_icon_file(skill.resolve() / relative, ICON_LIBRARY if in_repository else None, "Codex 图标")
         icons[path] = path.resolve()
     return icons

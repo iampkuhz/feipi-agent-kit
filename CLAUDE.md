@@ -14,3 +14,4 @@
 - 操作手册 → `docs/agent-handbook.md`
 - Skill 治理 → `skills/agent/skills/feipi-skill-govern/SKILL.md`
 - 行为规则 → `rules/README.md`
+- pstack 或 Feiteto 的迁移与续审 → `$feipi-pstack-migrate-agent-skills-tmp` 的 `references/intake.md`「接手与开工」

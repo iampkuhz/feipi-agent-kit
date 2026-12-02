@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""从用途检索 Cursor 与 Codex 图标，并把选定图标应用到仓库 Skill。"""
+"""浏览、检索 Cursor 与 Codex 图标，或应用已选定的图标。"""
 
 import argparse
 import json
@@ -100,6 +100,15 @@ def find_library(location):
         if (library / "catalog.json").is_file():
             return library
     raise ValueError("找不到 Codex 图库，请从目标仓库执行或提供 --skill 路径")
+
+
+def list_catalog(skill):
+    library = find_library(skill or Path.cwd())
+    codex = load_codex_catalog(library)
+    return {
+        "cursor": sorted(cursor_names()),
+        "codex": [dict(codex[key], id=key, file=str(library / f"{key}.png")) for key in sorted(codex)],
+    }
 
 
 def find_candidates(skill, queries):
@@ -226,6 +235,8 @@ def bind(skill, cursor, codex, color):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
+    listing = actions.add_parser("list", help="列出完整的 Cursor 名称和 Codex 图库")
+    listing.add_argument("--skill", type=Path)
     search = actions.add_parser("search", help="按 Skill 用途或关键词展示两端候选与命中词")
     search.add_argument("query", nargs="*")
     search.add_argument("--skill", type=Path)
@@ -236,7 +247,9 @@ def main():
     apply.add_argument("--color")
     args = parser.parse_args()
     try:
-        if args.action == "search":
+        if args.action == "list":
+            print(json.dumps(list_catalog(args.skill), ensure_ascii=False, indent=2))
+        elif args.action == "search":
             print(json.dumps(find_candidates(args.skill, args.query), ensure_ascii=False, indent=2))
         else:
             bind(args.skill, args.cursor, args.codex, args.color)

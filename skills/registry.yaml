@@ -1,5 +1,6 @@
 # 仓库相对 Skill 路径。元数据来自各目录的 SKILL.md。
 skills:
+  - skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp
   - skills/agent/skills/feipi-skill-govern
   - skills/collaboration/feipi-multica-manage-tasks
   - skills/content/delivery/feipi-interaction-review-output

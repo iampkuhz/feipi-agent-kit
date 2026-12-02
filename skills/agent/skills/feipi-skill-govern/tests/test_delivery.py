@@ -152,7 +152,10 @@ class HarnessTests(unittest.TestCase):
             self.assertIn("尚未验证", result.stdout)
             original = (skill / "SKILL.md").read_text(encoding="utf-8")
             (skill / "SKILL.md").write_text(original + "\n" + "{{" + "SKILL_NAME}}", encoding="utf-8")
-            self.assertNotEqual(subprocess.run(entry, capture_output=True).returncode, 0)
+            validator = ["bash", str(SKILL / "scripts/validate.sh"), str(skill), "--require-maintenance"]
+            failed = subprocess.run(validator, capture_output=True, text=True)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("未替换模板占位符", failed.stderr)
             (skill / "SKILL.md").write_text(original, encoding="utf-8")
             (skill / "maintenance/terminology.md").write_text("", encoding="utf-8")
             self.assertNotEqual(subprocess.run(entry, capture_output=True).returncode, 0)

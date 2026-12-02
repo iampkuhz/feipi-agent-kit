@@ -39,7 +39,11 @@ icon: shield
 color: purple
 ---
 """
-        self.config_text = """interface:
+        self.config_text = """version: 1
+interface:
+  display_name: "规则审阅"
+  short_description: 核对目标规则
+  default_prompt: 检查仓库规则
   icon_small: "./assets/code.png"
   icon_large: "./assets/code.png"
 policy:
@@ -89,6 +93,21 @@ policy:
             with self.subTest(replacement=replacement):
                 with self.assertRaisesRegex(ValueError, error):
                     self.validate(config=self.config_text.replace(current, replacement))
+
+    def test_checks_display_text_in_the_interface_mapping(self):
+        self.validate(config=self.config_text.replace(
+            "  short_description: 核对目标规则",
+            "  short_description: >-\n    核对目标规则\n    给出证据",
+        ))
+        for replacement in ('  short_description: ""', "  short_description: # 空白",
+                            "  short_description: null", "  short_description: >"):
+            with self.subTest(replacement=replacement):
+                invalid = self.config_text.replace("  short_description: 核对目标规则", replacement)
+                with self.assertRaisesRegex(ValueError, "interface.short_description"):
+                    self.validate(config=invalid)
+        misplaced = self.config_text.replace("  short_description: 核对目标规则\n", "")
+        with self.assertRaisesRegex(ValueError, "interface.*short_description"):
+            self.validate(config=misplaced + "metadata:\n  short_description: 无效位置\n")
 
     def test_cli_requires_icons_in_each_hosts_configuration(self):
         command = [sys.executable, str(SCRIPTS / "validate_resources.py"), str(self.skill)]

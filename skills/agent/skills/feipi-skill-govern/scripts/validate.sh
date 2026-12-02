@@ -51,34 +51,12 @@ if [[ ! -d "$DIR" ]]; then
 fi
 
 TARGET_DIR="$(cd "$DIR" && pwd)"
-SKILL_FILE="$TARGET_DIR/SKILL.md"
-OPENAI_FILE="$TARGET_DIR/agents/openai.yaml"
 TEST_SCRIPT="$TARGET_DIR/tests/run.sh"
 
 echo "=== 校验 skill 目录：$TARGET_DIR ==="
 
 bash "$VALIDATE_INTERNAL" "$TARGET_DIR"
 echo "[PASS] 结构与规则校验通过"
-
-if [[ ! -f "$OPENAI_FILE" ]]; then
-  echo "[FAIL] 缺少 agents/openai.yaml" >&2
-  exit 1
-fi
-echo "[PASS] agents/openai.yaml 存在"
-
-if ! grep -Eq '^version:[[:space:]]*[0-9]+[[:space:]]*$' "$OPENAI_FILE"; then
-  echo "[FAIL] agents/openai.yaml 的 version 必须是顶层整数" >&2
-  exit 1
-fi
-echo "[PASS] version 字段为顶层整数"
-
-for field in display_name short_description default_prompt; do
-  if ! grep -Eq "^[[:space:]]+$field:[[:space:]]*.+$" "$OPENAI_FILE"; then
-    echo "[FAIL] agents/openai.yaml 缺少非空字段：$field" >&2
-    exit 1
-  fi
-done
-echo "[PASS] interface 关键字段齐全"
 
 if [[ ! -x "$TEST_SCRIPT" ]]; then
   echo "[FAIL] 缺少可执行测试脚本：$TEST_SCRIPT" >&2
@@ -119,14 +97,5 @@ fi
 echo "[PASS] 运行入口未引入开发目录"
 
 python3 "$SCRIPT_DIR/validate_resources.py" "$TARGET_DIR" "${@:2}"
-
-while IFS= read -r resource_path; do
-  [[ -z "$resource_path" ]] && continue
-  if [[ ! -e "$TARGET_DIR/$resource_path" ]]; then
-    echo "[FAIL] SKILL.md 引用了不存在的路径：$resource_path" >&2
-    exit 1
-  fi
-done < <(grep -Eo '(\.\./[A-Za-z0-9._-]+/)?(references|assets|scripts)/[A-Za-z0-9._/-]+\.(md|txt|yaml|yml|json|puml|svg|png|sh|bash|py|js|mjs|cjs)' "$SKILL_FILE" | sort -u)
-echo "[PASS] SKILL.md 中的资源路径可解析"
 
 echo "校验通过：$TARGET_DIR"

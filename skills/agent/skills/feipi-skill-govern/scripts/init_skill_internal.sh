@@ -12,19 +12,28 @@ set -euo pipefail
 usage() {
   cat <<'USAGE'
 用法:
-  bash scripts/init_skill_internal.sh <skill-name> [--resources scripts,references,assets] [--domain <领域>] [--subdomain <子领域>] [--target auto|skills|repo|<path>]
+  bash scripts/init_skill.sh <skill-name> [--resources scripts,references,assets] [--domain <领域>] [--subdomain <子领域>] [--target auto|skills|repo|<path>]
+
+兼容旧位置参数:
+  bash scripts/init_skill.sh <skill-name> [resources] [target]
 
 示例:
-  bash scripts/init_skill_internal.sh video-read-youtube --domain media --subdomain video
-  bash scripts/init_skill_internal.sh feipi-video-read-youtube --resources scripts,references,assets --domain media --subdomain video
+  bash scripts/init_skill.sh video-read-youtube --domain media --subdomain video
+  bash scripts/init_skill.sh report-generate-brief --resources scripts,references --domain content
+  bash scripts/init_skill.sh report-generate-brief --resources scripts,references,assets --domain content
   temp_dir="$(mktemp -d)"
-  bash scripts/init_skill_internal.sh report-generate-brief --domain content --target "$temp_dir/skills"
+  bash scripts/init_skill.sh video-read-youtube scripts,references "$temp_dir/skills"
 USAGE
 }
 
 if [[ $# -lt 1 ]]; then
   usage
   exit 1
+fi
+
+if [[ "$1" == "-h" || "$1" == "--help" ]]; then
+  usage
+  exit 0
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -40,10 +49,12 @@ RESOURCES=""
 TARGET="auto"
 DOMAIN=""
 SUBDOMAIN=""
+POSITIONAL_RESOURCES_USED=0
+POSITIONAL_TARGET_USED=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --resources)
-      if [[ $# -lt 2 ]]; then echo "--resources 缺少参数值" >&2; exit 1; fi
+      if [[ $# -lt 2 || "$2" == --* ]]; then echo "--resources 缺少参数值" >&2; exit 1; fi
       RESOURCES="$2"
       shift 2
       ;;
@@ -58,7 +69,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --target)
-      if [[ $# -lt 2 ]]; then echo "--target 缺少参数值" >&2; exit 1; fi
+      if [[ $# -lt 2 || "$2" == --* ]]; then echo "--target 缺少参数值" >&2; exit 1; fi
       TARGET="$2"
       shift 2
       ;;
@@ -66,10 +77,24 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 0
       ;;
-    *)
+    -*)
       echo "未知参数: $1" >&2
       usage
       exit 1
+      ;;
+    *)
+      if [[ "$POSITIONAL_RESOURCES_USED" -eq 0 ]]; then
+        RESOURCES="$1"
+        POSITIONAL_RESOURCES_USED=1
+      elif [[ "$POSITIONAL_TARGET_USED" -eq 0 ]]; then
+        TARGET="$1"
+        POSITIONAL_TARGET_USED=1
+      else
+        echo "未知参数: $1" >&2
+        usage
+        exit 1
+      fi
+      shift
       ;;
   esac
 done
@@ -260,5 +285,6 @@ sed \
   "$TEMPLATES_ROOT/tests-run.template.sh" > "$ROOT_DIR/tests/run.sh"
 chmod +x "$ROOT_DIR/tests/run.sh"
 
-echo "已初始化: $(relative_display_path "$ROOT_DIR")"
+bash "$SCRIPT_DIR/validate.sh" "$ROOT_DIR" --require-maintenance >/dev/null
+echo "初始化并校验完成：$(relative_display_path "$ROOT_DIR")"
 echo "这是待完善的脚手架；请核对调用策略、颜色与图标，并补齐功能规约、业务案例与实际验证。"

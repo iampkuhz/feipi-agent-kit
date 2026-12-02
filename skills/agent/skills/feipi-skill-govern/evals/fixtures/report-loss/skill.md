@@ -1,6 +1,9 @@
 ---
 name: feipi-issues-build-report
 description: 根据已有问题清单生成本地报告和用户通知文本；不做外部发送。
+disable-model-invocation: false
+icon: code
+color: default
 ---
 
 # 问题报告

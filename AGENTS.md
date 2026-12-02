@@ -18,6 +18,10 @@ Agent 启动后按以下顺序加载规则：
 3. 具体规则文件（如 `rules/global/language.md`）
 4. 目标 skill 的 `SKILL.md`（按需加载）
 
+编写供 Agent 执行的说明时，按 `skills/agent/skills/feipi-skill-govern/references/entry-writing.md` 的「包内执行引用」写仓内文件路径和必要章节。用户可点击的交付入口按渠道要求提供。
+
+涉及 pstack 或 Feiteto 的上游核查、迁移和续审时，启用 `$feipi-pstack-migrate-agent-skills-tmp`，从 Skill 根读 `references/intake.md`「接手与开工」。
+
 ## 工具使用协议
 
 操作文件/搜索/测试前先查阅 `docs/governance/tool-usage.md`。使用低 token 成本的命令组合，禁止一次性读取大文件或全量扫描仓库。

@@ -13,7 +13,7 @@
 
 - 从用户提出的任务出发，先说明什么情形适合用、启用后能得到什么具体结果。按需补充能区分相邻 Skill 的请求用语或适用边界。仅显式调用的工作模式给出用户可请求启用的名称。客户端的具体命令放在消费它的配置或用户文档。
 - 用正文和实际调用核实每一项承诺。章节、流程数、目录结构和内部机制留在正文，只有会改变选用决定的能力或限制才进入 Description。初始化占位文字须换成实际任务说明。
-- 迁移时先通读固定上游的完整 Description，并核对入口和实际依赖。改写前列出原文承诺的用途或结果、适用请求及调用方式。逐项核定候选能兑现什么、需要怎样适配、哪些不再承诺。逐项在新 Description 本身定位仍会影响用户选用的用途、成果和工作方式。找不到对应表述时，补到字段里，或根据实际能力说明该承诺为何退出。短句可以合并表述，但不能用笼统的任务类别、最小改动或证据概括其他独立的承诺。把实质变化写进[候选与迁移说明](manual-review.md#双文件审阅)。
+- 迁移时先通读固定上游的完整 Description，并核对入口和实际依赖。改写前列出原文承诺的用途或结果、适用请求及调用方式。逐项核定候选能兑现什么、需要怎样适配、哪些不再承诺。逐项在新 Description 本身定位仍会影响用户选用的用途、成果和工作方式。找不到对应表述时，补到字段里，或根据实际能力说明该承诺为何退出。短句可以合并表述，但不能用笼统的任务类别、最小改动或证据概括其他独立的承诺。把实质变化写进候选的迁入验收记录。
 - 独立试读时只提供候选 Description 和请求。用一个典型任务检查能否判断选用理由和预期结果，再用容易混淆的相邻请求检查边界。显式调用模式再核对读者能否说清启用方式。结构校验只证明字段合法，宿主加载另按下节验证。
 - 需要比较字词改写的上下文开销时，用[通用 Token 计数](workflow.md#文本-token-对比)读取改写前后的 `description` 字段值。根据变化定位应复核的承诺和触发信息，沿用上述试读验收。
 
@@ -35,11 +35,11 @@
 | OpenCode v2 | 从 `SKILL.md` 读取 `disable-model-invocation`，用 `@skill-id` 显式加载。可复用工作台的项目级 `.agents/skills/`。若上游设有优先级更高的 `metadata.opencode/autoinvoke`，迁移时核对它与共享字段的行为一致。 [官方文档](https://opencode.ai/docs/skills/) | Skill 字段表没有 Cursor 徽章配置。 |
 | VS Code（Copilot） | 从 `SKILL.md` 读取 `disable-model-invocation`，用 `/skill-name` 显式调用。 [官方文档](https://code.visualstudio.com/docs/agent-customization/agent-skills) | Skill 字段表没有 Cursor 徽章配置。 |
 
-治理脚本检查两处 YAML 布尔值、映射位置及一致性。沿真实宿主验证时，在两个新会话发送同一任务意图，其中一次附显式 Skill 调用。检查普通请求的可用 Skill 列表与显式请求的正文注入。仓库安装使用同一份配置，按宿主读取对应字段。
+Kit 的 `agents/openai.yaml` 须有顶层整数 `version`。`interface` 内填写非空的 `display_name`、`short_description`、`default_prompt`，并提供中文显示文本。治理脚本检查这些字段的归属及两处调用布尔值的一致性。沿真实宿主验证时，在两个新会话发送同一任务意图，其中一次附显式 Skill 调用。检查普通请求的可用 Skill 列表与显式请求的正文注入。仓库安装使用同一份配置，按宿主读取对应字段。
 
 ## Skill 图标与宿主适配
 
-- 选图、检查新版 Cursor 和新绘 Codex 图标按[查找、设计与分发](skill-icons.md)执行。选图工具以目录中的图形与用途描述、双语名称和同义词为输入。
+- 选图时读 `references/skill-icons.md`。
 - 已登记 Skill 和新增 Skill 都按主要用途选一个可辨认的图形。初始化提供 `code` 和通用图稿，交付前按用途审查并替换需要区分的图稿。
 - Cursor 读取 `SKILL.md` 顶层 `icon`。从[仓库校验使用的 Cursor 图标表](cursor-icon-names.txt)选名称。需要较新版本的名称时，按 [官方文档](https://cursor.com/docs/skills#using-a-skill-as-a-custom-mode)或客户端图标表核对并记录来源。可用 `color` 设置 Custom Mode 输入栏徽章颜色。未知名称会回退到闪电图标。
 - Codex 的 `interface.icon_small` 和 `interface.icon_large` 都从 Skill 根读取 `./assets/<图标 ID>.png`。一张高分辨率方形 PNG 供两处缩放，设计时检查缩到 16–24 px 后的辨识度。

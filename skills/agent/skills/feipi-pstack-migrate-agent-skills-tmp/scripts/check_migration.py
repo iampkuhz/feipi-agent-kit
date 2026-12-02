@@ -8,8 +8,14 @@ from pathlib import Path, PurePosixPath
 import re
 import subprocess
 
+from check_review_handoff import check_call_marker, markdown_body
+from kit_governance import load_governance_scripts
+
+load_governance_scripts()
+
 from check_delivery import indexed, nonempty, objects, require
 from check_portability import fixed_machine_paths
+from validate_host_metadata import configured_icon_paths, source_library, validate_icon_file
 
 
 SKILL_ID = re.compile(r"feipi-[a-z0-9-]+")
@@ -117,6 +123,8 @@ def check_runtime_path(line, location):
 
 def runtime_tree(directory, installed=False):
     root = directory.resolve()
+    library = source_library(root) if not installed else None
+    icons = None
 
     def raise_walk_error(error):
         raise error
@@ -129,7 +137,13 @@ def runtime_tree(directory, installed=False):
                 if name in directories:
                     directories.remove(name)
                 continue
-            if installed or path.is_symlink():
+            if path.is_symlink() and library is not None and path.resolve().parent == library:
+                if icons is None:
+                    metadata = root / "agents/openai.yaml"
+                    icons = configured_icon_paths(root, metadata.read_text(encoding="utf-8"))
+                require(path.relative_to(directory) in icons, f"运行文件使用未登记的图库链接：{path}")
+                validate_icon_file(root / path.relative_to(directory), library, "迁移候选图标")
+            elif installed or path.is_symlink():
                 require(path.resolve().is_relative_to(root) and path.exists(),
                         f"运行文件路径失效或超出 Skill 根目录：{path}")
             if path.is_symlink():
@@ -157,6 +171,45 @@ def validate_registry(skills, source_root):
     for name, skill in skills.items():
         require(name in registered and registered[name].get("path") == skill["path"],
                 f"迁移清单与注册表路径不一致：{name}")
+
+
+def load_manifest(path):
+    text = path.read_text(encoding="utf-8")
+    if path.suffix == ".md":
+        blocks = re.findall(r"^\x60{3}json migration-manifest\n(.*?)^\x60{3}[ \t]*$",
+                            text, flags=re.MULTILINE | re.DOTALL)
+        require(len(blocks) == 1, "Markdown 清单需要一个带 migration-manifest 标记的 JSON 代码块")
+        text = blocks[0]
+    return json.loads(text)
+
+
+def check_skill_references(dep, caller_root, installed_caller=None):
+    identity, target = dep["id"], dep["target"]
+    references = dep["references"]
+    state = "reserved" if dep["disposition"] == "blocked" else "available"
+    require(SKILL_ID.fullmatch(target), f"{identity} 的目标须为预留或实际 Feipi Skill ID：{target}")
+    require(isinstance(references, list) and references and all(nonempty(item) for item in references),
+            f"{identity} 缺少实际引用位置 references")
+    require(len(references) == len(set(references)), f"{identity} 的引用位置重复")
+
+    for directory in (caller_root, installed_caller):
+        if directory is None:
+            continue
+        parsed = {}
+        for location in references:
+            filename, separator, number = location.rpartition("#L")
+            require(separator and filename.endswith(".md") and number.isdecimal() and int(number) > 0,
+                    f"{identity} 的引用位置应为调用方 Markdown 相对路径#L行号：{location}")
+            if filename not in parsed:
+                path = file_under(directory, filename, "Skill 引用文件")
+                parsed[filename] = markdown_body(path.read_text(encoding="utf-8").splitlines())
+            line = int(number)
+            body = parsed[filename]
+            require(line in body, f"应定位实际正文引用：{location}")
+            try:
+                check_call_marker({"id": target, "line": line, "state": state}, body, ())
+            except ValueError as error:
+                raise ValueError(f"{directory / filename}#L{line}：{error}") from error
 
 
 def validate(data, source_root, installed_root=None, upstream_root=None, registered=False):
@@ -205,6 +258,11 @@ def validate(data, source_root, installed_root=None, upstream_root=None, registe
                     f"{identity} 的上游行号超出文件")
         target = dep["target"]
         check_runtime_path(target, f"{identity} 的目标入口")
+        if kind == "skill" and "references" in dep:
+            check_skill_references(
+                dep, source_root / skills[caller]["path"],
+                installed_root / caller if installed_root is not None else None,
+            )
         if action == "blocked":
             continue
         if kind == "skill":
@@ -231,7 +289,7 @@ def main():
     parser.add_argument("--registered", action="store_true", help="正式入库时核对现有 Skill Registry")
     args = parser.parse_args()
     try:
-        data = json.loads(args.manifest.read_text(encoding="utf-8"))
+        data = load_manifest(args.manifest)
         dependencies = validate(data, args.source_root, args.installed_root, args.upstream_root, args.registered)
     except (OSError, ValueError, TypeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"[FAIL] {error}\n")

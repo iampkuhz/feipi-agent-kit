@@ -31,8 +31,6 @@ feipi-<domain>-<action>-<object...>
 
 ## 命名决策顺序
 
-治理前先读目标源码 `<target_skill>/maintenance/README.md` 与 `<target_skill>/maintenance/terminology.md`，确定业务对象与命名边界；缺少时在本次治理中补齐。
-
 先按 [主题归类](skill-classification.md) 判断主要对象和存放位置，再按以下顺序选择普通 Skill ID：
 
 1. 先定 `domain`

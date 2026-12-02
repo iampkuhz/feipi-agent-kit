@@ -63,11 +63,16 @@ def validate_cursor_badge(frontmatter):
         raise ValueError(f"SKILL.md 的 color 未收录于 Cursor 颜色表：{color!r}")
 
 
-def source_library(skill):
+def source_repo_root(skill):
     for parent in skill.parents:
         if parent.name == "skills" and (parent / "registry.yaml").is_file() and (parent.parent / "workbench").is_file():
-            return parent.parent / "assets/skill-icons"
+            return parent.parent
     return None
+
+
+def source_library(skill):
+    repo_root = source_repo_root(skill)
+    return repo_root / "assets/skill-icons" if repo_root is not None else None
 
 
 def validate_icon_file(path, library, source):
@@ -106,20 +111,54 @@ def codex_icon_path(config):
     return paths[0]
 
 
+def configured_icon_paths(skill, config):
+    paths = [codex_icon_path(config)]
+    if skill.name == "feipi-skill-govern":
+        paths.append(Path("templates/code.png"))
+    return paths
+
+
+def validate_display_fields(config, interface, indent):
+    source = "agents/openai.yaml"
+    version, children = field_value(config, 0, "version", source)
+    if children or not re.fullmatch(r"[0-9]+(?:[ \t]+#.*)?", version):
+        raise ValueError(f"{source} 的 version 须为顶层整数")
+
+    display = []
+    for key in ("display_name", "short_description", "default_prompt"):
+        value, children = field_value(interface, indent, key, f"{source}.interface")
+        if re.fullmatch(r"[|>][+-]?(?:[ \t]+#.*)?", value):
+            value = "\n".join(line.strip() for line in children).strip()
+        elif value.startswith(('"', "'")):
+            quoted = re.fullmatch(r"""("(?:\\.|[^"\\])*"|\x27(?:\x27\x27|[^\x27])*\x27)(?:[ \t]+#.*)?""", value)
+            value = quoted[1][1:-1].strip() if quoted else ""
+        else:
+            value = re.split(r"[ \t]+#", value, maxsplit=1)[0].strip()
+            if value.startswith("#") or value.lower() in {"null", "~"}:
+                value = ""
+        if not value:
+            raise ValueError(f"{source}.interface.{key} 须有非空显示文本")
+        display.append(value)
+    if not any("\u3400" <= char <= "\u9fff" or "\uf900" <= char <= "\ufaff" for char in "".join(display)):
+        raise ValueError(f"{source}.interface 必须包含中文显示文本")
+
+
 def validate_codex_interface(skill, config):
     interface, indent = mapping_field(config, "interface", "agents/openai.yaml")
     source = "agents/openai.yaml 的 interface"
+    validate_display_fields(config, interface, indent)
     brand_color = scalar_field(interface, indent, "brand_color", source, required=False)
     if brand_color is not None and not re.fullmatch(r"#[0-9A-Fa-f]{6}", brand_color):
         raise ValueError(f"{source}.brand_color 须为六位十六进制颜色")
 
     skill = skill.resolve()
     library = source_library(skill)
-    validate_icon_file(skill / codex_icon_path(config), library, f"{source}.icon_small 和 icon_large")
+    metadata_icon, *templates = configured_icon_paths(skill, config)
+    validate_icon_file(skill / metadata_icon, library, f"{source}.icon_small 和 icon_large")
     if library is not None:
         load_codex_catalog(library)
-    if skill.name == "feipi-skill-govern":
-        validate_icon_file(skill / "templates/code.png", library, "初始化图标模板")
+    for template in templates:
+        validate_icon_file(skill / template, library, "初始化图标模板")
 
 
 def skill_frontmatter(entry):

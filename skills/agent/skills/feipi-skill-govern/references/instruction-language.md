@@ -18,11 +18,7 @@
 
 **把最硬的词放在会改变动作的地方。** Kit 规约用「必须」「禁止」「不得」明确关键判断。执行步骤可写「确认当前 head 后再提交」，时点本身已表达强制。避免用「应考虑」「尽量」「必要时处理」覆盖已知条件。仅凭加粗、上游大写或作者强烈偏好，无法判定该不该提高约束。翻译正式标准时按原文采用的用词约定表达，单独说明本仓执行适配。
 
-## 迁移时保留原文的力度
-
-1. **先认定原文的要求。** 读章节标题、正文、例外与实际消费者。对会改变动作的规则，先记「原行号 → 性质 → 执行者 → 触发与时点 → 动作、停点和恢复条件」。BCP 14 的英文大写术语仅在来源按该约定使用时按其定义读。祈使句、`only`、`always`、`never`、`before anything else` 及 `Non-negotiables` 下的省略句也可表达硬规则。证据不全时写出判断和未确认处。
-2. **按性质写中文，再单记适配。** 把力度译成行动。例如 `Just do it` 配合 `proceed without asking`，表达范围内直接行动及省略请示。中文同时保留「现在就做」和「无需等待确认」。看到「在条件 C 下做 A，`instead of`、`rather than` 或 `without` 做 B」时，结合上下文分别判断 A 的要求和 B 被排除到什么程度。硬规则在中文里直接写明「在 C 下立即做 A，别先做 B」。例如能用试验裁决时按流程实跑并自行决定，明确写「别先问用户」。仅写「试完定不了才问」仍需读者反推，不能代替这项禁止。A 若只是建议，则用「优先 A」并保留原有偏离条件。B 的限制只在原触发范围内生效。查真实流程说明谁作决定和何时能恢复 B，区分原流程的责任与候选新增的适配。候选若对外部写入要求已有授权与项目门禁，在实际写入处明确限制，并在审阅稿记录适配。原文允许的动作遇项目禁令，按项目禁令执行。
-3. **用能拉开差异的情形验收。** 分别试读符合条件、例外成立与边界不明的场景。强建议另试有反证可偏离，方向性偏好另试另一方案更符合任务，默认另试实际覆盖，允许另试选择跳过，能力另试工具可用但没有授权。确认两版导向相同动作，或能从说明定位有意差异。拿掉格式再读一次。发现可选项被强制、必做项被弱化或停点晚于写入，回改实际消费该规则的文件。
+改写指令时按原句和实际消费者保留硬要求、默认、授权、例外与恢复条件。有意调整时写明依据并复验会改变行动的相邻情形。
 
 ## 常用 Markdown 语法
 
@@ -40,7 +36,7 @@
 | 提示框 `> [!IMPORTANT]` 等 | `IMPORTANT` 提醒门槛，`WARNING` 标命中即停的动作，`NOTE` 标证据范围，`TIP` 给可选捷径。可降级为引用块加粗标签 | 见下方停点示例 |
 | 无序列表 `-`、有序列表 `1.` | 列并列条件或必须遵循的次序。需要先后约束时正文也写出「先」「后」 | 「1. 先读配置。」「2. 确认生效后执行。」 |
 | 表格 | 同一维度的对应关系、选路、等级与准确键。单元格需要长段时改用短标题和列表 | 「动作 / 触发 / 停点」，或本页用词表 |
-| 链接 `[名称](路径#标题)` | 包内资源与外部来源导航。链接文字说清目标，解析根按实际消费者确定 | [跨文件待接通项](migration-policy.md#提前确定引用并追踪待接通项) |
+| 链接 `[名称](路径#标题)` | 人工导航、外部来源或确实消费链接的接口。链接文字说清目标，解析根按实际消费者确定 | [包内执行引用](entry-writing.md#包内执行引用) |
 | 删除线 `~~…~~`、任务列表 `- [ ]` | 审阅中标废弃用法和待核事项。运行时的禁用条件由正文表达 | `- [ ] 实跑缺驱动时的停点` |
 
 **命令和结果各用一个块。**
@@ -60,14 +56,10 @@ git status --short
 > [!WARNING]
 > **未获发送授权时，禁止发送。** 给出本地预览，取得明确授权且目标仍匹配该预览后再发送。
 
-## 引用其他 Skill 与包内流程
-
-- **可调用 Skill 写实际宿主标记。** 在另一个 Skill 的执行处写「用户要求精炼中文文稿时，调用 `$feipi-writing-refine-text`，传原稿和修改目标。」行内代码保留准确 ID 和调用标记，前面的动词和条件表达约束。先核注册 ID、目标入口的 `name`、实际加载来源和宿主语法。展示名称、索引链接及行内标记本身都不证明触发会发生。
-- **预留目标就地写缺口。** 例「`$feipi-engineering-verify-benchmarks` 待接通。当前核对实际负载和计数，保存原始输出。」专用入口还缺能力时禁止声称已执行。登记和双向复核按[迁移规约](migration-policy.md#提前确定引用并追踪待接通项)处理。
-- **内部流程和插件用实际键。** 包内流程示例「查单个 PR 时，打开 `playbooks/babysit.md`。」路径在当前包内可解析时也可给直链。插件示例「`cursor-team-kit` 提供上游控制能力」，按插件身份定位。两者都不加独立 Skill 的调用前缀。上游溯源标明原名和来源。客户端启动方式写进真正消费它的配置或用户文档，入口自调用按[文件写法](entry-writing.md#已加载入口)处理。
+执行引用按 `references/entry-writing.md`「包内执行引用」。
 
 ## 采用依据
 
 - **英文分级与书写语气。** 参考 IETF BCP 14 区分硬要求、可权衡建议和自由选择。参考 Google 开发者文档用祈使句写步骤要求、明写推荐。Kit 另把时点、默认覆盖与授权作为独立判据。[RFC 2119](https://www.rfc-editor.org/rfc/rfc2119.html) · [RFC 8174](https://www.rfc-editor.org/rfc/rfc8174.html) · [Google 技术文档写法](https://developers.google.com/style/prescriptive-documentation)
 - **中文有对应规范。** GB/T 1.1—2020 附录 C 区分要求、指示、推荐、允许及能力等表述。该标准的要求优先用「应／不应」，推荐用「宜／不宜」，允许用「可」，能力用「能」。Kit 内部采用上表的显式中文词，翻译按国标起草的原文仍核对其本身规定。[国家标准信息](https://openstd.samr.gov.cn/bzgk/std/newGbInfo?hcno=C4BFD981E993C417EF475F2A19B681F1) · [GB/T 1.1—2020 附录 C](https://www.imr.cas.cn/xwzx/tzgg/202007/P020200728365633486145.pdf)
-- **Markdown 与本仓案例。** 以 CommonMark 的强调、引用和代码语义为基础。表格、任务列表和提示框按支持的方言渲染。沿用 Feipi Agent Kit 的准确 ID 和包内路径约定。pstack 用短规则标签、祈使句与字面量保留行动、首读、默认和例外，作为具体行为参考。[CommonMark](https://spec.commonmark.org/0.31.2/) · [GFM](https://github.github.com/gfm/) · [GitHub Markdown 与 Alerts](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax) · [固定 pstack](https://github.com/cursor/plugins/blob/41e400932eca14f289e7db717a70455256b6d388/pstack/skills/poteto-mode/SKILL.md)
+- **Markdown 与本仓案例。** 以 CommonMark 的强调、引用和代码语义为基础。表格、任务列表和提示框按支持的方言渲染。沿用 Feipi Agent Kit 的准确 ID 和包内路径约定。[CommonMark](https://spec.commonmark.org/0.31.2/) · [GFM](https://github.github.com/gfm/) · [GitHub Markdown 与 Alerts](https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax)
