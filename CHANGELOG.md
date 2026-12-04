@@ -2,7 +2,7 @@
 
 ## 2026-12-05
 
-- feipi-pstack-migrate-agent-skills-tmp v5：新增举证，全文增长分档准出
+- feipi-pstack-migrate-agent-skills-tmp v5：新增举证、增长门禁及分组发布
 
 ## 2026-12-04
 

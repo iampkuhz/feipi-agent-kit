@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Write, commit, and push the exact Feiteto files bound by an approval."""
+"""Write, commit, and push the exact migration files bound by one approval."""
 
 import argparse
+from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
 import json
@@ -11,6 +12,18 @@ from tempfile import NamedTemporaryFile
 
 
 PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
+KIT_PATHS = {"skills", "tools", "rules", "runtimes", "components", "docs"}
+LOCAL_ONLY = {".git", ".agents", ".codex", ".env", ".mcp.json", "settings.local.json"}
+
+
+@dataclass(frozen=True)
+class ApprovedFile:
+    path: Path
+    digest: str
+    content: bytes
+    needs_write: bool
+    needs_commit: bool
+    mode: int | None
 
 
 def git(*args, check=True):
@@ -22,12 +35,14 @@ def blob_digest(revision):
     return sha256(result.stdout).hexdigest() if result.returncode == 0 else None
 
 
-def replace_file(path, content):
+def replace_file(path, content, mode=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=path.parent, delete=False) as output:
         temporary = Path(output.name)
         try:
-            temporary.chmod(path.stat().st_mode & 0o777 if path.exists() else 0o644)
+            if mode is None:
+                mode = path.stat().st_mode & 0o777 if path.exists() else 0o644
+            temporary.chmod(mode)
             output.write(content)
             output.close()
             temporary.replace(path)
@@ -39,11 +54,13 @@ def save_receipt(path, result):
     replace_file(path, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode())
 
 
-def verify_approval(manifest, record, files):
+def verify_approval(manifest, record, files, kit_scope):
     evidence = (manifest.parent / record["evidence"]).read_bytes()
     if sha256(evidence).hexdigest() != record["sha256"]:
         raise ValueError("用户批准证据摘要不符")
     proof = json.loads(evidence)
+    if (proof.get("scope") == "kit") != kit_scope:
+        raise ValueError("用户批准证据和清单的路径范围不一致")
     locator = proof.get("approval_message", proof.get("approval", {}))
     message = record["message"]
     if (not isinstance(message, str) or not message or any(c.isspace() for c in message)
@@ -59,21 +76,28 @@ def verify_approval(manifest, record, files):
             approved = {name: proof["candidate"]["sha256"]}
     if approved != {name: entry["sha256"] for name, entry in files.items()}:
         raise ValueError("清单与用户批准的路径或版本不一致")
-    return message
+    executable = proof.get("executable_paths", [])
+    if (not isinstance(executable, list) or any(not isinstance(name, str) for name in executable)
+            or len(set(executable)) != len(executable) or set(executable) - files.keys()):
+        raise ValueError("批准的可执行路径必须是清单内的唯一文件")
+    return message, set(executable)
 
 
-def approved_files(manifest, files):
-    package = PACKAGE.resolve(strict=True)
-    if package != Path.cwd() / PACKAGE:
-        raise ValueError("需从 Kit 根执行，正式目录须使用原路径")
+def approved_files(manifest, files, kit_scope, executable):
+    root = Path(git("rev-parse", "--show-toplevel").stdout.decode().strip())
+    if root != Path.cwd():
+        raise ValueError("需从 Kit 根执行")
     approved = {}
     for name, record in files.items():
         relative = Path(name)
-        target = PACKAGE / relative
+        target = relative if kit_scope else PACKAGE / relative
         if (relative.is_absolute() or relative.as_posix() != name or relative == Path(".")
-                or ".." in relative.parts or target.resolve() != package / relative
+                or ".." in relative.parts or target.resolve() != root / target
                 or (target.exists() and not target.is_file())):
             raise ValueError(f"批准路径不在正式目录或不是普通文件：{name}")
+        if kit_scope and (len(target.parts) < 2 or target.parts[0] not in KIT_PATHS
+                          or any(part in LOCAL_ONLY for part in target.parts)):
+            raise ValueError(f"批准路径不在 Kit 发布范围：{name}")
         source = (manifest.parent / record["source"]).resolve(strict=True)
         path = target.as_posix()
         digest = record["sha256"]
@@ -88,36 +112,56 @@ def approved_files(manifest, files):
             raise ValueError(f"正式路径已有其他工作树改动：{name}")
         if git("diff", "--cached", "--name-only", "--", path).stdout and blob_digest(f":{path}") != digest:
             raise ValueError(f"暂存区已有不同版本：{name}")
-        approved[path] = (digest, content, working, head)
+        mode = None
+        working_needs_mode = False
+        if name in executable:
+            mode = 0o755
+            current_mode = git("ls-tree", "HEAD", "--", path).stdout.split()
+            if head == digest and current_mode and current_mode[0] != b"100755":
+                raise ValueError(f"同版已提交但可执行权限不同：{name}")
+            working_needs_mode = target.exists() and not (target.stat().st_mode & 0o111)
+            if head == digest and working_needs_mode:
+                raise ValueError(f"工作树已有可执行权限改动：{name}")
+        approved[name] = ApprovedFile(target, digest, content,
+                                      working != digest or working_needs_mode, head != digest, mode)
     return approved
 
 
-def publish(manifest, files, message):
+def publish(manifest, files, message, kit_scope, executable):
     branch = git("symbolic-ref", "HEAD").stdout.decode().strip()
-    approved = approved_files(manifest, files)
-    paths = [path for path, (digest, _, _, head) in approved.items() if head != digest]
-    for path, (digest, content, working, _) in approved.items():
-        if working != digest:
-            replace_file(Path(path), content)
+    approved = approved_files(manifest, files, kit_scope, executable)
+    paths = [item.path.as_posix() for item in approved.values() if item.needs_commit]
+    for item in approved.values():
+        if item.needs_write:
+            replace_file(item.path, item.content, item.mode)
     if paths:
         git("add", "--", *paths)
-        if any(blob_digest(f":{path}") != approved[path][0] for path in paths):
+        if any(blob_digest(f":{item.path.as_posix()}") != item.digest for item in approved.values()):
             raise ValueError("暂存内容与获批文件不一致")
-        git("commit", "--only", "-m", f"Publish approved Feiteto migration: {', '.join(files)}",
-            "-m", f"Feiteto-Approval: {message}", "--", *paths)
+        for name in executable:
+            path = approved[name].path.as_posix()
+            if not git("ls-files", "--stage", "--", path).stdout.startswith(b"100755 "):
+                raise ValueError(f"暂存文件缺批准的可执行权限：{name}")
+        subject = ("Publish approved Pstack migration group" if kit_scope else
+                   f"Publish approved Feiteto migration: {', '.join(files)}")
+        trailer = "Pstack-Approval" if kit_scope else "Feiteto-Approval"
+        git("commit", "--only", "-m", subject, "-m", f"{trailer}: {message}", "--", *paths)
         committed = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD").stdout
         if set(committed.decode().split("\0")) - {""} != set(paths):
             raise ValueError("提交内容超出本批批准路径")
-    if any(blob_digest(f"HEAD:{path}") != value[0] for path, value in approved.items()):
+    if any(blob_digest(f"HEAD:{item.path.as_posix()}") != item.digest for item in approved.values()):
         raise ValueError("提交版本与获批摘要不符")
+    for name in executable:
+        if not git("ls-tree", "HEAD", "--", approved[name].path.as_posix()).stdout.startswith(b"100755 "):
+            raise ValueError(f"提交缺批准的可执行权限：{name}")
     result = {
         "status": "committed",
         "approval_message": message,
         "files": {
-            name: {"sha256": record["sha256"], "commit": git(
-                "log", "-1", "--format=%H", "--", (PACKAGE / name).as_posix()
+            name: {"sha256": item.digest, "commit": git(
+                "log", "-1", "--format=%H", "--", item.path.as_posix()
             ).stdout.decode().strip()}
-            for name, record in files.items()
+            for name, item in approved.items()
         },
     }
     receipt = manifest.with_suffix(".publication.json")
@@ -143,11 +187,14 @@ def commit_approved(manifest):
     files = data.get("files")
     if data.get("status") != "approved" or not isinstance(files, dict) or not files:
         raise ValueError("需要已核对的批准文件清单")
-    message = verify_approval(manifest, data["approval"], files)
+    if data.get("scope") not in (None, "kit"):
+        raise ValueError("批准清单的路径范围不受支持")
+    kit_scope = data.get("scope") == "kit"
+    message, executable = verify_approval(manifest, data["approval"], files, kit_scope)
     git_dir = Path(git("rev-parse", "--git-common-dir").stdout.decode().strip())
     with (git_dir / "feiteto-approval.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return publish(manifest, files, message)
+        return publish(manifest, files, message, kit_scope, executable)
 
 
 def main():

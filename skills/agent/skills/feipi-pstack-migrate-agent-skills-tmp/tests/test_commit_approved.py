@@ -124,6 +124,47 @@ class PublishApprovalTest(unittest.TestCase):
         self.assertEqual(self.target.read_text(), "another approved revision\n")
         self.assertFalse(self.receipt.exists())
 
+    def write_kit_approval(self, sources, executable):
+        proof = json.loads(self.proof.read_text())
+        proof["scope"] = "kit"
+        proof["approved_files"] = {name: digest(source) for name, source in sources.items()}
+        proof["executable_paths"] = executable
+        self.proof.write_text(json.dumps(proof))
+        manifest = json.loads(self.manifest.read_text())
+        manifest["scope"] = "kit"
+        manifest["approval"]["sha256"] = digest(self.proof)
+        manifest["files"] = {name: {"source": source.name, "sha256": digest(source), "base_sha256": None}
+                             for name, source in sources.items()}
+        self.manifest.write_text(json.dumps(manifest))
+
+    def test_one_kit_approval_publishes_multiple_skill_roots_and_executable(self):
+        first = "skills/engineering/feipi-example-one/SKILL.md"
+        second = "skills/engineering/feipi-example-two/SKILL.md"
+        runner = "skills/engineering/feipi-example-two/tests/run.sh"
+        script = self.proof.parent / "runner.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        self.write_kit_approval({first: self.candidate, second: self.candidate, runner: script}, [runner])
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(set(receipt["files"]), {first, second, runner})
+        commit = self.git("rev-parse", "@{upstream}")
+        self.assertEqual({item["commit"] for item in receipt["files"].values()}, {commit})
+        self.assertTrue(self.git("ls-tree", "HEAD", "--", runner).startswith("100755 "))
+        self.assertIn("Pstack-Approval: user-message-123", self.git("log", "-1", "--format=%B"))
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), commit)
+
+    def test_kit_scope_refuses_unowned_paths_before_writing(self):
+        valid = "skills/engineering/feipi-example/SKILL.md"
+        self.write_kit_approval({valid: self.candidate, ".mcp.json": self.candidate}, [])
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("不在 Kit 发布范围", result.stderr)
+        self.assertFalse((self.repo / valid).exists())
+        self.assertFalse(self.receipt.exists())
+
     def test_rejects_unrelated_edit_and_unapproved_manifest_version(self):
         self.target.write_text("local edit\n")
         result = self.publish()
