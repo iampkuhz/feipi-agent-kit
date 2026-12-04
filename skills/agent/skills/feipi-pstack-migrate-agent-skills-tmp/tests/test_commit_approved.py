@@ -206,13 +206,14 @@ class PublishApprovalTest(unittest.TestCase):
     def test_group_publishes_registry_support_and_relative_icon_link(self):
         registry_check = "scripts/harness/validate_registry.py"
         registry_schema = "harness/schemas/skill-registry.schema.json"
+        workbench_entry = "scripts/workbench/main.py"
         icon = "assets/skill-icons/sample.png"
         skill_icon = "skills/engineering/feipi-example/assets/sample.png"
         link = self.proof.parent / "local-icon-link"
         link_target = os.path.relpath(icon, Path(skill_icon).parent)
         link.symlink_to(link_target)
         self.write_kit_approval(
-            {registry_check: self.candidate, registry_schema: self.candidate,
+            {registry_check: self.candidate, registry_schema: self.candidate, workbench_entry: self.candidate,
              icon: self.candidate, skill_icon: link}, [], [skill_icon]
         )
         result = self.publish()

@@ -15,7 +15,11 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
 KIT_PATHS = {"skills", "tools", "rules", "runtimes", "components", "docs"}
-REGISTRY_SUPPORT = {"scripts/harness/validate_registry.py", "harness/schemas/skill-registry.schema.json"}
+REGISTRY_SUPPORT = {
+    "scripts/harness/validate_registry.py",
+    "harness/schemas/skill-registry.schema.json",
+    "scripts/workbench/main.py",
+}
 LOCAL_ONLY = {".git", ".agents", ".codex", ".env", ".mcp.json", "settings.local.json"}
 
 
