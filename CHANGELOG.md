@@ -2,7 +2,7 @@
 
 ## 2026-12-04
 
-- feipi-pstack-migrate-agent-skills-tmp v4：五份审阅窗口、批准后写回提交
+- feipi-pstack-migrate-agent-skills-tmp v4：五份审阅窗口、批准即提交、遗留集中复验
 - feipi-skill-govern v18：按代表任务区分常用规则和分支
 
 ## 2026-12-03
