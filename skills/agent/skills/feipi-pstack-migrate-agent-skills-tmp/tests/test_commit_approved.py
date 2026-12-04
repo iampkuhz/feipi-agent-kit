@@ -2,12 +2,14 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
 
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "commit_approved.py"
+REGISTRY_PATH = Path("scripts/harness/validate_registry.py")
 PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
 
 
@@ -144,6 +146,17 @@ class PublishApprovalTest(unittest.TestCase):
                              for name, source in sources.items()}
         self.manifest.write_text(json.dumps(manifest))
 
+    def kit_entry(self, name, scope="project"):
+        validator = self.repo / REGISTRY_PATH
+        validator.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(SCRIPT.parents[5] / REGISTRY_PATH, validator)
+        entry = self.proof.parent / f"{name}.md"
+        document = f"---\nname: {name}\ndescription: 测试新增 Skill 的安装范围。\n"
+        if scope:
+            document += f"install-scope: {scope}\n"
+        entry.write_text(document + "---\n项目入口。\n")
+        return entry
+
     def test_one_kit_approval_publishes_multiple_skill_roots_and_executable(self):
         first = "skills/engineering/feipi-example-one/SKILL.md"
         second = "skills/engineering/feipi-example-two/SKILL.md"
@@ -154,7 +167,8 @@ class PublishApprovalTest(unittest.TestCase):
         neighbor.write_text("leave the unapproved file untracked\n")
         script = self.proof.parent / "runner.sh"
         script.write_text("#!/bin/sh\nexit 0\n")
-        sources = {first: self.candidate, second: self.candidate, runner: script, reference: self.candidate}
+        sources = {first: self.kit_entry("feipi-example-one"), second: self.kit_entry("feipi-example-two"),
+                   runner: script, reference: self.candidate}
         self.write_kit_approval(sources, [runner])
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -170,13 +184,24 @@ class PublishApprovalTest(unittest.TestCase):
         self.assertEqual(self.git("rev-parse", "HEAD"), commit)
 
     def test_kit_scope_refuses_unowned_paths_before_writing(self):
-        valid = "skills/engineering/feipi-example/SKILL.md"
+        valid = "skills/engineering/feipi-example/reference.md"
         self.write_kit_approval({valid: self.candidate, ".mcp.json": self.candidate}, [])
         result = self.publish()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("不在 Kit 发布范围", result.stderr)
         self.assertFalse((self.repo / valid).exists())
         self.assertFalse(self.receipt.exists())
+
+    def test_new_kit_skill_must_be_project_only_before_approval(self):
+        name = "skills/engineering/principle-example/SKILL.md"
+        for scope in ("", "user"):
+            with self.subTest(scope=scope):
+                entry = self.kit_entry("principle-example", scope)
+                self.write_kit_approval({name: entry}, [])
+                result = self.publish()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("须显式使用 install-scope: project", result.stderr)
+                self.assertFalse((self.repo / name).exists())
 
     def test_group_publishes_registry_support_and_relative_icon_link(self):
         registry_check = "scripts/harness/validate_registry.py"
@@ -213,7 +238,7 @@ class PublishApprovalTest(unittest.TestCase):
 
     def test_prepare_group_deduplicates_shared_paths_and_preserves_git_state(self):
         shared = "skills/registry.yaml"
-        own = "skills/engineering/feipi-example/SKILL.md"
+        own = "skills/engineering/feipi-example/reference.md"
         other = "docs/maintenance/pstack/group-details.md"
         paths = (self.proof.parent / "one.json", self.proof.parent / "two.json")
         record = {"source": self.candidate.name, "sha256": digest(self.candidate), "base_sha256": None}
@@ -243,7 +268,8 @@ class PublishApprovalTest(unittest.TestCase):
 
     def test_prepared_group_keeps_the_user_confirmed_baseline(self):
         name = "skills/engineering/feipi-example/SKILL.md"
-        self.write_kit_approval({name: self.candidate}, [])
+        entry = self.kit_entry("feipi-example")
+        self.write_kit_approval({name: entry}, [])
         approved = json.loads(self.manifest.read_text())
         original = self.proof.parent / "group.json"
         original.write_text(json.dumps({"scope": "kit", "status": "review_ready", "files": approved["files"]}))
@@ -269,7 +295,7 @@ class PublishApprovalTest(unittest.TestCase):
         self.manifest.write_text(json.dumps(current))
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(digest(self.repo / name), digest(self.candidate))
+        self.assertEqual(digest(self.repo / name), digest(entry))
 
     def test_rejects_unrelated_edit_and_unapproved_manifest_version(self):
         self.target.write_text("local edit\n")

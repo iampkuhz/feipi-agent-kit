@@ -8,6 +8,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
@@ -74,6 +75,11 @@ def kit_publication_path(path):
         return False
     return (path.parts[0] in KIT_PATHS or path.as_posix() in REGISTRY_SUPPORT
             or path.is_relative_to(Path("assets/skill-icons")))
+
+
+def new_skill_entry(path, head):
+    return (head is None and path.name == "SKILL.md" and path.parts[0] == "skills"
+            and len(path.parts) in (4, 5) and path.parent.name.startswith(("feipi-", "principle-")))
 
 
 def read_link(root, target, source, files, symlinks):
@@ -147,6 +153,7 @@ def approved_files(manifest, files, kit_scope, executable, symlinks):
     if root != Path.cwd():
         raise ValueError("需从 Kit 根执行")
     approved = {}
+    read_metadata = None
     for name, record in files.items():
         relative = Path(name)
         target = relative if kit_scope else PACKAGE / relative
@@ -169,6 +176,12 @@ def approved_files(manifest, files, kit_scope, executable, symlinks):
         head = blob_digest(f"HEAD:{path}")
         if head not in (record["base_sha256"], digest):
             raise ValueError(f"正式提交已偏离批准时的基线：{name}")
+        if kit_scope and new_skill_entry(target, head):
+            if read_metadata is None:
+                validator = root / "scripts/harness/validate_registry.py"
+                read_metadata = runpy.run_path(str(validator))["read_metadata"]
+            if is_link or read_metadata(source)["install-scope"] != "project":
+                raise ValueError(f"本批新增 Skill 须显式使用 install-scope: project：{name}")
         working = None
         if target.is_symlink():
             working = sha256(os.fsencode(os.readlink(target))).hexdigest()

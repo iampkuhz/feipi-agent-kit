@@ -19,7 +19,7 @@
 
 为用户指定的单个 Skill 或多个相关 Skill 汇总一份冻结清单。按实际交审列出路径、候选摘要、三审结论、验收边界及遗留项。用户确认这份清单后，全部通过的同版路径直接写回、提交并推送。单独确认过的路径沿原批准办理。清单之后有变化时，只把新增、撤回或替换的候选带回下次确认。
 
-送审前从 Kit 根用 `python3 "$skill_root/scripts/commit_approved.py" --prepare "$group_manifest" ... > "$frozen_review"` 核对一组或多组 `scope: kit`、`status: review_ready` 的清单。它检查候选、目的基线和相对链接，输出仍待批准的统一清单。共享路径的版本、基线和类型一致时只列一次。不同组都改了 registry 等同一路径时，先合成、验证并冻结同一实物，再集中确认。此步只读正式 Git 与候选。用户确认后，发布清单沿用统一清单的文件、基线和分组，增加 `frozen_review` 的 `path`、`sha256`，批准证据记录同一个 `frozen_review_sha256`。
+送审前从 Kit 根用 `python3 "$skill_root/scripts/commit_approved.py" --prepare "$group_manifest" ... > "$frozen_review"` 核对一组或多组 `scope: kit`、`status: review_ready` 的清单。它检查候选、目的基线、相对链接及新增 Skill 的 `install-scope: project`，输出仍待批准的统一清单。共享路径的版本、基线和类型一致时只列一次。不同组都改了 registry 等同一路径时，先合成、验证并冻结同一实物，再集中确认。此步只读正式 Git 与候选。用户确认后，发布清单沿用统一清单的文件、基线和分组，增加 `frozen_review` 的 `path`、`sha256`，批准证据记录同一个 `frozen_review_sha256`。
 
 跨 Skill 发布使用 `references/intake.md`「批准后写回 Git 工作树」的同一脚本。清单和批准证据均写 `scope: kit`，用 Kit 根相对路径作 `files` 和 `approved_files` 的键。批准证据在 `executable_paths` 列出本组获批的脚本入口，在 `symlink_paths` 列出获批的 Kit 相对链接。链接摘要按 Git 记载的链接文本计算，指向库内现有或同组获批的普通文件。注册所需的校验器、schema 和图标图库变更各列具体文件及摘要。登记本组 Git 提交、远端同步结果及各文件当前行。
 
