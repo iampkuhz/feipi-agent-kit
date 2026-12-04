@@ -12,6 +12,10 @@
 - [ ] **跨 Skill 依赖。** 从实际调用方核必需入口和缺失时的停点，补验 Trace forensics 的大工件约简和证据交接。
 - [ ] **正式安装与退场。** 按已授权范围发布，开新会话核对真实加载版本。交接仍未结的事项及证据后撤下临时迁移 Skill。
 
+### Autopilot-stack r3
+
+- [ ] **正式叠栈移交与 Full 分流。** 获批正文已于 `f7c466e` 入库。待正式 Full 和 GitHub watcher 接通后，从正式总入口验证堆叠、换 head 后的独立验证和当前 CI、全组移交及移交后只读唤醒。旧 CI 反例须让全部 PR 继续等待，获权的 Full 路线须核对实际 forge 的合入回读。隔离联测使用 Full 冻结版与本地模拟 forge。 [联合核验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/autopilot-stack.md/refill-after-r9/native/entry-joint-r3.md)
+
 ### Bug Fix r3
 
 - [ ] **总入口与 PR 交接联测。** 从最终获批的总入口按「按任务选推理级别」派修复角色，先在原操作面复现和自验，再确认只在自验通过后完整读取获批的 Opening a PR。缺必需入口或原操作面时验证对应停点。r3 已按人工批准入库，正式目录中的总入口 r10 已含该章节。见[旧写回预检](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/evidence/writeback-r3/preflight.json)及[隔离入口复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/evidence/native-recovery/r3-entry.md)。
