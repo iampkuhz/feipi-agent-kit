@@ -211,6 +211,66 @@ class PublishApprovalTest(unittest.TestCase):
         self.assertIn("不在 Kit 发布范围", result.stderr)
         self.assertFalse(self.receipt.exists())
 
+    def test_prepare_group_deduplicates_shared_paths_and_preserves_git_state(self):
+        shared = "skills/registry.yaml"
+        own = "skills/engineering/feipi-example/SKILL.md"
+        other = "docs/maintenance/pstack/group-details.md"
+        paths = (self.proof.parent / "one.json", self.proof.parent / "two.json")
+        record = {"source": self.candidate.name, "sha256": digest(self.candidate), "base_sha256": None}
+        for path, entry in zip(paths, (own, other)):
+            path.write_text(json.dumps({"scope": "kit", "status": "review_ready",
+                                        "files": {shared: record, entry: record}}))
+        initial = self.git("rev-parse", "HEAD")
+        args = ["python3", str(SCRIPT), "--prepare", *map(str, paths)]
+        result = subprocess.run(args, cwd=self.repo, text=True, capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        preview = json.loads(result.stdout)
+        self.assertEqual(set(preview["files"]), {shared, own, other})
+        self.assertEqual(preview["status"], "review_ready")
+        self.assertEqual(len(preview["group_manifests"]), 2)
+        self.assertEqual(self.git("rev-parse", "HEAD"), initial)
+        self.assertFalse((self.repo / shared).exists())
+        self.assertEqual(self.git("status", "--short"), "")
+
+        second = json.loads(paths[1].read_text())
+        second["files"][shared]["sha256"] = "0" * 64
+        paths[1].write_text(json.dumps(second))
+        result = subprocess.run(args, cwd=self.repo, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("共享路径存在不同候选", result.stderr)
+        self.assertIn(shared, result.stderr)
+        self.assertFalse((self.repo / shared).exists())
+
+    def test_prepared_group_keeps_the_user_confirmed_baseline(self):
+        name = "skills/engineering/feipi-example/SKILL.md"
+        self.write_kit_approval({name: self.candidate}, [])
+        approved = json.loads(self.manifest.read_text())
+        original = self.proof.parent / "group.json"
+        original.write_text(json.dumps({"scope": "kit", "status": "review_ready", "files": approved["files"]}))
+        output = subprocess.run(["python3", str(SCRIPT), "--prepare", str(original)],
+                                cwd=self.repo, text=True, capture_output=True, check=True)
+        frozen = self.proof.parent / "frozen-review.json"
+        frozen.write_text(output.stdout)
+        review = {"path": frozen.name, "sha256": digest(frozen)}
+        proof = json.loads(self.proof.read_text())
+        proof["frozen_review_sha256"] = review["sha256"]
+        self.proof.write_text(json.dumps(proof))
+        approval = {**approved["approval"], "sha256": digest(self.proof)}
+        candidate = json.loads(output.stdout)
+        current = {**candidate, "status": "approved", "approval": approval, "frozen_review": review}
+        current["files"][name]["base_sha256"] = "a" * 64
+        self.manifest.write_text(json.dumps(current))
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("基线或类型偏离", result.stderr)
+        self.assertFalse((self.repo / name).exists())
+
+        current["files"][name]["base_sha256"] = None
+        self.manifest.write_text(json.dumps(current))
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(digest(self.repo / name), digest(self.candidate))
+
     def test_rejects_unrelated_edit_and_unapproved_manifest_version(self):
         self.target.write_text("local edit\n")
         result = self.publish()

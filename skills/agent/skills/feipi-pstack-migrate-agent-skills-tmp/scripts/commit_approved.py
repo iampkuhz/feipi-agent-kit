@@ -94,7 +94,25 @@ def save_receipt(path, result):
     replace_file(path, (json.dumps(result, ensure_ascii=False, indent=2) + "\n").encode())
 
 
-def verify_approval(manifest, record, files, kit_scope):
+def verify_review_bundle(manifest, data, proof, executable, symlinks):
+    if "group_manifests" not in data and "frozen_review" not in data and "frozen_review_sha256" not in proof:
+        return
+    reference = data.get("frozen_review")
+    if not isinstance(reference, dict):
+        raise ValueError("合并发布缺用户实际确认的冻结清单")
+    content = (manifest.parent / reference["path"]).read_bytes()
+    digest = sha256(content).hexdigest()
+    if reference.get("sha256") != digest or proof.get("frozen_review_sha256") != digest:
+        raise ValueError("合并发布的冻结清单与用户批准绑定不符")
+    frozen = json.loads(content)
+    if (frozen.get("scope") != "kit" or frozen.get("status") != "review_ready"
+            or frozen.get("files") != data["files"] or frozen.get("group_manifests") != data.get("group_manifests")
+            or frozen.get("executable_paths") != sorted(executable) or frozen.get("symlink_paths") != sorted(symlinks)):
+        raise ValueError("合并发布的文件、基线或类型偏离实际交审的冻结清单")
+
+
+def verify_approval(manifest, data, kit_scope):
+    record, files = data["approval"], data["files"]
     evidence = (manifest.parent / record["evidence"]).read_bytes()
     if sha256(evidence).hexdigest() != record["sha256"]:
         raise ValueError("用户批准证据摘要不符")
@@ -120,6 +138,7 @@ def verify_approval(manifest, record, files, kit_scope):
     symlinks = approved_paths(proof, files, "symlink_paths")
     if executable & symlinks or (symlinks and not kit_scope):
         raise ValueError("相对链接仅用于 Kit 分组发布，与可执行普通文件分别登记")
+    verify_review_bundle(manifest, data, proof, executable, symlinks)
     return message, executable, symlinks
 
 
@@ -233,6 +252,42 @@ def publish(manifest, files, message, kit_scope, executable, symlinks):
     return result
 
 
+def prepare_group(manifests):
+    """Combine review-ready Kit manifests without writing any publication paths."""
+    files = {}
+    modes = {}
+    groups = []
+    for path in manifests:
+        manifest = path.resolve(strict=True)
+        content = manifest.read_bytes()
+        group = json.loads(content)
+        incoming = group.get("files")
+        if group.get("scope") != "kit" or group.get("status") != "review_ready" or not isinstance(incoming, dict) or not incoming:
+            raise ValueError(f"仅合并已冻结交审的 Kit 清单：{manifest}")
+        executable = approved_paths(group, incoming, "executable_paths")
+        symlinks = approved_paths(group, incoming, "symlink_paths")
+        if executable & symlinks:
+            raise ValueError(f"链接与可执行普通文件须分别登记：{manifest}")
+        groups.append({"path": str(manifest), "sha256": sha256(content).hexdigest()})
+        for name, record in incoming.items():
+            mode = "symlink" if name in symlinks else "executable" if name in executable else "file"
+            entry = {"source": os.path.abspath(manifest.parent / record["source"]),
+                     "sha256": record["sha256"], "base_sha256": record["base_sha256"]}
+            if name in files:
+                previous = files[name]
+                if (entry["sha256"], entry["base_sha256"], mode) != (previous["sha256"], previous["base_sha256"], modes[name]):
+                    raise ValueError(f"分组在共享路径存在不同候选、基线或类型，合成一次后再交审：{name}")
+            else:
+                files[name] = entry
+                modes[name] = mode
+
+    executable = {name for name, mode in modes.items() if mode == "executable"}
+    symlinks = {name for name, mode in modes.items() if mode == "symlink"}
+    approved_files(manifests[0].resolve(), files, True, executable, symlinks)
+    return {"scope": "kit", "status": "review_ready", "group_manifests": groups,
+            "executable_paths": sorted(executable), "symlink_paths": sorted(symlinks), "files": files}
+
+
 def commit_approved(manifest):
     manifest = manifest.resolve(strict=True)
     data = json.loads(manifest.read_text(encoding="utf-8"))
@@ -242,7 +297,7 @@ def commit_approved(manifest):
     if data.get("scope") not in (None, "kit"):
         raise ValueError("批准清单的路径范围不受支持")
     kit_scope = data.get("scope") == "kit"
-    message, executable, symlinks = verify_approval(manifest, data["approval"], files, kit_scope)
+    message, executable, symlinks = verify_approval(manifest, data, kit_scope)
     git_dir = Path(git("rev-parse", "--git-common-dir").stdout.decode().strip())
     with (git_dir / "feiteto-approval.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -251,10 +306,14 @@ def commit_approved(manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--prepare", action="store_true", help="核对并合并待交审清单，无 Git 写入")
+    parser.add_argument("manifests", nargs="+", type=Path)
     args = parser.parse_args()
+    if not args.prepare and len(args.manifests) != 1:
+        parser.error("发布只接收一份实际获批的清单；多组先用 --prepare 合并")
     try:
-        print(json.dumps(commit_approved(args.manifest), ensure_ascii=False))
+        result = prepare_group(args.manifests) if args.prepare else commit_approved(args.manifests[0])
+        print(json.dumps(result, ensure_ascii=False, indent=2 if args.prepare else None))
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"[FAIL] Git 操作失败：{error.stderr.decode(errors='replace').strip()}\n")
     except (OSError, ValueError, KeyError, TypeError) as error:
