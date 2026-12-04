@@ -19,7 +19,7 @@
 
 为用户指定的单个 Skill 或多个相关 Skill 汇总一份冻结清单。按实际交审列出路径、候选摘要、三审结论、验收边界及遗留项。用户确认这份清单后，全部通过的同版路径直接写回、提交并推送。单独确认过的路径沿原批准办理。清单之后有变化时，只把新增、撤回或替换的候选带回下次确认。
 
-跨 Skill 发布使用 `references/intake.md`「批准后写回 Git 工作树」的同一脚本。清单和批准证据均写 `scope: kit`，用 Kit 根相对路径作 `files` 和 `approved_files` 的键。批准证据在 `executable_paths` 列出本组获批的脚本入口。登记本组 Git 提交、远端同步结果及各文件当前行。
+跨 Skill 发布使用 `references/intake.md`「批准后写回 Git 工作树」的同一脚本。清单和批准证据均写 `scope: kit`，用 Kit 根相对路径作 `files` 和 `approved_files` 的键。批准证据在 `executable_paths` 列出本组获批的脚本入口，在 `symlink_paths` 列出获批的 Kit 相对链接。链接摘要按 Git 记载的链接文本计算，指向库内现有或同组获批的普通文件。注册所需的校验器、schema 和图标图库变更各列具体文件及摘要。登记本组 Git 提交、远端同步结果及各文件当前行。
 
 ## 整批收口待办
 

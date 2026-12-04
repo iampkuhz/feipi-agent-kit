@@ -6,13 +6,15 @@ from dataclasses import dataclass
 import fcntl
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import subprocess
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
 PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
 KIT_PATHS = {"skills", "tools", "rules", "runtimes", "components", "docs"}
+REGISTRY_SUPPORT = {"scripts/harness/validate_registry.py", "harness/schemas/skill-registry.schema.json"}
 LOCAL_ONLY = {".git", ".agents", ".codex", ".env", ".mcp.json", "settings.local.json"}
 
 
@@ -24,6 +26,7 @@ class ApprovedFile:
     needs_write: bool
     needs_commit: bool
     mode: int | None
+    git_mode: bytes | None
 
 
 def git(*args, check=True):
@@ -48,6 +51,43 @@ def replace_file(path, content, mode=None):
             temporary.replace(path)
         finally:
             temporary.unlink(missing_ok=True)
+
+
+def replace_link(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=path.parent) as directory:
+        temporary = Path(directory) / "link"
+        temporary.symlink_to(os.fsdecode(content))
+        temporary.replace(path)
+
+
+def approved_paths(proof, files, field):
+    names = proof.get(field, [])
+    if (not isinstance(names, list) or any(not isinstance(name, str) for name in names)
+            or len(set(names)) != len(names) or set(names) - files.keys()):
+        raise ValueError(f"{field} 必须是清单内的唯一文件")
+    return set(names)
+
+
+def kit_publication_path(path):
+    if len(path.parts) < 2 or any(part in LOCAL_ONLY for part in path.parts):
+        return False
+    return (path.parts[0] in KIT_PATHS or path.as_posix() in REGISTRY_SUPPORT
+            or path.is_relative_to(Path("assets/skill-icons")))
+
+
+def read_link(root, target, source, files, symlinks):
+    link = os.readlink(source)
+    if Path(link).is_absolute():
+        raise ValueError(f"批准的链接须为相对路径：{target}")
+    destination = Path(os.path.abspath(root / target.parent / link))
+    if (not destination.is_relative_to(root) or not kit_publication_path(destination.relative_to(root))
+            or destination.resolve() != destination):
+        raise ValueError(f"批准的相对链接目标不在 Kit 发布范围或经过另一处链接：{target}")
+    name = destination.relative_to(root).as_posix()
+    if name in symlinks or (not destination.is_file() and name not in files):
+        raise ValueError(f"相对链接须指向已存在或同组批准的普通文件：{target}")
+    return os.fsencode(link)
 
 
 def save_receipt(path, result):
@@ -76,14 +116,14 @@ def verify_approval(manifest, record, files, kit_scope):
             approved = {name: proof["candidate"]["sha256"]}
     if approved != {name: entry["sha256"] for name, entry in files.items()}:
         raise ValueError("清单与用户批准的路径或版本不一致")
-    executable = proof.get("executable_paths", [])
-    if (not isinstance(executable, list) or any(not isinstance(name, str) for name in executable)
-            or len(set(executable)) != len(executable) or set(executable) - files.keys()):
-        raise ValueError("批准的可执行路径必须是清单内的唯一文件")
-    return message, set(executable)
+    executable = approved_paths(proof, files, "executable_paths")
+    symlinks = approved_paths(proof, files, "symlink_paths")
+    if executable & symlinks or (symlinks and not kit_scope):
+        raise ValueError("相对链接仅用于 Kit 分组发布，与可执行普通文件分别登记")
+    return message, executable, symlinks
 
 
-def approved_files(manifest, files, kit_scope, executable):
+def approved_files(manifest, files, kit_scope, executable, symlinks):
     root = Path(git("rev-parse", "--show-toplevel").stdout.decode().strip())
     if root != Path.cwd():
         raise ValueError("需从 Kit 根执行")
@@ -91,57 +131,69 @@ def approved_files(manifest, files, kit_scope, executable):
     for name, record in files.items():
         relative = Path(name)
         target = relative if kit_scope else PACKAGE / relative
+        is_link = name in symlinks
         if (relative.is_absolute() or relative.as_posix() != name or relative == Path(".")
-                or ".." in relative.parts or target.resolve() != root / target
-                or (target.exists() and not target.is_file())):
-            raise ValueError(f"批准路径不在正式目录或不是普通文件：{name}")
-        if kit_scope and (len(target.parts) < 2 or target.parts[0] not in KIT_PATHS
-                          or any(part in LOCAL_ONLY for part in target.parts)):
+                or ".." in relative.parts or target.parent.resolve() != root / target.parent
+                or (target.is_symlink() and not is_link)
+                or (target.exists() and not target.is_symlink() and (is_link or not target.is_file()))):
+            raise ValueError(f"批准路径不在正式目录或路径类型冲突：{name}")
+        if kit_scope and not kit_publication_path(target):
             raise ValueError(f"批准路径不在 Kit 发布范围：{name}")
-        source = (manifest.parent / record["source"]).resolve(strict=True)
+        source = manifest.parent / record["source"]
         path = target.as_posix()
         digest = record["sha256"]
-        content = source.read_bytes()
+        if source.is_symlink() != is_link:
+            raise ValueError(f"候选路径类型与批准不符：{name}")
+        content = read_link(root, target, source, files, symlinks) if is_link else source.read_bytes()
         if sha256(content).hexdigest() != digest:
             raise ValueError(f"隔离候选与获批摘要不符：{name}")
         head = blob_digest(f"HEAD:{path}")
         if head not in (record["base_sha256"], digest):
             raise ValueError(f"正式提交已偏离批准时的基线：{name}")
-        working = sha256(target.read_bytes()).hexdigest() if target.exists() else None
+        working = None
+        if target.is_symlink():
+            working = sha256(os.fsencode(os.readlink(target))).hexdigest()
+        elif target.exists():
+            working = sha256(target.read_bytes()).hexdigest()
         if working not in (head, digest):
             raise ValueError(f"正式路径已有其他工作树改动：{name}")
         if git("diff", "--cached", "--name-only", "--", path).stdout and blob_digest(f":{path}") != digest:
             raise ValueError(f"暂存区已有不同版本：{name}")
         mode = None
+        git_mode = b"120000" if is_link else None
         working_needs_mode = False
         if name in executable:
             mode = 0o755
-            current_mode = git("ls-tree", "HEAD", "--", path).stdout.split()
-            if head == digest and current_mode and current_mode[0] != b"100755":
-                raise ValueError(f"同版已提交但可执行权限不同：{name}")
+            git_mode = b"100755"
             working_needs_mode = target.exists() and not (target.stat().st_mode & 0o111)
             if head == digest and working_needs_mode:
                 raise ValueError(f"工作树已有可执行权限改动：{name}")
+        if git_mode is not None and head == digest:
+            current_mode = git("ls-tree", "HEAD", "--", path).stdout
+            if not current_mode.startswith(git_mode + b" "):
+                raise ValueError(f"同版已提交但 Git 路径类型或权限不同：{name}")
         approved[name] = ApprovedFile(target, digest, content,
-                                      working != digest or working_needs_mode, head != digest, mode)
+                                      working != digest or working_needs_mode, head != digest, mode, git_mode)
     return approved
 
 
-def publish(manifest, files, message, kit_scope, executable):
+def publish(manifest, files, message, kit_scope, executable, symlinks):
     branch = git("symbolic-ref", "HEAD").stdout.decode().strip()
-    approved = approved_files(manifest, files, kit_scope, executable)
+    approved = approved_files(manifest, files, kit_scope, executable, symlinks)
     paths = [item.path.as_posix() for item in approved.values() if item.needs_commit]
     for item in approved.values():
         if item.needs_write:
-            replace_file(item.path, item.content, item.mode)
+            if item.git_mode == b"120000":
+                replace_link(item.path, item.content)
+            else:
+                replace_file(item.path, item.content, item.mode)
     if paths:
         git("add", "--", *paths)
         if any(blob_digest(f":{item.path.as_posix()}") != item.digest for item in approved.values()):
             raise ValueError("暂存内容与获批文件不一致")
-        for name in executable:
-            path = approved[name].path.as_posix()
-            if not git("ls-files", "--stage", "--", path).stdout.startswith(b"100755 "):
-                raise ValueError(f"暂存文件缺批准的可执行权限：{name}")
+        for item in approved.values():
+            if item.git_mode and not git("ls-files", "--stage", "--", item.path.as_posix()).stdout.startswith(item.git_mode + b" "):
+                raise ValueError(f"暂存的 Git 路径类型或权限与批准不符：{item.path}")
         subject = ("Publish approved Pstack migration group" if kit_scope else
                    f"Publish approved Feiteto migration: {', '.join(files)}")
         trailer = "Pstack-Approval" if kit_scope else "Feiteto-Approval"
@@ -151,9 +203,9 @@ def publish(manifest, files, message, kit_scope, executable):
             raise ValueError("提交内容超出本批批准路径")
     if any(blob_digest(f"HEAD:{item.path.as_posix()}") != item.digest for item in approved.values()):
         raise ValueError("提交版本与获批摘要不符")
-    for name in executable:
-        if not git("ls-tree", "HEAD", "--", approved[name].path.as_posix()).stdout.startswith(b"100755 "):
-            raise ValueError(f"提交缺批准的可执行权限：{name}")
+    for item in approved.values():
+        if item.git_mode and not git("ls-tree", "HEAD", "--", item.path.as_posix()).stdout.startswith(item.git_mode + b" "):
+            raise ValueError(f"提交的 Git 路径类型或权限与批准不符：{item.path}")
     result = {
         "status": "committed",
         "approval_message": message,
@@ -190,11 +242,11 @@ def commit_approved(manifest):
     if data.get("scope") not in (None, "kit"):
         raise ValueError("批准清单的路径范围不受支持")
     kit_scope = data.get("scope") == "kit"
-    message, executable = verify_approval(manifest, data["approval"], files, kit_scope)
+    message, executable, symlinks = verify_approval(manifest, data["approval"], files, kit_scope)
     git_dir = Path(git("rev-parse", "--git-common-dir").stdout.decode().strip())
     with (git_dir / "feiteto-approval.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        return publish(manifest, files, message, kit_scope, executable)
+        return publish(manifest, files, message, kit_scope, executable, symlinks)
 
 
 def main():

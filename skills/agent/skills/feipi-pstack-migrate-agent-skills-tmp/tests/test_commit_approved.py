@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -124,16 +125,22 @@ class PublishApprovalTest(unittest.TestCase):
         self.assertEqual(self.target.read_text(), "another approved revision\n")
         self.assertFalse(self.receipt.exists())
 
-    def write_kit_approval(self, sources, executable):
+    def write_kit_approval(self, sources, executable, symlinks=()):
         proof = json.loads(self.proof.read_text())
         proof["scope"] = "kit"
-        proof["approved_files"] = {name: digest(source) for name, source in sources.items()}
+        proof["approved_files"] = {
+            name: (hashlib.sha256(os.fsencode(os.readlink(source))).hexdigest()
+                   if name in symlinks else digest(source))
+            for name, source in sources.items()
+        }
         proof["executable_paths"] = executable
+        proof["symlink_paths"] = list(symlinks)
         self.proof.write_text(json.dumps(proof))
         manifest = json.loads(self.manifest.read_text())
         manifest["scope"] = "kit"
         manifest["approval"]["sha256"] = digest(self.proof)
-        manifest["files"] = {name: {"source": source.name, "sha256": digest(source), "base_sha256": None}
+        manifest["files"] = {name: {"source": source.name, "sha256": proof["approved_files"][name],
+                                    "base_sha256": None}
                              for name, source in sources.items()}
         self.manifest.write_text(json.dumps(manifest))
 
@@ -169,6 +176,39 @@ class PublishApprovalTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("不在 Kit 发布范围", result.stderr)
         self.assertFalse((self.repo / valid).exists())
+        self.assertFalse(self.receipt.exists())
+
+    def test_group_publishes_registry_support_and_relative_icon_link(self):
+        registry_check = "scripts/harness/validate_registry.py"
+        registry_schema = "harness/schemas/skill-registry.schema.json"
+        icon = "assets/skill-icons/sample.png"
+        skill_icon = "skills/engineering/feipi-example/assets/sample.png"
+        link = self.proof.parent / "local-icon-link"
+        link_target = os.path.relpath(icon, Path(skill_icon).parent)
+        link.symlink_to(link_target)
+        self.write_kit_approval(
+            {registry_check: self.candidate, registry_schema: self.candidate,
+             icon: self.candidate, skill_icon: link}, [], [skill_icon]
+        )
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(os.readlink(self.repo / skill_icon), link_target)
+        self.assertTrue(self.git("ls-tree", "HEAD", "--", skill_icon).startswith("120000 "))
+        self.assertEqual(self.git("cat-file", "blob", f"@{{upstream}}:{skill_icon}"), link_target)
+        self.assertEqual((self.repo / skill_icon).read_bytes(), self.candidate.read_bytes())
+
+    def test_group_rejects_link_escape_and_unrelated_harness_script(self):
+        name = "skills/engineering/feipi-example/assets/sample.png"
+        link = self.proof.parent / "local-icon-link"
+        link.symlink_to("../../../../../outside.png")
+        self.write_kit_approval({name: link}, [], [name])
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("链接目标不在 Kit 发布范围", result.stderr)
+        self.write_kit_approval({"scripts/harness/unrelated.py": self.candidate}, [])
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("不在 Kit 发布范围", result.stderr)
         self.assertFalse(self.receipt.exists())
 
     def test_rejects_unrelated_edit_and_unapproved_manifest_version(self):
