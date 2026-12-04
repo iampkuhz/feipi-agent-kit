@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-05
+
+- feipi-pstack-migrate-agent-skills-tmp v5：新增举证，全文增长分档准出
+
 ## 2026-12-04
 
 - feipi-pstack-migrate-agent-skills-tmp v4：单文件获批当轮提交并验远端，台账逐文件更新当前行，三审保留同版证据并交短回执

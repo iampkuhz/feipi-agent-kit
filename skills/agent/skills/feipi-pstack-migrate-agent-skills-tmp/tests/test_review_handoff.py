@@ -92,6 +92,7 @@ class ReviewHandoffTests(unittest.TestCase):
             **self.receipt("reference-reviewer", self.record["skill_calls"]["inputs"].copy()),
             "calls": [], "mentions": [], "remaining_restatements": [],
         }
+        self.set_growth_report()
 
     def artifact(self, path, value):
         actual = self.root / path
@@ -117,6 +118,91 @@ class ReviewHandoffTests(unittest.TestCase):
     def check(self, stage):
         self.packet.write_text(json.dumps(self.record), encoding="utf-8")
         check_record(self.register, self.packet, stage)
+
+    def set_growth_report(self, english=100, chinese=100, groups=None, shorter=None):
+        artifacts = self.record["artifacts"]
+        spans = {name: [1, len((self.root / artifacts[name]["path"]).read_text().splitlines())]
+                 for name in ("original", "candidate")}
+        report = {
+            "encoding": "o200k_base", "tiktoken_version": "0.12.0",
+            "input_sha256": {name: artifacts[name]["sha256"] for name in spans},
+            "total": {"english": english, "chinese": chinese},
+            "groups": groups if groups is not None else [{
+                "title": "正文", "english": english, "chinese": chinese,
+                "english_lines": spans["original"], "chinese_lines": spans["candidate"],
+            }],
+        }
+        if shorter is not None:
+            report["shorter"] = shorter
+        growth = {"owner": "independent-reader", "additions": [],
+                  "counts": self.artifact("counts.json", json.dumps(report))}
+        self.record["sentence_review"]["growth"] = growth
+        return growth
+
+    def growth_case(self):
+        return {"scenario": "在有待定输入和授权的真实入口延续已有任务",
+                "alternative": "只保留原来会打开的简报文件入口",
+                "outcome": "同一输入下新稿与旧稿都核对回执，新稿在不读简报文件时仍能正确停步",
+                "evidence": self.artifact("growth-evidence.md", "同入口记录和实际读链")}
+
+    def test_growth_requires_each_added_group_even_when_the_file_shrank(self):
+        self.set_reference_example("核对回执。\n需要确认时保留检查点。")
+        self.record["reference_review"]["calls"] = []
+        growth = self.set_growth_report(chinese=80, groups=[
+            {"title": "原动作", "english": 100, "chinese": 60,
+             "english_lines": [1, 1], "chinese_lines": [1, 1]},
+            {"title": "停点", "english": 0, "chinese": 20,
+             "english_lines": None, "chinese_lines": [2, 2]},
+        ])
+        with self.assertRaisesRegex(ValueError, "新增组 停点 缺必要性证据"):
+            self.check("review")
+        growth["additions"] = [{"lines": [2, 2], **self.growth_case()}]
+        self.check("review")
+        self.artifact("growth-evidence.md", "证据已变化")
+        with self.assertRaisesRegex(ValueError, "新增条款 指纹不符"):
+            self.check("review")
+
+    def test_growth_thresholds_require_explanations_and_a_measured_shorter_candidate(self):
+        self.set_growth_report(chinese=124)
+        self.check("review")
+        growth = self.set_growth_report(chinese=125)
+        with self.assertRaisesRegex(ValueError, "增长达到 25%"):
+            self.check("review")
+        growth["positive_groups"] = {"正文": "原文两项例外在中文中分别写出，省略第二项会在回执过期时误执行"}
+        self.check("review")
+
+        for percentage, shorter in ((150, None), (150, 110), (200, 125)):
+            with self.subTest(percentage=percentage, shorter=shorter):
+                alternative = (None if shorter is None else
+                               {**self.artifact("shorter.md", "保留回执入口并缩减说明"), "tokens": shorter})
+                growth = self.set_growth_report(chinese=percentage, shorter=alternative)
+                growth["positive_groups"] = {"正文": "验证简案后仍需要说明缺回执时的停点"}
+                if shorter is None:
+                    with self.assertRaisesRegex(ValueError, "增长达到 50%"):
+                        self.check("review")
+                    continue
+                with self.assertRaisesRegex(ValueError, "更短候选对照须说明"):
+                    self.check("review")
+                growth["comparison"] = self.growth_case()
+                with self.assertRaisesRegex(ValueError, "须指出更短候选"):
+                    self.check("review")
+                growth["comparison"]["disadvantage"] = "lost-behavior"
+                if percentage == 200:
+                    with self.assertRaisesRegex(ValueError, "增长达到 100% 的相邻场景"):
+                        self.check("review")
+                    growth["comparison"]["adjacent"] = {
+                        **self.growth_case(), "scenario": "已持有有效回执的普通接续",
+                        "evidence": self.artifact("growth-adjacent.md", "普通接续走原决策路径"),
+                    }
+                self.check("review")
+
+    def test_review_context_surfaces_growth_before_the_final_gate(self):
+        growth = self.set_growth_report(chinese=150)
+        growth["positive_groups"] = {"正文": "先说明两处停点，避免无回执失去检查点"}
+        self.packet.write_text(json.dumps(self.record))
+        result = review_context(self.register, self.packet)["growth"]
+        self.assertEqual(result["status"], "pending")
+        self.assertIn("更短候选", result["reason"])
 
     def set_skill_audit(self, lines, occurrences, source_hash=None):
         inputs = {name: self.record["artifacts"][name]["sha256"] for name in ("original", "candidate")}
@@ -396,6 +482,7 @@ class ReviewHandoffTests(unittest.TestCase):
         for check in self.record["checks"].values():
             check["inputs"]["candidate"] = candidate["sha256"]
         self.record["sentence_review"]["reports"]["candidate"] = self.sentence_report("candidate", candidate["sha256"])
+        self.set_growth_report()
         self.set_skill_audit([], [])
         call = {"line": 1, "ref": "playbooks/prototype.md", "caller_rule": "有未决问题才读目标",
                 "active": "读 Prototype 第 1–2 行后才定方案", "inactive": "改法明确，直接结束",
@@ -450,6 +537,7 @@ class ReviewHandoffTests(unittest.TestCase):
         for key in ("readthrough", "delivery"):
             self.record["checks"][key]["inputs"]["original"] = original["sha256"]
         self.set_skill_audit([], [])
+        self.set_growth_report()
         self.record["reference_review"]["inputs"] = self.record["skill_calls"]["inputs"].copy()
 
     def test_review_context_shows_pending_stale_and_bounded_checks(self):

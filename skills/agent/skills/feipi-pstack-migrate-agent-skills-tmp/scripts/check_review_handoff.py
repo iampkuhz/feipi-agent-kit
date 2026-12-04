@@ -203,6 +203,94 @@ def check_sentence_review(root, receipt, artifacts):
     require(len(scanners) == 1, "句级查重报告须使用同一版扫描器")
 
 
+def check_growth_case(root, record, label):
+    require(isinstance(record, dict) and all(nonempty(record.get(key))
+            for key in ("scenario", "alternative", "outcome")),
+            f"{label}须说明具体场景、替代方案和实测差异")
+    paths, _ = checked_files(root, {"evidence": record.get("evidence")}, {"evidence"}, label)
+    require(paths["evidence"].stat().st_size > 0, f"{label}缺非空证据")
+
+
+def growth_span(span, line_count, label):
+    require(isinstance(span, list) and len(span) == 2 and all(type(n) is int for n in span)
+            and 1 <= span[0] <= span[1] <= line_count, f"{label}缺有效实物行号")
+    return set(range(span[0], span[1] + 1))
+
+
+def check_growth(root, growth, paths, artifacts, independent):
+    require(nonempty(independent) and isinstance(growth, dict) and growth.get("owner") == independent,
+            "缺少独立试读者签收的篇幅与新增内容回执")
+    files, _ = checked_files(root, {"counts": growth.get("counts")}, {"counts"}, "全文 Token 报告")
+    counts = read_record(files["counts"])
+    require(counts.get("encoding") == "o200k_base" and counts.get("tiktoken_version") == "0.12.0",
+            "全文 Token 报告须使用固定分词器")
+    require(counts.get("input_sha256") == {name: artifacts[name] for name in ("original", "candidate")},
+            "全文 Token 报告未绑定固定原件和当前候选")
+    total = counts.get("total")
+    require(isinstance(total, dict), "全文 Token 报告缺全文计数")
+    english, chinese = total.get("english"), total.get("chinese")
+    require(all(type(value) is int and value > 0 for value in (english, chinese)),
+            "全文 Token 报告缺有效全文计数")
+
+    source_lines = len(paths["original"].read_text(encoding="utf-8").splitlines())
+    lines = paths["candidate"].read_text(encoding="utf-8").splitlines()
+    additions = growth.get("additions")
+    require(isinstance(additions, list), "须由独立试读者列出实际新增项，无新增用空数组")
+    covered = set()
+    for addition in additions:
+        check_growth_case(root, addition, "新增条款")
+        covered.update(growth_span(addition.get("lines"), len(lines), "新增条款"))
+
+    groups = counts.get("groups")
+    require(isinstance(groups, list) and groups, "全文 Token 报告缺分组")
+    titles = set()
+    positive = set()
+    coverage = {"english": set(), "chinese": set()}
+    for group in groups:
+        require(isinstance(group, dict) and nonempty(group.get("title"))
+                and group["title"] not in titles,
+                "全文 Token 报告的分组格式不符")
+        title = group["title"]
+        titles.add(title)
+        for side, maximum in (("english", source_lines), ("chinese", len(lines))):
+            span = group.get(f"{side}_lines")
+            amount = group.get(side)
+            require(type(amount) is int and amount >= 0 and (span is not None or amount == 0),
+                    f"计量组 {title} 缺有效的 {side} 计数")
+            if span is None:
+                continue
+            numbers = growth_span(span, maximum, f"计量组 {title}")
+            require(not coverage[side] & numbers, f"计量组 {title} 实物行号重叠")
+            coverage[side].update(numbers)
+            if side == "chinese" and group.get("english_lines") is None:
+                missing = sorted(number for number in numbers - covered if lines[number - 1].strip())
+                if missing:
+                    raise ValueError(f"新增组 {title} 缺必要性证据：L{missing[0]}")
+        if group["chinese"] > group["english"]:
+            positive.add(title)
+    require(len(coverage["english"]) == source_lines and len(coverage["chinese"]) == len(lines),
+            "全文 Token 报告未覆盖全部原件和候选行")
+
+    growth_percent = 100 * (chinese - english)
+    if growth_percent >= 25 * english:
+        reasons = growth.get("positive_groups")
+        require(isinstance(reasons, dict) and set(reasons) == positive
+                and all(nonempty(reason) for reason in reasons.values()), "增长达到 25% 须说明全部净增长组的保留理由")
+    if growth_percent >= 50 * english:
+        shorter = counts.get("shorter")
+        require(isinstance(shorter, dict) and type(shorter.get("tokens")) is int
+                and 0 < shorter["tokens"] < chinese, "增长达到 50% 须绑定实测的更短候选")
+        checked_files(root, {"shorter": shorter}, {"shorter"}, "更短候选")
+        comparison = growth.get("comparison")
+        check_growth_case(root, comparison, "更短候选对照")
+        require(comparison.get("disadvantage") in ("lost-behavior", "more-required-reading"),
+                "增长达到 50% 须指出更短候选丢失的行为或增加的必读成本")
+        if growth_percent >= 100 * english:
+            adjacent = comparison.get("adjacent")
+            check_growth_case(root, adjacent, "增长达到 100% 的相邻场景")
+            require(adjacent["scenario"] != comparison["scenario"], "相邻场景须覆盖另一种任务输入")
+
+
 def source_occurrence(lines, line, column, literal):
     require(type(line) is int and 1 <= line <= len(lines)
             and type(column) is int and column > 0 and nonempty(literal)
@@ -653,6 +741,8 @@ def check_final(root, record, owners, file, original_digest):
     require(checks["readthrough"]["owner"] not in {record["plan"]["author"], record["plan"]["writer"]},
             "终稿试读须由独立核验者执行")
     check_sentence_review(root, record.get("sentence_review"), artifacts)
+    check_growth(root, record.get("sentence_review", {}).get("growth"),
+                 paths, artifacts, checks["readthrough"]["owner"])
     check_execution_references(root, record, paths, artifacts)
 
 
@@ -739,6 +829,16 @@ def review_context(register, packet):
             summary["limit"] = check["limit"]
         checkpoint[name] = summary
 
+    sentence_review = record.get("sentence_review", {})
+    growth_record = sentence_review.get("growth") if isinstance(sentence_review, dict) else None
+    independent = checkpoint["readthrough"].get("owner")
+    try:
+        check_growth(packet.parent, growth_record, paths, artifacts, independent)
+    except (ValueError, OSError) as error:
+        growth = {"status": "pending", "reason": str(error)}
+    else:
+        growth = {"status": "passed"}
+
     return {
         "file": file,
         "handoff": str(packet.resolve()),
@@ -748,6 +848,7 @@ def review_context(register, packet):
         },
         "changed_rules": changed_inputs(rules, current_rule_inputs()),
         "checks": checkpoint,
+        "growth": growth,
     }
 
 

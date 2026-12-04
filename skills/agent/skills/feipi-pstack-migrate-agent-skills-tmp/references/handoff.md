@@ -52,7 +52,7 @@ Worker 文件负责核首读、写入范围和回执。涉及中性角色时，�
 
 ### 冻结后的接续上下文
 
-从冻结候选接续、进入另一阶段或交接时，先从 Kit 根运行下列命令。输出只取当前配对文件、交接记录、四件及其摘要、三审状态与证据位置、变动的规则路径。直接消费者的完整绑定留在交接 JSON。
+从冻结候选接续、进入另一阶段或交接时，先从 Kit 根运行下列命令。输出给当前配对文件、四件定位、三审状态、篇幅门禁的待补项和变动的规则路径。直接消费者的完整绑定留在交接 JSON。
 
 ```sh
 python3 "$skill_root/scripts/check_review_handoff.py" review-context "$register" "$handoff_json"
@@ -112,6 +112,10 @@ python3 "$skill_root/scripts/check_review_handoff.py" "$stage" \
 `checks` 包含 `readthrough`、`entry` 和 `delivery`，各有 `owner`、`status`、`evidence` 和 `inputs`。试读与交付检查的 `inputs` 是四件名称到实际 SHA-256 的映射。入口检查用 `candidate` 加实际消费者名到 SHA-256 的映射。核验者在运行及读稿时记录所用指纹。通过填 `passed`。入口的全部适用场景已通过且规约允许有限验证时，可用 `bounded`，在 `limit` 写明通过范围及其余场景本轮为何不适用。必测场景失败或缺证时留在待修订，按「单文件事项与交付检查」续修。实物和证据路径可相对于交接 JSON。审阅稿一字改动即可让原试读指纹失配。独立核验者补核受影响的判断后，给出对应最新四件的回执。程序核对证据存在、版本一致、角色分工与执行重叠，语义、授权和实际行为由相应核验人按原规约判断。
 
 `sentence_review.reports` 绑定 `candidate`、`interpretation`、`review` 三份扫描 JSON，各填 `path` 和 `sha256`。`sentence_review.evidence` 填句对语义复核、Token 回减轮次和准出说明的证据路径。负责人完成语义复核并达到准出后填写 `sentence_review.status: passed`。`review` 检查拒绝缺项或输入指纹过期的报告。同一版三份报告使用同一版扫描器。
+
+**新增与全文增长。** `sentence_review.growth` 的 `owner` 是本版独立试读者，`counts` 是实跑的全文 Token 报告（`path`、`sha256`）。`additions` 逐项填写候选 `lines: [起行, 止行]`、`scenario`、较短做法 `alternative`、两种做法的观察结果 `outcome`、绑定 `path` 与 `sha256` 的 `evidence`。无新增时试读者填空数组。达到 25% 时填 `positive_groups`，键与报告的所有正增长组标题一致，值写取舍理由。达到 50% 时报告须带更短候选，并填 `comparison` 的场景、较短做法、实测结果和证据，以及 `disadvantage`（`lost-behavior` 或 `more-required-reading`）。达到 100% 时再填 `comparison.adjacent` 的另一任务对照。通过标准见 `references/sentence-review.md`「新增内容与增长门槛」。
+
+实际入口核验者承担同输入对照，独立试读者审核新增条款的理由和边界，交付核验者检查报告、证据与终稿指纹。已交审版沿用原版和原用户确认。尚未交审或要提交修订版时，按当前增长门槛补证；其余三审证据仍按影响范围沿用。
 
 `skill_calls` 绑定本轮独立 Skill 引用核查。填 `version: 1`、`status: passed`、独立复核人 `owner`、原件和候选的 `inputs` 摘要、冻结扫描器生成的 `scan` 路径和 SHA-256，以及语义复核 `evidence`。复核者先从原件判定 `occurrences` 的 `source_line`、`source_column`、`source_text`、`kind`（`independent`、`internal` 或 `mention`）和 `reason`。隐式调用也入表。同包引用和普通提及的理由指出原句的路径或语义。独立引用的 `candidate` 填实际执行处 `line`、无美元符号的 `id` 和 `state`（`available`、`reserved` 或 `upstream-search`）。`state` 记录本轮接通进度，正文按终态调用。拆分 Reference 可冻结同一上游提交的准确原文摘录，并记录原行映射。
 
