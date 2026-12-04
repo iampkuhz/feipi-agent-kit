@@ -1,0 +1,139 @@
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "commit_approved.py"
+PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class PublishApprovalTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        self.repo = root / "kit"
+        self.repo.mkdir()
+        self.remote = root / "remote.git"
+        self.git("init", "--bare", str(self.remote))
+        self.git("init")
+        self.git("symbolic-ref", "HEAD", "refs/heads/main")
+        self.git("config", "user.name", "Approval fixture")
+        self.git("config", "user.email", "approval@example.invalid")
+        self.git("config", "commit.gpgsign", "false")
+        self.git("config", "core.hooksPath", str(root / "empty-hooks"))
+        self.git("remote", "add", "origin", str(self.remote))
+        self.target = self.repo / PACKAGE / "SKILL.md"
+        self.target.parent.mkdir(parents=True)
+        self.target.write_text("approved baseline\n")
+        self.git("add", ".")
+        self.git("commit", "-m", "Initial")
+        self.git("push", "-u", "origin", "main")
+        self.base = digest(self.target)
+        self.candidate = root / "candidate.md"
+        self.candidate.write_text("next approved version\n")
+        self.proof = root / "proof.json"
+        self.manifest = root / "manifest.json"
+        self.receipt = root / "manifest.publication.json"
+        self.write_approval()
+
+    def git(self, *args):
+        return subprocess.run(["git", *args], cwd=self.repo, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write_approval(self):
+        approval = {"message": "user-message-123", "turn": "user-turn-123", "text": "审核通过。"}
+        self.proof.write_text(json.dumps({
+            "approval_message": approval,
+            "approved_files": {"SKILL.md": digest(self.candidate)},
+        }))
+        self.manifest.write_text(json.dumps({
+            "status": "approved",
+            "approval": {"message": approval["message"], "evidence": self.proof.name, "sha256": digest(self.proof)},
+            "files": {"SKILL.md": {
+                "source": self.candidate.name,
+                "sha256": digest(self.candidate),
+                "base_sha256": self.base,
+            }},
+        }))
+
+    def publish(self):
+        return subprocess.run(["python3", str(SCRIPT), str(self.manifest)],
+                              cwd=self.repo, capture_output=True, text=True)
+
+    def test_writes_exact_file_and_preserves_unrelated_staging(self):
+        (self.repo / "unrelated.txt").write_text("already staged\n")
+        self.git("add", "unrelated.txt")
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.target.read_bytes(), self.candidate.read_bytes())
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), "unrelated.txt")
+        self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"),
+                         (PACKAGE / "SKILL.md").as_posix())
+        self.assertIn("Feiteto-Approval: user-message-123", self.git("log", "-1", "--format=%B"))
+        receipt = json.loads(self.receipt.read_text())
+        self.assertEqual(receipt["status"], "synced")
+        self.assertEqual(receipt["files"]["SKILL.md"]["commit"], self.git("rev-parse", "@{upstream}"))
+
+    def test_failed_push_resumes_same_commit(self):
+        unavailable = self.remote.with_suffix(".offline")
+        self.remote.rename(unavailable)
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(json.loads(self.receipt.read_text())["status"], "committed")
+        approval_commit = self.git("rev-parse", "HEAD")
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2")
+        self.assertNotEqual(self.git("rev-parse", "@{upstream}"), approval_commit)
+        unavailable.rename(self.remote)
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("rev-parse", "HEAD"), approval_commit)
+        self.assertEqual(json.loads(self.receipt.read_text())["status"], "synced")
+
+    def test_one_approval_commits_the_new_attachment_with_its_file(self):
+        name = "references/approved.md"
+        source = self.proof.parent / "attachment.md"
+        source.write_bytes(b"approved attachment\n")
+        proof = json.loads(self.proof.read_text())
+        proof["approved_files"][name] = digest(source)
+        self.proof.write_text(json.dumps(proof))
+        manifest = json.loads(self.manifest.read_text())
+        manifest["approval"]["sha256"] = digest(self.proof)
+        manifest["files"][name] = {"source": source.name, "sha256": digest(source), "base_sha256": None}
+        self.manifest.write_text(json.dumps(manifest))
+
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.repo / PACKAGE / name).read_bytes(), source.read_bytes())
+        paths = self.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").splitlines()
+        self.assertEqual(set(paths), {(PACKAGE / "SKILL.md").as_posix(), (PACKAGE / name).as_posix()})
+        self.assertEqual(self.git("rev-list", "--count", "HEAD"), "2")
+
+    def test_rejects_stale_approval_at_newer_head(self):
+        self.target.write_text("another approved revision\n")
+        self.git("commit", "-am", "Newer baseline")
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("基线", result.stderr)
+        self.assertEqual(self.target.read_text(), "another approved revision\n")
+        self.assertFalse(self.receipt.exists())
+
+    def test_rejects_unrelated_edit_and_unapproved_manifest_version(self):
+        self.target.write_text("local edit\n")
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("工作树改动", result.stderr)
+        self.assertEqual(self.target.read_text(), "local edit\n")
+        manifest = json.loads(self.manifest.read_text())
+        manifest["files"]["SKILL.md"]["sha256"] = self.base
+        self.manifest.write_text(json.dumps(manifest))
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("用户批准的路径或版本", result.stderr)
+        self.assertFalse(self.receipt.exists())

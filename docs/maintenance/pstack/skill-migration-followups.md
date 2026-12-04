@@ -15,3 +15,11 @@
 
 - [ ] **总入口与 PR 交接联测。** 从最终获批的总入口按「按任务选推理级别」派修复角色，先在原操作面复现和自验，再确认只在自验通过后完整读取获批的 Opening a PR。缺必需入口或原操作面时验证对应停点。r3 已按人工批准入库，正式目录中的总入口 r10 已含该章节。见[旧写回预检](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/evidence/writeback-r3/preflight.json)及[隔离入口复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/evidence/native-recovery/r3-entry.md)。
 - [ ] **正式宿主的现场修复验收。** 用 Codex 的实际派工、原现场 TUI 和正式 PR 入口复验。成功用例需有修复 Worker、同一操作面的修前失败和修后通过证据，以及按实际授权的 PR 交接。补验移动端审阅链接。原生隔离 CLI 的正例与错操作面的早停反例已通过，正式覆盖按结案证据回填。
+
+### Opening a PR r4
+
+- [ ] **正式 PR 操作和后续跟进。** 接通差异清理 Skill 后复验提交前调用，接通正式 PR 首查工具后核对真实 forge 的创建与回读。用户要求跟进时，复验同版 Babysit 衔接。本轮 Git/forge 使用本地夹具。[写回证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204/evidence/writeback.json)。
+
+### 总入口采样分流修订
+
+- [ ] **Codex 文本调用读序。** 用最终组合复验普通 `codex exec` 文本提及 Skill 的启动方式。已有采样充分时只进入 Trace，证据不足且已授权时才打开 Runtime。显式选择 Skill 的两条用例已通过。文本调用曾在同一命令提前打开 Runtime。[同版复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/runtime-forensics.md/evidence/explicit-forensics-routing-retest-20261204.json)。

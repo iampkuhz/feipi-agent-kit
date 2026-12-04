@@ -119,9 +119,14 @@
 
 Bug Fix r3 已按同版人工批准提交并同步到 `origin/main` 的 `0ac6e4425daca322c5097d1c8634e155f1294244`。[正式文件](../../../skills/engineering/feipi-engineering-feiteto-mode/playbooks/bug-fix.md) · [写回短回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/receipts/written-back-approved-r3.json) · [收尾待验](skill-migration-followups.md#bug-fix-r3)。
 
+| 本轮补入正式 Git | 获批 SHA-256 | 提交，已同步 `origin/main` |
+| --- | --- | --- |
+| `playbooks/opening-a-pr.md` r4 | `77a03c75504eb3f59ec6025b7b5ca2a542787c0fa7fc2ed5377f373ffa1aee50` | `8ca53e5b4954ef5c6ae729155158849da3562241` · 批准消息 `01a24157-8838-74d0-ac49-020f98b25162` · [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204/evidence/publish-approved.publication.json) |
+| `SKILL.md` 采样分流修订 | `0d3c4897f979cd49e2bc3e9e7d808a663b35fe7e324f665813de351d007bfa71` | `8bf990099f75a8bdc69686fd37b7425c4ecbd123` · Runtime Forensics 会话批准消息 `01a24158-6eaf-7a82-96e1-2515fb4fde71` · [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/runtime-forensics.md/versions/root-explicit-forensics-paths-v3/publish-approved.publication.json) |
+
 当前正式目录只含获批文件。首批已提交并同步到 `origin/main` 的 `5317ea8302a979c029916209446d2972f4be73d6`。未审候选、旧工作副本及测试依赖留在隔离区。分批提交期间从完整隔离组合做联测和安装验收。
 
-| 已提交文件 | 获批 SHA-256 |
+| 首批提交文件 | 首批获批 SHA-256 |
 | --- | --- |
 | `SKILL.md` | `78ce39ee03b323cb367575d101f4ef64a3d35984d458b5e2e4f98912c36b7c15` |
 | `playbooks/autonomous-run.md` | `10f2e5c7ed03ca613cf6ec12113b4c071ee1dc8fcef53f8ac2cdf4b838f92866` |
@@ -135,14 +140,14 @@ Bug Fix r3 已按同版人工批准提交并同步到 `origin/main` 的 `0ac6e44
 
 [批准清单](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/approved-only-fek22j7g/approved-manifest.json) · [提交回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/approved-only-fek22j7g/git-commit.json) · [原工作目录快照](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/approved-only-fek22j7g/prior-package)。
 
-**调度状态：五份审阅窗口已启用，当前超额，停止接收新的文件。** 窗口按本轮已启用的未审完文件去重。已预约、在途、临时受阻和待审均占位。核验同版人工批准才释放一份。旧批已暂停、尚未按本轮授权恢复的归档配对属于历史队列。Runtime Forensics 旧权限轮次已中断，原预约和证据已保留，执行恢复走非交互入口。
+**调度状态：当前占用五份，暂停新增派工。** 其中两份待审，三份受阻。窗口按本轮已启用的未审完文件去重。已预约、在途、临时受阻和待审均占位。核验同版人工批准才释放一份。旧批已暂停、尚未按本轮授权恢复的归档配对属于历史队列。Runtime Forensics 旧权限轮次已中断，原预约和证据已保留，执行恢复走非交互入口。
 
 ```json pstack-review-window
 {
   "batch": "feiteto-terminal-20261203.2la0rqsa",
   "files": {
     "SKILL.md": {
-      "sha256": "78ce39ee03b323cb367575d101f4ef64a3d35984d458b5e2e4f98912c36b7c15",
+      "sha256": "0d3c4897f979cd49e2bc3e9e7d808a663b35fe7e324f665813de351d007bfa71",
       "status": "approved"
     },
     "playbooks/bug-fix.md": {
@@ -155,7 +160,7 @@ Bug Fix r3 已按同版人工批准提交并同步到 `origin/main` 的 `0ac6e44
     },
     "playbooks/opening-a-pr.md": {
       "sha256": "77a03c75504eb3f59ec6025b7b5ca2a542787c0fa7fc2ed5377f373ffa1aee50",
-      "status": "review_ready"
+      "status": "approved"
     },
     "playbooks/runtime-forensics.md": {
       "sha256": "dc5d8a8d7c6688a94f41fccfd9335c152bab31a69c181d567dd1b549517fb4ab",
@@ -186,7 +191,7 @@ Bug Fix r3 已按同版人工批准提交并同步到 `origin/main` 的 `0ac6e44
 }
 ```
 
-**非交互接续。** Runtime Forensics 与 Bug Fix 的旧桌面轮次因操作审批中断。两份均在原配对经非交互 CLI 回签。Bug Fix r3 已交审，Runtime Forensics v3 因 r10 与 Trace 的隔离组合读序失败而受阻。机器窗口为四份待审、三份受阻，共占七份，可派数为零。下一触发是核实同版人工批准或用户明确撤出。即使降至五份，仍保持停止新增。实际轮次记录确认 `approval_policy=never` 和 `sandbox_mode=danger-full-access`，均复用已有窗口占位。[权限核验证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/review-window-recovery-ubd45vxx/permission-recovery.json)。
+**非交互接续快照。** Runtime Forensics 与 Bug Fix 的旧桌面轮次因操作审批中断，两份均在原配对经非交互 CLI 回签。该时点 Bug Fix r3 已交审，Runtime Forensics v3 因 r10 与 Trace 的隔离组合读序失败而受阻。该时点机器窗口为四份待审、三份受阻。实际轮次记录确认 `approval_policy=never` 和 `sandbox_mode=danger-full-access`，均复用已有窗口占位。[权限核验证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/review-window-recovery-ubd45vxx/permission-recovery.json)。
 
 **旧口径盘点快照。** 现行轮次与已交审之和 7 份，已超过 5 份。此前已派发、仍归档暂停且未获同版批准的另有 19 份；台账没有明确撤出记录，按全批历史派工合计 26 份未审完。3 份已核同版批准。已纳入本轮的文件不能通过归档绕开已占的窗口名额。[逐文件对账](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/window-reconciliation-20261204.json)。
 
@@ -246,7 +251,7 @@ PR State 同版审阅包含两个分支文件。[`pr-state-shipping.md`](../../.
 | --- | --- | --- |
 | `SKILL.md` | 整理中 | `claimed` · [回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/SKILL.md/receipts/claimed.json) SHA-256 `f01e48a42029b6c679dd9ac8d76a4ff699cbf2c439f16bffc80b7a9a22671ace` |
 | `worker.md` | 整理中 | `claimed` · [回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/worker.md/receipts/claimed.json) SHA-256 `800b3dfe6efcd52d0c5c69aa442e4243322cdfd1996c6959982bac97fc256f9b` |
-| `playbooks/opening-a-pr.md` | 待审 | `77a03c75504eb3f59ec6025b7b5ca2a542787c0fa7fc2ed5377f373ffa1aee50` · [短回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/receipts/review_ready-resume-20261204-rolling.json) SHA-256 `7c46986559ba3bf066503e4dc1b670fb100d52adc201e2d0e3ce5f944da00a05` · [证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204/evidence/handoff.json) · 根 r10、Worker R6、PR State 独立分支版联测已通过，真实 forge 与 watcher 待各自接通验证，写回等待本版用户批准。 · 历史：[领取回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/receipts/claimed-resume-20261204-rolling.json) SHA-256 `90e95160d5f45e649fa905a5e46148cd4f25a1127d26f3ed392425911ded0b52` · 历史：已提交原配对 `01a23c3f-5c49-77c0-934c-627fb09007dd`，[派工单](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204-rolling.json) · 历史：[本轮派工](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204-rolling.json) · 沿 Opening r4 恢复，已审阅的总入口 r10、Worker R6 和 PR State 独立分支版均可用于隔离联测。复验仅备稿与明确开件、未知 base、draft/ready 以及最新状态首查。 · 历史：`claimed` · [回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/receipts/claimed.json) SHA-256 `14df674565ec4fccfe4fea7bf6eae27762c1227b986aba8039033d6d8f2b336e` |
+| `playbooks/opening-a-pr.md` | 已通过，已提交 | r4 `77a03c75504eb3f59ec6025b7b5ca2a542787c0fa7fc2ed5377f373ffa1aee50` · `8ca53e5b4954ef5c6ae729155158849da3562241` · [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204/evidence/publish-approved.publication.json) · [收尾待验](skill-migration-followups.md#opening-a-pr-r4) · 历史：[领取回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/receipts/claimed-resume-20261204-rolling.json) SHA-256 `90e95160d5f45e649fa905a5e46148cd4f25a1127d26f3ed392425911ded0b52` · 历史：已提交原配对 `01a23c3f-5c49-77c0-934c-627fb09007dd`，[派工单](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204-rolling.json) · 历史：[本轮派工](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204-rolling.json) · 沿 Opening r4 恢复，已审阅的总入口 r10、Worker R6 和 PR State 独立分支版均可用于隔离联测。复验仅备稿与明确开件、未知 base、draft/ready 以及最新状态首查。 · 历史：`claimed` · [回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/receipts/claimed.json) SHA-256 `14df674565ec4fccfe4fea7bf6eae27762c1227b986aba8039033d6d8f2b336e` |
 | `playbooks/bug-fix.md` | 已通过，已提交 | r3 `158715c333bbf660063d483ec32a76eaf3dae819f3d392917160d35d7ef7763f` · [批准回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/receipts/approved-r3.json) · [写回短回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/receipts/written-back-approved-r3.json) · [收尾待验](skill-migration-followups.md#bug-fix-r3) |
 | `playbooks/perf-issue.md` | 整理中 | `claimed` · [回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/perf-issue.md/receipts/claimed.json) SHA-256 `d53bfd10d6d99178a9312bbf00aed5a88bcf71d29bb69507f1217cfef507810e` · 预检通过，独立预检与 30 项规则指纹见 evidence/dispatch-check；开始固定原件。 |
 | `playbooks/babysit.md` | 整理中 | `claimed` · [回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/babysit.md/receipts/claimed.json) SHA-256 `3c9119074e12223ed5341540daf9eab8a33eb5ba2ba322343c761b253b0f2071` · 独立 dispatch 预检通过，证据见 evidence/dispatch-check；开始固定来源并接入 PR State r4。 |
