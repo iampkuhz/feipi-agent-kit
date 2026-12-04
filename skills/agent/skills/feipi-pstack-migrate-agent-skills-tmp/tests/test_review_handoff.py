@@ -684,6 +684,34 @@ class ReviewHandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "低于一半的任务需要"):
             self.check("review")
 
+    def test_all_investigations_can_read_a_verified_shared_contract(self):
+        ref = "references/project-context.md"
+        call = self.set_reference_example(f"取证前整读 `{ref}`。")
+        call.update(ref=ref, target=self.artifact(f"final/{ref}", "## 目标项目\n按当前 checkout 核取证路径。\n"))
+        cost = self.set_read_cost(call, ref)
+        cost["sample"]["tasks"] = {"可识别的调查": True, "入口有歧义的调查": True}
+        cost["scenario"] = "可识别的调查"
+        del cost["trigger"], cost["inactive"]
+        with self.assertRaisesRegex(ValueError, "至少一半的任务需要"):
+            self.check("references")
+
+        reason = "项目身份和证据路径由不同路线共享维护。"
+        self.set_review_text(cost["reason"] + reason)
+        consumer = self.artifact("final/SKILL.md", f"确认 checkout 前读 `{ref}`。\n")
+        cost["shared"] = {"reason": reason, "consumer": consumer, "line": 1}
+        self.check("references")
+        self.check("review")
+        cost["shared"]["consumer"] = self.artifact("final/SKILL.md", "确认 checkout 后继续。\n")
+        with self.assertRaisesRegex(ValueError, "没有引用同一实际目标"):
+            self.check("references")
+
+    def test_reference_gate_runs_before_requiring_final_check_receipts(self):
+        self.set_reference_example("方案不明时先读 `playbooks/prototype.md`。")
+        del self.record["checks"], self.record["sentence_review"]
+        self.check("references")
+        with self.assertRaisesRegex(ValueError, "缺少终稿试读、入口或交付检查"):
+            self.check("review")
+
     def test_review_rejects_copied_target_prose_even_with_a_pass_receipt(self):
         self.set_reference_example("先读 `playbooks/prototype.md`。\n先在独占目录制作两种一次性原型并用真实入口比较两者输出。")
         with self.assertRaisesRegex(ValueError, "候选 L2 复述执行引用目标 playbooks/prototype.md L2"):

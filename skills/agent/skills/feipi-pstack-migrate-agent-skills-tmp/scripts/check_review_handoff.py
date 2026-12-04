@@ -443,7 +443,24 @@ def checked_read_trace(root, trace, current_file, label):
     return reads
 
 
-def check_read_cost(root, read_cost, review_body, current_file, caller_line, target, label):
+def check_shared_read(root, package, current_file, target, shared, review_line, label):
+    require(isinstance(shared, dict), f"{label} 缺共享规则的实际用途和另一调用者")
+    reason, number = shared.get("reason"), shared.get("line")
+    require(nonempty(reason) and reason.strip() in review_line and type(number) is int and package is not None,
+            f"{label} 缺审阅稿中的共享承接理由及调用位置")
+    files, _ = checked_files(root, {"consumer": shared.get("consumer")}, {"consumer"}, label)
+    consumer = files["consumer"]
+    require(consumer.is_relative_to(package) and consumer.suffix == ".md"
+            and consumer not in {package / current_file, package / target},
+            f"{label} 须提供同一冻结包内的另一 Markdown 调用者")
+    body = markdown_body(consumer.read_text(encoding="utf-8").splitlines())
+    line = body.get(number, "")
+    exact = {span[2].partition("#")[0] for span in CODE_SPAN.finditer(line)}
+    exact.update(DOCUMENT_LINK.findall(CODE_SPAN.sub(" ", line)))
+    require(target in exact, f"{label} 的另一调用者在所报位置没有引用同一实际目标")
+
+
+def check_read_cost(root, read_cost, review_body, current_file, caller_line, target, label, *, package=None):
     require(isinstance(read_cost, dict), f"{label} 缺拆分理由和实际读链")
     number, reason = read_cost.get("review_line"), read_cost.get("reason")
     visible = review_body.get(number, "").lstrip() if type(number) is int else ""
@@ -465,11 +482,17 @@ def check_read_cost(root, read_cost, review_body, current_file, caller_line, tar
     if target is None:
         require(majority, f"{label} 低于一半的任务需要，细则应进入有明确触发的分支")
         return
-    require(not majority, f"{label} 至少一半的任务需要，规则或常用索引应留在当前文件")
+    shared = read_cost.get("shared")
+    require(not majority or shared is not None, f"{label} 至少一半的任务需要，规则或常用索引应留在当前文件")
+    require(target in after, f"{label} 改后读链未到达本条目标")
+    if shared is not None:
+        check_shared_read(root, package, current_file, target, shared, visible, label)
+        if all(tasks.values()):
+            require("inactive" not in read_cost, f"{label} 样本全命中时不得填跳过场景")
+            return
     trigger = read_cost.get("trigger")
     require(nonempty(trigger) and trigger.strip() in caller_line and target not in trigger,
             f"{label} 缺当前文件中的分支触发条件")
-    require(target in after, f"{label} 改后读链未到达本条目标")
     inactive = read_cost.get("inactive")
     require(isinstance(inactive, dict) and nonempty(inactive.get("scenario"))
             and tasks.get(inactive["scenario"]) is False, f"{label} 缺本条引用的独立跳过场景")
@@ -574,7 +597,7 @@ def check_reference_review(root, record, paths, artifacts, authors):
                 try:
                     check_read_cost(root, call.get("read_cost"), review_body, record["file"], body[number],
                                     path.relative_to(boundary).as_posix(),
-                                    f"候选 L{number} {ref}")
+                                    f"候选 L{number} {ref}", package=boundary if boundary == skill_root else None)
                 except (OSError, ValueError) as error:
                     read_cost_failures.append(str(error))
     if missing := sorted(expected.keys() - seen):
@@ -630,6 +653,10 @@ def check_final(root, record, owners, file, original_digest):
     require(checks["readthrough"]["owner"] not in {record["plan"]["author"], record["plan"]["writer"]},
             "终稿试读须由独立核验者执行")
     check_sentence_review(root, record.get("sentence_review"), artifacts)
+    check_execution_references(root, record, paths, artifacts)
+
+
+def check_execution_references(root, record, paths, artifacts):
     authors = {record["plan"][role].strip() for role in ("author", "writer")}
     check_skill_calls(root, record.get("skill_calls"), paths, artifacts, record.get("upstream"), authors=authors)
     check_reference_review(root, record, paths, artifacts, authors)
@@ -758,12 +785,16 @@ def check_record(register, packet, mode):
     verify_candidate(paths["candidate"], file)
     if mode == "review":
         check_final(packet.parent, record, owners, file, fingerprints["original"])
+    elif mode == "references":
+        final_paths, final_artifacts, _ = review_inputs(packet.parent, record, file)
+        require(final_artifacts["original"] == fingerprints["original"], "交审原件与首稿冻结的原件指纹不一致")
+        check_execution_references(packet.parent, record, final_paths, final_artifacts)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     stages = parser.add_subparsers(dest="stage", required=True)
-    for stage in ("dispatch", "plan", "review"):
+    for stage in ("dispatch", "plan", "references", "review"):
         command = stages.add_parser(stage)
         command.add_argument("register", type=Path)
         command.add_argument("packet", type=Path)
