@@ -27,11 +27,11 @@ class ApprovedFile:
 
 
 def git(*args, check=True):
-    return subprocess.run(["git", *args], capture_output=True, check=check)
+    return subprocess.run(["git", "--literal-pathspecs", *args], capture_output=True, check=check)
 
 
 def blob_digest(revision):
-    result = git("show", revision, check=False)
+    result = git("cat-file", "blob", revision, check=False)
     return sha256(result.stdout).hexdigest() if result.returncode == 0 else None
 
 

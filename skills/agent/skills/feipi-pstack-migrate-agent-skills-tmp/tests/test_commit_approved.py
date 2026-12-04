@@ -141,13 +141,19 @@ class PublishApprovalTest(unittest.TestCase):
         first = "skills/engineering/feipi-example-one/SKILL.md"
         second = "skills/engineering/feipi-example-two/SKILL.md"
         runner = "skills/engineering/feipi-example-two/tests/run.sh"
+        reference = "docs/pstack/example[1].md"
+        neighbor = self.repo / "docs/pstack/example1.md"
+        neighbor.parent.mkdir(parents=True)
+        neighbor.write_text("leave the unapproved file untracked\n")
         script = self.proof.parent / "runner.sh"
         script.write_text("#!/bin/sh\nexit 0\n")
-        self.write_kit_approval({first: self.candidate, second: self.candidate, runner: script}, [runner])
+        sources = {first: self.candidate, second: self.candidate, runner: script, reference: self.candidate}
+        self.write_kit_approval(sources, [runner])
         result = self.publish()
         self.assertEqual(result.returncode, 0, result.stderr)
         receipt = json.loads(self.receipt.read_text())
-        self.assertEqual(set(receipt["files"]), {first, second, runner})
+        self.assertEqual(set(receipt["files"]), set(sources))
+        self.assertIn(f"?? {neighbor.relative_to(self.repo)}", self.git("status", "--short"))
         commit = self.git("rev-parse", "@{upstream}")
         self.assertEqual({item["commit"] for item in receipt["files"].values()}, {commit})
         self.assertTrue(self.git("ls-tree", "HEAD", "--", runner).startswith("100755 "))
