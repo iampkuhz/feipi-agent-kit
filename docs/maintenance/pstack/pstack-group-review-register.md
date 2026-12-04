@@ -16,7 +16,9 @@
 
 正式候选 SKILL.md 启用项目级安装。跨组修改同一 registry 时先合成、验证并冻结同一版本，再发一次确认。[当前 registry 重叠核对](../../../tmp/pstack-grouped-20261205.11ij4iz0/shared-registry-preflight.json)
 
-本轮三项核验已收件。后续组合沿同一 registry 基线合成，验证稳定 principle-* ID 与精确 Workbench 选择器，并补正式 Teach 装配。Model the Domain 的消费触发由 Feiteto 总入口收尾收窄至跨文件重复假定。首批 469 路径原冻结清单继续待同版批准。
+首批 469 路径原冻结清单继续待同版批准。隔离 registry 按正式 `0edc5cdc`、首批 `c2023a6b`、叠加后 `0a255a3a` 依次装配。第二批交审前以实际发布的首批 registry 字节为基线重新核验，保留首批入口。 [Workbench 回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0415.t_4dqfqc/assembly/receipt.json) · [同版 Teach 回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0415.t_4dqfqc/teach/receipt.json)
+
+Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧载荷一致、项目安装及用户级排除、生成副本忽略。Teach 在同版隔离装配原生读取冻结 Unslop。Model the Domain 仅收窄总入口一处，四个原生对照通过。另有总入口同文件修订时，先合成并复验实际整文件，再以该版交审。 [消费者回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0415.t_4dqfqc/consumer/receipt.json)
 
 ### 收件要求
 
