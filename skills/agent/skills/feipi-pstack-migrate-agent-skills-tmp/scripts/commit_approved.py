@@ -16,6 +16,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
 KIT_PATHS = {"skills", "tools", "rules", "runtimes", "components", "docs"}
 REGISTRY_SUPPORT = {
+    ".gitignore",
     "scripts/harness/validate_registry.py",
     "harness/schemas/skill-registry.schema.json",
     "scripts/workbench/main.py",
@@ -75,10 +76,11 @@ def approved_paths(proof, files, field):
 
 
 def kit_publication_path(path):
+    if path.as_posix() in REGISTRY_SUPPORT:
+        return True
     if len(path.parts) < 2 or any(part in LOCAL_ONLY for part in path.parts):
         return False
-    return (path.parts[0] in KIT_PATHS or path.as_posix() in REGISTRY_SUPPORT
-            or path.is_relative_to(Path("assets/skill-icons")))
+    return path.parts[0] in KIT_PATHS or path.is_relative_to(Path("assets/skill-icons"))
 
 
 def new_skill_entry(path, head):

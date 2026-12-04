@@ -207,6 +207,7 @@ class PublishApprovalTest(unittest.TestCase):
         registry_check = "scripts/harness/validate_registry.py"
         registry_schema = "harness/schemas/skill-registry.schema.json"
         workbench_entry = "scripts/workbench/main.py"
+        installation_ignore = ".gitignore"
         icon = "assets/skill-icons/sample.png"
         skill_icon = "skills/engineering/feipi-example/assets/sample.png"
         link = self.proof.parent / "local-icon-link"
@@ -214,6 +215,7 @@ class PublishApprovalTest(unittest.TestCase):
         link.symlink_to(link_target)
         self.write_kit_approval(
             {registry_check: self.candidate, registry_schema: self.candidate, workbench_entry: self.candidate,
+             installation_ignore: self.candidate,
              icon: self.candidate, skill_icon: link}, [], [skill_icon]
         )
         result = self.publish()
