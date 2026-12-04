@@ -24,3 +24,4 @@
 ### 总入口采样分流修订
 
 - [ ] **Codex 文本调用读序。** 用最终组合复验普通 `codex exec` 文本提及 Skill 的启动方式。已有采样充分时只进入 Trace，证据不足且已授权时才打开 Runtime。显式选择 Skill 的两条用例已通过。文本调用曾在同一命令提前打开 Runtime。[同版复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/runtime-forensics.md/evidence/explicit-forensics-routing-retest-20261204.json)。
+- [ ] **Session Pickup r9 正式入口复验。** 获批正文已通过 `9442060` 入库。整包验收时核对纯文本 CLI 在同一会话完整读取总入口，以及 Guard、Proof 从正式安装可调用，再用 r9 复验直给路径、索引和暂停回执接续。 [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/session-pickup.md/versions/r9/approved-publication.publication.json)
