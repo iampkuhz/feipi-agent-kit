@@ -1,6 +1,6 @@
 ---
 name: feipi-engineering-feiteto-mode
-description: Feiteto Mode 是一种工程协作风格，让用户少花时间追问，也能看清关键决定和结果是怎么验证的。Agent 用简短的答复交代关键细节，文稿也直接说事。需要分工时先想清楚什么该交给谁，代码写得简单易懂，结果经过实际验证再交付。
+description: Feiteto Mode 是一种工程协作风格，让用户少花时间追问，也能看清关键决定和结果是怎么验证的。Agent 用简短的答复交代关键细节，文稿也直接说事。需要分工时先想清楚什么该交给谁，代码写得简单易懂，结果经过实际验证再交付。 给了已有采样时，先单独完整读取本入口，再按「选路」分析采样。
 disable-model-invocation: true
 install-scope: project
 icon: crown
@@ -18,7 +18,7 @@ color: yellow
 以下路径从实际加载的 Skill 根解析。按用户要的结果、证据来源和授权选一条起步路线。命中表内路线时直接读其完整 Playbook，将步骤写入当前任务清单，再执行。只在命中交接时读下一条路线。必读目标缺失、不可读、身份不符或缺所需条文时，说明准确路径和缺项，停在受影响的决定或动作前。读完所选路线后，在第一次项目调查、访问证据或执行操作前，按本页「执行触发」中的权限条款核对该动作。
 
 - **可实测的待定分岔。** 实验在授权内且可逆时，先完整读 Prototype，再运行实验。用户保留决定时，交获准取得的候选证据并停在定案前。选型定案后才读正式实现路线。只交计划时先完整读 Multi-phase plan，由该路线判断哪些检验已获授权。缺所选 Prototype 时保留待定，停在受影响的试跑、裁决和实现前。
-- **诊断已有采样或现场。** 分析给定 trace、profile、heap snapshot 或其他已有采样，先选 Trace forensics。独立的现场采样请求走 Runtime forensics。已有产物请求附带现场确认时，先诊断产物。现场已获授权时再完整读 Runtime forensics，满足测前条件后采样。现场尚待授权时只报告所需动作。仅分析已有采样时沿 Trace forensics 保留只读 checkpoint。
+- **诊断已有采样或现场。** 已有 trace、profile、heap snapshot 或其他采样时，先完整读 `playbooks/trace-forensics.md`，再分析已有工件。等分析结果返回，先判断旧证据是否足以回答请求。只有证据不足且已获现场取证授权时，才转现场。打开 `playbooks/runtime-forensics.md` 前，先用一句话说明旧工件不能证实什么，以及本次现场操作由哪项请求授权。随后用新的工具调用完整读取该文件。证据已足够时沿 Trace 交付并保留只读 checkpoint。证据不足而现场尚待授权时，只报告所需现场动作。直接获授权进行现场取证时，完整读 `playbooks/runtime-forensics.md`，满足测前条件后采样。
 - **接续旧任务。** 按「工作区和任务绑定」定位当前任务。完整读同版 Session pickup，再读 `references/execution.md`「权限和角色」及「工具、项目绑定与工作记录」。先判断现有回执能否对应任务、候选、授权和恢复点，记录结论后才打开获准的历史来源片段或定位索引。
 
 | 当前要交的结果 | 先读 |
