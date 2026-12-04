@@ -46,14 +46,19 @@ def read_metadata(entry):
                 break
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
-            # Only name and description are consumed by the index. Leave extension
-            # fields and nested YAML to the Skill package and its actual consumers.
+            # Read only the top-level fields consumed by the registry and installer.
             key, _, value = line.rstrip().partition(":")
-            if key not in {"name", "description"}:
+            if key not in {"name", "description", "install-scope"}:
                 continue
             if key in fields:
                 raise ValueError(f"入口 frontmatter 字段重复：{key} → {entry}")
             value = value.strip()
+            if key == "install-scope":
+                scope = re.fullmatch(r"""(['"]?)(user|project)\1(?:[ 	]+#.*)?""", value)
+                if scope is None:
+                    raise ValueError(f"install-scope 须为 user 或 project：{entry}")
+                fields[key] = scope[2]
+                continue
             if len(value) > 1 and value[0] in ("'", '"') and value[-1] == value[0]:
                 value = value[1:-1]
             fields[key] = value
@@ -61,6 +66,7 @@ def read_metadata(entry):
             raise ValueError(f"入口 frontmatter 缺少结束符：{entry}")
     if not fields.get("name") or not fields.get("description"):
         raise ValueError(f"入口缺少 name 或 description：{entry}")
+    fields.setdefault("install-scope", "user")
     return fields
 
 
@@ -113,7 +119,9 @@ def parse_registry(root):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--paths", action="store_true", help="输出供安装器使用的绝对 Skill 路径")
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument("--paths", action="store_true", help="输出全部 Skill 的绝对路径")
+    output.add_argument("--user-paths", action="store_true", help="输出可安装到用户级的 Skill 绝对路径")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     try:
@@ -121,9 +129,10 @@ def main():
     except (OSError, ValueError) as error:
         print(f"[FAIL] {error}", file=sys.stderr)
         return 1
-    if args.paths:
+    if args.paths or args.user_paths:
         for entry in entries:
-            print(root / entry["path"])
+            if args.paths or entry["install-scope"] == "user":
+                print(root / entry["path"])
     else:
         print(f"Registry validation: PASS ({len(entries)} skills)")
     return 0

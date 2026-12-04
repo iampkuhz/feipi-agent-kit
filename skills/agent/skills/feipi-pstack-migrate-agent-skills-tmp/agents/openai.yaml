@@ -1,9 +1,9 @@
-version: 2
+version: 4
 interface:
   display_name: "FeiPi Pstack Agent Migration Skill TMP"
   short_description: "执行当前批次 Skill 候选的起稿、修订和逐份交审。"
   icon_small: "./assets/skill-govern.png"
   icon_large: "./assets/skill-govern.png"
-  default_prompt: "用 $feipi-pstack-migrate-agent-skills-tmp 继续本轮 Skill 候选迁移，先定位当前文件和适用的阶段。"
+  default_prompt: "用 $feipi-pstack-migrate-agent-skills-tmp 继续本轮 Skill 候选迁移，先识别总控或已配对的单文件会话，再按当前任务接续。"
 policy:
-  allow_implicit_invocation: true
+  allow_implicit_invocation: false

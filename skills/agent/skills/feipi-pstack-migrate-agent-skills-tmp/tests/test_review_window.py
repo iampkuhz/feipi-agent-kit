@@ -1,0 +1,81 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "review_window.py"
+BATCH = "fixture"
+VERSION = "1" * 64
+
+
+class ReviewWindowTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.register = self.root / "register.md"
+
+    def ledger(self, *states, paused=False):
+        files = {
+            f"{i}.md": {"status": status, "sha256": VERSION}
+            for i, status in enumerate(states)
+        }
+        self.register.write_text(
+            "# 台账\n\n```json pstack-review-window\n"
+            + json.dumps({"batch": BATCH, "paused": paused, "files": files})
+            + "\n```\n", encoding="utf-8",
+        )
+
+    def call(self, *arguments):
+        return subprocess.run(
+            [sys.executable, str(SCRIPT), str(self.register), *map(str, arguments)],
+            cwd=self.root, text=True, capture_output=True, check=False,
+        )
+
+    def receipt(self, file, status, version=VERSION):
+        evidence = self.root / "evidence.md"
+        evidence.write_text("确认或交审定位\n", encoding="utf-8")
+        path = self.root / f"{status}.json"
+        path.write_text(json.dumps({
+            "task": {"file": file, "batch": BATCH},
+            "status": status, "sha256": version, "evidence": evidence.name,
+        }), encoding="utf-8")
+        return path
+
+    def test_full_window_does_not_reopen_on_delivery_or_block(self):
+        self.ledger("review_ready", "review_ready", "review_ready", "claimed", "reserved")
+        self.assertNotEqual(self.call("reserve", "new.md").returncode, 0)
+        self.assertEqual(self.call("record", self.receipt("3.md", "review_ready")).returncode, 0)
+        self.assertEqual(self.call("record", self.receipt("4.md", "blocked")).returncode, 0)
+        self.assertEqual(json.loads(self.call("status").stdout)["available"], 0)
+        self.assertEqual(self.call("record", self.receipt("4.md", "review_ready")).returncode, 0)
+        self.assertNotEqual(self.call("reserve", "new.md").returncode, 0)
+
+    def test_only_same_version_approval_opens_one_place(self):
+        self.ledger(*["review_ready"] * 5)
+        self.assertNotEqual(self.call("record", self.receipt("0.md", "approved", "2" * 64)).returncode, 0)
+        approved = self.receipt("0.md", "approved")
+        self.assertEqual(self.call("record", approved).returncode, 0)
+        self.assertEqual(self.call("reserve", "new.md").returncode, 0)
+        self.assertEqual(self.call("record", approved).returncode, 0)
+        self.assertNotEqual(self.call("reserve", "extra.md").returncode, 0)
+        self.assertNotEqual(self.call("record", self.receipt("0.md", "claimed")).returncode, 0)
+
+    def test_two_claimants_share_one_remaining_slot(self):
+        self.ledger(*["claimed"] * 4)
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(lambda file: self.call("reserve", file), ["a.md", "b.md"]))
+        self.assertEqual(sum(result.returncode == 0 for result in results), 1)
+        self.assertEqual(json.loads(self.call("status").stdout)["occupied"], 5)
+
+    def test_pause_overflow_and_duplicate_admissions(self):
+        for states, paused in ((["review_ready"] * 7, False), ([], True)):
+            with self.subTest(paused=paused):
+                self.ledger(*states, paused=paused)
+                self.assertNotEqual(self.call("reserve", "new.md").returncode, 0)
+        self.ledger("claimed")
+        self.assertNotEqual(self.call("reserve", "0.md").returncode, 0)

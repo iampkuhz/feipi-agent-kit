@@ -1,0 +1,7 @@
+# Defaults for the trusted Kit project. File review still precedes formal writeback.
+approval_policy = "never"
+sandbox_mode = "danger-full-access"
+
+# Allow the batch coordinator to create its file chats.
+[plugins."codex-app-tools@openai-bundled".mcp_servers.codex_app.tools.create_thread]
+approval_mode = "approve"

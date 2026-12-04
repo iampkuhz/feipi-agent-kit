@@ -73,7 +73,7 @@ class InstallOutputTests(unittest.TestCase):
             )
 
         for args, installed in ((["--agent", "codex"], self.codex / "skills"),
-                                (["--agent", "codex", "--dir", str(self.project)], self.project / ".codex/skills")):
+                                (["--agent", "codex", "--dir", str(self.project)], self.project / ".agents/skills")):
             with self.subTest(args=args):
                 self.run_installer(*args)
                 for name in skills:
@@ -216,7 +216,7 @@ class InstallOutputTests(unittest.TestCase):
         result = subprocess.run(['bash', 'scripts/install_skills.sh', '--agent', 'codex', '--skill', 'missing'],
                                 cwd=self.repo, env=self.env, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('未注册', result.stderr)
+        self.assertIn('当前安装范围内没有 Skill：missing', result.stderr)
         self.assertFalse(self.codex.exists())
 
     def test_install_succeeds_without_ripgrep(self):

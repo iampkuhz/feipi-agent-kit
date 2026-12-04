@@ -148,7 +148,7 @@ elif args == ['--version']:
         p = self.run_script("tools/gateway/litellm/scripts/litellm.sh", "up")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertTrue((self.data / "postgres").is_dir())
-        self.assertTrue((self.data / "litellm/chatgpt-tokens").is_dir())
+        self.assertEqual([d.name for d in self.data.iterdir()], ["postgres"])
         self.assertNotIn("/Users/zhehan", p.stdout)
 
     def test_litellm_status_is_read_only(self):
@@ -157,8 +157,8 @@ elif args == ['--version']:
         self.assertFalse(self.data.exists())
         self.assertTrue(any(row["args"][-1:] == ["ps"] for row in self.calls()))
 
-    @unittest.skipUnless(shutil.which("docker-compose"), "Token Plan 隔离校验需要 docker-compose 客户端")
-    def test_litellm_only_loads_token_plan_key_from_home_env(self):
+    @unittest.skipUnless(shutil.which("docker-compose"), "LiteLLM 隔离校验需要 docker-compose 客户端")
+    def test_litellm_loads_token_plan_and_omlx_from_home_env(self):
         # 走真实启动脚本，但将 up 替换成静态 config；项目文件和旧 shell 值都不能生效。
         root = self.base / "isolated repo"
         for relative in ["tools/gateway/litellm/scripts/litellm.sh", "tools/lib/podman.sh",
@@ -185,7 +185,8 @@ raise SystemExit(p.returncode)
                    LITELLM_UPSTREAM_CODE_MODEL_OPENAI_KEY="stale-code-key",
                    BAILIAN_TOKEN_PLAN_API_KEY="stale-token-key",
                    LITELLM_UPSTREAM_TOKEN_PLAN_MODEL_OPENAI_KEY="stale-token-override-key",
-                   LITELLM_UPSTREAM_TOKEN_PLAN_MODEL_OPENAI_NAME="openai/stale-model")
+                   LITELLM_UPSTREAM_TOKEN_PLAN_MODEL_OPENAI_NAME="openai/stale-model",
+                   OMLX_TEXT_MODEL="stale-text-model", OMLX_API_KEY="stale-local-key")
         coding_env = ('BAILIAN_CODING_PLAN_API_KEY="coding-test-key"\n'
                       'BAILIAN_CODING_PLAN_OPENAI_BASE_URL="https://coding.test/v1"\n'
                       'LITELLM_UPSTREAM_CODE_MODEL_ANTHROPIC_KEY=${BAILIAN_CODING_PLAN_API_KEY}\n')
@@ -217,36 +218,33 @@ raise SystemExit(p.returncode)
                                if name.startswith(("BAILIAN_", "LITELLM_UPSTREAM_CODE_MODEL_",
                                                    "LITELLM_UPSTREAM_TOKEN_PLAN_MODEL_"))}
                 self.assertEqual(bailian_env, {"BAILIAN_TOKEN_PLAN_API_KEY": expected_key})
+                self.assertEqual(actual["OMLX_TEXT_UPSTREAM"],
+                                 "openai/Qwen3.5-4B-MLX-4bit")
+                self.assertEqual(actual["OMLX_API_BASE"],
+                                 "http://host.containers.internal:8037/v1")
+                self.assertEqual(actual["OMLX_API_KEY"], "dummy-key")
 
-    def test_litellm_start_only_loads_chatgpt_models_after_authorization(self):
-        namespace = runpy.run_path(str(ROOT / "tools/gateway/litellm/scripts/start-gateway.py"))
-        authorized_models = namespace["authorized_models"]
-        deepseek = {"model_name": "litellm-token-plan-deepseek",
-                    "litellm_params": {"model": "openai/deepseek-v4.1-flash-1017"}}
-        chatgpt = {"model_name": "gpt-5.5", "litellm_params": {"model": "chatgpt/gpt-5.5"}}
-        models = [deepseek, chatgpt]
-        auth = self.base / "auth.json"
-        self.assertEqual(authorized_models(models, auth), [deepseek])
-        auth.write_text('{"device_code_requested_at": 1}')
-        self.assertEqual(authorized_models(models, auth), [deepseek])
-        auth.write_text('{"access_token": "test-token"}')
-        self.assertEqual(authorized_models(models, auth), models)
+        (self.home / ".env").write_text(
+            'export OMLX_TEXT_MODEL=Qwen3.5-0.8B-MLX-4bit\n'
+            'OMLX_BASE_OPENAI_POD=http://host.containers.internal:18037/v1\n'
+            'OMLX_API_KEY=home-omlx-key\n')
+        p = self.run_script("tools/gateway/litellm/scripts/litellm.sh", "up", env=env, root=root)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        actual = json.loads(output.read_text())["services"]["litellm"]["environment"]
+        self.assertEqual(actual["OMLX_TEXT_UPSTREAM"],
+                         "openai/Qwen3.5-0.8B-MLX-4bit")
+        self.assertEqual(actual["OMLX_API_BASE"],
+                         "http://host.containers.internal:18037/v1")
+        self.assertEqual(actual["OMLX_API_KEY"], "home-omlx-key")
 
     def test_litellm_restart_only_recreates_proxy(self):
-        for command in ["restart", "restart-chatgpt"]:
-            with self.subTest(command=command):
-                before = len(self.calls())
-                p = self.run_script("tools/gateway/litellm/scripts/litellm.sh", command)
-                self.assertEqual(p.returncode, 0, p.stderr)
-                changes = [row["args"] for row in self.calls()[before:]
-                           if row["name"] == "podman" and row["args"][0] in ("exec", "compose")]
-                self.assertEqual(changes[-1][-5:],
-                                 ["up", "-d", "--no-deps", "--force-recreate", "litellm"])
-                if command == "restart-chatgpt":
-                    self.assertEqual(changes[0][:5], ["exec", "litellm-proxy-podman", "python", "-u", "-c"])
-                    self.assertIn("Authenticator().get_access_token()", changes[0][5])
-                else:
-                    self.assertEqual(len(changes), 1)
+        p = self.run_script("tools/gateway/litellm/scripts/litellm.sh", "restart")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        changes = [row["args"] for row in self.calls()
+                   if row["name"] == "podman" and row["args"][0] in ("exec", "compose")]
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0][-5:],
+                         ["up", "-d", "--no-deps", "--force-recreate", "litellm"])
 
     def test_litellm_client_check_loads_home_env_without_export(self):
         (self.home / ".env").write_text('LITELLM_API_KEY_OPENAI="openai-client-key"\n'
@@ -316,10 +314,9 @@ class ComposePortabilityTests(unittest.TestCase):
                             self.assertEqual(services["postgres"]["volumes"][0]["source"], str(expected/"postgres"))
                             proxy = services["litellm"]
                             mounts = {mount["target"]: mount["source"] for mount in proxy["volumes"]}
-                            self.assertEqual(mounts["/app/chatgpt-tokens"], str(expected / "litellm/chatgpt-tokens"))
-                            self.assertEqual(mounts["/app/start-gateway.py"],
-                                             str(ROOT / "tools/gateway/litellm/scripts/start-gateway.py"))
-                            self.assertEqual(proxy["entrypoint"], ["python", "/app/start-gateway.py"])
+                            self.assertEqual(mounts, {"/app/config.yaml":
+                                str(ROOT / "tools/gateway/litellm/config/config.yaml")})
+                            self.assertEqual(proxy["command"][:2], ["--config", "/app/config.yaml"])
                         if "otel-collector" in services:
                             collector = services["otel-collector"]
                             self.assertEqual(collector["volumes"][1]["source"], str(expected / "otel"))

@@ -129,8 +129,8 @@ class MigrationReviewTests(unittest.TestCase):
         mark = chr(96)
         dollar = "$"
         marker = f"{mark}{dollar}{reserved}{mark}"
-        entry.write_text(baseline + f"{marker} 待接通\n", encoding="utf-8")
-        playbook.write_text(f"{marker} 待接通\n", encoding="utf-8")
+        entry.write_text(baseline + f"{marker}\n", encoding="utf-8")
+        playbook.write_text(f"{marker}\n", encoding="utf-8")
 
         def inspect_source():
             return validate(self.manifest, self.root, upstream_root=self.upstream)
@@ -147,7 +147,7 @@ class MigrationReviewTests(unittest.TestCase):
             (f"{mark}{reserved}{mark} 待接通", "行内|反引号"),
             (f"{dollar}{reserved} 待接通", "行内|反引号"),
             (f"{mark}{dollar}feipi-engineering-clean-other-diff{mark} 待接通", "行内|反引号"),
-            (marker, "状态不符"),
+            (f"{marker}（待接通）", "应记入审阅证据"),
         ):
             with self.subTest(broken=broken):
                 playbook.write_text(broken + "\n", encoding="utf-8")
@@ -159,7 +159,7 @@ class MigrationReviewTests(unittest.TestCase):
             playbook.write_text(sample + "\n", encoding="utf-8")
             with self.assertRaises(ValueError):
                 inspect_source()
-        playbook.write_text(marker + "（上游 Skill，待接通）\n", encoding="utf-8")
+        playbook.write_text(marker + "\n", encoding="utf-8")
         self.assertEqual(inspect_source()["driver"]["disposition"], "blocked")
         playbook.write_text(f"{fence}text\n{marker} 待接通\n{fence}\n", encoding="utf-8")
         self.dep["references"] = [location, "opening.md#L2"]
@@ -174,7 +174,7 @@ class MigrationReviewTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "行内|反引号"):
             inspect_source()
         entry.write_text(baseline + actual_marker + " 待接通\n", encoding="utf-8")
-        with self.assertRaisesRegex(ValueError, "状态不符"):
+        with self.assertRaisesRegex(ValueError, "应记入审阅证据"):
             inspect_source()
         entry.write_text(baseline + actual_marker + "\n", encoding="utf-8")
         installed_caller = self.install / self.caller

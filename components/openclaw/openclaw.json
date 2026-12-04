@@ -24,7 +24,7 @@
         "authHeader": true,
         "models": [
           {
-            "id": "litellm-token-plan-deepseek",
+            "id": "bailian_ds",
             "name": "DeepSeek V4.1 Flash (Token Plan)",
             "reasoning": true,
             "input": [
@@ -51,10 +51,10 @@
   "agents": {
     "defaults": {
       "model": {
-        "primary": "litellm/litellm-token-plan-deepseek"
+        "primary": "litellm/bailian_ds"
       },
       "imageModel": {
-        "primary": "litellm/litellm-token-plan-deepseek"
+        "primary": "litellm/bailian_ds"
       },
       "mediaModels": {
         "image": {
@@ -247,7 +247,7 @@
           "allowedSenderIds": [
             "7026716907"
           ],
-          "imageModel": "litellm/litellm-token-plan-deepseek"
+          "imageModel": "litellm/bailian_ds"
         }
       }
     },

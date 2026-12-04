@@ -7,7 +7,10 @@ from hashlib import sha256
 from itertools import combinations
 import json
 from pathlib import Path
+from posixpath import normpath
 import re
+
+from review_window import MARKER, read_window
 
 
 PARTS = {"original", "interpretation", "candidate", "review"}
@@ -17,7 +20,7 @@ OCCURRENCE_KINDS = {"independent", "internal", "mention"}
 SKILL_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 FENCE = re.compile(r" {0,3}(`{3,}|~{3,})(.*)")
 CODE_SPAN = re.compile(r"(?<![`\\])(`+)(?!`)(.*?)(?<!`)\1(?!`)")
-UNCONNECTED = re.compile(r"[ \t]*(?:[（(，,][ \t]*(?:上游(?: Skill|检索)[，,][ \t]*)?)?待接通")
+UNCONNECTED = re.compile(r"[ \t]*(?:[（(，,][ \t]*(?:上游(?: Skill|检索)[，,][ \t]*)?)?(?:待|(?:尚)?未)接通")
 SOURCE_NAME_DELIMITER = re.compile(r"(?<![\\`*_])(`+|\*{1,3}|_{1,3})$")
 SOURCE_SKILL_PREFIX = re.compile(r"\bskill\s+(?:named\s+)?$", re.I)
 SOURCE_SKILL_SUFFIX = re.compile(r"\s+(?:(principle)\s+)?skill\b", re.I)
@@ -52,6 +55,9 @@ RULE_FILES = (
     f"{MIGRATION_SKILL}/scripts/load_glossary_terms.py",
     f"{MIGRATION_SKILL}/scripts/scan_upstream_terms.py",
     f"{MIGRATION_SKILL}/scripts/check_review_handoff.py",
+    f"{MIGRATION_SKILL}/scripts/run_review_check.py",
+    f"{MIGRATION_SKILL}/scripts/review_window.py",
+    f"{MIGRATION_SKILL}/scripts/commit_approved.py",
     f"{MIGRATION_SKILL}/scripts/check_migration.py",
     f"{MIGRATION_SKILL}/scripts/kit_governance.py",
     f"{MIGRATION_SKILL}/scripts/check_standalone_review.py",
@@ -305,9 +311,8 @@ def check_call_marker(reference, body, upstream_names):
         require(identity in upstream_names, f"上游检索词须使用对应独立 Skill 的准确名称：{identity}")
     markers = [span for span in CODE_SPAN.finditer(body[line]) if span[1] == "`" and span[2] == "$" + identity]
     require(markers, f"候选 L{line} 缺少单反引号的 `${identity}` 调用标记")
-    pending = [bool(UNCONNECTED.match(body[line], marker.end())) for marker in markers]
-    require(all(value == (state != "available") for value in pending),
-            f"候选 L{line} 的 `${identity}` 与待接通状态不符")
+    require(not any(UNCONNECTED.match(body[line], marker.end()) for marker in markers),
+            f"候选 L{line} 的 `${identity}` 含接通状态，接通状态应记入审阅证据")
     return line, identity
 
 
@@ -422,6 +427,56 @@ def prose_sentences(line):
     return {sentence for sentence in sentences if len(sentence) >= 16}
 
 
+def checked_read_trace(root, trace, current_file, label):
+    require(isinstance(trace, dict), f"{label} 缺实际读链")
+    files, _ = checked_files(root, {"trace": trace.get("evidence")}, {"trace"}, label)
+    require(files["trace"].stat().st_size > 0, f"{label} 的原始读链为空")
+    reads = trace.get("reads")
+    require(isinstance(reads, list) and reads and all(nonempty(item) for item in reads),
+            f"{label} 缺按实读顺序记录的文件")
+    reads = [normpath(item) for item in reads]
+    require(reads[0] == current_file, f"{label} 须从已加载的当前文件开始")
+    require(trace.get("kind") in ("observed", "fixture"), f"{label} 须标明真实执行或有界夹具")
+    tokens, serial_reads = trace.get("tokens"), trace.get("serial_reads")
+    require(type(tokens) is int and tokens > 0 and type(serial_reads) is int
+            and 0 <= serial_reads <= len(reads), f"{label} 缺实际必读 Token 或串行读取次数")
+    return reads
+
+
+def check_read_cost(root, read_cost, review_body, current_file, caller_line, target, label):
+    require(isinstance(read_cost, dict), f"{label} 缺拆分理由和实际读链")
+    number, reason = read_cost.get("review_line"), read_cost.get("reason")
+    visible = review_body.get(number, "").lstrip() if type(number) is int else ""
+    require(nonempty(reason) and not visible.startswith(">") and reason.strip() in visible,
+            f"{label} 缺本版审阅稿中的拆分理由")
+    scenario = read_cost.get("scenario")
+    require(nonempty(scenario), f"{label} 缺改前、改后的共同任务")
+    sample = read_cost.get("sample")
+    require(isinstance(sample, dict) and nonempty(sample.get("basis")), f"{label} 缺当前文件的代表任务口径")
+    tasks = sample.get("tasks")
+    require(isinstance(tasks, dict) and len(tasks) >= 2
+            and all(nonempty(task) and type(uses) is bool for task, uses in tasks.items())
+            and tasks.get(scenario) is True, f"{label} 缺代表任务及规则命中记录")
+    majority = sum(tasks.values()) * 2 >= len(tasks)
+    checked_read_trace(root, read_cost.get("before"), current_file, f"{label} 改前")
+    after = checked_read_trace(root, read_cost.get("after"), current_file, f"{label} 改后")
+    require(read_cost["before"]["kind"] == read_cost["after"]["kind"],
+            f"{label} 的改前、改后须按同一实跑或夹具口径比较")
+    if target is None:
+        require(majority, f"{label} 低于一半的任务需要，细则应进入有明确触发的分支")
+        return
+    require(not majority, f"{label} 至少一半的任务需要，规则或常用索引应留在当前文件")
+    trigger = read_cost.get("trigger")
+    require(nonempty(trigger) and trigger.strip() in caller_line and target not in trigger,
+            f"{label} 缺当前文件中的分支触发条件")
+    require(target in after, f"{label} 改后读链未到达本条目标")
+    inactive = read_cost.get("inactive")
+    require(isinstance(inactive, dict) and nonempty(inactive.get("scenario"))
+            and tasks.get(inactive["scenario"]) is False, f"{label} 缺本条引用的独立跳过场景")
+    avoided = checked_read_trace(root, inactive, current_file, f"{label} 未命中")
+    require(target not in avoided, f"{label} 未命中场景仍读取本条目标")
+
+
 def check_reference_review(root, record, paths, artifacts, authors):
     candidate_path = paths["candidate"]
     body = markdown_body(candidate_path.read_text(encoding="utf-8").splitlines())
@@ -451,7 +506,9 @@ def check_reference_review(root, record, paths, artifacts, authors):
         source_mentions.add(origin)
     source_seen = set(source_mentions)
     caller = {sentence: number for number, line in body.items() for sentence in prose_sentences(line)}
+    review_body = markdown_body(paths["review"].read_text(encoding="utf-8").splitlines())
     skill_root = candidate_path.parents[len(Path(record["file"]).parts) - 1]
+    read_cost_failures = []
     seen = set()
     for call in calls:
         require(isinstance(call, dict) and type(call.get("line")) is int and nonempty(call.get("ref")),
@@ -511,28 +568,56 @@ def check_reference_review(root, record, paths, artifacts, authors):
                 if duplicated:
                     duplicate_line = min(caller[sentence] for sentence in duplicated)
                     raise ValueError(f"候选 L{duplicate_line} 复述执行引用目标 {ref} L{index}")
+        if package_target is not None and path != candidate_path and path.suffix == ".md":
+            new_read = (origin is None or not re.fullmatch(DOCUMENT_PATH, origin[1]) or call.get("mapping"))
+            if new_read or "read_cost" in call:
+                try:
+                    check_read_cost(root, call.get("read_cost"), review_body, record["file"], body[number],
+                                    path.relative_to(boundary).as_posix(),
+                                    f"候选 L{number} {ref}")
+                except (OSError, ValueError) as error:
+                    read_cost_failures.append(str(error))
     if missing := sorted(expected.keys() - seen):
         number, ref = missing[0]
         raise ValueError(f"候选 L{number} {ref} 缺执行引用删项复核")
     if missing := sorted(source_files - source_seen):
         number, ref = missing[0]
         raise ValueError(f"原件 L{number} {ref} 缺候选引用或普通提及依据")
+    require(not read_cost_failures, "\n".join(read_cost_failures))
+    inline = record["reference_review"].get("inline_read_cost", [])
+    require(isinstance(inline, list), "当前文件的阅读成本说明须为数组")
+    for cost in inline:
+        number = cost.get("line") if isinstance(cost, dict) else None
+        require(type(number) is int and number in body, "当前文件的阅读成本未绑定实际条文")
+        check_read_cost(root, cost, review_body, record["file"], body[number], None, f"候选 L{number}")
 
 
-def check_final(root, record, owners, file, original_digest):
+def review_inputs(root, record, file):
     paths, artifacts = checked_files(root, record.get("artifacts"), PARTS, "交审四件")
     verify_candidate(paths["candidate"], file)
-    require(artifacts["original"] == original_digest, "交审原件与首稿冻结的原件指纹不一致")
     consumers = record.get("consumers")
     require(isinstance(consumers, dict), "须声明行为验收所用直接消费者")
     _, consumer_hashes = checked_files(root, consumers, set(consumers), "直接消费者")
     require("candidate" not in consumer_hashes, "candidate 是保留的行为验收输入")
+    return paths, artifacts, consumer_hashes
+
+
+def review_check_inputs(artifacts, consumers):
+    return {
+        "readthrough": artifacts,
+        "entry": {"candidate": artifacts["candidate"], **consumers},
+        "delivery": artifacts,
+    }
+
+
+def check_final(root, record, owners, file, original_digest):
+    paths, artifacts, consumers = review_inputs(root, record, file)
+    require(artifacts["original"] == original_digest, "交审原件与首稿冻结的原件指纹不一致")
     check_groups(root, record.get("group_runs"), owners, record["plan"]["mode"])
     checks = record.get("checks")
     require(isinstance(checks, dict) and set(checks) == {"readthrough", "entry", "delivery"},
             "缺少终稿试读、入口或交付检查回执")
-    required = {"readthrough": artifacts, "entry": {"candidate": artifacts["candidate"], **consumer_hashes},
-                "delivery": artifacts}
+    required = review_check_inputs(artifacts, consumers)
     for name, check in checks.items():
         require(isinstance(check, dict) and nonempty(check.get("owner")), f"{name} 缺少核验人")
         status = check.get("status")
@@ -550,9 +635,97 @@ def check_final(root, record, owners, file, original_digest):
     check_reference_review(root, record, paths, artifacts, authors)
 
 
-def check_record(register, packet, mode):
+def read_record(packet):
     record = json.loads(packet.read_text(encoding="utf-8"))
     require(isinstance(record, dict), "交接记录必须是 JSON 对象")
+    return record
+
+
+def changed_inputs(previous, current):
+    return sorted(name for name in previous.keys() | current.keys() if previous.get(name) != current.get(name))
+
+
+def review_impact(previous_packet, current_packet):
+    previous = read_record(previous_packet)
+    current = read_record(current_packet)
+    file = current.get("file")
+    require(nonempty(file) and file == previous.get("file"), "须比较同一待审文件的两次冻结")
+    _, old_artifacts, old_consumers = review_inputs(previous_packet.parent, previous, file)
+    _, new_artifacts, new_consumers = review_inputs(current_packet.parent, current, file)
+    old_rules = previous.get("rule_inputs")
+    new_rules = current.get("rule_inputs")
+    for rules in (old_rules, new_rules):
+        require(isinstance(rules, dict) and rules and all(
+            isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in rules.values()
+        ), "两次冻结均须提供实际规约指纹")
+
+    artifacts = changed_inputs(old_artifacts, new_artifacts)
+    consumers = changed_inputs(old_consumers, new_consumers)
+    old_bindings = review_check_inputs(old_artifacts, old_consumers)
+    new_bindings = review_check_inputs(new_artifacts, new_consumers)
+    same_checks = {name: inputs == new_bindings[name] for name, inputs in old_bindings.items()}
+    return {
+        "file": file,
+        "changed_artifacts": artifacts,
+        "changed_consumers": consumers,
+        "changed_rules": changed_inputs(old_rules, new_rules),
+        "changed_upstream": previous.get("upstream") != current.get("upstream"),
+        "changed_pairing": (previous.get("host"), previous.get("thread")) != (
+            current.get("host"), current.get("thread")
+        ),
+        "rebind_checks": [name for name, unchanged in same_checks.items() if not unchanged],
+        "unchanged_check_inputs": [name for name, unchanged in same_checks.items() if unchanged],
+    }
+
+
+def review_context(register, packet):
+    record = read_record(packet)
+    file, host, thread = (record.get(key) for key in ("file", "host", "thread"))
+    require(all(nonempty(value) for value in (file, host, thread)), "交接记录缺少文件或会话配对")
+    check_route(register, file, host, thread)
+    paths, artifacts, consumers = review_inputs(packet.parent, record, file)
+    rules = record.get("rule_inputs")
+    require(isinstance(rules, dict) and rules, "缺少冻结规约指纹")
+    checks = record.get("checks", {})
+    require(isinstance(checks, dict), "三审回执须为对象")
+
+    checkpoint = {}
+    for name, inputs in review_check_inputs(artifacts, consumers).items():
+        check = checks.get(name)
+        if check is None:
+            checkpoint[name] = {"status": "pending"}
+            continue
+        require(isinstance(check, dict) and nonempty(check.get("status")), f"{name} 缺回执状态")
+        evidence = check.get("evidence")
+        path = (packet.parent / evidence).resolve() if nonempty(evidence) else None
+        summary = {
+            "status": check["status"],
+            "inputs_match": check.get("inputs") == inputs,
+            "evidence_available": bool(path and path.is_file() and path.stat().st_size > 0),
+        }
+        if nonempty(check.get("owner")):
+            summary["owner"] = check["owner"]
+        if path:
+            summary["evidence"] = str(path)
+        if name == "entry" and check["status"] == "bounded" and nonempty(check.get("limit")):
+            summary["limit"] = check["limit"]
+        checkpoint[name] = summary
+
+    return {
+        "file": file,
+        "handoff": str(packet.resolve()),
+        "candidate_sha256": artifacts["candidate"],
+        "artifacts": {
+            name: {"path": str(path), "sha256": artifacts[name]} for name, path in paths.items()
+        },
+        "changed_rules": changed_inputs(rules, current_rule_inputs()),
+        "checks": checkpoint,
+    }
+
+
+def check_record(register, packet, mode):
+    record = read_record(packet)
     file, host, thread = (record.get(key) for key in ("file", "host", "thread"))
     if mode == "skill-calls":
         require(nonempty(file), "跨 Skill 引用检查缺少对应文件")
@@ -571,6 +744,10 @@ def check_record(register, packet, mode):
     check_route(register, file, host, thread)
     check_rule_inputs(record)
     if mode == "dispatch":
+        ledger = register.read_text(encoding="utf-8")
+        if MARKER.search(ledger):
+            _, window = read_window(ledger)
+            require(file in window["files"], f"审阅窗口未预约：{file}")
         return
     plan = record.get("plan")
     require(isinstance(plan, dict) and all(nonempty(plan.get(role))
@@ -592,10 +769,22 @@ def main():
         command.add_argument("packet", type=Path)
     stages.add_parser("skill-calls").add_argument("packet", type=Path)
     stages.add_parser("rule-inputs")
+    impact = stages.add_parser("review-impact", help="比较两次冻结的实物和规则输入")
+    impact.add_argument("previous", type=Path)
+    impact.add_argument("packet", type=Path)
+    context = stages.add_parser("review-context", help="读取单文件冻结版的三审接续要点")
+    context.add_argument("register", type=Path)
+    context.add_argument("packet", type=Path)
     args = parser.parse_args()
     try:
         if args.stage == "rule-inputs":
             print(json.dumps(current_rule_inputs(), ensure_ascii=False, indent=2))
+            return
+        if args.stage == "review-impact":
+            print(json.dumps(review_impact(args.previous, args.packet), ensure_ascii=False, indent=2))
+            return
+        if args.stage == "review-context":
+            print(json.dumps(review_context(args.register, args.packet), ensure_ascii=False, indent=2))
             return
         check_record(getattr(args, "register", None), args.packet, args.stage)
     except (ValueError, OSError) as error:

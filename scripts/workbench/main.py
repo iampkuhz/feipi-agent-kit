@@ -101,20 +101,28 @@ def mappings(component):
                 rel = str(src.relative_to(ROOT))
                 result[rel] = (src, RUNTIME/'services'/rel)
     elif component == 'skills':
-        skill_names = {ROOT / entry['path']: entry['name'] for entry in parse_registry(ROOT)}
+        skill_entries = {ROOT / entry['path']: entry for entry in parse_registry(ROOT)}
+        skill_clients = ('codex', 'cursor', 'claude', 'qwen', 'qoder', 'openclaw')
         clients = {client: HOME/('.'+client)/'skills'
-                   for client in ('codex', 'cursor', 'claude', 'qwen', 'qoder', 'openclaw')
-                   if (HOME/('.'+client)).is_dir()}
+                   for client in skill_clients if (HOME/('.'+client)).is_dir()}
+        project_clients = {client: ROOT/('.agents' if client == 'codex' else '.'+client)/'skills'
+                           for client in skill_clients}
         for src in source_files(ROOT/'skills'):
-            directory = next((parent for parent in src.parents if parent in skill_names), None)
+            directory = next((parent for parent in src.parents if parent in skill_entries), None)
             if directory is None:
                 continue
             relative = src.relative_to(directory)
             if any(part in ('maintenance', 'tests', 'evals', 'node_modules', '__pycache__')
                    for part in relative.parts) or relative.suffix == '.pyc':
                 continue
-            name = skill_names[directory]
-            for client, destination in clients.items():
+            entry = skill_entries[directory]
+            name = entry['name']
+            if entry['install-scope'] == 'project':
+                destinations = {client: path for client, path in project_clients.items()
+                                if (path / name / 'SKILL.md').is_file()}
+            else:
+                destinations = clients
+            for client, destination in destinations.items():
                 result[f'{client}/{name}/{relative}'] = (src, destination/name/relative)
     return result
 
@@ -229,9 +237,14 @@ def install(component, agent=None, skill=None):
             roots = [HOME/'.agents/skills']
         paths = roots
         if skill:
-            source = next((ROOT/entry['path'] for entry in parse_registry(ROOT) if entry['name'] == skill), None)
-            if source is None:
+            entry = next((entry for entry in parse_registry(ROOT) if entry['name'] == skill), None)
+            if entry is None:
                 raise ValueError('未找到唯一 skill：'+skill)
+            source = ROOT/entry['path']
+            if entry['install-scope'] == 'project':
+                directory = '.agents' if agent in (None, 'codex') else clients[agent]
+                roots = [ROOT/directory/'skills']
+                skill_args += ['--dir', str(ROOT)]
             # 与安装器一致，只扫描被选 skill 的运行脚本中的直接共享依赖。
             shared = set()
             for script in source.rglob('*.sh'):
@@ -263,7 +276,8 @@ def install(component, agent=None, skill=None):
             receipt_client = 'claude' if agent == 'claudecode' else agent
             pairs = {name: pair for name, pair in mappings(component).items()
                      if (not agent or name.split('/')[0] == receipt_client)
-                     and (not skill or name.split('/')[1] == skill)}
+                     and (not skill or name.split('/')[1] == skill)
+                     and (skill or not pair[1].is_relative_to(ROOT))}
         elif component == 'services':
             snapshot(ROOT/'tools', RUNTIME/'services/tools')
             snapshot(ROOT/'runtimes/fastmcp', RUNTIME/'services/runtimes/fastmcp')

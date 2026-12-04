@@ -60,7 +60,7 @@ def ready(process, url, headers=None):
 
 
 def omlx(base, environment, models):
-    text_model = 'Qwen3.5-0.8B-MLX-4bit'
+    text_model = os.environ.get('OMLX_TEXT_MODEL') or 'Qwen3.5-4B-MLX-4bit'
     speech_model = 'Qwen3-ASR-1.7B-8bit'
     for name in (text_model, speech_model):
         if not any((directory/name/'config.json').is_file() for directory in (models, models/'mlx-community')):
@@ -100,6 +100,8 @@ def omlx(base, environment, models):
         text_id = matches[0]
         response = json.loads(request(endpoint+'/v1/chat/completions', json.dumps({
             'model': text_id, 'messages': [{'role': 'user', 'content': 'Reply with one short greeting.'}],
+            # 文本探针只验证简短的可见输出，避免默认思考耗尽输出额度。
+            'chat_template_kwargs': {'enable_thinking': False},
             'max_tokens': 16, 'temperature': 0}).encode(), dict(headers, **{'Content-Type': 'application/json'}), 180))
         content = response['choices'][0]['message']['content']
         if not content.strip():

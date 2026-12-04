@@ -9,7 +9,9 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from check_review_handoff import MIGRATION_SKILL, check_record, check_route, current_rule_inputs
+from check_review_handoff import (
+    MIGRATION_SKILL, check_record, check_route, current_rule_inputs, review_context, review_impact,
+)
 from codex_review_queue import routes
 
 
@@ -21,6 +23,19 @@ SCANNER = Path(__file__).resolve().parents[1] / "scripts" / "scan_upstream_terms
 
 
 class ReviewHandoffTests(unittest.TestCase):
+    def test_dispatch_requires_reservation_in_the_active_window(self):
+        block = "\n```json pstack-review-window\n{}\n```\n"
+        ledger = self.register.read_text(encoding="utf-8")
+        self.register.write_text(ledger + block.format(json.dumps({
+            "batch": "fixture", "paused": False, "files": {},
+        })), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "审阅窗口未预约"):
+            self.check("dispatch")
+        self.register.write_text(ledger + block.format(json.dumps({
+            "batch": "fixture", "paused": False, "files": {FILE: {"status": "reserved"}},
+        })), encoding="utf-8")
+        self.check("dispatch")
+
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -235,14 +250,14 @@ class ReviewHandoffTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "独立核验者"):
                     self.check(stage)
 
-    def test_skill_calls_can_check_a_historical_pair_without_route_or_other_receipts(self):
-        self.set_skill_example("用 `$feipi-engineering-design`（待接通）定下设计。")
+    def test_skill_calls_can_check_a_pair_without_route_or_other_receipts(self):
+        self.set_skill_example("用 `$feipi-engineering-design` 定下设计。")
         for field in ("host", "thread", "plan", "group_runs", "checks", "sentence_review"):
             del self.record[field]
         self.packet.write_text(json.dumps(self.record), encoding="utf-8")
         check_record(None, self.packet, "skill-calls")
 
-    def test_independent_skill_missing_marker_or_wrong_state_fails(self):
+    def test_independent_skill_missing_marker_or_inline_migration_status_fails(self):
         for candidate, line, message in (
             ("先用 architect 确定设计。", 1, "缺少单反引号"),
             ("先用 $feipi-engineering-design（待接通）。", 1, "缺少单反引号"),
@@ -250,7 +265,8 @@ class ReviewHandoffTests(unittest.TestCase):
             ("示例 `` 内部展示 `$feipi-engineering-design`，待接通 ``。", 1, "缺少单反引号"),
             ("<!-- `$feipi-engineering-design`（待接通） -->", 1, "缺少单反引号"),
             ("~~~md\n`$feipi-engineering-design`（待接通）\n~~~", 2, "正文行号"),
-            ("先用 `$feipi-engineering-design` 确定设计。", 1, "待接通状态不符"),
+            ("先用 `$feipi-engineering-design`（待接通）确定设计。", 1, "应记入审阅证据"),
+            ("先用 `$feipi-engineering-design`（尚未接通）确定设计。", 1, "应记入审阅证据"),
         ):
             with self.subTest(candidate=candidate):
                 self.set_skill_example(candidate)
@@ -263,17 +279,15 @@ class ReviewHandoffTests(unittest.TestCase):
         reference = self.record["skill_calls"]["occurrences"][0]["candidate"][0]
         reference.update(id="architect", state="available")
         self.check("skill-calls")
-        self.set_skill_example("先查 `$architect`（上游 Skill，待接通）。")
+        self.set_skill_example("先调用 `$architect`（上游 Skill，待接通）。")
         reference = self.record["skill_calls"]["occurrences"][0]["candidate"][0]
         reference.update(id="architect", state="upstream-search")
-        self.check("skill-calls")
-        reference["state"] = "available"
-        with self.assertRaisesRegex(ValueError, "待接通状态不符"):
+        with self.assertRaisesRegex(ValueError, "应记入审阅证据"):
             self.check("skill-calls")
         reference.update(id="arena", state="upstream-search")
         with self.assertRaisesRegex(ValueError, "须使用对应独立 Skill 的准确名称"):
             self.check("skill-calls")
-        self.set_skill_example("先查 `$architect`（上游检索，待接通）。")
+        self.set_skill_example("先调用 `$architect`。")
         self.record["skill_calls"]["occurrences"][0]["candidate"][0].update(id="architect", state="upstream-search")
         self.check("skill-calls")
 
@@ -340,14 +354,14 @@ class ReviewHandoffTests(unittest.TestCase):
                 self.set_skill_example("先读本地原则条目。", source=source, hits=[hit], occurrences=[occurrence])
                 with self.assertRaisesRegex(ValueError, "缺少单反引号"):
                     self.check("skill-calls")
-                self.set_skill_example(f"查 `${identity}`（上游 Skill，待接通）。当前先读本地原则。",
+                self.set_skill_example(f"调用 `${identity}`。",
                                        source=source, hits=[hit], occurrences=[occurrence])
                 self.check("skill-calls")
 
     def test_full_principle_id_and_short_alias_at_same_place_need_one_classification(self):
         path = "pstack/skills/principle-model-the-domain/SKILL.md"
         self.set_skill_example(
-            "调用 `$principle-model-the-domain`（上游 Skill，待接通）。",
+            "调用 `$principle-model-the-domain`。",
             source="Use principle-model-the-domain.",
             hits=[
                 {"column": 5, "form": "principle-model-the-domain", "targets": [
@@ -396,7 +410,38 @@ class ReviewHandoffTests(unittest.TestCase):
             **self.receipt("reference-reviewer", self.record["skill_calls"]["inputs"].copy()),
             "calls": [call], "mentions": [], "remaining_restatements": [],
         }
+        if target:
+            self.set_read_cost(call, "playbooks/prototype.md")
         return call
+
+    def set_review_text(self, text):
+        review = self.artifact("review.md", text)
+        self.record["artifacts"]["review"] = review
+        for key in ("readthrough", "delivery"):
+            self.record["checks"][key]["inputs"]["review"] = review["sha256"]
+        self.record["sentence_review"]["reports"]["review"] = self.sentence_report("review", review["sha256"])
+
+    def set_read_cost(self, call, target, *, source=FILE):
+        reason = "普通路径可直接结束，命中当前决定时才查目标；改前与改后读链见回执。"
+        self.set_review_text(reason)
+
+        def trace(name, reads):
+            return {
+                "evidence": self.artifact(f"{name}-trace.json", json.dumps({"reads": reads})),
+                "reads": reads, "tokens": 35 * len(reads), "serial_reads": len(reads) - 1, "kind": "fixture",
+            }
+
+        call["read_cost"] = {
+            "scenario": "需要确定下一步", "review_line": 1, "reason": reason,
+            "sample": {"basis": "从已加载当前文件的三条正常任务选样",
+                       "tasks": {"需要确定下一步": True, "只汇报已确认范围": False, "检查已有结果": False}},
+            "trigger": (self.root / self.record["artifacts"]["candidate"]["path"]).read_text().splitlines()[0]
+            .split("`", 1)[0].split("[", 1)[0].strip(),
+            "before": trace("before", [source]),
+            "after": trace("after", [source, target]),
+            "inactive": {"scenario": "只汇报已确认范围", **trace("inactive", [source])},
+        }
+        return call["read_cost"]
 
     def set_reference_origin(self, text):
         original = self.artifact("original.md", text)
@@ -406,6 +451,71 @@ class ReviewHandoffTests(unittest.TestCase):
             self.record["checks"][key]["inputs"]["original"] = original["sha256"]
         self.set_skill_audit([], [])
         self.record["reference_review"]["inputs"] = self.record["skill_calls"]["inputs"].copy()
+
+    def test_review_context_shows_pending_stale_and_bounded_checks(self):
+        intake = f"{MIGRATION_SKILL}/references/intake.md"
+        self.record["rule_inputs"][intake] = "0" * 64
+        del self.record["checks"]["delivery"]
+        readthrough = self.record["checks"]["readthrough"]
+        readthrough["inputs"]["review"] = "0" * 64
+        (self.root / readthrough["evidence"]).unlink()
+        entry = self.record["checks"]["entry"]
+        entry["status"] = "bounded"
+        entry["limit"] = "只覆盖本地夹具"
+        self.packet.write_text(json.dumps(self.record), encoding="utf-8")
+
+        result = review_context(self.register, self.packet)
+        self.assertEqual(result["candidate_sha256"], self.record["artifacts"]["candidate"]["sha256"])
+        self.assertEqual(result["changed_rules"], [intake])
+        self.assertEqual(result["checks"]["delivery"], {"status": "pending"})
+        self.assertFalse(result["checks"]["readthrough"]["inputs_match"])
+        self.assertFalse(result["checks"]["readthrough"]["evidence_available"])
+        self.assertTrue(result["checks"]["entry"]["inputs_match"])
+        self.assertTrue(result["checks"]["entry"]["evidence_available"])
+        self.assertEqual(result["checks"]["entry"]["status"], "bounded")
+        self.assertEqual(result["checks"]["entry"]["limit"], "只覆盖本地夹具")
+        self.assertNotIn("observations", json.dumps(result))
+        self.assertNotIn("approval", result)
+
+    def test_review_context_requires_the_current_file_pairing(self):
+        self.record["thread"] = OTHER_THREAD
+        self.packet.write_text(json.dumps(self.record), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "须由台账配对"):
+            review_context(self.register, self.packet)
+
+    def test_review_impact_only_reopens_bindings_that_changed(self):
+        previous = self.root / "previous.json"
+        previous.write_text(json.dumps(self.record), encoding="utf-8")
+        intake = f"{MIGRATION_SKILL}/references/intake.md"
+        for change, expected in (
+            ("intake", ([], [], [intake], [])),
+            ("candidate", (["candidate"], [], [], ["readthrough", "entry", "delivery"])),
+            ("consumer", ([], ["caller"], [], ["entry"])),
+            ("review", (["review"], [], [], ["readthrough", "delivery"])),
+        ):
+            with self.subTest(change=change):
+                packet = deepcopy(self.record)
+                if change == "intake":
+                    packet["rule_inputs"][intake] = "0" * 64
+                elif change == "consumer":
+                    packet["consumers"]["caller"] = self.artifact("next/consumer.md", "changed caller")
+                else:
+                    name = f"next/{FILE}" if change == "candidate" else "next/review.md"
+                    packet["artifacts"][change] = self.artifact(name, "changed content")
+                self.packet.write_text(json.dumps(packet), encoding="utf-8")
+                impact = review_impact(previous, self.packet)
+                self.assertEqual(tuple(impact[key] for key in (
+                    "changed_artifacts", "changed_consumers", "changed_rules", "rebind_checks"
+                )), expected)
+                self.assertEqual(set(impact["unchanged_check_inputs"]),
+                                 {"readthrough", "entry", "delivery"} - set(expected[-1]))
+
+    def test_review_impact_rejects_stale_artifact_hashes(self):
+        previous = self.root / "previous.json"
+        previous.write_text(json.dumps(self.record), encoding="utf-8")
+        self.artifact(f"final/{FILE}", "candidate changed after freeze")
+        with self.assertRaisesRegex(ValueError, "指纹不符"):
+            review_impact(previous, previous)
 
     def test_normal_stages_reject_a_stale_migration_skill_or_workflow(self):
         for relative in ("SKILL.md", "agents/openai.yaml", "references/intake.md", "references/candidate.md",
@@ -506,6 +616,74 @@ class ReviewHandoffTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺少通过的执行引用删项复核"):
             self.check("review")
 
+    def test_review_requires_read_cost_for_an_outsourced_principle_index(self):
+        ref = "references/principles.md"
+        call = self.set_reference_example(f"需要指导本轮权限决定时读 `{ref}` 选择原则。")
+        self.set_reference_origin("Read the leaf skill in full for any principle you apply. Each entry names when it applies.")
+        call.update(ref=ref, target=self.artifact(f"final/{ref}", "## 原则\n完成前验证实际产物。\n"))
+        cost = self.set_read_cost(call, ref)
+        self.check("review")
+
+        for omitted, expected in (
+            ("reason", "缺本版审阅稿中的拆分理由"),
+            ("before", "改前 缺实际读链"),
+            ("after", "改后 缺实际读链"),
+            ("trigger", "缺当前文件中的分支触发条件"),
+        ):
+            with self.subTest(omitted=omitted):
+                call["read_cost"] = {key: value for key, value in cost.items() if key != omitted}
+                with self.assertRaisesRegex(ValueError, expected):
+                    self.check("review")
+        call["read_cost"] = {**cost, "trigger": "未写进实际稿件的适用条件"}
+        with self.assertRaisesRegex(ValueError, "缺当前文件中的分支触发条件"):
+            self.check("review")
+        self.set_review_text(f"索引移到 {ref}。")
+        call["read_cost"] = cost
+        with self.assertRaisesRegex(ValueError, "缺本版审阅稿中的拆分理由"):
+            self.check("review")
+        del call["read_cost"]
+        with self.assertRaisesRegex(ValueError, "references/principles.md 缺拆分理由和实际读链"):
+            self.check("review")
+
+    def test_review_checks_each_read_path_and_its_evidence(self):
+        ref = "references/principles.md"
+        call = self.set_reference_example(f"作决定前读 `{ref}` 选择原则。")
+        call.update(ref=ref, target=self.artifact(f"final/{ref}", "## 原则\n完成前验证实际产物。\n"))
+        cost = self.set_read_cost(call, ref)
+        cost["after"]["reads"] = [FILE, "references/benchmark.md"]
+        with self.assertRaisesRegex(ValueError, "改后读链未到达本条目标"):
+            self.check("review")
+        cost["after"]["reads"] = [FILE, ref]
+        cost["after"]["kind"] = "observed"
+        with self.assertRaisesRegex(ValueError, "须按同一实跑或夹具口径"):
+            self.check("review")
+        cost["after"]["kind"] = "fixture"
+        cost["inactive"]["reads"] += ["./references/principles.md"]
+        with self.assertRaisesRegex(ValueError, "未命中场景仍读取本条目标"):
+            self.check("review")
+        cost["inactive"]["reads"] = [FILE]
+        cost["sample"]["tasks"]["检查已有结果"] = True
+        with self.assertRaisesRegex(ValueError, "至少一半的任务需要"):
+            self.check("review")
+        cost["sample"]["tasks"]["检查已有结果"] = False
+        self.artifact(cost["after"]["evidence"]["path"], "frozen trace was replaced")
+        with self.assertRaisesRegex(ValueError, "指纹不符"):
+            self.check("review")
+
+    def test_read_cost_allows_majority_and_tie_inline(self):
+        call = self.set_reference_example("方案未定时读 `playbooks/prototype.md`。")
+        cost = self.set_read_cost(call, "playbooks/prototype.md")
+        cost["sample"]["tasks"]["检查已有结果"] = True
+        cost["line"] = 1
+        self.set_reference_example("方案未定时先核对真实限制。", target=False)
+        self.record["reference_review"].update(calls=[], inline_read_cost=[cost])
+        self.check("review")
+        del cost["sample"]["tasks"]["检查已有结果"]
+        self.check("review")
+        cost["sample"]["tasks"]["检查已有结果"] = False
+        with self.assertRaisesRegex(ValueError, "低于一半的任务需要"):
+            self.check("review")
+
     def test_review_rejects_copied_target_prose_even_with_a_pass_receipt(self):
         self.set_reference_example("先读 `playbooks/prototype.md`。\n先在独占目录制作两种一次性原型并用真实入口比较两者输出。")
         with self.assertRaisesRegex(ValueError, "候选 L2 复述执行引用目标 playbooks/prototype.md L2"):
@@ -544,6 +722,7 @@ class ReviewHandoffTests(unittest.TestCase):
         root_entry = self.artifact("final/SKILL.md", "### 交付\n按实跑证据给出结论。\n")
         nested_entry = self.artifact("final/playbooks/SKILL.md", "### 交付\n同名的旁支说明。\n")
         call.update(ref="SKILL.md", target=root_entry)
+        self.set_read_cost(call, "SKILL.md")
         self.check("review")
         call["target"] = nested_entry
         with self.assertRaisesRegex(ValueError, "未绑定按实际路径解析的目标"):

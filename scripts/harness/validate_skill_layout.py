@@ -488,14 +488,26 @@ def validate_installation(skills: list[Path]) -> None:
         run_installer(["--dir", str(project)], env)
         assert_installed_tree(project / ".agents/skills", skills, link_mode=False)
 
-        for agent, directory in (("claudecode", ".claude"), ("cursor", ".cursor")):
+        for agent, directory in (("codex", ".agents"), ("claudecode", ".claude"), ("cursor", ".cursor")):
             run_installer(["--agent", agent, "--dir", str(project)], env)
             assert_installed_tree(project / directory / "skills", skills, link_mode=False)
 
         codex_home = root / "codex-home"
         env["CODEX_HOME"] = str(codex_home)
         run_installer(["--agent", "codex"], env)
-        assert_installed_tree(codex_home / "skills", skills, link_mode=True)
+        user_skills = [REPO_ROOT / entry["path"] for entry in parse_registry(REPO_ROOT)
+                       if entry["install-scope"] == "user"]
+        assert_installed_tree(codex_home / "skills", user_skills, link_mode=True)
+        for project_skill in set(skills) - set(user_skills):
+            user_path = codex_home / "skills" / project_skill.name
+            if user_path.exists() or user_path.is_symlink():
+                fail(f"项目级 Skill 泄漏到用户目录：{user_path}")
+            proc = subprocess.run(
+                ["bash", str(INSTALLER), "--agent", "codex", "--skill", project_skill.name],
+                cwd=REPO_ROOT, env=env, capture_output=True, text=True, errors="replace",
+            )
+            if proc.returncode == 0 or user_path.exists() or user_path.is_symlink():
+                fail(f"用户级单项安装接受了项目级 Skill：{project_skill.name}")
         validate_retired_entries(root, codex_home / "skills", project, env)
 
 

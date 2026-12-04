@@ -253,7 +253,7 @@ bash components/openclaw/scripts/weixin-login.sh --name xuzan
 
 ### Telegram 装修摘要入口的模型与交付
 
-Telegram 私聊沿用全局默认模型 `litellm/litellm-token-plan-deepseek`。LiteLLM 将请求转发到百炼 Token Plan 的 `deepseek-v4.1-flash-1017`，同一模型也用于图片理解。
+Telegram 私聊沿用全局默认模型 `litellm/bailian_ds`。LiteLLM 将请求转发到百炼 Token Plan 的 `deepseek-v4.1-flash-1017`，同一模型也用于图片理解。
 
 Housing 新收件使用编号证据草稿和 `finalize` 完成构建、复核、入库；最多一次集中修复。最终回执来自实际笔记，Telegram 发送须有工具成功回执；不能把内部历史正文视为已送达。语义验收仍须检查原有层级、模糊术语、重要条件与画面时间归属，引用校验通过不等于内容正确。
 

@@ -73,12 +73,10 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 `brew install --cask openwhispr`。首次启动可使用无账号模式。按系统提示给 OpenWhispr 开启
 麦克风和辅助功能，分别用于录音和把文字填回当前输入框。
 
-1. 运行 `./workbench service omlx status` 核对本机服务。换机时在 oMLX 恢复 `Qwen3-ASR-1.7B-8bit`，
-   并以本机 `/v1/models` 返回的模型 ID 为准。
-2. 在 **Settings → Speech to Text → Dictation** 选择 **Self-Hosted**。`Server URL` 填
-   `http://127.0.0.1:8037/v1`，`Model` 填 `Qwen3-ASR-1.7B-8bit`。在
-   **HTTP headers → Add header** 中填 `Authorization`，值填 `Bearer <本机 oMLX API key>`。
-   应用向此基址下的 `/audio/transcriptions` 发送音频，认证信息在应用内保存。
+1. 用 `./workbench service omlx status` 和 `./workbench doctor services` 检查本机推理和网关。oMLX 提供语音模型 `Qwen3-ASR-1.7B-8bit`，LiteLLM 对客户端提供 `local_asr`。
+2. **Settings → Speech to Text → Dictation** 选择 **Self-Hosted**，`Server URL` 填
+   `http://127.0.0.1:4000/v1`，`Model` 填 `local_asr`。在 **HTTP headers → Add header**
+   添加 `Authorization`，值填 `Bearer <LITELLM_LOCAL_API_KEY>`。上传转写如也使用自托管，使用同一套设置。
 3. 在 **Preferences → Language** 选择自动识别，在 **Preferences → Clipboard** 开启
    `Automatic pasting`。在 **Hotkeys** 把 `Dictation Hotkey` 设为 `Control+Shift+Space`，
    使用点按启停。在 **Language Model → Dictation Cleanup / Voice Assistant / Translation**
@@ -113,8 +111,10 @@ oMLX 固定包的应用缺少随包公证票据；安装入口使用 CLT 的 App
 oMLX 公证票据及 CLI 入口；实际启动仍需单独验收。
 `omlx` 使用应用自带 CLI。模型和真实业务请求另行验收。
 非交互脚本先 `source components/mac/bootstrap/environment.sh`；它和交互 Zsh 都预留 `~/.omlx/bin`，优先使用应用原生入口，尚未打开应用时回退到 `~/.local/bin`。原生入口由 oMLX 创建并读取其数据目录设置；不会为此向 shell 启动文件追加另一份配置。
-恢复三个既用 oMLX 模型后运行 `python3 components/mac/bootstrap/verify-extras.py`：
-用随机本机端口验证文本推理及固定模型的语音识别。
+恢复选定的 oMLX 文本模型和 `Qwen3-ASR-1.7B-8bit` 后，运行 `python3 components/mac/bootstrap/verify-extras.py`。
+它用随机本机端口验证文本推理和语音识别。文本默认使用 `Qwen3.5-4B-MLX-4bit`；
+需要轻量模型的机器可在 `~/.env` 设置 `OMLX_TEXT_MODEL=Qwen3.5-0.8B-MLX-4bit`，
+然后从加载该文件的终端运行验收。LiteLLM 的本地补全也读取同一个模型变量。
 仅创建本次隔离状态和公开验证音频，结束清理自有进程，保留私有日志、源码摘要及结果报告。
 模型不在默认位置时传 `--model-dir 路径`。
 参考：[FlClash 官方发布](https://github.com/pickrui/FlClash/releases/tag/v0.9.3)、
@@ -180,6 +180,7 @@ bash components/mac/bootstrap/neovim.sh
 私密环境变量按自己的安全备份渠道恢复，不在仓库保存真实 `.env`。
 Minuet AI 行内补全需要当前 Neovim 进程收到 `AUTOCOMPLETE_API_BASE`、`AUTOCOMPLETE_API_KEY` 和 `AUTOCOMPLETE_MODEL`。
 缺少任意一项时跳过 AI 补全初始化。补齐后从已加载 `~/.env` 的交互 Zsh 重新打开 Neovim。
+Minuet 通过 LiteLLM 的 `local_llm` 补全，凭据使用 `LITELLM_LOCAL_API_KEY`。上游模型通过 `OMLX_TEXT_MODEL` 切换，模板见仓库根目录 `.env.example`。
 
 HHKB/iTerm2 所需应用与字体已列入 `components/mac/Brewfile.apps`；完整新机安装需要显式安装该清单，
 `workbench install mac` 会复制仓库配置。

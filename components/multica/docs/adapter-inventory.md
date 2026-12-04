@@ -6,7 +6,7 @@
 |---|---|---|
 | Codex Builder | 原生 App Server；model=gpt-6.1-sol/high | Agent 声明、精确 Codex runtime、共享 Skill |
 | Qoder Worker（可选，未启用） | 原生 ACP；CLI 账户默认模型；并发 1 | 显式补齐声明并绑定准确 Qoder runtime，实际任务取证 |
-| LiteLLM Coder（可选，未启用） | 隔离 OpenClaw local；selector=litellm-coder；路由 litellm/litellm-token-plan-deepseek | provider 配置由 OpenClaw 组件声明和 LiteLLM catalog 生成 |
+| LiteLLM Coder（可选，未启用） | 隔离 OpenClaw local；selector=litellm-coder；路由 litellm/bailian_ds | provider 配置由 OpenClaw 组件声明和 LiteLLM catalog 生成 |
 | OpenClaw Assistant（可选，未启用） | 隔离 runtime 的 main selector；保留已有默认模型 | 单独 Agent UUID，不与个人 runtime 混选 |
 | 个人 OpenClaw | 作为录入、查询和显式交接入口；原渠道/记忆不复制到后台 | Agent Kit 安装共享 Skill；不重启个人 Gateway |
 | 原个人 OpenClaw runtime | 不在本配置的执行绑定内 | 不能仅按 provider 选中；plan 核对 UUID/daemon/profile |

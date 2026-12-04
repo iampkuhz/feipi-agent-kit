@@ -20,7 +20,7 @@
 
 ## 密钥与本地覆盖
 - `settings.example.json` 使用环境变量名引用密钥。
-- 示例配置通过本机 LiteLLM 调用百炼 Token Plan。客户端密钥来自 LiteLLM Virtual Keys，需允许 `litellm-token-plan-deepseek`。
+- 示例配置通过本机 LiteLLM 调用百炼 Token Plan。客户端密钥来自 LiteLLM Virtual Keys，需允许 `bailian_ds`。
 
 ```bash
 export LITELLM_API_KEY_OPENAI="YOUR_LITELLM_VIRTUAL_KEY"

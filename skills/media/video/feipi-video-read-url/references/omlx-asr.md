@@ -2,13 +2,13 @@
 
 ## 模型与服务
 
-语音转写固定向本地 oMLX `/v1/audio/transcriptions` 请求模型 `Qwen3-ASR-1.7B-8bit`。所有站点共用 `scripts/lib/omlx_transcribe.py`，本地文件由 `read_local_media.py` 提取首条完整音轨后调用同一客户端。
+语音转写向本机 LiteLLM `/v1/audio/transcriptions` 请求 `local_asr`，由网关调用 oMLX 的 `Qwen3-ASR-1.7B-8bit`。所有站点共用 `scripts/lib/omlx_transcribe.py`，本地文件由 `read_local_media.py` 提取首条完整音轨后调用同一客户端。
 
 网站自动模式先提取字幕，缺失时进行 ASR。显式 `whisper` 模式与本地媒体直接使用该模型。
 
-默认服务为 `http://127.0.0.1:8037/v1`，可以通过 `AGENT_OMLX_BASE_URL` 指定其他本机 HTTP(S) 端口；仅接受 localhost、127.0.0.1、::1。认证仅通过 `os.environ` 读取 `OMLX_API_KEY`，有值时添加 Bearer 请求头；变量缺失时不从文件补读。skill 不读取 `~/.env` 或其他 dotenv 文件，不主动执行 shell 启动文件，不输出密钥，也不将其写入仓库。请求不经过系统代理。
+默认服务为 `http://127.0.0.1:4000/v1`，可以通过 `LITELLM_BASE_URL` 指定其他本机 HTTP(S) 端口；仅接受 localhost、127.0.0.1、::1。认证仅通过 `os.environ` 读取 `LITELLM_LOCAL_API_KEY`，有值时添加 Bearer 请求头；变量缺失时不从文件补读。skill 不读取 `~/.env` 或其他 dotenv 文件，不主动执行 shell 启动文件，不输出密钥，也不将其写入仓库。请求不经过系统代理。
 
-环境变量应由调用方传入。终端中的 Codex CLI 继承启动它的 shell 已导出的变量；Codex 桌面端应以当前命令环境是否含有该变量为准，不能假设每条命令都会重新执行 `.zshrc`。排查时仅检查变量是否存在，不打印其值；HTTP 401 提示检查 `OMLX_API_KEY`，不展示配置内容。
+环境变量应由调用方传入。终端中的 Codex CLI 继承启动它的 shell 已导出的变量；Codex 桌面端应以当前命令环境是否含有该变量为准，不能假设每条命令都会重新执行 `.zshrc`。排查时仅检查变量是否存在，不打印其值；HTTP 401 提示检查 `LITELLM_LOCAL_API_KEY`，不展示配置内容。
 
 依赖检查通过 `/v1/models` 核对固定的模型 ID。实际转写请求直接带上该 ID。
 
@@ -46,4 +46,4 @@ oMLX 当前接口的 `response_format` 不能保证返回 SRT，客户端请求 
 
 摘要请求复用同一缓存校验函数，只读检查 SRT/TXT 与分块来源；不修复、不触发 ASR。缓存来源校验不通过时明确披露，不能只凭旁边存在 JSON 就声称已验证模型或时间精度。本地 `source_media.json` 另外保留原件到音频的指纹链；ASR 缓存绑定提取音频的 SHA256。程序校验只证明采样完整和来源一致，真实识别结果与参考稿比较、人工听感须分别报告。
 
-统一入口输出 `asr_backend=omlx`、`asr_model`、`asr_timestamps=audio_chunk`；认证来源仅输出 `asr_auth=env:OMLX_API_KEY` 或 `none`，不包含密钥。缓存命中时输出 `asr_auth=not_requested_cache`、`cache_reused=1`，不能据此声称本次发起了认证或模型推理。取证 manifest 使用 `provenance=omlx` 并保留模型与时间精度。只有实际成功的 ASR 才能写入这些来源字段；字幕回退仍标为平台字幕。
+统一入口输出 `asr_backend=omlx`、`asr_model`、`asr_timestamps=audio_chunk`；认证来源仅输出 `asr_auth=env:LITELLM_LOCAL_API_KEY` 或 `none`，不包含密钥。缓存命中时输出 `asr_auth=not_requested_cache`、`cache_reused=1`，不能据此声称本次发起了认证或模型推理。取证 manifest 使用 `provenance=omlx` 并保留模型与时间精度。只有实际成功的 ASR 才能写入这些来源字段；字幕回退仍标为平台字幕。

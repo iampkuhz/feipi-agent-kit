@@ -39,6 +39,16 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(mode["name"], Path(self.mode).name)
         self.assertEqual(writing["description"], "示例")
 
+    def test_install_scope_defaults_to_user_and_validates_project(self):
+        self.assertEqual(parse_registry(self.root)[0]["install-scope"], "user")
+        path = self.root / self.mode / "SKILL.md"
+        content = path.read_text().replace("\n---\n", '\ninstall-scope: "project" # fixture\n---\n', 1)
+        path.write_text(content)
+        self.assertEqual(parse_registry(self.root)[0]["install-scope"], "project")
+        path.write_text(content.replace('"project"', 'true'))
+        with self.assertRaisesRegex(ValueError, "install-scope"):
+            parse_registry(self.root)
+
     def test_index_reads_required_fields_without_consuming_extension_values(self):
         path = self.root / self.mode / "SKILL.md"
         extensions = "disable-model-invocation: true\nicon: crown\ncolor: yellow\nmetadata:\n  name: ignored\n"

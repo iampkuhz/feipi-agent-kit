@@ -18,7 +18,7 @@
 ## 维护参考
 
 - 仓库目录职责、运行副本及扩展入口见 [架构说明](architecture/overview.md)。
-- 仓库协作、工具操作和 Skill 分发见 [AGENTS.md](../AGENTS.md)、[工具使用规范](governance/tool-usage.md)与 [Skill 布局与分发](governance/skill-layout.md)。
-- Pstack 项目迁移和逐份交审见 [迁移 Skill](../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/SKILL.md)。
+- 仓库协作和工具操作要求见 [AGENTS.md](../AGENTS.md) 、[工具使用规范](governance/tool-usage.md)与 [Skill 布局与分发](governance/skill-layout.md)。
+- Pstack 项目记录见[上游](maintenance/pstack/upstream.md)、[迁移收尾待办](maintenance/pstack/skill-migration-followups.md)和[审阅台账](maintenance/pstack/file-review-register.md)。显式调用 `$feipi-pstack-migrate-agent-skills-tmp` 启动或恢复总控。单文件在对应会话处理、交审及接收反馈，全局进度、配对与版本持续记入 Git 跟踪的审阅台账。
 - 专项文档包括 [家庭健康 Skill](family-health-skill.md)、[Multica 项目管理 Skill 设计](multica-project-skill.md) 和 [专利交底 Skill 维护记录](maintenance/feipi-patent-generate-innovation-disclosure.md)。
 - 工作台早期的来源、取舍和实机结果见 [实施记录](workbench-plan.md) 与 [实机验收记录](workbench-validation.md)。现行命令以 [工作台手册](workbench.md) 为准。

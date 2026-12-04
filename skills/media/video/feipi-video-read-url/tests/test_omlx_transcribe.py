@@ -25,7 +25,7 @@ class OmlxTests(unittest.TestCase):
         self.root = Path(temporary.name)
         self.audio, self.prefix = self.root / "input.wav", self.root / "transcript"
         self.make_audio(31)
-        self.models = [MODEL]
+        self.models = ["local_asr"]
         self.posts, self.gets, self.get_headers = [], [], []
         self.responses = []
         owner = self
@@ -59,10 +59,10 @@ class OmlxTests(unittest.TestCase):
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
         self.addCleanup(self.close_server)
-        self.env = dict(os.environ, AGENT_OMLX_BASE_URL="http://127.0.0.1:{}/v1".format(self.server.server_port),
+        self.env = dict(os.environ, LITELLM_BASE_URL="http://127.0.0.1:{}/v1".format(self.server.server_port),
                         HTTP_PROXY="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1", NO_PROXY="")
         self.env.pop("AGENT_OMLX_API_KEY", None)
-        self.env.pop("OMLX_API_KEY", None)
+        self.env.pop("LITELLM_LOCAL_API_KEY", None)
 
     def close_server(self):
         self.server.shutdown()
@@ -93,7 +93,7 @@ class OmlxTests(unittest.TestCase):
         self.assertFalse(self.gets)
         for expected_frames, (path, headers, body) in zip((480000, 16000), self.posts):
             self.assertEqual(path, "/v1/audio/transcriptions")
-            self.assertIn(MODEL.encode(), body)
+            self.assertIn(b'name="model"\r\n\r\nlocal_asr', body)
             self.assertIn(b'name="language"\r\n\r\nzh', body)
             start = body.index(b"RIFF")
             end = body.index(b"\r\n--feipi", start)
@@ -176,13 +176,13 @@ class OmlxTests(unittest.TestCase):
         self.assertNotEqual(self.run_client().returncode, 0)
 
     def test_check_fixed_model_and_api_key(self):
-        self.env["OMLX_API_KEY"] = "test-private-key"
+        self.env["LITELLM_LOCAL_API_KEY"] = "test-private-key"
         result = subprocess.run([sys.executable, str(CLIENT), "--check"], env=self.env,
                                 capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
         transcription = self.successful()
-        self.assertIn("asr_auth=env:OMLX_API_KEY", result.stdout)
-        self.assertIn("asr_auth=env:OMLX_API_KEY", transcription.stdout)
+        self.assertIn("asr_auth=env:LITELLM_LOCAL_API_KEY", result.stdout)
+        self.assertIn("asr_auth=env:LITELLM_LOCAL_API_KEY", transcription.stdout)
         self.assertTrue(self.get_headers)
         self.assertTrue(all(headers["Authorization"] == "Bearer test-private-key" for headers in self.get_headers))
         self.assertEqual(self.posts[0][1]["Authorization"], "Bearer test-private-key")
@@ -192,7 +192,7 @@ class OmlxTests(unittest.TestCase):
         home = self.root / "home"
         home.mkdir()
         for filename in (".env", ".zshrc", ".zprofile", ".zshenv"):
-            (home / filename).write_text("export OMLX_API_KEY=file-only-private-key\n")
+            (home / filename).write_text("export LITELLM_LOCAL_API_KEY=file-only-private-key\n")
         self.env["HOME"] = str(home)
         self.env["AGENT_OMLX_API_KEY"] = "legacy-private-key"
         result = self.successful()
@@ -202,18 +202,18 @@ class OmlxTests(unittest.TestCase):
         self.assertNotIn("private-key", result.stdout + result.stderr)
 
     def test_unauthorized_response_names_env_var_without_exposing_key(self):
-        self.env["OMLX_API_KEY"] = "invalid-private-key"
+        self.env["LITELLM_LOCAL_API_KEY"] = "invalid-private-key"
         self.responses = [401]
         result = self.run_client()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("HTTP 401", result.stderr)
-        self.assertIn("OMLX_API_KEY", result.stderr)
+        self.assertIn("LITELLM_LOCAL_API_KEY", result.stderr)
         self.assertNotIn("invalid-private-key", result.stdout + result.stderr)
         self.assertNotIn("private error", result.stderr)
         self.assertFalse(self.prefix.with_suffix(".asr.json").exists())
 
     def test_nonlocal_service_rejected(self):
-        self.env["AGENT_OMLX_BASE_URL"] = "https://example.com/v1"
+        self.env["LITELLM_BASE_URL"] = "https://example.com/v1"
         self.assertNotEqual(self.run_client().returncode, 0)
         self.assertFalse(self.posts)
 

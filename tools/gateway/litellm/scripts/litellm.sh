@@ -1,6 +1,6 @@
 #!/bin/bash
 # LiteLLM 启动/停止脚本
-# 用法：./scripts/litellm.sh {up|down|restart|restart-chatgpt|recreate|logs|status|check-chatgpt-env|check-chatgpt-runtime|check-chatgpt-network|check-dashboard-auth|print-chatgpt-env|print-client-env|print-codex-config|write-codex-model-catalog|check-client-env}
+# 用法：./scripts/litellm.sh {up|down|restart|recreate|logs|status|check-dashboard-auth|print-client-env|check-client-env}
 
 set -e
 
@@ -36,107 +36,22 @@ apply_defaults() {
   # 默认跟随当前用户；只提供一个可选数据根目录，子目录由服务自行推导。
   agent_service_data_root
   POSTGRES_DATA_DIR="$AGENT_SERVICE_DATA_DIR/postgres"
-  CHATGPT_TOKEN_HOST_DIR="$AGENT_SERVICE_DATA_DIR/litellm/chatgpt-tokens"
-  export LITELLM_MASTER_KEY="${LITELLM_MASTER_KEY:-sk-litellm-local-dev}"
-  export LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_NAME="${LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_NAME:-openai/qwen-turbo}"
-  export LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_BASE="${LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_BASE:-http://host.containers.internal:11434/v1}"
-  export LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_KEY="${LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_KEY:-dummy-key}"
-  export LITELLM_CONTAINER_HTTP_PROXY="${LITELLM_CONTAINER_HTTP_PROXY-http://host.containers.internal:7890}"
-  export LITELLM_CONTAINER_HTTPS_PROXY="${LITELLM_CONTAINER_HTTPS_PROXY-http://host.containers.internal:7890}"
-}
-
-print_chatgpt_env() {
-  cat <<'EOF'
-# ~/.env
-# 网关访问密钥。默认可本地启动；建议替换为：openssl rand -hex 16
-export LITELLM_MASTER_KEY=<替换为随机 token>
-
-# Codex 标准模型名在 config.yaml 中严格转发到同名 chatgpt/... 上游。
-# 不需要配置 LITELLM_CODEX_MODEL 或 LITELLM_UPSTREAM_CODEX_MODEL。
-
-# 可选：只有宿主机代理端口不是 7890，或需要禁用代理时才配置。
-# export LITELLM_CONTAINER_HTTP_PROXY=http://host.containers.internal:7890
-# export LITELLM_CONTAINER_HTTPS_PROXY=http://host.containers.internal:7890
-EOF
+  # 容器的模型、密钥与代理默认值统一由 Compose 解析。
 }
 
 print_client_env() {
   cat <<'EOF'
 # ~/.env
 # 客户端访问 LiteLLM 的 private key，来自 Dashboard -> Virtual Keys 手工创建。
-# OpenAI / Codex / OpenAI-compatible 客户端使用：
+# 百炼 OpenAI 兼容客户端使用：
 export LITELLM_API_KEY_OPENAI=<替换为 key-for-openai 的 secret key>
 
 # Anthropic / Claude-code / Anthropic-compatible 客户端使用：
 export LITELLM_API_KEY_ANTHROPIC=<替换为 key-for-claude-code 的 secret key>
+
+# 本地语音和文本客户端使用，Virtual Key 只允许 local_asr、local_llm。
+export LITELLM_LOCAL_API_KEY=<替换为本地模型 Virtual Key>
 EOF
-}
-
-print_codex_config() {
-  local catalog_path="${HOME}/.codex/model-catalogs/litellm-local.json"
-
-  cat <<EOF
-# ~/.codex/config.toml
-# 根级配置必须写在 [model_providers.*] 表之前。
-model = "gpt-5.5"
-model_provider = "litellm-local"
-model_reasoning_effort = "xhigh"
-service_tier = "priority"
-model_catalog_json = "${catalog_path}"
-
-[features]
-fast_mode = true
-
-[model_providers.litellm-local]
-name = "LiteLLM Local"
-base_url = "http://localhost:4000/v1"
-env_key = "LITELLM_API_KEY_OPENAI"
-wire_api = "responses"
-EOF
-}
-
-write_codex_model_catalog() {
-  local catalog_path="${HOME}/.codex/model-catalogs/litellm-local.json"
-
-  if ! command -v codex >/dev/null 2>&1; then
-    echo "❌ 未找到 codex 命令，无法生成 Codex 模型候选元数据"
-    exit 1
-  fi
-
-  if ! command -v jq >/dev/null 2>&1; then
-    echo "❌ 未找到 jq，无法生成 Codex 模型候选元数据"
-    exit 1
-  fi
-
-  mkdir -p "$(dirname "$catalog_path")"
-  local tmp_path
-  tmp_path="$(mktemp "${catalog_path}.tmp.XXXXXX")"
-
-  if ! codex debug models --bundled | jq '
-    {
-      models: [
-        .models[]
-        | select((.slug // "") as $slug
-          | [
-              "gpt-5.5",
-              "gpt-5.4",
-              "gpt-5.4-mini",
-              "gpt-5.3-codex",
-              "gpt-5.2"
-            ]
-          | index($slug))
-      ]
-    }
-  ' > "$tmp_path"; then
-    rm -f "$tmp_path"
-    echo "❌ 生成 Codex 模型候选元数据失败"
-    exit 1
-  fi
-
-  mv "$tmp_path" "$catalog_path"
-
-  echo "✅ 已生成 Codex 模型候选元数据：$catalog_path"
-  echo "   当前候选：gpt-5.5 gpt-5.4 gpt-5.4-mini gpt-5.3-codex gpt-5.2"
 }
 
 env_is_set() {
@@ -145,18 +60,6 @@ env_is_set() {
 
 env_value() {
   printenv "$1" 2>/dev/null || true
-}
-
-check_chatgpt_env() {
-  apply_defaults
-
-  for deprecated_key in LITELLM_CODEX_MODEL LITELLM_UPSTREAM_CODEX_MODEL; do
-    if env_is_set "$deprecated_key"; then
-      echo "⚠️  $deprecated_key 已不再参与 Codex 严格转发配置，当前值会被忽略：$(env_value "$deprecated_key")"
-    fi
-  done
-
-  echo "Codex 标准模型名由 config.yaml 指定，ChatGPT 订阅模型在设备授权后加载。"
 }
 
 check_client_env() {
@@ -207,12 +110,11 @@ check_client_env() {
 }
 
 prepare_dirs() {
-  mkdir -p "$POSTGRES_DATA_DIR" "$CHATGPT_TOKEN_HOST_DIR"
+  mkdir -p "$POSTGRES_DATA_DIR"
 }
 
 prepare_runtime() {
   apply_defaults
-  check_chatgpt_env
   prepare_dirs
 }
 
@@ -226,10 +128,6 @@ compose() {
   fi
 }
 
-podman_exec_litellm() {
-  podman exec litellm-proxy-podman "$@"
-}
-
 podman_exec_postgres() {
   podman exec litellm-db-podman "$@"
 }
@@ -240,169 +138,6 @@ container_is_running() {
 
 db_container_is_running() {
   [[ "$(podman inspect -f '{{.State.Running}}' litellm-db-podman 2>/dev/null || true)" == "true" ]]
-}
-
-container_master_key() {
-  podman_exec_litellm sh -lc 'printf "%s" "${LITELLM_MASTER_KEY:-}"'
-}
-
-print_model_ids_from_json() {
-  if command -v jq >/dev/null 2>&1; then
-    jq -r '.data[]?.id' 2>/dev/null || true
-  else
-    python3 -c 'import json,sys; data=json.load(sys.stdin); [print(x.get("id","")) for x in data.get("data", [])]' 2>/dev/null || true
-  fi
-}
-
-model_list_json() {
-  local key
-  key="$(container_master_key)"
-  curl -fsS "http://127.0.0.1:${LITELLM_PORT:-4000}/v1/models" \
-    -H "Authorization: Bearer ${key}"
-}
-
-check_chatgpt_network() {
-  if ! container_is_running; then
-    echo "❌ litellm-proxy-podman 未运行。请先执行：./scripts/litellm.sh restart-chatgpt"
-    exit 1
-  fi
-
-  echo "容器代理环境："
-  podman_exec_litellm sh -lc '
-    for key in HTTP_PROXY HTTPS_PROXY http_proxy https_proxy NO_PROXY no_proxy; do
-      value="$(printenv "$key" 2>/dev/null || true)"
-      if [ -n "$value" ]; then
-        printf "  %s=%s\n" "$key" "$value"
-      else
-        printf "  %s=<empty>\n" "$key"
-      fi
-    done
-  '
-  echo
-
-  echo "容器内 ChatGPT OAuth 网络检查："
-  podman_exec_litellm sh -lc 'python - <<'"'"'PY'"'"'
-import httpx
-import os
-import socket
-import sys
-from urllib.parse import urlparse
-
-failed = False
-
-proxy_url = (
-    os.environ.get("HTTPS_PROXY")
-    or os.environ.get("https_proxy")
-    or os.environ.get("HTTP_PROXY")
-    or os.environ.get("http_proxy")
-)
-checks = []
-if proxy_url:
-    parsed = urlparse(proxy_url)
-    if parsed.hostname and parsed.port:
-        checks.append((f"proxy {parsed.hostname}:{parsed.port}", parsed.hostname, parsed.port))
-    else:
-        failed = True
-        print(f"  proxy parse fail: {proxy_url}")
-checks.append(("auth.openai.com:443", "auth.openai.com", 443))
-
-for label, host, port in checks:
-    try:
-        with socket.create_connection((host, port), timeout=5):
-            print(f"  tcp {label} ok")
-    except Exception as exc:
-        failed = True
-        print(f"  tcp {label} fail: {type(exc).__name__}: {exc}")
-
-try:
-    response = httpx.get(
-        "https://auth.openai.com/codex/device",
-        timeout=10,
-        follow_redirects=False,
-        trust_env=True,
-    )
-    print(f"  https://auth.openai.com/codex/device -> {response.status_code}")
-    if response.status_code not in (200, 302):
-        failed = True
-except Exception as exc:
-    failed = True
-    print(f"  https://auth.openai.com/codex/device fail: {type(exc).__name__}: {exc}")
-
-sys.exit(1 if failed else 0)
-PY'
-
-  echo
-  echo "如果浏览器授权页提示“在 ChatGPT 安全设置中为 Codex 启用设备代码授权”，这是账号侧开关未开启。"
-  echo "请先在 ChatGPT 安全设置里开启 Codex 设备代码授权，然后重新执行：./scripts/litellm.sh restart-chatgpt"
-}
-
-check_chatgpt_runtime() {
-  check_chatgpt_env
-
-  if ! container_is_running; then
-    echo "❌ litellm-proxy-podman 未运行。请先执行：./scripts/litellm.sh restart-chatgpt"
-    exit 1
-  fi
-
-  echo "Compose 中已废弃 Codex 环境变量检查："
-  if compose config | grep -Eq 'LITELLM_CODEX_MODEL:|LITELLM_UPSTREAM_CODEX_MODEL:'; then
-    echo "❌ compose 展开结果仍包含 LITELLM_CODEX_MODEL 或 LITELLM_UPSTREAM_CODEX_MODEL"
-    exit 1
-  fi
-  echo "  未发现 LITELLM_CODEX_MODEL / LITELLM_UPSTREAM_CODEX_MODEL"
-  echo
-
-  echo "容器内 /app/config.yaml 的 Codex 配置："
-  podman_exec_litellm sh -lc "grep -n 'codex-chatgpt\\|model_group_alias\\|model_name: gpt-5\\|model: chatgpt/gpt-5' /app/config.yaml || true" | sed 's/^/  /'
-  echo
-
-  if ! podman_exec_litellm sh -lc "python - <<'PY'
-import yaml
-with open('/app/config.yaml') as f:
-    data = yaml.safe_load(f)
-models = [m.get('model_name') for m in data.get('model_list', [])]
-upstreams = [m.get('litellm_params', {}).get('model') for m in data.get('model_list', [])]
-if any(value == 'codex-chatgpt' for value in models + upstreams) or 'router_settings' in data:
-    raise SystemExit(1)
-PY"; then
-    echo "❌ 容器配置仍包含 codex-chatgpt 或 model_group_alias。请执行：./scripts/litellm.sh restart-chatgpt"
-    exit 1
-  fi
-
-  echo "LiteLLM /v1/models 暴露状态："
-  local models_json
-  if ! models_json="$(model_list_json 2>/dev/null)"; then
-    echo "❌ 无法读取 /v1/models，请先确认 LiteLLM 已就绪：curl http://localhost:${LITELLM_PORT:-4000}/health/readiness"
-    exit 1
-  fi
-
-  printf "%s" "$models_json" | print_model_ids_from_json | sed 's/^/  /'
-  if printf "%s" "$models_json" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"codex-chatgpt"'; then
-    echo
-    echo "❌ /v1/models 仍暴露 codex-chatgpt。请确认容器已按最新 config.yaml 重建。"
-    echo "请执行："
-    echo "  ./scripts/litellm.sh restart-chatgpt"
-    echo "  ./scripts/litellm.sh logs litellm"
-    exit 1
-  fi
-
-  local codex_model
-  local missing_codex_models=()
-  for codex_model in gpt-5.5 gpt-5.4 gpt-5.4-mini gpt-5.3-codex gpt-5.3-codex-spark gpt-5.2; do
-    if ! printf "%s" "$models_json" | grep -Eq '"id"[[:space:]]*:[[:space:]]*"'"$codex_model"'"'; then
-      missing_codex_models+=("$codex_model")
-    fi
-  done
-
-  if [[ "${#missing_codex_models[@]}" -eq 0 ]]; then
-    echo "✅ Codex CLI/App 可见模型名均为标准模型名：gpt-5.5 gpt-5.4 gpt-5.4-mini gpt-5.3-codex gpt-5.3-codex-spark gpt-5.2"
-  else
-    echo "❌ /v1/models 缺少 Codex 标准模型：${missing_codex_models[*]}"
-    echo "请执行：./scripts/litellm.sh restart-chatgpt"
-    exit 1
-  fi
-
-  echo "✅ 容器运行态已加载 Codex 严格转发配置"
 }
 
 check_dashboard_auth() {
@@ -457,43 +192,19 @@ EOF
 # 所有 Compose 操作先核对同一个本地引擎；只读和停止命令也不能落到远端。
 # 放在目录创建之前，检查失败时不产生本机数据。
 case "${1:-up}" in
-  up|down|restart|restart-chatgpt|recreate|logs|status)
+  up|down|restart|recreate|logs|status)
     podman_require_runtime
     agent_service_data_root
     ;;
 esac
 
 case "${1:-up}" in
-  print-chatgpt-env)
-    print_chatgpt_env
-    ;;
-
   print-client-env)
     print_client_env
     ;;
 
-  print-codex-config)
-    print_codex_config
-    ;;
-
-  write-codex-model-catalog)
-    write_codex_model_catalog
-    ;;
-
-  check-chatgpt-env)
-    check_chatgpt_env
-    ;;
-
   check-client-env)
     check_client_env "${2:-all}"
-    ;;
-
-  check-chatgpt-runtime)
-    check_chatgpt_runtime
-    ;;
-
-  check-chatgpt-network)
-    check_chatgpt_network
     ;;
 
   check-dashboard-auth)
@@ -505,8 +216,6 @@ case "${1:-up}" in
 
     echo "🚀 启动 LiteLLM..."
     echo "📁 PostgreSQL 数据目录：$POSTGRES_DATA_DIR"
-    echo "📁 ChatGPT token 目录：$CHATGPT_TOKEN_HOST_DIR"
-    echo "🌐 容器代理：HTTP=$LITELLM_CONTAINER_HTTP_PROXY HTTPS=$LITELLM_CONTAINER_HTTPS_PROXY"
     compose up -d
     echo "✅ LiteLLM 已启动"
     echo "📌 访问地址：http://localhost:${LITELLM_PORT}"
@@ -522,15 +231,6 @@ case "${1:-up}" in
   restart)
     prepare_runtime
     echo "🔄 仅重新创建 LiteLLM（保留 PostgreSQL 容器）..."
-    compose up -d --no-deps --force-recreate litellm
-    echo "✅ LiteLLM 已重新创建"
-    ;;
-
-  restart-chatgpt)
-    prepare_runtime
-    echo "检查 ChatGPT 订阅授权。首次使用时请按设备登录提示操作。"
-    podman_exec_litellm python -u -c 'from litellm.llms.chatgpt.authenticator import Authenticator; Authenticator().get_access_token()'
-    echo "🔄 仅重新创建 LiteLLM（ChatGPT 订阅模式，保留 PostgreSQL 容器）..."
     compose up -d --no-deps --force-recreate litellm
     echo "✅ LiteLLM 已重新创建"
     ;;
@@ -567,7 +267,7 @@ case "${1:-up}" in
     ;;
 
   *)
-    echo "用法：$0 {up|down|restart|restart-chatgpt|recreate|logs|status|check-chatgpt-env|check-chatgpt-runtime|check-chatgpt-network|check-dashboard-auth|print-chatgpt-env|print-client-env|print-codex-config|write-codex-model-catalog|check-client-env}"
+    echo "用法：$0 {up|down|restart|recreate|logs|status|check-dashboard-auth|print-client-env|check-client-env}"
     exit 1
     ;;
 esac

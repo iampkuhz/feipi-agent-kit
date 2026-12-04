@@ -20,13 +20,14 @@ import wave
 from split_audio import CHUNK_POLICY, DEFAULT_MAX_SECONDS, audio_properties, plan_audio, validate_max_seconds
 
 MODEL = "Qwen3-ASR-1.7B-8bit"
+ROUTE = "local_asr"
 CACHE_SCHEMA = "omlx-asr-v2"
 
 
 def request_json(base, path, body=None, content_type=None):
     headers = {}
     # 认证仅来自进程环境，不读取 dotenv 或执行用户的 shell 启动文件。
-    key = os.environ.get("OMLX_API_KEY", "")
+    key = os.environ.get("LITELLM_LOCAL_API_KEY", "")
     if key:
         headers["Authorization"] = "Bearer " + key
     if content_type:
@@ -39,7 +40,7 @@ def request_json(base, path, body=None, content_type=None):
             result = json.load(response)
     except urllib.error.HTTPError as error:
         # 服务错误体可能包含上传内容或凭据，日志仅保留状态码。
-        hint = "，请检查进程环境中的 OMLX_API_KEY" if error.code == 401 else ""
+        hint = "，请检查进程环境中的 LITELLM_LOCAL_API_KEY" if error.code == 401 else ""
         raise ValueError("omlx_http_error: HTTP {}{}".format(error.code, hint)) from error
     except (OSError, ValueError, http.client.HTTPException) as error:
         raise ValueError("omlx_service_unavailable_or_invalid_json") from error
@@ -123,7 +124,7 @@ def cached(prefix, expected=None, repair_text=True):
 
 def multipart(language, payload):
     boundary = "feipi" + uuid.uuid4().hex
-    fields = {"model": MODEL, "response_format": "json"}
+    fields = {"model": ROUTE, "response_format": "json"}
     if language != "auto":
         fields["language"] = language
     body = bytearray()
@@ -204,20 +205,20 @@ def main():
     parser.add_argument("--max-seconds", type=float, default=DEFAULT_MAX_SECONDS)
     args = parser.parse_args()
     validate_max_seconds(args.max_seconds)
-    base = os.environ.get("AGENT_OMLX_BASE_URL", "http://127.0.0.1:8037/v1").rstrip("/")
+    base = os.environ.get("LITELLM_BASE_URL", "http://127.0.0.1:4000/v1").rstrip("/")
     # 明确限制本机，保留用户期望的本地服务边界。
     from urllib.parse import urlsplit
     parsed = urlsplit(base)
     if parsed.scheme not in ("http", "https") or parsed.hostname not in ("localhost", "127.0.0.1", "::1") or parsed.username or parsed.password or parsed.query or parsed.fragment:
-        raise ValueError("AGENT_OMLX_BASE_URL 必须是无凭据的本机 HTTP(S) 地址")
+        raise ValueError("LITELLM_BASE_URL 必须是无凭据的本机 HTTP(S) 地址")
     if args.check:
         data = request_json(base, "/models").get("data")
         if not isinstance(data, list):
             raise ValueError("omlx_invalid_model_list")
-        if not any(isinstance(item, dict) and item.get("id") == MODEL for item in data):
-            raise ValueError(f"omlx_model_missing: {MODEL}")
+        if not any(isinstance(item, dict) and item.get("id") == ROUTE for item in data):
+            raise ValueError(f"omlx_model_missing: {ROUTE}")
         print("asr_backend=omlx\nmodel={}\nasr_auth={}".format(
-            MODEL, "env:OMLX_API_KEY" if os.environ.get("OMLX_API_KEY") else "none"))
+            MODEL, "env:LITELLM_LOCAL_API_KEY" if os.environ.get("LITELLM_LOCAL_API_KEY") else "none"))
         return 0
     if not args.audio or not args.output_prefix:
         parser.error("需要 audio 和 output_prefix")
@@ -228,7 +229,7 @@ def main():
     record, reused = transcribe(audio, prefix, args.language, base, args.max_seconds)
     elapsed = time.perf_counter() - started
     # 仅报告认证来源，缓存命中时明确本次没有发起认证请求。
-    auth_source = "not_requested_cache" if reused else "env:OMLX_API_KEY" if os.environ.get("OMLX_API_KEY") else "none"
+    auth_source = "not_requested_cache" if reused else "env:LITELLM_LOCAL_API_KEY" if os.environ.get("LITELLM_LOCAL_API_KEY") else "none"
     print("asr_auth=" + auth_source)
     print("asr_elapsed_seconds={:.3f}".format(elapsed))
     print("model={}\ndevice=omlx\nasr_backend=omlx\nasr_model={}\nasr_timestamps=audio_chunk\ncache_reused={}\nsrt={}\ntext={}".format(

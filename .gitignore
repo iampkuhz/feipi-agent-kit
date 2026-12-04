@@ -8,6 +8,14 @@ logs/
 **/logs/**
 /tools/night-runner/
 
+# Workbench 安装到项目的受管 Skill 副本。
+/.agents/skills/feipi-*/
+/.claude/skills/feipi-*/
+/.cursor/skills/feipi-*/
+/.qwen/skills/feipi-*/
+/.qoder/skills/feipi-*/
+/.openclaw/skills/feipi-*/
+
 # Python cache
 __pycache__/
 *.pyc

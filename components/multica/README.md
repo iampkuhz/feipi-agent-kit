@@ -22,7 +22,7 @@ Multica Cloud 提供平台服务。Mac 上的 daemon 执行绑定到本机的任
 
 | Multica Agent | OpenClaw Agent ID | LiteLLM 模型别名 | 用途 |
 |---|---|---|---|
-| LiteLLM Coder | litellm-coder | litellm-token-plan-deepseek | 编码、测试与代码交付 |
+| LiteLLM Coder | litellm-coder | bailian_ds | 编码、测试与代码交付 |
 
 2026-10-23 实查编码入口上游为 Qwen3.7 Plus；模型上游以后随 LiteLLM 别名路由更新。Agent 并发 1，声明保守的 128000 上下文预算与 8192 最大输出，不配置跨模型回退；没有启用后台 heartbeat。先前创建的 LiteLLM Analyst 已归档，并从运行配置与声明移除；历史验收 TASK-9 保留。原 Codex Builder 保持现有路由。
 

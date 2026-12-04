@@ -1,61 +1,27 @@
-# LiteLLM 配置
-# 定位：统一多模型代理，简洁配置，适合个人本地使用
-# 观测：不强制依赖任何本地观测组件，未来可通过 OTel 接入云端平台
-
+# 本机 LiteLLM 网关路由。应用统一使用逻辑模型名。
 model_list:
-  - model_name: litellm-token-plan-deepseek
+  - model_name: local_asr
+    model_info:
+      mode: audio_transcription
+    litellm_params:
+      model: openai/Qwen3-ASR-1.7B-8bit
+      api_base: os.environ/OMLX_API_BASE
+      api_key: os.environ/OMLX_API_KEY
+
+  - model_name: local_llm
+    litellm_params:
+      model: os.environ/OMLX_TEXT_UPSTREAM
+      api_base: os.environ/OMLX_API_BASE
+      api_key: os.environ/OMLX_API_KEY
+      extra_body:
+        chat_template_kwargs:
+          enable_thinking: false
+
+  - model_name: bailian_ds
     litellm_params:
       model: openai/deepseek-v4.1-flash-1017
       api_base: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       api_key: os.environ/BAILIAN_TOKEN_PLAN_API_KEY
-
-  - model_name: litellm-autocomplate-openai
-    litellm_params:
-      # 本地 OMLX 端点
-      model: os.environ/LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_NAME
-      api_base: os.environ/LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_BASE
-      api_key: os.environ/LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_KEY
-
-  # Codex / Responses API
-  # 严格转发：客户端请求哪个 Codex 标准模型名，就转到同名 chatgpt/... 上游。
-  # 这些 deployment 共用同一个 LiteLLM chatgpt/ provider 和 CHATGPT_TOKEN_DIR/auth.json，
-  # 只需要完成一次 ChatGPT device code 绑定，不按模型重复绑定。
-  # 不暴露任何内部逻辑模型名。
-  - model_name: gpt-5.5
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.5
-
-  - model_name: gpt-5.4
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.4
-
-  - model_name: gpt-5.4-mini
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.4-mini
-
-  - model_name: gpt-5.3-codex
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.3-codex
-
-  - model_name: gpt-5.3-codex-spark
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.3-codex-spark
-
-  - model_name: gpt-5.2
-    model_info:
-      mode: responses
-    litellm_params:
-      model: chatgpt/gpt-5.2
 
 # ===== LiteLLM 运行时设置 =====
 # 这里不能只保留注释而没有实际键值；YAML 会把 `litellm_settings` 解析成 null，
@@ -72,7 +38,8 @@ general_settings:
   database_connection_pool_limit: 5
   proxy_batch_write_at: 2
   store_prompts_in_spend_logs: true
-  max_request_size_mb: 16
+  # oMLX 允许 100 MB 音频，网关为 multipart 请求头额外保留空间。
+  max_request_size_mb: 101
   max_response_size_mb: 32
   maximum_spend_logs_retention_period: "1d"
   maximum_spend_logs_retention_interval: "1d"

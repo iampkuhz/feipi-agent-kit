@@ -1,9 +1,17 @@
 # 变更记录
 
+## 2026-12-04
+
+- feipi-pstack-migrate-agent-skills-tmp v4：五份审阅窗口、批准后写回提交
+- feipi-skill-govern v18：按代表任务区分常用规则和分支
+
 ## 2026-12-03
 
-- feipi-skill-govern v17：收拢治理规约、校验补漏、全量图标查询
-- feipi-pstack-migrate-agent-skills-tmp v2：承接逐文件迁移规约与工具
+- feipi-video-read-url v23：本地语音转写统一经 LiteLLM
+
+- feipi-pstack-migrate-agent-skills-tmp v3：项目级安装、无交互验证、并行上限、留证与接续压缩
+- feipi-engineering-feiteto-mode v4：限定项目级安装
+- feipi-skill-govern v17：收拢治理规约、校验补漏、图标查询与安装范围
 
 ## 2026-12-02
 
@@ -13,6 +21,7 @@
 ## 2026-12-01
 
 - feipi-skill-govern v14：明确引用与双向溯源，补齐结构验收交接
+- feipi-engineering-feiteto-mode v3：回扫迁移文档，修复独立 Skill 引用
 
 ## 2026-11-30
 
@@ -21,6 +30,7 @@
 ## 2026-11-29
 
 - feipi-skill-govern v12：分层解读与保真审阅、动态压缩、跨文件及文件内并行
+- feipi-engineering-feiteto-mode v2：统一 PR 正文行数
 - feipi-multica-manage-tasks v9：明确用途、触发与交付
 - feipi-interaction-review-output v3：明确用途、触发与交付
 - feipi-techreport-ppt-skill v8：明确用途、触发与交付
@@ -38,6 +48,7 @@
 - feipi-plantuml-generate-diagram v16：扩展元数据、调用策略与图标
 - feipi-video-read-url v21：扩展元数据、调用策略与图标
 - feipi-xiaohongshu-read-note v6：适配跨技能定位、调用策略与图标
+- feipi-engineering-feiteto-mode v1：显式协作、引用溯源、双语审阅与宿主校验
 - feipi-multica-manage-tasks v8：适配调用策略与双端图标
 - feipi-interaction-review-output v2：适配调用策略与双端图标
 - feipi-techreport-ppt-skill v7：适配调用策略与双端图标

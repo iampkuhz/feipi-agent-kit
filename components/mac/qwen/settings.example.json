@@ -2,7 +2,7 @@
   "modelProviders": {
     "openai": [
       {
-        "id": "litellm-token-plan-deepseek",
+        "id": "bailian_ds",
         "name": "DeepSeek V4.1 Flash (Token Plan)",
         "baseUrl": "http://127.0.0.1:4000/v1",
         "envKey": "LITELLM_API_KEY_OPENAI",
@@ -16,7 +16,7 @@
     "auth": {}
   },
   "model": {
-    "name": "litellm-token-plan-deepseek"
+    "name": "bailian_ds"
   },
   "$version": 4
 }

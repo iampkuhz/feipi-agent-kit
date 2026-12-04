@@ -199,7 +199,7 @@ get_project_dest_root() {
   local project="$2"
   case "$agent" in
     codex)
-      echo "$project/.codex/skills"
+      echo "$project/.agents/skills"
       ;;
     cursor)
       echo "$project/.cursor/skills"
@@ -243,10 +243,10 @@ find_existing_agents() {
 
 collect_shared_roots() {
   local root_name=""
-  local scan_root="${SELECTED_SKILL_PATH:-$SRC_ROOT}"
+  if [[ "$#" -eq 0 ]]; then return 0; fi
 
   # 不依赖目标机器未必预装的 ripgrep，使用基础系统工具递归扫描脚本。
-  find "$scan_root" \
+  find "$@" \
     \( -type d \( -name maintenance -o -name tests -o -name evals -o -name node_modules -o -name __pycache__ \) -prune \) -o \
     \( -type f -name '*.sh' -exec sh -c '
       pattern=$1
@@ -406,7 +406,9 @@ copy_dir() {
 heading "Skills 安装 · 预检查"
 _tmp_skills_collected="$(mktemp)"
 trap 'rm -f "$_tmp_skills_collected"' EXIT
-if ! python3 "$REPO_ROOT/scripts/harness/validate_registry.py" --paths > "$_tmp_skills_collected"; then
+registry_output=--user-paths
+if [[ -n "$TARGET_DIR" ]]; then registry_output=--paths; fi
+if ! python3 "$REPO_ROOT/scripts/harness/validate_registry.py" "$registry_output" > "$_tmp_skills_collected"; then
   status_line failed "注册表验证失败，已中止安装；请先修复 skills/registry.yaml。" >&2
   exit 1
 fi
@@ -421,7 +423,7 @@ if [[ -n "$SKILL_NAME" ]]; then
     fi
   done < "$_tmp_skills_collected"
   if [[ -z "$SELECTED_SKILL_PATH" ]]; then
-    status_line failed "未注册的 skill：$SKILL_NAME" >&2
+    status_line failed "当前安装范围内没有 Skill：${SKILL_NAME}（项目级 Skill 使用 --dir <项目目录>）" >&2
     exit 1
   fi
   printf '%s\n' "$SELECTED_SKILL_PATH" > "$_tmp_skills_collected"
@@ -655,7 +657,7 @@ install_skills() {
   local deleted=0 preserved=0 cleanup_counts
   if [[ -z "$SKILL_NAME" ]]; then
     # 只捕获计数，明细经 FD 3 实时写到原来的 stdout。
-    if ! { cleanup_counts="$(cleanup_retired_skills "$dest_root" "${skill_paths[@]}")"; } 3>&1; then
+    if ! { cleanup_counts="$(cleanup_retired_skills "$dest_root" ${skill_paths[@]+"${skill_paths[@]}"})"; } 3>&1; then
       status_line failed "清理旧入口失败：$dest_root" >&2
       return 1
     fi
@@ -669,7 +671,7 @@ install_skills() {
   local skipped=0
   local warnings=0
 
-  for src in "${skill_paths[@]}"; do
+  for src in ${skill_paths[@]+"${skill_paths[@]}"}; do
     local name
     name="$(basename "$src")"
     local dest="$dest_root/$name"
@@ -680,7 +682,7 @@ install_skills() {
   dest_base="$(cd "$dest_root/.." && pwd)"
 
   local shared_roots_text
-  if ! shared_roots_text="$(collect_shared_roots)"; then
+  if ! shared_roots_text="$(collect_shared_roots ${skill_paths[@]+"${skill_paths[@]}"})"; then
     status_line failed "无法扫描共享路径：$SRC_ROOT" >&2
     return 1
   fi
@@ -735,7 +737,7 @@ if [[ -n "$TARGET_DIR" ]]; then
     exit 1
   fi
 
-  if [[ "$dest_root" != "$project_root"/* ]]; then
+  if ! python3 -c 'from pathlib import Path; import sys; root, dest = map(Path, sys.argv[1:]); sys.exit(root.resolve() not in dest.resolve().parents)' "$project_root" "$dest_root"; then
     status_line failed "目标路径不在项目目录内，已拒绝：$dest_root" >&2
     exit 1
   fi

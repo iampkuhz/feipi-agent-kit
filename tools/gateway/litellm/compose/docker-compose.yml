@@ -55,13 +55,12 @@ services:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-local-dev}
       LITELLM_SALT_KEY: sk-litellm-local-salt
       BAILIAN_TOKEN_PLAN_API_KEY: ${BAILIAN_TOKEN_PLAN_API_KEY:-dummy-key}
-      # 本地补全模型
-      LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_NAME: ${LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_NAME:-openai/qwen-turbo}
-      LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_BASE: ${LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_BASE:-http://host.containers.internal:11434/v1}
-      LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_KEY: ${LITELLM_UPSTREAM_AUTOCOMPLETE_MODEL_OPENAI_KEY:-dummy-key}
-      # Codex / Responses API 在 config.yaml 中按标准模型名严格转发到 chatgpt/...。
+      # 本地文本和语音模型共用同一个 oMLX 上游和密钥。
+      OMLX_TEXT_UPSTREAM: openai/${OMLX_TEXT_MODEL:-Qwen3.5-4B-MLX-4bit}
+      OMLX_API_BASE: ${OMLX_BASE_OPENAI_POD:-http://host.containers.internal:8037/v1}
+      OMLX_API_KEY: ${OMLX_API_KEY:-dummy-key}
       # 代理：使用 LiteLLM 专用变量，避免继承宿主机 HTTP_PROXY/https_proxy。
-      # 默认指向宿主机代理端口；如需禁用，在当前 shell 环境中把 LITELLM_CONTAINER_*_PROXY 设为空字符串。
+      # 默认指向宿主机代理端口；如需禁用，在 ~/.env 中把 LITELLM_CONTAINER_*_PROXY 设为空字符串。
       HTTP_PROXY: ${LITELLM_CONTAINER_HTTP_PROXY-http://host.containers.internal:7890}
       HTTPS_PROXY: ${LITELLM_CONTAINER_HTTPS_PROXY-http://host.containers.internal:7890}
       http_proxy: ${LITELLM_CONTAINER_HTTP_PROXY-http://host.containers.internal:7890}
@@ -69,24 +68,18 @@ services:
       # DashScope 直连稳定；经本机代理可能在 CONNECT 后重置 TLS 握手。
       NO_PROXY: 127.0.0.1,localhost,litellm-db,postgres,host.containers.internal,dashscope.aliyuncs.com,.dashscope.aliyuncs.com,token-plan.cn-beijing.maas.aliyuncs.com
       no_proxy: 127.0.0.1,localhost,litellm-db,postgres,host.containers.internal,dashscope.aliyuncs.com,.dashscope.aliyuncs.com,token-plan.cn-beijing.maas.aliyuncs.com
-      # ChatGPT Subscription OAuth token 持久化
-      CHATGPT_TOKEN_DIR: /app/chatgpt-tokens
       # Podman Compose 不保证 container_name 自动成为可解析别名，
       # 这里固定使用 postgres 服务暴露出的 litellm-db 网络别名连接数据库。
       DATABASE_URL: postgresql://litellm:${POSTGRES_PASSWORD:-litellm_password}@litellm-db:5432/litellm
-    entrypoint: ["python", "/app/start-gateway.py"]
     command:
+      - "--config"
+      - "/app/config.yaml"
       - "--port"
       - "4000"
       # 绕过有问题的迁移检查路径
       - "--use_prisma_db_push"
     volumes:
       - ../config/config.yaml:/app/config.yaml:ro
-      - ../scripts/start-gateway.py:/app/start-gateway.py:ro
-      # ChatGPT OAuth token 持久化目录（宿主机 <-> 容器）
-      - type: bind
-        source: ${AGENT_SERVICE_DATA_DIR:-${HOME}/Documents/service-data}/litellm/chatgpt-tokens
-        target: /app/chatgpt-tokens
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=3).read()\""]
       interval: 30s
