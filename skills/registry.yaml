@@ -9,6 +9,8 @@ skills:
   - skills/diagram/feipi-drawio-generate-diagram
   - skills/diagram/feipi-mermaid-generate-diagram
   - skills/diagram/feipi-plantuml-generate-diagram
+  - skills/feitato/feitato-control-cli
+  - skills/feitato/feitato-control-ui
   - skills/feitato/feitato-mode
   - skills/feitato/feitato-statechart
   - skills/health/feipi-health-maintain-family-records

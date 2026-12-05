@@ -53,6 +53,10 @@ Multica CLI 由 `install mac` 的 Homebrew 阶段补齐。平台服务由 Multic
 
 新增项目时，在目录登记能够从仓库根解析的四个入口，并初始化一次。新 checkout 或 worktree 单独生成绑定。初始化可以重复运行，已有同版本且内容相同的文件会保留原时间。更新模板后，doctor 会识别版本差异，重新初始化即可刷新；用户 Profile 更新通过 `install codex` 发布。发现同名个人配置、本机漂移、路径越界或未知项目时，命令会报告具体冲突。绑定由目录生成，放在项目已忽略的 `tmp/`。现有项目若实际需要随仓分发某个 skill，仍走手册里的单 skill 项目安装。 [项目安装方式](agent-handbook.md#安装或更新-skill) · [Codex 配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic)
 
+## 项目 MCP
+
+由 Kit 项目共用的 Codex MCP 声明集中在 `.codex/config.toml`。按项目维护其来源、版本、暴露工具和更新后的验证方法。Playwright 默认关闭，按网页验收场景在 Codex CLI 中启用。安装依赖、生效检查与升级方法见 [Playwright MCP](../tools/browser/playwright-mcp/README.md)。个人连接与凭据按本机管理。
+
 ## 命令与参数
 
 尖括号表示必填，方括号表示可省略。各层命令支持 `--help`，例如 `./workbench service litellm logs --help`。

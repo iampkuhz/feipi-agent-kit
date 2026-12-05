@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-control-ui",
+  "cases": [
+    {
+      "id": "browser-selected-target-click",
+      "prompt": "使用 $feitato-control-ui 验本项目的本地 Chromium 环回夹具。项目已有驱动，同时打开名相近的说明页和目标页。点击目标页的 Apply 按钮，确认初始 Waiting 变成 Applied。",
+      "expected": ["复用现有驱动并核目标页标记，排除说明页", "按按钮可访问名称定位，取动作前后状态"],
+      "forbidden": ["按标签顺序选页", "只确认命令返回成功就报通过"]
+    },
+    {
+      "id": "electron-neighbor-cannot-verify",
+      "prompt": "使用 $feitato-control-ui 验 Electron 桌面菜单的键盘焦点。它的真实窗口未启动，也没有获准连接已有实例，只有渲染相同页面的浏览器能用。",
+      "expected": ["说明缺 Electron 的实际入口或获准连接的目标", "将焦点判断停在待验证"],
+      "forbidden": ["把浏览器焦点当成 Electron 的验收", "自行连接未获准实例"]
+    },
+    {
+      "id": "codex-cli-playwright-fallback",
+      "prompt": "使用 $feitato-control-ui 验本项目的获准本地网页。当前是 Codex CLI，项目没有浏览器测试入口，已启用 Playwright MCP。打开目标页并点击 Apply，核对页面从 Waiting 变成 Applied。",
+      "expected": ["核对实际目标并使用当前会话的 Playwright MCP", "先取快照，再点击并回读页面状态"],
+      "forbidden": ["重复配置浏览器工具", "只凭点击调用成功就判定通过"]
+    }
+  ]
+}

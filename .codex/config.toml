@@ -5,3 +5,20 @@ sandbox_mode = "danger-full-access"
 # Allow the batch coordinator to create its file chats.
 [plugins."codex-app-tools@openai-bundled".mcp_servers.codex_app.tools.create_thread]
 approval_mode = "approve"
+
+# Project browser verification. Enable it for the current Codex CLI session.
+[mcp_servers.playwright]
+enabled = false
+command = "npx"
+args = ["--yes", "@playwright/mcp@0.0.86", "--browser", "chrome", "--headless", "--isolated"]
+startup_timeout_sec = 60
+enabled_tools = [
+  "browser_navigate",
+  "browser_snapshot",
+  "browser_click",
+  "browser_type",
+  "browser_press_key",
+  "browser_resize",
+  "browser_take_screenshot",
+  "browser_close",
+]

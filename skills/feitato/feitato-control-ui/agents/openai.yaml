@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "本地 UI 操作验证"
+  short_description: "操作实际 Web、IDE 或 Electron 界面并核对状态和证据。"
+  default_prompt: "请使用 $feitato-control-ui 在授权的实际界面验证用户路径，记录操作前后的状态。"
+policy:
+  allow_implicit_invocation: false

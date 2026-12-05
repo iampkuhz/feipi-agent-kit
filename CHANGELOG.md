@@ -2,6 +2,8 @@
 
 ## 2026-12-05
 
+- feitato-control-cli v1：验证真实终端操作及目标退出状态
+- feitato-control-ui v1：接入图形验证与网页备用驱动
 - feitato-mode v4：接通写作、Bugbot 与提交前差异清理，合并原则索引
 - feitato-verify-benchmarks v2：集中测前与采信前的核验门禁
 - feipi-skill-govern v19：术语表按需创建并验证

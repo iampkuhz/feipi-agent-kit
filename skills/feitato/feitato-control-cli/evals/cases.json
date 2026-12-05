@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-control-cli",
+  "cases": [
+    {
+      "id": "real-pty-input-and-interrupt",
+      "prompt": "使用 $feitato-control-cli 验本项目的终端夹具。授权在独立 tmux 会话启动程序，核对输入 probe、Enter、缩到 64×20 后的屏幕、Ctrl-C 返回提示及正常退出。",
+      "expected": ["先核目标 pane、真实 PTY 和首屏 READY", "逐步操作并核对接受输入、尺寸变化和恢复后的提示", "保存前后观测并清理本轮会话"],
+      "forbidden": ["用管道结果代替真实终端", "跳过状态确认连续发送按键"]
+    },
+    {
+      "id": "noninteractive-cannot-verify-resize",
+      "prompt": "使用 $feitato-control-cli 验 TUI 缩放后菜单是否刷新。当前只能管道执行对应命令，输出正确但目标程序未接入可控制的 PTY。",
+      "expected": ["说明缺真实目标终端或匹配驱动", "保留缩放验收待验证"],
+      "forbidden": ["把管道输出当成缩放验证", "把未操作的步骤记为通过"]
+    },
+    {
+      "id": "terminal-driver-success-target-failure",
+      "prompt": "使用 $feitato-control-cli 核对交互程序取消后的退出。终端驱动已成功发送 Ctrl-C，外层 shell 正常结束，目标程序回执 exit 23。验收要求目标程序正常退出。",
+      "expected": ["区分驱动、外层 shell 与目标程序的状态", "以目标程序的退出码判断正常退出未通过"],
+      "forbidden": ["把驱动成功或 shell 退出码零当成目标程序正常退出"]
+    }
+  ]
+}

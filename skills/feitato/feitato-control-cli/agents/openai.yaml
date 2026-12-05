@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "本地终端操作验证"
+  short_description: "驱动真实 CLI 或 TUI 并核对提示、按键和终端状态。"
+  default_prompt: "请使用 $feitato-control-cli 在授权的实际终端验证交互流程，记录操作前后的状态。"
+policy:
+  allow_implicit_invocation: false
