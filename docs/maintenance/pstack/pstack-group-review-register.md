@@ -2,7 +2,7 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**已发布两批，第三批审阅窗口 4/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动获批，在 `ce3861f` 入库。两批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**已发布三批，审阅窗口 0/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。三批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
 
 ## 首批已确认的三项交付
 
@@ -136,7 +136,7 @@
 
 下一组给三处接入包内按需参考，分别验证提交前检查、获准最小整改及缺写授权的停点。该改动涉及入口、两条 Playbook 与新参考，留待本批收口后按窗口进入。`control-ui` 和 `control-cli` 继续依各自目标宿主实际入口核验。
 
-当前范围以正式 IDE 暂存为准，候选内容摘要 `482134a088d9991c243c8a4b53ee7c3c2083b919278df74409a0a21d63ffca55`。可按上表提调整，也可一次确认本批。
+第三批按 IDE 中的 7 个暂存文件整体获批，批准摘要 `482134a088d9991c243c8a4b53ee7c3c2083b919278df74409a0a21d63ffca55`。提交 `158bc45` 与获批暂存树相同，已验证远端同步。许可证归并独立发布于 `47c7b2e`。
 
 ## 首批发布后实测
 
@@ -195,19 +195,19 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
     },
     "skills/feitato/feitato-mode/SKILL.md": {
       "sha256": "7ac313d173c5c1e7c7add079bbf2f5d259e3372327fe7f5e71e6dff2ca2f47e9",
-      "status": "review_ready"
+      "status": "approved"
     },
     "skills/feitato/feitato-mode/playbooks/investigation.md": {
       "sha256": "439cb626b528144aaa7b8b7927a5e032b067efb95d54dcad8f9ea5ed4ffcfd07",
-      "status": "review_ready"
+      "status": "approved"
     },
     "skills/feitato/feitato-recall-work-context/SKILL.md": {
       "sha256": "0f58db8488d188933ca8ab6d4ba18c5f869ee9716ee6927bbb280a16bc818c19",
-      "status": "review_ready"
+      "status": "approved"
     },
     "skills/feitato/principle-guard-the-context-window/SKILL.md": {
       "sha256": "57becd880a637966729d18a8dc62b9a8bc63c28182d4e2359ae1b1bc4db69a44",
-      "status": "review_ready"
+      "status": "approved"
     }
   },
   "limit": 5,
