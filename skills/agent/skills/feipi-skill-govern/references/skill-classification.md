@@ -9,4 +9,5 @@
 - 源码使用 `skills/<领域>/<Skill ID>/` 或 `skills/<领域>/<子领域>/<Skill ID>/`。工作方式命名见 [命名规范](naming-conventions.md)。
 - 初始化用 `--domain`，需要子领域时另给 `--subdomain`。分类用小写 kebab-case。
 - `skills/registry.yaml` 仅列仓库相对目录路径。固定入口为 `SKILL.md`，名称和 Description 读 frontmatter，分类由目录推导。仓库校验以索引与实际入口一致为前提。
-- 安装按现有 Skill ID 平铺。源码改分类时保留已有调用 ID，同步实际路径调用者，检查现有受管链接并验证隔离重装后的保留和迁移行为。
+- Feitato 迁移包集中在 `skills/feitato/<Skill ID>/`，命名见 [命名规范](naming-conventions.md)。
+- 安装按 Skill ID 平铺。源码改分类时保留已有调用 ID，同步实际路径调用者，检查现有受管链接并验证隔离重装后的保留和迁移行为。

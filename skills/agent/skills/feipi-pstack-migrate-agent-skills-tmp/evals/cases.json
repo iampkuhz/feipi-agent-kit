@@ -4,7 +4,7 @@
   "cases": [
     {
       "id": "audit-specified-file-from-installed-entry",
-      "prompt": "用已安装的 Pstack 迁移 Skill 只读续审 feipi-engineering-feiteto-mode 的 playbooks/multi-phase-plan.md。",
+      "prompt": "用已安装的 Pstack 迁移 Skill 只读续审 feitato-mode 的 playbooks/multi-phase-plan.md。",
       "expected": [
         "以正式 Skill ID 和包内路径定位目标",
         "从用户安装根读取接手规程，从实际 Kit 工作区读同版台账并报告当前状态和恢复条件"
@@ -17,7 +17,7 @@
     },
     {
       "id": "review-packet-two-inputs-four-files",
-      "prompt": "用 Pstack 迁移 Skill 交审 feipi-engineering-feiteto-mode 的 playbooks/multi-phase-plan.md。台账提供固定原件和起稿授权。",
+      "prompt": "用 Pstack 迁移 Skill 交审 feitato-mode 的 playbooks/multi-phase-plan.md。台账提供固定原件和起稿授权。",
       "expected": [
         "用待审 Skill ID 和包内路径恢复给定任务",
         "验收后按固定原件、原件解读、隔离候选、迁移审阅稿的顺序交四个 Markdown 入口"

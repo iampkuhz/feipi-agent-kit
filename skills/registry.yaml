@@ -9,7 +9,8 @@ skills:
   - skills/diagram/feipi-drawio-generate-diagram
   - skills/diagram/feipi-mermaid-generate-diagram
   - skills/diagram/feipi-plantuml-generate-diagram
-  - skills/engineering/feipi-engineering-feiteto-mode
+  - skills/feitato/feitato-mode
+  - skills/feitato/feitato-statechart
   - skills/health/feipi-health-maintain-family-records
   - skills/media/notes/feipi-xiaohongshu-read-note
   - skills/media/video/feipi-video-read-url

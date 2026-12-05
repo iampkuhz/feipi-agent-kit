@@ -1,0 +1,7 @@
+version: 3
+interface:
+  display_name: "Feitato Mode · 工程协作"
+  short_description: "显式进入工程协作模式，按任务结果选路，交真实证据。"
+  default_prompt: "请使用 $feitato-mode 执行当前工程任务。"
+policy:
+  allow_implicit_invocation: false

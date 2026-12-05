@@ -9,7 +9,8 @@ import sys
 
 
 SEGMENT = r"[a-z0-9]+(?:-[a-z0-9]+)*"
-SKILL_PATH = re.compile(rf"skills/({SEGMENT})(?:/({SEGMENT}))?/(feipi-{SEGMENT})")
+SKILL_PATH = re.compile(rf"skills/({SEGMENT})(?:/({SEGMENT}))?/({SEGMENT})")
+FEITATO_ID = re.compile(rf"(?:feitato|principle)-{SEGMENT}")
 REGISTRY_ITEM = re.compile(r"""  - (['"]?)([^ '"\t#]+)\1(?:[ \t]+#.*)?""")
 DEVELOPMENT_DIRS = {"maintenance", "tests", "evals", "node_modules", "__pycache__"}
 ROLE_DIRS = {"workflow", "workflows", "verification"}
@@ -94,6 +95,12 @@ def parse_registry(root):
         if match is None:
             raise ValueError(f"Skill 路径须为 skills/<领域>/[<子领域>/]<Skill ID>：{value}")
         domain, subdomain, name = match.groups()
+        feitato_skill = domain == "feitato"
+        if feitato_skill:
+            if subdomain is not None or not FEITATO_ID.fullmatch(name) or len(name) > 64:
+                raise ValueError(f"Feitato Skill 须使用 skills/feitato/<feitato-* 或 principle-*>：{value}")
+        elif not re.fullmatch(rf"feipi-{SEGMENT}", name):
+            raise ValueError(f"Skill ID 须以 feipi- 开头：{value}")
         if any(part in ROLE_DIRS or part in DEVELOPMENT_DIRS for part in (domain, subdomain)):
             raise ValueError(f"Skill 分类须为领域和可选子领域：{value}")
         directory = root / value
@@ -105,6 +112,8 @@ def parse_registry(root):
         if not entry.is_file():
             raise ValueError(f"登记的 Skill 或入口不存在：{value}/SKILL.md")
         metadata = read_metadata(entry)
+        if feitato_skill and metadata["install-scope"] != "project":
+            raise ValueError(f"Feitato Skill 须显式声明 install-scope: project：{value}/SKILL.md")
         if metadata["name"] != name:
             raise ValueError(f"入口 name 与目录不一致：{value}/SKILL.md")
         if name in names:

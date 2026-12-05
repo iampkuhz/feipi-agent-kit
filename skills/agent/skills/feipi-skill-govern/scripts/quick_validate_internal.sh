@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # 按仓库规则校验单个 skill 目录：
-# - 命名规范 v2（feipi-<domain>-<action>-<object...>）
+# - 仓库命名规则及 Feitato 项目目录
 # - 源码领域与可选子领域
 # - frontmatter 约束
 # - 中文内容约束
@@ -41,7 +41,7 @@ fi
 TARGET_DIR="$(cd "$DIR" && pwd)"
 BASE="$(basename "$TARGET_DIR")"
 
-validate_skill_name "$BASE"
+validate_skill_name "$BASE" "$TARGET_DIR"
 if [[ "$TARGET_DIR" == "$REPO_ROOT/skills/"* ]]; then
   relative="${TARGET_DIR#$REPO_ROOT/skills/}"
   segments=()

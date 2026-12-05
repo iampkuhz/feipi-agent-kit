@@ -13,7 +13,7 @@ import subprocess
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 
-PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
+PACKAGE = Path("skills/feitato/feitato-mode")
 KIT_PATHS = {"skills", "tools", "rules", "runtimes", "components", "docs"}
 REGISTRY_SUPPORT = {
     ".gitignore",
@@ -85,7 +85,7 @@ def kit_publication_path(path):
 
 def new_skill_entry(path, head):
     return (head is None and path.name == "SKILL.md" and path.parts[0] == "skills"
-            and len(path.parts) in (4, 5) and path.parent.name.startswith(("feipi-", "principle-")))
+            and len(path.parts) in (4, 5) and path.parent.name.startswith(("feipi-", "feitato-", "principle-")))
 
 
 def read_link(root, target, source, files, symlinks):

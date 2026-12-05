@@ -194,8 +194,6 @@ def install(component, agent=None, skill=None):
     if agent:
         skill_args += ['--agent', agent]
     if skill:
-        if not skill.startswith('feipi-') or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in skill):
-            raise ValueError('无效 skill 名称')
         skill_args += ['--skill', skill]
     if component == 'codex':
         install_codex()

@@ -10,7 +10,7 @@ import unittest
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "commit_approved.py"
 REGISTRY_PATH = Path("scripts/harness/validate_registry.py")
-PACKAGE = Path("skills/engineering/feipi-engineering-feiteto-mode")
+PACKAGE = Path("skills/feitato/feitato-mode")
 
 
 def digest(path):

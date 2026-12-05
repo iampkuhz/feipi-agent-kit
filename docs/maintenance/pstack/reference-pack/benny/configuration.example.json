@@ -1,0 +1,24 @@
+{
+  "format": "pstack-benny-review-template-v1",
+  "activation": "review_only",
+  "source": {
+    "channel": "<reviewed-channel>",
+    "thread_binding": "require-original",
+    "coordinator": "<authorized-role>"
+  },
+  "tracker": {
+    "project": "<reviewed-project>",
+    "mode": "human_review_before_write"
+  },
+  "control": {
+    "environment": "isolated_fixture",
+    "adapter": "<reviewed-adapter>",
+    "feature_map": "feature-map.example.md"
+  },
+  "review_boundaries": {
+    "secret_values": "external_secret_store",
+    "delegates": "read_only_no_credentials",
+    "outbound": "requires_scope_and_role_approval",
+    "missing_prerequisites": "halt_action_and_record"
+  }
+}

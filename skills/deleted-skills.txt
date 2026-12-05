@@ -1,5 +1,6 @@
 # 曾从仓库删除 SKILL.md 的名称；新增或重命名时按 Git 删除记录维护。
 # 安装器据此提示同名旧副本，不将名称匹配视为来源证明或删除授权。
+feipi-engineering-feiteto-mode
 feipi-dingtalk-send-webhook
 feipi-gen-plantuml-code
 feipi-gen-skills

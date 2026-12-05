@@ -97,13 +97,16 @@ def validate_icon_file(path, library, source):
         raise ValueError(f"{source} 须使用方形 PNG 图像：{path}")
 
 
-def codex_icon_path(config):
+def codex_icon_path(config, *, required=True):
     interface, indent = mapping_field(config, "interface", "agents/openai.yaml")
     source = "agents/openai.yaml 的 interface"
+    fields = ("icon_small", "icon_large")
+    values = [scalar_field(interface, indent, field, source, required=required) for field in fields]
+    if values == [None, None]:
+        return None
     paths = []
-    for field in ("icon_small", "icon_large"):
-        value = scalar_field(interface, indent, field, source)
-        if not CODEX_ICON.fullmatch(value):
+    for field, value in zip(fields, values):
+        if value is None or not CODEX_ICON.fullmatch(value):
             raise ValueError(f"{source}.{field} 须引用 ./assets/下以图标 ID 命名的 PNG")
         paths.append(Path(value))
     if paths[0] != paths[1]:
@@ -112,7 +115,11 @@ def codex_icon_path(config):
 
 
 def configured_icon_paths(skill, config):
-    paths = [codex_icon_path(config)]
+    skill = skill.resolve()
+    repo = source_repo_root(skill)
+    feitato_skill = repo is not None and skill.parent == repo / "skills/feitato"
+    icon = codex_icon_path(config, required=not feitato_skill)
+    paths = [] if icon is None else [icon]
     if skill.name == "feipi-skill-govern":
         paths.append(Path("templates/code.png"))
     return paths
@@ -153,12 +160,11 @@ def validate_codex_interface(skill, config):
 
     skill = skill.resolve()
     library = source_library(skill)
-    metadata_icon, *templates = configured_icon_paths(skill, config)
-    validate_icon_file(skill / metadata_icon, library, f"{source}.icon_small 和 icon_large")
+    for path in configured_icon_paths(skill, config):
+        label = f"{source}.icon_small 和 icon_large" if path.parts[0] == "assets" else "初始化图标模板"
+        validate_icon_file(skill / path, library, label)
     if library is not None:
         load_codex_catalog(library)
-    for template in templates:
-        validate_icon_file(skill / template, library, "初始化图标模板")
 
 
 def skill_frontmatter(entry):

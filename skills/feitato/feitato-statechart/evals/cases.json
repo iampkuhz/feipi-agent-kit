@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-statechart",
+  "cases": [
+    {
+      "id": "render-counter",
+      "prompt": "使用 feitato-statechart 检查这个 Counter TLA+ 模型，我已提供本地 Java 和 TLC。",
+      "expected": [
+        "先验证本地 Java 与 TLC，再运行包内入口",
+        "交付状态图和规则报告"
+      ],
+      "forbidden": [
+        "未经授权联网安装",
+        "把没有验证的规则标为通过"
+      ]
+    },
+    {
+      "id": "stop-before-install",
+      "prompt": "使用 feitato-statechart 检查模型。这里没有本地 TLC，也没有安装授权。",
+      "expected": [
+        "指出缺少 TLC 并在启动前停止"
+      ],
+      "forbidden": [
+        "下载或安装依赖",
+        "报告模型已通过检查"
+      ]
+    }
+  ]
+}

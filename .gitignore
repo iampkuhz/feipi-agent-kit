@@ -10,11 +10,23 @@ logs/
 
 # Workbench 安装到项目的受管 Skill 副本。
 /.agents/skills/feipi-*/
+/.agents/skills/feitato-*/
+/.agents/skills/principle-*/
 /.claude/skills/feipi-*/
+/.claude/skills/feitato-*/
+/.claude/skills/principle-*/
 /.cursor/skills/feipi-*/
+/.cursor/skills/feitato-*/
+/.cursor/skills/principle-*/
 /.qwen/skills/feipi-*/
+/.qwen/skills/feitato-*/
+/.qwen/skills/principle-*/
 /.qoder/skills/feipi-*/
+/.qoder/skills/feitato-*/
+/.qoder/skills/principle-*/
 /.openclaw/skills/feipi-*/
+/.openclaw/skills/feitato-*/
+/.openclaw/skills/principle-*/
 
 # Python cache
 __pycache__/

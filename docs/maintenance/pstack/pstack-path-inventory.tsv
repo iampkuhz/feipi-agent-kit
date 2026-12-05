@@ -515,13 +515,13 @@ engineering-skills	pstack/skills/typescript-best-practices/SKILL.md	100644	blob	
 engineering-skills	pstack/skills/typescript-best-practices/references/patterns.md	100644	blob	f8dd99b63ecb469a090b8fa0a7e235d3239cb9ec	migrate	固定原件 original/pstack/skills/typescript-best-practices/references/patterns.md。主入口明确引用的类型模式示例，保持示例与编译边界。
 engineering-skills	pstack/skills/unslop/SKILL.md	100644	blob	583fe48499c8f8f71bd2deef4228d1f0129c03c7	migrate	固定原件 original/pstack/skills/unslop/SKILL.md。Feiteto 根 L65 与 Investigation L9 直调 $unslop。现有中文文本精炼无上游稳定规则编号和通用多语言短校订契约。首批冻结 $feipi-writing-remove-ai-patterns。
 engineering-skills	pstack/skills/why/SKILL.md	100644	blob	99397830ddc11c8d7118272a4a3b2e59c8803891	migrate	固定原件 original/pstack/skills/why/SKILL.md。Investigation 可查代码但不固化由 Git 历史和 PR 讨论还原设计意图的取证契约；与 How 分流、由 Teach 组合。
-plugin-docs	pstack/.cursor-plugin/plugin.json	100644	blob	7f76fb34aeedc3a921951865d4218973514579c2	迁移	docs/maintenance/pstack/reference-pack/upstream-metadata.json | 保留 Cursor 名称、版本、目录和 logo 的来源元数据；Kit 安装见 docs/workbench.md。
+plugin-docs	pstack/.cursor-plugin/plugin.json	100644	blob	7f76fb34aeedc3a921951865d4218973514579c2	有据不入库	固定提交保留原 manifest 来源。Kit 直接按 skills/registry.yaml 与 Workbench 安装，参考包省略重复摘录。
 plugin-docs	pstack/.gitignore	100644	blob	aafcb345668bd80cbb256b066898d4df8988da0e	有据不入库	上游为插件级规则。Kit 根 .gitignore L1/L24 已覆盖 .DS_Store 和 node_modules，L32 只排除指定服务日志；原 *.log 会扩大 Kit 排除范围。
-plugin-docs	pstack/LICENSE	100644	blob	6b5400237fdf6545be0b8fae370d6f2fcff8fb25	迁移	docs/maintenance/pstack/reference-pack/LICENSE | 原 MIT 许可证保持字节，保留作者版权。
+plugin-docs	pstack/LICENSE	100644	blob	6b5400237fdf6545be0b8fae370d6f2fcff8fb25	迁移	原 MIT 许可证随 skills/feitato/feitato-mode/LICENSE 及 skills/feitato/feitato-statechart/LICENSE 分发。参考包引用仓内同字节许可证。
 plugin-docs	pstack/README.md	100644	blob	e392d0dd9cf7a71359d83b305f6c9b364112222c	迁移	docs/maintenance/pstack/reference-pack/README.md | L15–109 与 L213–289 的安装、路线、目录、代理、原则和许可映射到 Kit。
 plugin-docs	pstack/agents/comment-sicko.md	100644	blob	14c2402f3d8c81b39d75747d6eb892f343e6a903	迁移	docs/maintenance/pstack/reference-pack/agents.md | L14–32 的保护项、作用域和报告迁为人工审阅条目。
 plugin-docs	pstack/agents/poteto-agent.md	100644	blob	801b01c36067cdfb8bed8bc256bf9307fd7e22b1	等价承接	skills/engineering/feipi-engineering-feiteto-mode/worker.md L3–10 保留同版首读、作用域、回执和下游派工；上游模型与代理发现保留来源说明。
-plugin-docs	pstack/assets/logo.png	100644	blob	3754e87cb0e1362f17428bc84c661166ee145156	迁移	docs/maintenance/pstack/reference-pack/assets/logo.png | 上游 manifest 的来源资产保持原字节。
+plugin-docs	pstack/assets/logo.png	100644	blob	3754e87cb0e1362f17428bc84c661166ee145156	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
 plugin-docs	pstack/automations/benny/FOR_AGENTS.md	100644	blob	04cb10f5a21dcc33e9c5238b13fb92049c15810b	迁移	docs/maintenance/pstack/reference-pack/benny/handoff.md | L3–53 的阶段、来源、隔离和权限改为审阅清单，自动复制及写配置留原件。
 plugin-docs	pstack/automations/benny/README.md	100644	blob	76804c8c566aae1a70734725416ae2f251a7ae30	迁移	docs/maintenance/pstack/reference-pack/benny/README.md | 阶段职责和有权限的真实接入保留为静态设计。
 plugin-docs	pstack/automations/benny/skills/reproduce-and-fix-issues/SKILL.md	100644	blob	4217748c59f599c4763a0f436ad8a123f6ce3681	迁移	docs/maintenance/pstack/reference-pack/benny/handoff.md | 保留普通功能 fixture、同症状证据、已有修复归属和批准边界。
@@ -545,11 +545,11 @@ plugin-docs	pstack/docs/guide/08-principles.md	100644	blob	d2921500bb44643ac3f84
 plugin-docs	pstack/docs/guide/09-make-it-yours.md	100644	blob	92ed39b6ebf9637e70052de035330a890c0d729a	迁移	docs/maintenance/pstack/reference-pack/guide/09-make-it-yours.md | 保留章节目标和可检查结果，绑定实际宿主与已发布入口。
 plugin-docs	pstack/docs/guide/10-recipes-and-pitfalls.md	100644	blob	3f339a80a99eac2b618f8deb30c3edfa8919432c	迁移	docs/maintenance/pstack/reference-pack/guide/10-recipes-and-pitfalls.md | 保留章节目标和可检查结果，绑定实际宿主与已发布入口。
 plugin-docs	pstack/docs/guide/README.md	100644	blob	17422b9921f1179b2a2b7137805267225ab271c2	迁移	docs/maintenance/pstack/reference-pack/guide/README.md | 保留章节目标和可检查结果，绑定实际宿主与已发布入口。
-plugin-docs	pstack/docs/guide/images/design.jpg	100644	blob	f86909437f8b5a83da3cba7bc35a018c9d4887c8	迁移	docs/maintenance/pstack/reference-pack/guide/images/design.jpg | 指南插图保持原字节并由对应章节引用。
-plugin-docs	pstack/docs/guide/images/overnight.jpg	100644	blob	d64e1c63066c9f088da909160f5e136049e9a512	迁移	docs/maintenance/pstack/reference-pack/guide/images/overnight.jpg | 指南插图保持原字节并由对应章节引用。
-plugin-docs	pstack/docs/guide/images/recipes.jpg	100644	blob	69fe992fdb9fb8e7baacc144ea140f9c93b262fb	迁移	docs/maintenance/pstack/reference-pack/guide/images/recipes.jpg | 指南插图保持原字节并由对应章节引用。
-plugin-docs	pstack/docs/guide/images/router.jpg	100644	blob	c8fba6a266505caf406d5185d7a4cc6e34be98a4	迁移	docs/maintenance/pstack/reference-pack/guide/images/router.jpg | 指南插图保持原字节并由对应章节引用。
-plugin-docs	pstack/docs/guide/images/understanding.jpg	100644	blob	bb1b1ac15dd11da9ad047d203049a1a24abb2b46	迁移	docs/maintenance/pstack/reference-pack/guide/images/understanding.jpg | 指南插图保持原字节并由对应章节引用。
-plugin-docs	pstack/docs/guide/images/verification.jpg	100644	blob	a252ae0b5e14cb6fcef2e3b806bbd66316242446	迁移	docs/maintenance/pstack/reference-pack/guide/images/verification.jpg | 指南插图保持原字节并由对应章节引用。
+plugin-docs	pstack/docs/guide/images/design.jpg	100644	blob	f86909437f8b5a83da3cba7bc35a018c9d4887c8	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
+plugin-docs	pstack/docs/guide/images/overnight.jpg	100644	blob	d64e1c63066c9f088da909160f5e136049e9a512	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
+plugin-docs	pstack/docs/guide/images/recipes.jpg	100644	blob	69fe992fdb9fb8e7baacc144ea140f9c93b262fb	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
+plugin-docs	pstack/docs/guide/images/router.jpg	100644	blob	c8fba6a266505caf406d5185d7a4cc6e34be98a4	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
+plugin-docs	pstack/docs/guide/images/understanding.jpg	100644	blob	bb1b1ac15dd11da9ad047d203049a1a24abb2b46	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
+plugin-docs	pstack/docs/guide/images/verification.jpg	100644	blob	a252ae0b5e14cb6fcef2e3b806bbd66316242446	有据不入库	按用户要求删除上游图片及其引用，指南保留文字。
 plugin-docs	pstack/docs/harness/claude-code.md	100644	blob	2a59bc80edf61649b22e05cfd07a25bc7f997994	迁移	docs/maintenance/pstack/reference-pack/host-capabilities.md | L5–59 的工具、模型、路径和宿主专属能力换为 Kit 可用性核验；个人配置写入留原件。
-plugin-docs	pstack/plugin.json	100644	blob	8e545265dc982a326e3e0ea9285220205a1ed03b	迁移	docs/maintenance/pstack/reference-pack/upstream-metadata.json | 保留通用 schema、版本和身份来源；Kit 独立注册。
+plugin-docs	pstack/plugin.json	100644	blob	8e545265dc982a326e3e0ea9285220205a1ed03b	有据不入库	固定提交保留原 manifest 来源。Kit 直接按 skills/registry.yaml 与 Workbench 安装，参考包省略重复摘录。

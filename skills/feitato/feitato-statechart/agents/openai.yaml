@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "FeiPi Statechart 验证"
+  short_description: "检查 TLA+ 状态模型并交付 Mermaid 状态图与最短违规路径"
+  default_prompt: "启用 $feitato-statechart 核对这个状态模型，交付规则检查结果及可复现路径。"
+policy:
+  allow_implicit_invocation: false

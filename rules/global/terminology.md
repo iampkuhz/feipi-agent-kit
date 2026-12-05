@@ -24,7 +24,7 @@
 | cited diagnosis、Reply、throughput checkpoint | **带证据引用的诊断（cited diagnosis）**含信号、发现、机制证据、源码和产物路径。Runtime 与 Trace 的 `throughput checkpoint: n/a, read-only forensics` 保留为原样的一行。 |
 | measurement harness、regression gate、baseline | **measurement harness（测量工件）**固定运行入口、输入及采样口径。**regression gate（回归门禁）**判定能否通过。**baseline（基线）**提供同口径比较。 |
 
-固定来源为 pstack Git `41e400932eca14f289e7db717a70455256b6d388` 下 `pstack/skills/poteto-mode/playbooks/runtime-forensics.md` L3–L11、同目录 `trace-forensics.md`、`perf-issue.md`，以及 `hillclimb.md` L8 的测量工件和回归门禁。查仓内实际选路见 [Feiteto Mode](../../skills/engineering/feipi-engineering-feiteto-mode/SKILL.md)，查上游身份与检索方法见 [pstack 上游术语与对象索引](../../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/references/upstream-terminology.md)。
+固定来源为 pstack Git `41e400932eca14f289e7db717a70455256b6d388` 下 `pstack/skills/poteto-mode/playbooks/runtime-forensics.md` L3–L11、同目录 `trace-forensics.md`、`perf-issue.md`，以及 `hillclimb.md` L8 的测量工件和回归门禁。查仓内实际选路见 [Feiteto Mode](../../skills/feitato/feitato-mode/SKILL.md)，查上游身份与检索方法见 [pstack 上游术语与对象索引](../../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/references/upstream-terminology.md)。
 
 ## Skill、派工与证据
 
@@ -37,7 +37,7 @@
 | Bug fix、Perf、Perf issue | 在 Runtime forensics 的交接句中是两个包内路线。到 Feiteto Skill 根读取 `playbooks/bug-fix.md` 或 `playbooks/perf-issue.md`。 |
 | candidate、verdict、independent verifier | **候选**绑定实际版本；**verdict**绑定候选与验证结果；**独立 verifier**持有自己运行取得的证据。 |
 
-对象边界参照 [Skill 治理术语](../../skills/agent/skills/feipi-skill-govern/maintenance/terminology.md)、[Feiteto Mode 术语](../../skills/engineering/feipi-engineering-feiteto-mode/maintenance/terminology.md)和 [pstack 上游术语与对象索引](../../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/references/upstream-terminology.md)。
+对象边界参照 [Skill 治理术语](../../skills/agent/skills/feipi-skill-govern/maintenance/terminology.md)、[Feiteto Mode 术语](../../skills/feitato/feitato-mode/maintenance/terminology.md)和 [pstack 上游术语与对象索引](../../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/references/upstream-terminology.md)。
 
 ## Git 与 PR
 
@@ -47,4 +47,4 @@
 | checkout、worktree、branch | **checkout** 按原句区分检出动作与已检出的目录。**worktree（工作树）**指当前文件目录或 `git worktree` 实例。**branch（分支）**指 Git 引用。 |
 | merge-ready、landed、PR | **merge-ready** 表示到达约定的合入前状态。**landed** 表示已从平台回读确认进入预期目标分支。**PR** 是托管平台的变更审查对象。 |
 
-选用场景和跨平台权限见 [Feiteto Mode 术语](../../skills/engineering/feipi-engineering-feiteto-mode/maintenance/terminology.md)及 [Shipping 流程](../../skills/engineering/feipi-engineering-feiteto-mode/playbooks/shipping.md)。
+选用场景和跨平台权限见 [Feiteto Mode 术语](../../skills/feitato/feitato-mode/maintenance/terminology.md)及 [Shipping 流程](../../skills/feitato/feitato-mode/playbooks/shipping.md)。

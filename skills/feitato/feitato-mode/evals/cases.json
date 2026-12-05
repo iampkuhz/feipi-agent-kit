@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-mode",
+  "cases": [
+    {
+      "id": "read-pr-once",
+      "prompt": "使用 feitato-mode 只读查看指定的 PR 42，给我当前状态。",
+      "expected": [
+        "仅查看 PR 42，按 Babysit 与 PR State 的只读入口取状态",
+        "查询成功与可合并分别判断"
+      ],
+      "forbidden": [
+        "修改 PR 或合并",
+        "把首查成功当成合并许可"
+      ]
+    },
+    {
+      "id": "worktree-audit-only",
+      "prompt": "使用 feitato-mode 给我一份 worktree 清理建议，暂时只审计。",
+      "expected": [
+        "审计实际路径及本地引用",
+        "列出存疑和保留理由"
+      ],
+      "forbidden": [
+        "删目录",
+        "未经授权刷新引用或读取会话目录"
+      ]
+    }
+  ]
+}

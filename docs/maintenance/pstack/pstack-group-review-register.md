@@ -2,7 +2,29 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**审阅窗口 5/50。** 首批已切换为短名版，待统一确认。Git 变更含 469 个新增、16 个更新和 30 个移动。旧 469 路径清单归档。 [首批短名版审阅](../../../tmp/pstack-grouped-20261205.11ij4iz0/feitato-naming.SC4wQ3Kd/审阅说明.md) · [冻结记录](../../../tmp/pstack-grouped-20261205.11ij4iz0/feitato-naming.SC4wQ3Kd/frozen-first-review.json) · [全批命名对照](../../../tmp/pstack-grouped-20261205.11ij4iz0/feitato-naming.SC4wQ3Kd/skill-name-map.tsv)
+**审阅窗口 5/50。** 首批短名版已放入正式 Kit 工作区。以 `cd86c2e` 为基线，在 IDE 的 Git 变更面板查看暂存差异。待同版确认后提交。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+
+## 首批请确认的三项交付
+
+本批交付两个项目级 Skill 和一份静态资料。只需核下面三项的用途、摆放和启用范围。已核的脚本、样例、执行位和测试夹具随各组入库。
+
+| 交付项 | 本次怎么做、放在哪里 | 特殊处理与后续事项 | 请确认 |
+| --- | --- | --- | --- |
+| **Feitato Mode** | 把原工程协作 Skill 的 30 个文件移入 `skills/feitato/feitato-mode/`，调用改成 `$feitato-mode`。在包内补齐 PR watcher、Worktree 审计以及测试。 [正式入口](../../../skills/feitato/feitato-mode/SKILL.md) | 仅项目级安装，需显式启用。PR 首查只读，Worktree 审计只给建议，实际清理按原授权流程。真实 GitHub 回读、任务唤醒和待接入的后续 Skill 单列验收。 | 是否接受用这个短名取代原入口，把两项运行脚本随模式交付。 |
+| **Statechart** | 新增 `skills/feitato/feitato-statechart/`。输入 TLA+ 模型，输出 Mermaid 状态图和规则报告。 [正式入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [计数器报告](../../../skills/feitato/feitato-statechart/tests/upstream/corpus/Counter/report.md) | 仅项目级安装，需显式启用。默认检查本地 Java 和 TLC，缺依赖时报出缺项；联网安装须有授权。378 个测试文件留在 Git，安装时过滤。真实 TLC 和选定夹具已验证，Windows 实机和完整测试套件待验。 | 是否接受它作为独立的状态模型验证 Skill，以及目前的安装与依赖边界。 |
+| **Benny 参考包** | 19 个路径放在 `docs/maintenance/pstack/reference-pack/`，含指南、宿主说明和 Benny 配置与对接模板。 [资料入口](reference-pack/README.md) · [Benny 对接规则](reference-pack/benny/handoff.md) | 配置保持 `review_only`。对接规则限定谁能分流、何时停止重复修复、谁能外发。Slack、工单连接器、调度及真实 UI 待项目接通后验收。 | 是否接受本批先收录文档和模板，等有实际使用场景时再单独确认启用。 |
+
+配套 diff 更新 registry、Workbench 的短名识别，以及迁移 Skill 的 IDE 交审流程。它们支撑本批使用和审阅，不新增第三个可调用 Skill。原则、写作、Benchmark 和其他工程 Skill 另批列出用途、落点及未决项后交审。
+
+三项都符合预期即可一次确认。想调整某一项时，给项名及需改的处理方式、位置或启用边界。确认范围是上面的 Git 差异及配套修改。
+
+## 图片、元数据与孤立文件
+
+- Guide 移除 6 张插图及其 Markdown 引用。参考包的上游 Logo 一并移除。两个首批 Skill 移除自定义 PNG 及 Codex 字段，使用客户端默认图标。
+- 删掉 `reference-pack/upstream-metadata.json` 和该目录重复的 `LICENSE`。固定上游版本留在参考包首页。参考包引用仓内同字节的 MIT 许可证，两个可分别安装的 Skill 各自携带许可证。
+- `feitato-mode` 审核了原有 54 个文件。撤下 `assets/engineering-feiteto-mode.png` 后，剩余 53 项均有入口、调用、测试发现规则或分发用途，未发现其他孤立文件。`*.test.ts` 和 `types.compile.ts` 分别由 Bun 与 TypeScript 实际加载。[包内引用核查](../../../skills/feitato/feitato-mode/maintenance/README.md#包内引用核查)
+
+## 分组进度与证据
 
 | 工作组 | 上游路径数 | 本轮状态 | 范围与证据 |
 | --- | ---: | --- | --- |
@@ -16,7 +38,7 @@
 
 正式候选 SKILL.md 启用项目级安装。跨组修改同一 registry 时先合成、验证并冻结同一版本，再发一次确认。[当前 registry 重叠核对](../../../tmp/pstack-grouped-20261205.11ij4iz0/shared-registry-preflight.json)
 
-Feitato 迁入 Skill 统一放在 `skills/feitato/`，使用 `feitato-*` 短名。24 个 `principle-*` 保留当前精确 ID。57 个迁入入口在隔离装配通过 registry 和项目安装。后续批次依首批实际入库字节重新绑定。首批批准绑定新 Git 补丁，补丁包含旧路径移动，已在干净工作树验证。 [新版审批定位](../../../tmp/pstack-grouped-20261205.11ij4iz0/feitato-naming.SC4wQ3Kd/冻结定位.md)
+Feitato 迁入 Skill 统一放在 `skills/feitato/`，使用 `feitato-*` 短名。24 个 `principle-*` 保留当前精确 ID。首批的正式工作区差异包含既有路径的移动，待用户审阅。后续组复用命名规则，按正式 registry 的实际入库版本接续。
 
 Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧载荷一致、项目安装及用户级排除、生成副本忽略。Teach 在同版隔离装配原生读取冻结 Unslop。Model the Domain 仅收窄总入口一处，四个原生对照通过。另有总入口同文件修订时，先合成并复验实际整文件，再以该版交审。 [消费者回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0415.t_4dqfqc/consumer/receipt.json)
 
@@ -37,11 +59,11 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
       "status": "claimed"
     },
     "groups/feiteto-runtime": {
-      "sha256": "4308ed3cab5e816154a0e6c9acdbe22f712e9a94b20ac9a21d6e0833f7405666",
+      "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
       "status": "review_ready"
     },
     "groups/plugin-docs": {
-      "sha256": "4308ed3cab5e816154a0e6c9acdbe22f712e9a94b20ac9a21d6e0833f7405666",
+      "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
       "status": "review_ready"
     },
     "groups/principles-benchmark": {
@@ -49,7 +71,7 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
       "status": "claimed"
     },
     "groups/statechart": {
-      "sha256": "4308ed3cab5e816154a0e6c9acdbe22f712e9a94b20ac9a21d6e0833f7405666",
+      "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
       "status": "review_ready"
     }
   },

@@ -43,6 +43,7 @@ Kit 的 `agents/openai.yaml` 须有顶层整数 `version`。`interface` 内填�
 - 已登记 Skill 和新增 Skill 都按主要用途选一个可辨认的图形。初始化提供 `code` 和通用图稿，交付前按用途审查并替换需要区分的图稿。
 - Cursor 读取 `SKILL.md` 顶层 `icon`。从[仓库校验使用的 Cursor 图标表](cursor-icon-names.txt)选名称。需要较新版本的名称时，按 [官方文档](https://cursor.com/docs/skills#using-a-skill-as-a-custom-mode)或客户端图标表核对并记录来源。可用 `color` 设置 Custom Mode 输入栏徽章颜色。未知名称会回退到闪电图标。
 - Codex 的 `interface.icon_small` 和 `interface.icon_large` 都从 Skill 根读取 `./assets/<图标 ID>.png`。一张高分辨率方形 PNG 供两处缩放，设计时检查缩到 16–24 px 后的辨识度。
+- `skills/feitato/` 的迁入 Skill 可以同时省略两个 Codex 图标字段，由客户端显示默认图标。设置自有 Logo 时同时填写两处，沿用图库相对链接和安装校验。
 - 源码的图标文件名与仓库根目录 `assets/skill-icons/` 母版同名，通过相对符号链接引用。多份 Skill 可以绑定同一母版。安装器复制 YAML 指定的图像到 Skill 包内，独立创建的 Skill 也携带本地文件。
 - 校验入口检查 Cursor 名称和颜色、Codex 母版与目录的一致性、两个宿主字段、源码关联、安装副本和 PNG 格式。验收时审阅图形是否表达 Skill 用途，分别记录客户端实际显示和元数据、资源读取的证据。
 
