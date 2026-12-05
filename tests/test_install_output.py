@@ -51,6 +51,20 @@ class InstallOutputTests(unittest.TestCase):
         self.assertEqual(result.returncode == 0, success, result.stdout + result.stderr)
         return result
 
+    def test_empty_filter_or_target_does_not_start_installation(self):
+        cases = (
+            ("--dir", str(self.project), "--skill", ""),
+            ("--agent", "codex", "--dir", ""),
+            ("--agent", ""),
+        )
+        for arguments in cases:
+            with self.subTest(arguments=arguments):
+                result = self.run_installer(*arguments, success=False)
+                self.assertIn("[失败]", result.stderr)
+        self.assertFalse((self.project / ".agents").exists())
+        self.assertFalse(self.codex.exists())
+        self.assertFalse(self.openclaw.exists())
+
     def test_shared_icon_is_copied_and_updated_for_each_skill(self):
         library = self.repo / "assets/skill-icons"
         library.mkdir(parents=True)

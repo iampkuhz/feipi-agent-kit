@@ -65,12 +65,25 @@ Multica CLI 由 `install mac` 的 Homebrew 阶段补齐。平台服务由 Multic
 | --- | --- |
 | `workbench doctor [组件]` | `mac / skills / services / openclaw / openclash / codex`。省略时检查全部已启用组件，Codex 以安装回执为准 |
 | `workbench install <组件>` | `mac / skills / services / openclaw / openclash / codex`。仅 `skills` 可选 `--agent <客户端>` 和 `--skill <已注册名称>` |
+| `workbench install feitato [项目目录]` | 把 registry 中 `skills/feitato/` 下的全部成员作为一套安装到 Codex 项目的 `.agents/skills/` |
+| `workbench doctor feitato [项目目录]` | 只读核对整套安装，列出缺失、待更新、已退役及同名冲突 |
 | `workbench project init [目录]` | 从项目 Git 根目录生成本机配置。省略目录时使用调用位置 |
 | `workbench project doctor [目录]` | 只读检查项目身份、配置版本与现有入口 |
 | `workbench session <模式> [目录]` | 生成 `develop / review / verify` 会话简报和 Codex CLI 启动命令 |
 | `workbench service <服务> <操作>` | 管理工作台托管的服务，见下表 |
 
-`--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。两个筛选项可分别使用，也可组合。用户级安装会跳过 `install-scope: project`。使用 `workbench install skills --skill <已注册名称>` 单项安装这种 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。
+`--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。两个筛选项可分别使用，也可组合。用户级安装会跳过 `install-scope: project`。常规安装跳过 Feitato，单项安装也会拒绝 Feitato 成员。使用 `workbench install skills --skill <已注册名称>` 单项安装其他项目级 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。
+
+Feitato 安装和检查从调用位置定位当前 Git 项目根目录。可传绝对或相对目录，Git 子目录也定位到仓库根。非 Git 项目须显式传入根目录。从 Kit 操作另一项目时运行：
+
+```bash
+./workbench install feitato /path/to/project
+./workbench doctor feitato /path/to/project
+```
+
+重新运行安装命令会替换内容变化的已管理副本，并移除来源可确认的退役成员。无法确认归属的同名入口会在替换任何成员前报告。安装从同一版源码准备整套改动，发布失败或收到终止信号时恢复本次改动过的成员。检查通过后在目标项目新建 Codex 会话，显式启用 `$feitato-mode`。
+
+本命令仅分发 Skills 及包内运行文件。需要独立角色、PR 工具或专用运行时的 Playbook，按所选动作检查项目授权和实际前置。
 
 | 服务 | 操作 |
 | --- | --- |

@@ -216,8 +216,9 @@ class Recovery(unittest.TestCase):
     def test_skill_selection_rejects_other_components_and_unsafe_names(self):
         with self.assertRaisesRegex(ValueError, '只适用'):
             wb.install('mac', agent='codex')
-        with self.assertRaisesRegex(ValueError, '无效'):
-            wb.install('skills', skill='../../escape')
+        for skill in ('../../escape', ''):
+            with self.subTest(skill=skill), self.assertRaisesRegex(ValueError, '无效'):
+                wb.install('skills', skill=skill)
 
     def test_failed_mac_publish_restores_existing_links_and_snapshot(self):
         with tempfile.TemporaryDirectory() as d:

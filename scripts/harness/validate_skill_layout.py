@@ -491,12 +491,25 @@ def validate_installation(skills: list[Path]) -> None:
         project.mkdir()
         env = dict(os.environ)
 
+        feitato = [skill for skill in skills if skill.is_relative_to(REPO_ROOT / "skills/feitato")]
+        general = [skill for skill in skills if skill not in feitato]
+
+        for agent, directory in (("", ".agents"), ("codex", ".agents"),
+                                 ("claudecode", ".claude"), ("cursor", ".cursor")):
+            options = ["--agent", agent] if agent else []
+            run_installer([*options, "--dir", str(project)], env)
+            installed = project / directory / "skills"
+            assert_installed_tree(installed, general, link_mode=False)
+            for source in feitato:
+                if os.path.lexists(installed / source.name):
+                    fail(f"常规项目安装包含 Feitato 成员：{installed / source.name}")
+
+        result = subprocess.run([str(REPO_ROOT / "workbench"), "install", "feitato", str(project)],
+                                cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            fail(f"Feitato 整套安装失败：{result.stdout[-1200:]}\n{result.stderr[-1200:]}")
         run_installer(["--dir", str(project)], env)
         assert_installed_tree(project / ".agents/skills", skills, link_mode=False)
-
-        for agent, directory in (("codex", ".agents"), ("claudecode", ".claude"), ("cursor", ".cursor")):
-            run_installer(["--agent", agent, "--dir", str(project)], env)
-            assert_installed_tree(project / directory / "skills", skills, link_mode=False)
 
         codex_home = root / "codex-home"
         env["CODEX_HOME"] = str(codex_home)
