@@ -8,10 +8,10 @@ logs/
 **/logs/**
 /tools/night-runner/
 
-# Workbench 安装到项目的受管 Skill 副本。
-/.agents/skills/feipi-*/
-/.agents/skills/feitato-*/
-/.agents/skills/principle-*/
+# 项目本地 Agent 配置与安装结果。
+/.agents/
+
+# Workbench 安装到其他客户端的受管 Skill 副本。
 /.claude/skills/feipi-*/
 /.claude/skills/feitato-*/
 /.claude/skills/principle-*/

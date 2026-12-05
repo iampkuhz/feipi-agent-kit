@@ -19,14 +19,17 @@ class ReviewWindowTests(unittest.TestCase):
         self.root = Path(folder.name)
         self.register = self.root / "register.md"
 
-    def ledger(self, *states, paused=False):
+    def ledger(self, *states, paused=False, limit=None):
         files = {
             f"{i}.md": {"status": status, "sha256": VERSION}
             for i, status in enumerate(states)
         }
+        window = {"batch": BATCH, "paused": paused, "files": files}
+        if limit is not None:
+            window["limit"] = limit
         self.register.write_text(
             "# 台账\n\n```json pstack-review-window\n"
-            + json.dumps({"batch": BATCH, "paused": paused, "files": files})
+            + json.dumps(window)
             + "\n```\n", encoding="utf-8",
         )
 
@@ -66,11 +69,22 @@ class ReviewWindowTests(unittest.TestCase):
         self.assertNotEqual(self.call("record", self.receipt("0.md", "claimed")).returncode, 0)
 
     def test_two_claimants_share_one_remaining_slot(self):
-        self.ledger(*["claimed"] * 4)
-        with ThreadPoolExecutor(max_workers=2) as executor:
-            results = list(executor.map(lambda file: self.call("reserve", file), ["a.md", "b.md"]))
-        self.assertEqual(sum(result.returncode == 0 for result in results), 1)
-        self.assertEqual(json.loads(self.call("status").stdout)["occupied"], 5)
+        for limit, expected in ((None, 5), (10, 10)):
+            with self.subTest(limit=limit):
+                self.ledger(*["claimed"] * (expected - 1), limit=limit)
+                with ThreadPoolExecutor(max_workers=2) as executor:
+                    results = list(executor.map(lambda file: self.call("reserve", file), ["a.md", "b.md"]))
+                self.assertEqual(sum(result.returncode == 0 for result in results), 1)
+                status = json.loads(self.call("status").stdout)
+                self.assertEqual(status["limit"], expected)
+                self.assertEqual(status["occupied"], expected)
+
+    def test_invalid_configured_limit_fails_closed(self):
+        for limit in (0, -1, True, "10"):
+            with self.subTest(limit=limit):
+                self.ledger(limit=limit)
+                self.assertNotEqual(self.call("status").returncode, 0)
+                self.assertNotEqual(self.call("reserve", "new.md").returncode, 0)
 
     def test_pause_overflow_and_duplicate_admissions(self):
         for states, paused in ((["review_ready"] * 7, False), ([], True)):

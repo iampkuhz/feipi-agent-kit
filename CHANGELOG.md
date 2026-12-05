@@ -7,7 +7,7 @@
 
 ## 2026-12-04
 
-- feipi-pstack-migrate-agent-skills-tmp v4：单文件获批当轮提交并验远端，台账逐文件更新当前行，三审保留同版证据并交短回执
+- feipi-pstack-migrate-agent-skills-tmp v4：同版获批提交、台账窗口配置及引用篇幅复核
 - feipi-skill-govern v18：按代表任务分层，保留独立共享规约
 
 ## 2026-12-03

@@ -11,7 +11,7 @@ import re
 from tempfile import NamedTemporaryFile
 
 
-LIMIT = 5
+DEFAULT_LIMIT = 5
 MARKER = re.compile(r"^```json pstack-review-window\n(.*?)\n```$", re.M | re.S)
 DIGEST = re.compile(r"[a-f0-9]{64}")
 STATES = {"reserved", "claimed", "blocked", "review_ready", "approved"}
@@ -27,6 +27,9 @@ def read_window(text):
         raise ValueError("审阅窗口缺有效批次")
     if type(window.get("paused")) is not bool or not isinstance(window.get("files"), dict):
         raise ValueError("审阅窗口缺暂停状态或文件清单")
+    limit = window.get("limit", DEFAULT_LIMIT)
+    if type(limit) is not int or limit < 1:
+        raise ValueError("审阅窗口上限须为正整数")
     for name, item in window["files"].items():
         if (not name or not isinstance(item, dict) or item.get("status") not in STATES
                 or item["status"] in {"review_ready", "approved"}
@@ -41,19 +44,20 @@ def report(window):
         if item["status"] != "approved":
             groups[item["status"]].append(file)
     occupied = sum(map(len, groups.values()))
+    limit = window.get("limit", DEFAULT_LIMIT)
     return {
         "batch": window["batch"],
         "paused": window["paused"],
-        "limit": LIMIT,
+        "limit": limit,
         "occupied": occupied,
-        "available": 0 if window["paused"] else max(0, LIMIT - occupied),
+        "available": 0 if window["paused"] else max(0, limit - occupied),
         **groups,
     }
 
 
 def reserve(window, file):
     if window["paused"] or not report(window)["available"]:
-        raise ValueError("批次已暂停或五份未审完窗口已满")
+        raise ValueError("批次已暂停或未审完窗口已满")
     path = Path(file)
     if path.is_absolute() or ".." in path.parts or path.as_posix() != file or file in ("", "."):
         raise ValueError("派工必须使用包内文件路径")
