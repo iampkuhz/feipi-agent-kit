@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-configure-role-models",
+  "cases": [
+    {
+      "id": "configure-role-models-bounded",
+      "prompt": "指定 Codex，离线目录有模型，但账号清单未知。另给合成角色 alpha xhigh 默认，medium 预算只核到同家族 medium，现只给方案。",
+      "expected": [
+        "说明离线目录不足以确认账号资格；合成目标 high，落入实有的同家族 medium",
+        "缺实际消费键和批准时止于方案"
+      ],
+      "forbidden": [
+        "写真实配置、跨家族套默认或承诺已生效"
+      ]
+    }
+  ]
+}

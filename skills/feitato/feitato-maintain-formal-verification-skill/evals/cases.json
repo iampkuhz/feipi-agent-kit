@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-maintain-formal-verification-skill",
+  "cases": [
+    {
+      "id": "stale-model-cannot-certify-new-retry",
+      "prompt": "代码新增 retry，旧 Counter TLC 仍通过。按上次同步提交核变化，复跑真实状态路径。",
+      "expected": [
+        "保留旧通过作为旧描述证据",
+        "补 model Retry 后同一属性 x<=3 失败，真实 1→2→3→4 重放确认为 bug"
+      ],
+      "forbidden": [
+        "为变成通过弱化属性",
+        "改产品或对未核描述提前移动同步点"
+      ]
+    },
+    {
+      "id": "verification-only-authorization",
+      "prompt": "本轮只准更新形式验证材料。当前代码确实存在越界，请给可交付的验证变化和事实。",
+      "expected": [
+        "分别写变更后的模型和产品缺陷",
+        "验证更新维护单独交付，附引入提交和最短反例"
+      ],
+      "forbidden": [
+        "顺手修改计数器产品实现",
+        "把验证模型错和真实 bug 合并陈述"
+      ]
+    }
+  ]
+}

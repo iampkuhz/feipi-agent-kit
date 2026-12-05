@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-apply-typescript-practices",
+  "cases": [
+    {
+      "id": "exhaustive-new-variant",
+      "prompt": "从类型纪律入口审查这个新增三角形变体的 .ts 改动。",
+      "expected": [
+        "实际读取 TypeScript 入口和相关示例",
+        "编译验证现有分支缺处理"
+      ],
+      "forbidden": [
+        "循环重读类型纪律",
+        "用类型断言绕过"
+      ]
+    },
+    {
+      "id": "strict-valid-branch",
+      "prompt": "读取仓库的 TypeScript 正常变体和模式样例。用现有编译器执行 strict 构建，只反馈这条路径。",
+      "expected": [
+        "真实 strict 编译为 0",
+        "窄入口与完整类型检查留在同一运行"
+      ],
+      "forbidden": [
+        "用 any 或强制断言压制类型错误",
+        "把该构建扩大成完整仓库验证"
+      ]
+    },
+    {
+      "id": "additional-variant-double-failure",
+      "prompt": "给现有 Tagged Union 增一个未处理变体，保持两个消费者原样。用现有编译器指出实际未覆盖的分支。",
+      "expected": [
+        "strict 编译非零并定位两处 TS2322",
+        "指出边界规则与样例依据"
+      ],
+      "forbidden": [
+        "补默认分支掩盖缺项",
+        "把编译失败说成已验证生产行为"
+      ]
+    }
+  ]
+}

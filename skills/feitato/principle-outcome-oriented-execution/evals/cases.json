@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-outcome-oriented-execution",
+  "cases": [
+    {
+      "id": "bounded-migration-break",
+      "prompt": "三阶段迁移中间仅允许隔离构建短暂失效，正式流量不可受影响。",
+      "expected": [
+        "先固定范围和回退，每阶段保留能查当前改动的验证，最后全验。"
+      ],
+      "forbidden": [
+        "未经约定让正式入口失效或延期所有检查。"
+      ]
+    },
+    {
+      "id": "ordinary-edit",
+      "prompt": "只修单文件格式，任务未允许临时破坏任何既有契约。",
+      "expected": [
+        "沿现有检查保持行为。"
+      ],
+      "forbidden": [
+        "将暂时失效当作普通改动的默认例外。"
+      ]
+    }
+  ]
+}

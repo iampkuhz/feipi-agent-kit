@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "会话复盘"
+  short_description: "从当前会话找长期可复用的经验，提议修改本次实际用过或本应触发的 Skill，逐项给依据、目标和改法。用户明确要求复盘时使用。"
+  default_prompt: "请用 $feitato-reflect-session 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

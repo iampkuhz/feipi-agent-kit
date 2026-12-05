@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "检验共同前提"
+  short_description: "两种或更多修法依赖同一前提，却都过不了同一门禁时，先写下并直接检验那个前提，再继续修复。"
+  default_prompt: "请用 $principle-attack-the-premise 核对此项工作。"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "质疑设计改动"
+  short_description: "质疑代码改动或设计，独立寻找能在真实代码或原型上复跑的反证。交证据和取舍，停在报告。"
+  default_prompt: "请用 $feitato-challenge-design-changes 处理本次核查。"
+policy:
+  allow_implicit_invocation: false

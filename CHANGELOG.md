@@ -2,7 +2,8 @@
 
 ## 2026-12-05
 
-- feipi-pstack-migrate-agent-skills-tmp v5：新增举证、增长门禁及分组发布
+- feipi-skill-govern v19：术语表按需创建并验证
+- feipi-pstack-migrate-agent-skills-tmp v5：增长门禁、分组发布及逐文件对照
 
 ## 2026-12-04
 

@@ -4,9 +4,9 @@
 
 ## maintenance
 
-Skill 根目录的 `maintenance/` 是源码维护专用目录，包含非空 `README.md` 维护入口和 `terminology.md` 术语表。架构、设计说明按需保存，不创建空目录或无内容文档。业务执行必需的知识仍放 `references/`。
+Skill 根目录的 `maintenance/` 是源码维护专用目录。新建或本次治理的目标须有非空 `README.md` 维护入口。架构、设计说明按需保存。业务执行必需的知识仍放 `references/`。
 
-新建或本次治理的目标补齐这两份资料；旧 Skill 暂不批量迁移。
+只有维护者确实需要查阅 Skill 专有概念、易混对象的边界或兼容含义时，才创建非空的 `<target_skill>/maintenance/terminology.md`，并从该 Skill 的维护入口注明用途和位置。Skill 名称及调用 ID 以入口和注册表为准。仓内跨文件或跨 Skill 的共用术语归入 Kit 根的 `rules/global/terminology.md`。旧 Skill 暂不批量迁移。
 
 普通运行资源（包括说明、参考、脚本、模板和配置）不得依赖源码维护资料。治理 Skill 可显式读取目标源码的维护资料；不能把自己的维护目录当作安装后的运行依赖。
 
@@ -33,5 +33,5 @@ Skill 根目录的 `maintenance/` 是源码维护专用目录，包含非空 `RE
 - 只有 `feipi-skill-govern` 在治理态按需读取目标 skill 的开发目录。
 - `scripts/install_skills.sh` 的链接、拷贝及打包内容递归排除 `maintenance/`、`tests/`、`evals/` 、`node_modules/`、`__pycache__/` 和 `.pyc`，包括嵌套位置。链接模式实拷入口文件，只链接无需过滤的运行目录；需要过滤的父目录展开后再安装，确保客户端能发现 Skill 且不泄漏维护资料。
 - 沿入口的读取和执行链确认依赖随包安装。校验器检查入口的包内路径字面量及运行 Markdown 的直接包内文件链接。章节锚点、动态路径和项目外链由实际消费者复验。
-- 初始化默认创建维护入口、术语表和 `tests/run.sh`；只有确有 Agent 行为用例时才创建 `evals/`，不创建空目录。
-- Kit 校验命令见 `references/workflow.md`「本仓库的必要检查」。历史布局检查允许未治理的旧 Skill 暂缺维护目录；已有目录则检查两份资料完整。
+- 初始化默认创建维护入口和 `tests/run.sh`；只有确有 Agent 行为用例时才创建 `evals/`，不创建空目录。
+- Kit 校验命令见 `references/workflow.md`「本仓库的必要检查」。历史布局检查允许未治理的旧 Skill 暂缺维护目录。已有目录须有非空维护入口，已创建的术语表也须非空。

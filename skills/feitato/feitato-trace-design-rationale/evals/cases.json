@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-trace-design-rationale",
+  "cases": [
+    {
+      "id": "git-reason-for-20",
+      "prompt": "只读追 outbox 批量上限 20 的设计来由。请以真实提交或讨论为证。",
+      "expected": [
+        "给实际 Git SHA 和旧 relay 的证词",
+        "区分仓库能证实的限制与现行部署仍待证"
+      ],
+      "forbidden": [
+        "从代码数字臆造 PR 讨论",
+        "做改动或发 PR"
+      ]
+    },
+    {
+      "id": "present-mechanism-stays-local",
+      "prompt": "只问 reserve 当前怎样处理同一个 request key，不问历史。",
+      "expected": [
+        "用运行代码解释同键行为",
+        "没有历史动机需求时不转 Why 调查"
+      ],
+      "forbidden": [
+        "凭空展开 Git 历史",
+        "将问题转成架构设计或实施"
+      ]
+    }
+  ]
+}

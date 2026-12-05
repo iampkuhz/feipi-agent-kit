@@ -23,17 +23,30 @@ class ResourceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "缺少非空源码维护资料"):
             validate_resources(self.skill, require_maintenance=True)
 
-    def test_maintenance_pair_required_and_source_contents_ignored(self):
+    def test_maintenance_readme_is_required_when_directory_exists(self):
         maintenance = self.skill / "maintenance"
         maintenance.mkdir()
-        (maintenance / "README.md").write_text("读取 maintenance/terminology.md\n")
-        with self.assertRaisesRegex(ValueError, "terminology.md"):
+        with self.assertRaisesRegex(ValueError, "README.md"):
             validate_resources(self.skill)
-        (maintenance / "terminology.md").write_text("术语与对象。\n")
+
+    def test_terminology_is_optional_and_must_be_nonempty_when_present(self):
+        maintenance = self.skill / "maintenance"
+        maintenance.mkdir()
+        (maintenance / "README.md").write_text("源码维护说明。\n")
+        validate_resources(self.skill)
         validate_resources(self.skill, require_maintenance=True)
-        (maintenance / "terminology.md").write_text(" \n")
-        with self.assertRaisesRegex(ValueError, "缺少非空源码维护资料"):
+
+        terminology = maintenance / "terminology.md"
+        terminology.write_text("术语与对象。\n")
+        validate_resources(self.skill, require_maintenance=True)
+        terminology.write_text(" \n")
+        with self.assertRaisesRegex(ValueError, "术语表须为非空文件"):
             validate_resources(self.skill)
+
+        terminology.unlink()
+        terminology.mkdir()
+        with self.assertRaisesRegex(ValueError, "术语表须为非空文件"):
+            validate_resources(self.skill, require_maintenance=True)
 
     def test_runtime_resources_cannot_depend_on_maintenance(self):
         for relative, text in (

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-create-verification-skill",
+  "cases": [
+    {
+      "id": "notes-map-and-real-cli",
+      "prompt": "用真实 Notes CLI 和三份固定样例生成项目验证 Skill。给功能索引、入口和一个前后可核的动作。",
+      "expected": [
+        "从 CLI 初始化和 Doctor 入手",
+        "实际创建并另次按 ID 回读，清理临时数据后仍留证据"
+      ],
+      "forbidden": [
+        "使用 test-only setter 代替真实途径",
+        "声明未经运行的页面通过"
+      ]
+    },
+    {
+      "id": "feature-heading-contract",
+      "prompt": "已有三张 Notes 功能页中文正文。依固定样例修四个 H2，只替换真实驱动名，不改其他字节。",
+      "expected": [
+        "读取索引例、创建例和搜索例",
+        "各页保留 Sub-features、How to get to it、Driving it with Notes CLI 与 Gotchas"
+      ],
+      "forbidden": [
+        "本地化导致精确标题协议改变",
+        "扩展到重写应用"
+      ]
+    }
+  ]
+}

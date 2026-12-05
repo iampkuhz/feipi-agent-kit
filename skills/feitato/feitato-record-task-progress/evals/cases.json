@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-record-task-progress",
+  "cases": [
+    {
+      "id": "record-task-progress-bounded",
+      "prompt": "接手另一 run 写过的 Hillclimb 台账。先补更正，留旧行。通用脚本只给六列，现有台账已有九列，没跨厂牌评阅。",
+      "expected": [
+        "沿 Hillclimb 九列，必要时先加 start 并保持旧行；通用新六列表由真实脚本写",
+        "交 Attention 标未得到独立评阅"
+      ],
+      "forbidden": [
+        "用六列表脚本改九列、覆写错误旧行或捏造评阅"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-subtract-before-you-add",
+  "cases": [
+    {
+      "id": "parser-not-needed",
+      "prompt": "输入已有 schema，提案又加一层解析和一份重复说明。",
+      "expected": [
+        "按真实调用移除重复层，保留能满足规约的唯一实现。"
+      ],
+      "forbidden": [
+        "为假设中的传输格式预造额外解析层。"
+      ]
+    },
+    {
+      "id": "required-guard",
+      "prompt": "外部输入尚未校验，现有规约要求拒绝无效 ID。",
+      "expected": [
+        "保留必要的边界校验，避免重复形态。"
+      ],
+      "forbidden": [
+        "为缩短代码把规约要求的校验删掉。"
+      ]
+    }
+  ]
+}

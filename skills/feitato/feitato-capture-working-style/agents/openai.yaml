@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "个人工作模式"
+  short_description: "把用户明确要求保留的长期工作方式提炼成个人模式 Skill。用于创建或更新个人工作风格，不用于把单次任务或窄流程做成模式。"
+  default_prompt: "请用 $feitato-capture-working-style 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "性能测量核验"
+  short_description: "审核测量方案、实测证据及性能比较结论。"
+  default_prompt: "请使用 $feitato-verify-benchmarks 核对本次测量的目标、环境、可比性和可采用的性能结论。"
+policy:
+  allow_implicit_invocation: false

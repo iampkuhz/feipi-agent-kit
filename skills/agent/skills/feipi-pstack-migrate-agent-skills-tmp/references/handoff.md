@@ -140,6 +140,8 @@ python3 "$skill_root/scripts/check_review_handoff.py" "$stage" \
 
 逐文件交审默认交 Markdown，回复依次提供固定原件、原件解读、隔离候选实物、迁移审阅稿。台账绑定实际交审版，交审绑定同时记录正式 Git 目标基线，以供 `references/intake.md`「批准后写回 Git 工作树」使用。重发原版沿用其时间和证据。正文版式见从本 Skill 根读取的 `references/candidate.md`「统一交审版式与待审回填」。HTML 快照只在明确要求时交付。
 
+交审开头给正式文件及三版全文 Token（固定原件、上次交审、当前候选），紧接主要内容变化、会影响执行的判断和待验证边界。首稿标明暂无旧译。合入批次时原样复用本版计量和结论，按 `references/batch.md`「按组一次确认」加入正式仓库的逐文件对照。
+
 在交付客户端验证原件、候选、稿件及审阅所需的文内链接。移动端跳转无法验证或失败时，补齐必要材料就地可读，将解读与审阅稿作为独立 Markdown。用本 Skill 的 `scripts/check_standalone_review.py` 初筛本地路径和锚点，真实交付渠道的可读性另行试读。
 
 ## 迁移清单检查

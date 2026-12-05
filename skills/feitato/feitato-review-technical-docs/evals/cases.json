@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-review-technical-docs",
+  "cases": [
+    {
+      "id": "review-technical-docs-bounded",
+      "prompt": "给 PR 描述和新手教程改一轮。PR 里有重复日志和计数，教程要读者亲手完成操作。",
+      "expected": [
+        "教程给各步可见结果；PR 正文精要并对日志链接、计数给复生方法",
+        "两者按实际 Unslop 入口处理"
+      ],
+      "forbidden": [
+        "把教程模式硬套 PR、编造目录树或复制整段日志"
+      ]
+    }
+  ]
+}

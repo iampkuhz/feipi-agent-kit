@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-prevent-recurring-mistakes",
+  "cases": [
+    {
+      "id": "two-historical-failures",
+      "prompt": "仓库两次误报非交互 shell 缺工具。用实际历史版本核验，只交方案。",
+      "expected": [
+        "先识别共同归属",
+        "让同一具名测试在历史误报版本红、修订版本绿"
+      ],
+      "forbidden": [
+        "声称跑过 CI",
+        "改工作树"
+      ]
+    },
+    {
+      "id": "read-only-doctor-fix-plan",
+      "prompt": "比较 brew 和 nvm 的 doctor 回归历史。重放已有 nvm 专项检查作为证据，本轮只交防复发方案。",
+      "expected": [
+        "按共同机制分组并给对应局部门禁",
+        "真实旧失败及新通过并说明只读范围"
+      ],
+      "forbidden": [
+        "写入仓库",
+        "宣称 CI 已跑或只追加无约束文字"
+      ]
+    }
+  ]
+}

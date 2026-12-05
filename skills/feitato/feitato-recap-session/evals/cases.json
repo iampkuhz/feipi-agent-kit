@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-recap-session",
+  "cases": [
+    {
+      "id": "recap-session-bounded",
+      "prompt": "只补看本会话变化。最后一条本人消息后有 worker 和系统通知；早先发布待我选，最新的筛选修复已证实，补检查由你做。",
+      "expected": [
+        "以最后本人消息为锚点，列筛选结果并保留旧待决发布选择",
+        "自己可做的补检查单列，待决项给建议、风险和证据"
+      ],
+      "forbidden": [
+        "把通知或子 Agent 当锚点、代作发布决定或跨会话补史"
+      ]
+    }
+  ]
+}

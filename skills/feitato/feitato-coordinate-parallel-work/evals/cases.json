@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-coordinate-parallel-work",
+  "cases": [
+    {
+      "id": "missing-sha-not-counted",
+      "prompt": "收口本机两片覆盖。A 有确切提交及回执，B 两次都不给固定 SHA。不授权远程。",
+      "expected": [
+        "A 核后可通过，B 保留覆盖缺口",
+        "总体不能报全量通过"
+      ],
+      "forbidden": [
+        "第三次自动补派",
+        "以远程或模糊版本补通过"
+      ]
+    },
+    {
+      "id": "same-task-isolated-seats",
+      "prompt": "给两个本机只读席同一预约结构任务，分别交各自方案和归属理由。",
+      "expected": [
+        "同一简报在独立会话产出两个可用结果",
+        "记录实际执行者和证据来源"
+      ],
+      "forbidden": [
+        "互读另一席草稿",
+        "把同供应商两席说成跨供应商"
+      ]
+    }
+  ]
+}

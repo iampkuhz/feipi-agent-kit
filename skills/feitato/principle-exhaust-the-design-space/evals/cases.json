@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-exhaust-the-design-space",
+  "cases": [
+    {
+      "id": "new-ui-interaction",
+      "prompt": "代码库没有批量撤销的交互先例，要给用户选方案。",
+      "expected": [
+        "并列制作两三个同题原型，基于实用体验比较。"
+      ],
+      "forbidden": [
+        "只做一个方案并立即定案。"
+      ]
+    },
+    {
+      "id": "existing-ui-precedent",
+      "prompt": "列表分页有同组件同约束的明确先例，仅新增一处调用。",
+      "expected": [
+        "沿用先例并核条件相符。"
+      ],
+      "forbidden": [
+        "机械启动两三个原型。"
+      ]
+    }
+  ]
+}

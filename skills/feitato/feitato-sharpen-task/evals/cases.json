@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-sharpen-task",
+  "cases": [
+    {
+      "id": "sharpen-task-bounded",
+      "prompt": "只把调查重复生成和重启读旧的问题想深一点，别开工。TTL 我没决定。",
+      "expected": [
+        "重写提示，要求原始输入、持久化记录、可逆原型及独立判据",
+        "让实验能判定的分岔按实证推荐，TTL 留给用户"
+      ],
+      "forbidden": [
+        "扩大成改架构、替用户决定产品 TTL 或声称已做实验"
+      ]
+    }
+  ]
+}

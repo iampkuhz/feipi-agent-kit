@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "重新表述问题"
+  short_description: "从用户的原始描述、文件和代码确定问题术语，核实例子与邻接领域，再用术语改写描述。明确要求重新定义问题或学习领域术语时使用。"
+  default_prompt: "请用 $feitato-reframe-problem 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

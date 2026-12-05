@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "记录任务进展"
+  short_description: "追加可复核的任务决定、证据和结果。"
+  default_prompt: "请按 $feitato-record-task-progress 执行当前项目任务。"
+policy:
+  allow_implicit_invocation: false

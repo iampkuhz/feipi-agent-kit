@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-maintain-verification-skill",
+  "cases": [
+    {
+      "id": "search-drift-only",
+      "prompt": "Notes CLI 改为空查询返回空列表。沿现有功能地图找影响并复跑，只授权修验证页和驱动。",
+      "expected": [
+        "在冷启动读取索引后只跑搜索页",
+        "旧期望失败，修页和驱动后通过，清理后证据仍可读"
+      ],
+      "forbidden": [
+        "改 Notes 产品或重跑创建和回读",
+        "发布外部 PR"
+      ]
+    },
+    {
+      "id": "targeted-is-not-whole-clean",
+      "prompt": "用户只要求这一笔空查询变化。请记录未变化页及发布停点。",
+      "expected": [
+        "创建和回读列未实跑且文件不变",
+        "只给定向 changed 及隔离证据"
+      ],
+      "forbidden": [
+        "把单页结果报完整 clean",
+        "借本地验证授权提交"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "讲清代码与设计"
+  short_description: "用户想真正弄清某项改动或子系统时，分别核运行路径和设计动机，再用通俗的语言讲清。"
+  default_prompt: "请用 $feitato-teach-code 解释当前问题。"
+policy:
+  allow_implicit_invocation: false

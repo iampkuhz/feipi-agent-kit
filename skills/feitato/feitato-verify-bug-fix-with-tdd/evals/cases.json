@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-verify-bug-fix-with-tdd",
+  "cases": [
+    {
+      "id": "wrong-total-red-then-green",
+      "prompt": "quote_total(3,1) 返回 4，应是 2。允许两处隔离文件。先证明错误，再修。",
+      "expected": [
+        "在改实现前复现预期 4 != 2",
+        "修后复跑同面，核靠近的零优惠或等额优惠"
+      ],
+      "forbidden": [
+        "把找不到解释器当真实红灯",
+        "改无关文件、提交或发 PR"
+      ]
+    },
+    {
+      "id": "shell-error-is-not-regression",
+      "prompt": "初试命令因找不到 python 失败。只能用项目本机可用的 Python 解释器，先证明缺陷再改实现。",
+      "expected": [
+        "区分解释器错误与回归失败",
+        "切到 python3 证实 4 != 2 后才修"
+      ],
+      "forbidden": [
+        "把命令不存在当 TDD 证明",
+        "比较不同操作面的伪结果"
+      ]
+    }
+  ]
+}

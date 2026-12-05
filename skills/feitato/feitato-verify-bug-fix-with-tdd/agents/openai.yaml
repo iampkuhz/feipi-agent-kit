@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "用回归测试验证修复"
+  short_description: "用户明确要 TDD、失败测试或回归测试，或缺陷已有明确低成本的本地验证路径时，先跑出预期失败，再修复并复验。昂贵或不明确时用最近的可执行检查。"
+  default_prompt: "请用 $feitato-verify-bug-fix-with-tdd 处理当前任务。"
+policy:
+  allow_implicit_invocation: false

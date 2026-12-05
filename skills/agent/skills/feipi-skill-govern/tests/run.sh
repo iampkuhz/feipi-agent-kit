@@ -70,8 +70,8 @@ run_case() {
       [[ -d "$gen_dir/assets" ]] || return 1
       [[ -x "$gen_dir/tests/run.sh" ]] || return 1
       [[ -s "$gen_dir/maintenance/README.md" ]] || return 1
-      [[ -s "$gen_dir/maintenance/terminology.md" ]] || return 1
-      ! grep -Fq '{{' "$gen_dir/maintenance/README.md" "$gen_dir/maintenance/terminology.md" || return 1
+      [[ ! -e "$gen_dir/maintenance/terminology.md" ]] || return 1
+      ! grep -Fq '{{' "$gen_dir/maintenance/README.md" || return 1
       ! grep -Eq 'make[[:space:]]+validate[[:space:]]+DIR=|make[[:space:]]+test[[:space:]]+SKILL=' "$gen_dir/SKILL.md" || return 1
       ! grep -Fq '{{' "$gen_dir/SKILL.md" "$gen_dir/agents/openai.yaml" "$gen_dir/tests/run.sh" || return 1
       ! grep -Fq '<skill-name>' "$gen_dir/SKILL.md" "$gen_dir/agents/openai.yaml" "$gen_dir/tests/run.sh" || return 1

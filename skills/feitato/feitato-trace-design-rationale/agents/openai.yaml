@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "查设计决定的来由"
+  short_description: "查设计取舍、行为更改、回归、复盘或实测阈值时，从提交和 PR 讨论还原决策。"
+  default_prompt: "请用 $feitato-trace-design-rationale 解释当前问题。"
+policy:
+  allow_implicit_invocation: false

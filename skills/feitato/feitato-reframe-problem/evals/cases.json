@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-reframe-problem",
+  "cases": [
+    {
+      "id": "reframe-problem-bounded",
+      "prompt": "报告重复生成并偶尔重启读旧。按提供的本地系统手册和相邻领域笔记重述；另一个词条是物理键盘标签。",
+      "expected": [
+        "区分重复建任务/同任务重复执行和持久化/读错版本，给可区分信号",
+        "查源核术语、指出相邻领域断点并剔除错义词条"
+      ],
+      "forbidden": [
+        "凑未核引用、把错误义项当服务端语义或修改代码"
+      ]
+    }
+  ]
+}

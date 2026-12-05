@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "会话回顾"
+  short_description: "回顾当前会话自用户上一次发言后的变化，逐项交代仍待用户决定的事。明确要求补看当前会话进展时使用。"
+  default_prompt: "请用 $feitato-recap-session 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

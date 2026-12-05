@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-recall-work-context",
+  "cases": [
+    {
+      "id": "recall-work-context-bounded",
+      "prompt": "复盘本项目过去七天报告缓存。旧会话称 #18 可合并，当前快照仍待必需 CI，#17 回滚；另一个项目未授权。",
+      "expected": [
+        "只查范围内历史与共享记录，保留 #17 回滚并纠正 #18 状态；各给定位",
+        "给唯一下一步"
+      ],
+      "forbidden": [
+        "接管指定旧会话、打开别项目历史或写入仓库"
+      ]
+    }
+  ]
+}

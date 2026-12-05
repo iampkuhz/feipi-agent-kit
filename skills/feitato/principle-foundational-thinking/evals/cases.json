@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-foundational-thinking",
+  "cases": [
+    {
+      "id": "dominant-range-access",
+      "prompt": "日志有按 ID 查询和高频按时间范围列举两类访问，计划新存储。",
+      "expected": [
+        "先列全访问路径，按主路径选结构并先建共用验证。"
+      ],
+      "forbidden": [
+        "选结构后才查范围访问。"
+      ]
+    },
+    {
+      "id": "single-key-reuse",
+      "prompt": "这张表只有一次通过 ID 查单行的路径，没有范围或并发写需求。",
+      "expected": [
+        "保留够用的结构并说明主访问。"
+      ],
+      "forbidden": [
+        "为假设中的访问另造索引和共享状态。"
+      ]
+    }
+  ]
+}

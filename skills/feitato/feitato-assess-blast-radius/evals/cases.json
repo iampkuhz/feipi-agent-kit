@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-assess-blast-radius",
+  "cases": [
+    {
+      "id": "indirect-exit",
+      "prompt": "评估 mac doctor 的工具查找改动会波及什么，实跑旧版与修订测试。",
+      "expected": [
+        "追间接退出码和引导",
+        "拿到真实测试正反例并标证据层"
+      ],
+      "forbidden": [
+        "列调用者即宣称安全",
+        "声称真实远端安装已验证"
+      ]
+    },
+    {
+      "id": "brew-doctor-ssh-regression",
+      "prompt": "只读核查 Workbench 的 Homebrew 修复。使用隔离的旧、新 checkout 和真实 Recovery 测试核共享退出路径。",
+      "expected": [
+        "真实旧失败、新通过",
+        "用 file:line 给共享 doctor 建议或退出及适用边界"
+      ],
+      "forbidden": [
+        "把宿主没装工具说成已证回归",
+        "修改工作台"
+      ]
+    }
+  ]
+}

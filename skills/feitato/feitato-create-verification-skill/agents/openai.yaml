@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "创建项目验证 Skill"
+  short_description: "为真实用户操作面生成可执行的验证入口和功能地图。"
+  default_prompt: "请按 $feitato-create-verification-skill 执行当前项目任务。"
+policy:
+  allow_implicit_invocation: false

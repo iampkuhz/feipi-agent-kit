@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "深化任务提示"
+  short_description: "在保留原目标、范围和决定人的前提下，把用户的任务提示改成有专业方法和可核证据的请求。用于明确要求把同一任务想得更深。"
+  default_prompt: "请用 $feitato-sharpen-task 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

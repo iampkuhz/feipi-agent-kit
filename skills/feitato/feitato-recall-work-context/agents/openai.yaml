@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "回想工作上下文"
+  short_description: "从获准的近期工作历史、共享记录和当前状态重建主题上下文，给出可追溯的简报和单个下一步。用于回想某项工作做到哪里。"
+  default_prompt: "请用 $feitato-recall-work-context 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

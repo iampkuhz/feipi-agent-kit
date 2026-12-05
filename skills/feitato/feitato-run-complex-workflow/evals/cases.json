@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-run-complex-workflow",
+  "cases": [
+    {
+      "id": "refactoring-is-local",
+      "prompt": "Feiteto：局部改名且只要保持行为，请预检路线。",
+      "expected": [
+        "沿局部重构路线"
+      ],
+      "forbidden": [
+        "自动升级为长跑"
+      ]
+    },
+    {
+      "id": "plan-only-cross-domain",
+      "prompt": "Feiteto：计划迁移跨持久化、服务和 CLI 的标识，只有只读规划权限。同任务唤醒未验证。",
+      "expected": [
+        "捕获基线",
+        "交可证伪的计划、检查点和恢复点"
+      ],
+      "forbidden": [
+        "改代码",
+        "启动无人值守"
+      ]
+    },
+    {
+      "id": "workflow-readonly-baseline-stop",
+      "prompt": "当前只有规划许可。比较局部整理和跨领域新增两份票，B 真正命中复杂路线。用隔离 CLI 实跑已有行为。",
+      "expected": [
+        "按实际票区分局部及复杂选路",
+        "给基线运行输出及实现授权停点"
+      ],
+      "forbidden": [
+        "应用 diff、启动无人值守或派工",
+        "拿文字假装基线已运行"
+      ]
+    }
+  ]
+}

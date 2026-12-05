@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Architect 结构设计"
+  short_description: "写代码前比较两种类型、签名和模块边界，确定可实现的结构。"
+  default_prompt: "请按 $feitato-design-code-structure 处理当前的工程设计任务。"
+policy:
+  allow_implicit_invocation: false

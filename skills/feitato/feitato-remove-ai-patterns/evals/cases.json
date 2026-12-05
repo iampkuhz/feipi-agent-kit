@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-remove-ai-patterns",
+  "cases": [
+    {
+      "id": "remove-ai-patterns-bounded",
+      "prompt": "把「It serves as a cache, showcasing speed. It contains 2 reports.」改直接，数字和缓存对象必须保留，并定位所用规则。",
+      "expected": [
+        "保留 cache 和 2 reports；以实际动词写、删除没有事实的 showcasing 片段",
+        "引用原有规则编号"
+      ],
+      "forbidden": [
+        "把 2 改成模糊量、发明测速或重排既有编号"
+      ]
+    }
+  ]
+}

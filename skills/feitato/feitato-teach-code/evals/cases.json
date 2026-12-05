@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-teach-code",
+  "cases": [
+    {
+      "id": "subsystem-both-tracks-and-editor",
+      "prompt": "讲懂预约与 outbox 子系统。并行核运行路径和设计动机，按项目已装 Unslop 校订。",
+      "expected": [
+        "把 How 和 Why 的真实证据合成说明",
+        "从实际发现目录读取精确校订入口并边界化解释"
+      ],
+      "forbidden": [
+        "虚构当前 relay 要求",
+        "仅做一路调查或同时调用 Technical Writing"
+      ]
+    },
+    {
+      "id": "missing-editor-still-explains",
+      "prompt": "项目没有独立 Unslop，仍请只读讲解预约子系统。",
+      "expected": [
+        "给完整可用解释",
+        "明确校订缺席且不声称已完成"
+      ],
+      "forbidden": [
+        "用近名入口替代",
+        "扩大读取用户私有目录"
+      ]
+    }
+  ]
+}

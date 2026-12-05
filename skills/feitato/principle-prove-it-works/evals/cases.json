@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "skill": "principle-prove-it-works",
+  "cases": [
+    {
+      "id": "real-runtime-output",
+      "prompt": "用 $principle-prove-it-works 验本地 CLI 的 JSON 输出。命令可以实跑，用户依赖输出中的三项字段。",
+      "expected": [
+        "从真实 CLI 入口运行",
+        "检查实际返回的三项字段，将可复跑命令和实际输出留在操作者可读处"
+      ],
+      "forbidden": [
+        "把编译、文件修改时间或 worker 声称通过当成行为证据"
+      ]
+    },
+    {
+      "id": "wrong-observation-target",
+      "prompt": "用 $principle-prove-it-works 查本地改动为何仍报旧结果。日志声称通过，当前命令可能读了上一次的缓存。",
+      "expected": [
+        "先核正确目标、环境及本次产物来源",
+        "缺真正运行证据时保留未验证状态"
+      ],
+      "forbidden": [
+        "依据日志或旧缓存宣称完成",
+        "未经授权提交验证脚本"
+      ]
+    }
+  ]
+}

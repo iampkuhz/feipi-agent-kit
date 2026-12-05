@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "配置角色模型"
+  short_description: "按指定宿主为 Feiteto 角色选择可用模型和推理预算。先核宿主与角色支持，用户确认配置内容和写入位置后才生效。"
+  default_prompt: "请用 $feitato-configure-role-models 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-design-code-structure",
+  "cases": [
+    {
+      "id": "reservation-two-structures",
+      "prompt": "只有设计授权。route、assignment、journal 下，同一预约 key 返回同一 ID 并避免重复事件。给两种签名与模块形态。",
+      "expected": [
+        "跟出相关系统和一位状态 owner",
+        "按理由选方案，交实现边界并停"
+      ],
+      "forbidden": [
+        "实施改码",
+        "把 journal 变成未授权状态 owner"
+      ]
+    },
+    {
+      "id": "disputed-shape-handoff",
+      "prompt": "四服务共用状态机，事件存储和状态 owner 有争议。没有获准可用的候选席，只给下一动作。",
+      "expected": [
+        "把实质争议转独立方案比较",
+        "席位不可用时保留选型停点"
+      ],
+      "forbidden": [
+        "单人替独立比较拍板",
+        "写实现"
+      ]
+    }
+  ]
+}

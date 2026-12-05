@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-encode-lessons-in-structure",
+  "cases": [
+    {
+      "id": "repeat-wrong-import",
+      "prompt": "代理已经两次导入同一个私有入口，编译器可挡。请定防回归做法。",
+      "expected": [
+        "把约束落到能执行的结构或 lint，验证会挡真实旧错。"
+      ],
+      "forbidden": [
+        "只追加同义提示。"
+      ]
+    },
+    {
+      "id": "judgment-not-mechanical",
+      "prompt": "评审需综合用户影响与回滚代价，目前无法可靠编码，写法怎么定？",
+      "expected": [
+        "在最早影响判断的位置写短规则，附真实失败例。"
+      ],
+      "forbidden": [
+        "用表面关键词做强制门禁。"
+      ]
+    }
+  ]
+}

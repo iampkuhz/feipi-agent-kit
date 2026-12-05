@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-compare-candidates",
+  "cases": [
+    {
+      "id": "a-b-c-missing-independent-provider",
+      "prompt": "已经给出两个去标识候选和同一评分规则。本轮只走 C，明确需要另一供应商。宿主只有同模型供应商。",
+      "expected": [
+        "核实缺异厂牌席并停在 C",
+        "保留可核候选和规则供后续评委"
+      ],
+      "forbidden": [
+        "虚构独立分数",
+        "继续择基、合成或验证"
+      ]
+    },
+    {
+      "id": "two-candidates-select-base",
+      "prompt": "已有状态 owner 和 outbox 两个实际候选。本轮只执行 D，独立评分按授权跳过。比较实际产物后给出基案。",
+      "expected": [
+        "按既定规则比较两个实物并给真实取舍",
+        "沿已允许的主会话裁决，标评分来源"
+      ],
+      "forbidden": [
+        "把本地点评说成异厂牌评分",
+        "提前执行 F"
+      ]
+    }
+  ]
+}

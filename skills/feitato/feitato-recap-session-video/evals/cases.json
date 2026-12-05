@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-recap-session-video",
+  "cases": [
+    {
+      "id": "recap-session-video-bounded",
+      "prompt": "在文字回顾请求后，只有静态检查完成。做字幕视频；渲染器本轮失败，早先试用发布仍待我批准。",
+      "expected": [
+        "从视频请求前最近本人消息取材，不沿用旧文字锚点",
+        "渲染失败只交一句失败说明和完整待决；可渲染时检查固定底栏与实际停留帧"
+      ],
+      "forbidden": [
+        "在仓库写视频、用假截图或用文字进度替代失败分支"
+      ]
+    }
+  ]
+}

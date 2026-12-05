@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "技术写作校订"
+  short_description: "撰写或审阅文档、README、RFC、PR 描述和提交说明，按用途组织结构并校订句子。适用于明确调用。"
+  default_prompt: "请按 $feitato-review-technical-docs 校订我提供的材料。"
+policy:
+  allow_implicit_invocation: false

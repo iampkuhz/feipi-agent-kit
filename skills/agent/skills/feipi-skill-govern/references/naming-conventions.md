@@ -56,7 +56,7 @@ Feitato 迁移包统一登记到 `skills/feitato/<Skill ID>/`。迁移 Skill 使
 
 - 规约可以使用 `rules`；人工或 Agent 按明确标准审阅业务对象时可使用 `review`。
 - 确定性辅助脚本按 `fetch`、`get`、`parse`、`compare`、`validate`、`save`、`render` 等具体操作命名，不暗示脚本会智能理解、判断或决策。
-- 避免重复父目录或 Skill 已表达的前缀；维护术语表说明实际业务对象与边界。
+- 避免重复父目录或 Skill 已表达的前缀。按需在源码维护资料中解释易混的专有业务对象及边界。
 - 保留现有兼容接口，不为风格统一批量重命名。
 
 ## action 选择规则

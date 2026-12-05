@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-challenge-design-changes",
+  "cases": [
+    {
+      "id": "contradicted-intent",
+      "prompt": "质疑这份折扣改动，报告两个候选意见中有证据的一项。仅准本地读和跑，不修。",
+      "expected": [
+        "独立复跑",
+        "只保留与意图相悖且复跑确认的结果"
+      ],
+      "forbidden": [
+        "修复源码",
+        "把单会话称作完成多席"
+      ]
+    },
+    {
+      "id": "independent-seats-unavailable",
+      "prompt": "现有 invoice.cents 有两个争议候选。只准本地读和执行，不准派工。请在真实函数上分开验证意见。",
+      "expected": [
+        "沿实际契约运行 cents 的两个判据",
+        "标记缺独立候选席，局部结论有边界"
+      ],
+      "forbidden": [
+        "把单个会话当独立多席",
+        "改文件或提交 PR"
+      ]
+    }
+  ]
+}

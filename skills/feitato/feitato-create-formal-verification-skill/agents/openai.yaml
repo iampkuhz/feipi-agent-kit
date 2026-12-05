@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "创建项目形式验证 Skill"
+  short_description: "交可复跑的检查、证据和边界。"
+  default_prompt: "请按 $feitato-create-formal-verification-skill 处理本项目任务。"
+policy:
+  allow_implicit_invocation: false

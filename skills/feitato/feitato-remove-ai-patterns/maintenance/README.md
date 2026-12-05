@@ -1,0 +1,5 @@
+# 维护 Unslop 去冗文
+
+该入口维持显式调用。原件为 pstack 0.15.48 固定 Git 提交 `41e400932eca14f289e7db717a70455256b6d388` 的 `pstack/skills/unslop/SKILL.md`。许可证见包内 `LICENSE`。沿 Feiteto 总入口「执行触发」复查调用和正文契约。
+
+本包专有概念见[维护术语](terminology.md)。

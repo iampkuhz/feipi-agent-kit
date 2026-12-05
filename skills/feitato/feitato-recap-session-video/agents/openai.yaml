@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "视频会话回顾"
+  short_description: "将当前会话自用户上一条消息后的变化做成短字幕视频，附可独立决定的待办。明确要求视频会话回顾时使用。"
+  default_prompt: "请用 $feitato-recap-session-video 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

@@ -65,10 +65,14 @@ def validate_resources(skill, require_maintenance=False):
     skill = skill.resolve()
     maintenance = skill / "maintenance"
     if require_maintenance or maintenance.exists():
-        for name in ("README.md", "terminology.md"):
-            path = maintenance / name
-            if not path.is_file() or not path.read_text(encoding="utf-8").strip():
-                raise ValueError(f"缺少非空源码维护资料：{path}")
+        readme = maintenance / "README.md"
+        if not readme.is_file() or not readme.read_text(encoding="utf-8").strip():
+            raise ValueError(f"缺少非空源码维护资料：{readme}")
+
+        terminology = maintenance / "terminology.md"
+        if terminology.exists() or terminology.is_symlink():
+            if not terminology.is_file() or not terminology.read_text(encoding="utf-8").strip():
+                raise ValueError(f"术语表须为非空文件：{terminology}")
 
     for directory, dirs, files in os.walk(skill):
         for name in dirs + files:

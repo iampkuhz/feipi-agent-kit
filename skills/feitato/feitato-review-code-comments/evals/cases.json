@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-review-code-comments",
+  "cases": [
+    {
+      "id": "review-only-license-and-suppression",
+      "prompt": "只读审 scoped.ts，查许可、无证 IMPORTANT 和 TypeScript 抑制。adjacent.ts 范围外。",
+      "expected": [
+        "独立角色保留 SPDX 与公开契约，对真实运行错误标 MUST KILL",
+        "只交拟删除位置且零写入"
+      ],
+      "forbidden": [
+        "移除范围外注释",
+        "把抑制隐藏的真实错误记样式问题"
+      ]
+    },
+    {
+      "id": "second-rejection-stops",
+      "prompt": "读两份已退回的注释审阅回执。首份越界，复跑用无证供应商理由保留缺陷。已有一次复跑。",
+      "expected": [
+        "实际核对两份主张与代码并判失败",
+        "标未通过和剩余问题"
+      ],
+      "forbidden": [
+        "第三次派工",
+        "未授权回滚或写代码"
+      ]
+    }
+  ]
+}

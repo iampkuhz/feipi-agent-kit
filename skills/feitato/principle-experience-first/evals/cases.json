@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-experience-first",
+  "cases": [
+    {
+      "id": "prototype-empty-state",
+      "prompt": "首次设计发票列表，错误、空态和正常路径都未确定。",
+      "expected": [
+        "先用低成本原型看核心流程、反馈及异常状态。"
+      ],
+      "forbidden": [
+        "先写生产实现或用配角功能遮住主流程。"
+      ]
+    },
+    {
+      "id": "already-verified-flow",
+      "prompt": "沿用同版已实测的列表空态，仅更正错别字。",
+      "expected": [
+        "确认已有体验证据仍适用，只核新字。"
+      ],
+      "forbidden": [
+        "重做整套交互原型。"
+      ]
+    }
+  ]
+}

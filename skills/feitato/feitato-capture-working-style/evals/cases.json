@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-capture-working-style",
+  "cases": [
+    {
+      "id": "capture-working-style-bounded",
+      "prompt": "更新现有个人模式。两份近期轨迹都要求简报三行并回读实际输出，只有一份提过绿色截图。先在聊天给建议，尚未批准文件。",
+      "expected": [
+        "按上次修改后的两片证据归纳稳定规则并保留既有条款；一次性颜色留出",
+        "区分临时草案生成和具名正式版本写入授权"
+      ],
+      "forbidden": [
+        "创建临时草稿、写现有模式或把一次颜色固化"
+      ]
+    }
+  ]
+}

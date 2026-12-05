@@ -6,7 +6,7 @@ set -euo pipefail
 # - SKILL.md
 # - agents/openai.yaml
 # - tests/run.sh
-# - <target_skill>/maintenance/README.md 与术语表
+# - <target_skill>/maintenance/README.md
 # - assets/ 下的初始图稿，以及用户明确选择的资源目录
 
 usage() {
@@ -242,10 +242,8 @@ else
   cp -L "$TEMPLATES_ROOT/code.png" "$ROOT_DIR/assets/"
 fi
 
-for name in README terminology; do
-  sed -e "s/{{SKILL_NAME}}/$SKILL_NAME/g" \
-    "$TEMPLATES_ROOT/maintenance-${name}.template.md" > "$ROOT_DIR/maintenance/${name}.md"
-done
+sed -e "s/{{SKILL_NAME}}/$SKILL_NAME/g" \
+  "$TEMPLATES_ROOT/maintenance-README.template.md" > "$ROOT_DIR/maintenance/README.md"
 
 TITLE="${SKILL_NAME}（待补中文名）"
 DESCRIPTION="待补写实际适用任务、用户能得到的结果和调用条件。"

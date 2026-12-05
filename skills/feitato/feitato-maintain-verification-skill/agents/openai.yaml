@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "维护项目验证 Skill"
+  short_description: "现场复跑并校正实际验收地图。"
+  default_prompt: "请按 $feitato-maintain-verification-skill 处理本项目任务。"
+policy:
+  allow_implicit_invocation: false

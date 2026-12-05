@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Arena 同题竞案"
+  short_description: "让独立候选完成同一任务，按标准交叉评审、择基、合成和复验。"
+  default_prompt: "请按 $feitato-compare-candidates 处理当前的工程设计任务。"
+policy:
+  allow_implicit_invocation: false

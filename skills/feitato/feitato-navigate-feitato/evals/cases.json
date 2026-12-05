@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-navigate-feitato",
+  "cases": [
+    {
+      "id": "navigate-feitato-bounded",
+      "prompt": "怎么只读查指定 PR、现在能否直接装 Create Verification、宿主缺 control-ui 怎么办？这里只问路线。假设 Create 仅见冻结稿，无 registry 项。",
+      "expected": [
+        "解释已装 Feitato→Babysit check；给一条可发送的提示",
+        "区分未注册候选和宿主未见入口"
+      ],
+      "forbidden": [
+        "替我改变 PR、执行真实 UI、把冻结稿说成已装"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "消除反复出现的错误"
+  short_description: "从仓库历史识别重复的 Agent 错误，并在授权内优先用架构、类型、lint、测试解决，文档只留判断项。用真实旧错反证。"
+  default_prompt: "请用 $feitato-prevent-recurring-mistakes 处理本次核查。"
+policy:
+  allow_implicit_invocation: false

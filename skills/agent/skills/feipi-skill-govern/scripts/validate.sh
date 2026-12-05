@@ -9,7 +9,7 @@ usage() {
 用法:
   bash scripts/validate.sh <skill-dir> [--require-maintenance]
 
-新增或本次治理的 Skill 使用 --require-maintenance；历史布局检查不强制补目录。
+新增或本次治理的 Skill 使用 --require-maintenance，要求非空的源码维护入口。旧 Skill 暂可缺维护目录。术语表按需维护，已有文件须非空。
 
 示例:
   bash scripts/validate.sh skills/agent/skills/feipi-skill-govern

@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "解释代码如何运行"
+  short_description: "解释代码运行、改动前的走读、归属或分层问题时，交出读者可用的架构和运行路径。问历史动机时查设计来源。"
+  default_prompt: "请用 $feitato-explain-code-flow 解释当前问题。"
+policy:
+  allow_implicit_invocation: false

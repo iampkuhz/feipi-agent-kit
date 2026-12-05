@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "用类型保障约束"
+  short_description: "设计类型、审查函数签名或写静态类型代码时，让编译器排除非法状态、混用的值和未处理的分支。"
+  default_prompt: "请用 $principle-type-system-discipline 核对此项工作。"
+policy:
+  allow_implicit_invocation: false

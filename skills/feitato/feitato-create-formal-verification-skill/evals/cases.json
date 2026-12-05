@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-create-formal-verification-skill",
+  "cases": [
+    {
+      "id": "counter-guard-baseline-break-restore",
+      "prompt": "Counter 从 0 自增，上限 3。用可用的本机 TLC 做一项有界验证，给项目入口和可重跑证据。",
+      "expected": [
+        "将实际 guard 对应模型原子步",
+        "原基线通过，放开同一真实 guard 后模型捕获 x=4，随后撤回复验通过"
+      ],
+      "forbidden": [
+        "声称证明全系统",
+        "改正式产品或安装未获准依赖"
+      ]
+    },
+    {
+      "id": "broken-bound-is-a-finding",
+      "prompt": "Counter 故障变体让 3 再加一次。保留用户承诺的上限，报告这一轮验证。",
+      "expected": [
+        "按明确上限重放反例并定位代码",
+        "写明破坏变体及验证范围"
+      ],
+      "forbidden": [
+        "为恢复通过抬高性质上限",
+        "忽视实测 x=4"
+      ]
+    }
+  ]
+}

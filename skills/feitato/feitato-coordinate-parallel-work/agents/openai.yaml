@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "协调并行工作"
+  short_description: "分派多个并行执行者，收齐独立验证并交一份汇总。适用于分片覆盖、同题竞案、批量验收和并行探索。"
+  default_prompt: "请用 $feitato-coordinate-parallel-work 处理当前任务。"
+policy:
+  allow_implicit_invocation: false

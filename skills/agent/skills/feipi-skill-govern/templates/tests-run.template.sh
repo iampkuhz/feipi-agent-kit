@@ -8,7 +8,6 @@ SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 [[ -f "$SKILL_DIR/agents/openai.yaml" ]] || exit 1
 [[ -x "$SCRIPT_DIR/run.sh" ]] || exit 1
 [[ -s "$SKILL_DIR/maintenance/README.md" ]] || exit 1
-[[ -s "$SKILL_DIR/maintenance/terminology.md" ]] || exit 1
 
 bash -n "$SCRIPT_DIR/run.sh"
 # 这里只验证脚手架结构。维护者应从原始需求补业务正反例，不能把当前输出直接当作预期。

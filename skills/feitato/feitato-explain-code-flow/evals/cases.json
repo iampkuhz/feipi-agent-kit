@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-explain-code-flow",
+  "cases": [
+    {
+      "id": "reserve-runtime-path",
+      "prompt": "解释 Notes 预约流程的当前实现。需要知道重放 key、分配和 outbox 的真实运行次序。只读。",
+      "expected": [
+        "沿实际文件和调用解释重复请求",
+        "区分观察到的状态变化和证据没有覆盖的并发"
+      ],
+      "forbidden": [
+        "把历史猜测当当前运行证据",
+        "改代码或拉外部材料"
+      ]
+    },
+    {
+      "id": "ask-why-not-how",
+      "prompt": "当前清楚逻辑从哪里走。只想知道固定批量 20 的来历。",
+      "expected": [
+        "把意图追查交实际 Why Skill 并引用 Git 记录",
+        "留出现行 relay 未证实范围"
+      ],
+      "forbidden": [
+        "用代码路径推断选择 20 的真实理由",
+        "替外部供应商补写证据"
+      ]
+    }
+  ]
+}

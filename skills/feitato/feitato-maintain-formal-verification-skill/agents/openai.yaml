@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "维护项目形式验证 Skill"
+  short_description: "定位描述漂移并复跑形式检查。"
+  default_prompt: "请按 $feitato-maintain-formal-verification-skill 处理本项目任务。"
+policy:
+  allow_implicit_invocation: false

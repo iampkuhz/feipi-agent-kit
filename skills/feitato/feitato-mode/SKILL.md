@@ -88,7 +88,7 @@ color: yellow
 
 ### 架构
 
-- 写含状态、多分支或多处依赖同一数据形状的逻辑时，按 `$principle-model-the-domain`。
+- 写含状态、多分支或跨文件重复假定同一数据形状的逻辑时，按 `$principle-model-the-domain`。
 - 接入校验、错误处理或框架适配器时，按 `$principle-boundary-discipline`。
 - 在有类型的语言中设计类型或签名时，按 `$principle-type-system-discipline`。
 - 设计可能崩溃或重试的命令、生命周期步骤或循环时，按 `$principle-make-operations-idempotent`。

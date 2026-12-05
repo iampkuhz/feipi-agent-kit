@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Feiteto 导航"
+  short_description: "查 Feiteto Mode、Playbook、独立 Skill、原则或安装入口，按当前项目和宿主状态给出一个能用的起步提示。用户明确问怎样选、何时用或为什么当前无法调用时使用。"
+  default_prompt: "请用 $feitato-navigate-feitato 处理当前请求，先核所在工作区和实际授权。"
+policy:
+  allow_implicit_invocation: false

@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "审代码注释"
+  short_description: "委派独立审阅者核对限定差异里的注释，处理已接受的结构问题，为确认存在的约束给出可执行的承载方案。"
+  default_prompt: "请用 $feitato-review-code-comments 处理当前任务。"
+policy:
+  allow_implicit_invocation: false
