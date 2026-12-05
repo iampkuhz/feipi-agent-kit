@@ -18,15 +18,11 @@
 
 ### 正式目录的直接依赖
 
-`2919282` 分批入库期间，以下引用目标尚未进入正式目录。待全部文件迁移完成后，从正式安装的 Skill 根核对实际路径，再沿各调用点复验正常选路及缺项停点。
-
-- [ ] **Playbook 选路和交接。** 总入口指向尚待入库的 Authoring a skill、Autopilot-full、Autopilot-stack、Babysit、Feature、Hillclimb、Investigation、Pause safely、Perf issue、Refactoring、Runtime forensics、Session pickup、Shipping、Trace forensics、Visual parity 和 Worktree cleanup。另核 Prototype 转 Feature、PR State 交接 Babysit。 [总入口](../../../skills/engineering/feipi-engineering-feiteto-mode/SKILL.md) · [Prototype](../../../skills/engineering/feipi-engineering-feiteto-mode/playbooks/prototype.md) · [PR State](../../../skills/engineering/feipi-engineering-feiteto-mode/references/pr-state.md)
-- [ ] **包内规则调用。** `references/bugbot-triage.md` 和 `references/principles.md` 尚待入库。沿总入口、Autonomous run 和 Eval 复验对应规则的触发、读取范围及停止条件。 [总入口](../../../skills/engineering/feipi-engineering-feiteto-mode/SKILL.md) · [Autonomous run](../../../skills/engineering/feipi-engineering-feiteto-mode/playbooks/autonomous-run.md) · [Eval](../../../skills/engineering/feipi-engineering-feiteto-mode/playbooks/eval.md)
-- [ ] **GitHub watcher。** 正式目录尚缺 `scripts/watch-pr/watch-pr`。从同版 PR State 和 Shipping 复验只读首查、队列等待与最终回读，核对实际安装路径及调用参数。 [PR State](../../../skills/engineering/feipi-engineering-feiteto-mode/references/pr-state.md) · [Shipping 分支 Reference](../../../skills/engineering/feipi-engineering-feiteto-mode/references/pr-state-shipping.md) 正式归档 `16d2311` 的 Babysit 首查返回 `127`，[PR State 原配对已独立复现](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/pr-state-watch-pr-dependency-receipt.json)，缺启动器及同版运行依赖，包内脚本实施负责人待指定。原生唤醒与 GitHub 回读分别实测。
-
-### Feiteto 包内测试入口
-
-- [ ] **补齐可执行的 `tests/run.sh`。** 正式 Skill 目录缺少该入口。撤下执行参考页前后的隔离副本运行 Governance 校验均在这里停止。测试入口经审阅入库后，从正式 Skill 根复跑结构、选路及包内引用校验。
+- [x] **正式分发实物。** 从已注册的 `feitato-mode` 隔离项目安装回读总入口、17 份 Playbook、Bugbot 和原则参考、watcher 启动器及 CLI。共 23 个文件与源码同字节，启动器可执行。开发资料未分发。
+- [x] **Feiteto 包内测试入口。** 已入库的可执行 `tests/run.sh` 通过 Babysit → PR State → watcher、Worktree Cleanup → 审计脚本及 watcher 配套文件检查。正式源码通过治理严格校验。
+- [ ] **Playbook 选路和交接。** 从实际安装入口核 Prototype 转 Feature、PR State 转 Babysit、普通与缺项停点。 [总入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Prototype](../../../skills/feitato/feitato-mode/playbooks/prototype.md) · [PR State](../../../skills/feitato/feitato-mode/references/pr-state.md)
+- [ ] **包内规则调用。** 第三批候选的总入口 Bugbot 正路径、误指近名和人工评审分流已通过定向复验。仍需核 Autonomous run 与 Eval 的实际原则读取范围和停止条件。 [Bugbot](../../../skills/feitato/feitato-mode/references/bugbot-triage.md) · [Autonomous run](../../../skills/feitato/feitato-mode/playbooks/autonomous-run.md) · [Eval](../../../skills/feitato/feitato-mode/playbooks/eval.md)
+- [ ] **GitHub watcher 唤醒与回读。** 安装入口与公开上游已合并 PR 的只读首查已有证据。待有实际目标时，从同版 PR State 和 Shipping 复验队列、同 PR 唤醒和真实最终状态。 [分组台账](pstack-group-review-register.md#首批发布后实测) · [Shipping 分支参考](../../../skills/feitato/feitato-mode/references/pr-state-shipping.md)
 
 ### Bug Fix r3
 
@@ -59,6 +55,6 @@
 
 - [ ] **Codex 文本调用读序。** 显式 Skill 输入的两条用例已通过。普通 `codex exec` 纯文本提及 Skill 时，条件授权用例在首次命令中一并读取总入口和 Runtime，早于 Trace、旧工件及证据充分性判断。仅在最终隔离组合上复验该文本入口，预期先读取并判断旧工件，再依据有效授权首次打开 Runtime。 [同版复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/runtime-forensics.md/evidence/explicit-forensics-routing-retest-20261204.json)
 - [ ] **Session Pickup 的纯文本首读。** r8 结构化补叶隔离双路通过，正式纯文本仍需同会话完整总入口正文和两项实际可发现的独立原则。总入口原配对定位到 Kit 的本机 CLI 启动调用层。接通后沿正式纯文本同版复验回执裁定与来源放行顺序。 [总入口协调](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/session-pickup-cli-root-load-r7.json)
-- [ ] **Session Pickup 两项正式原则。** 正式分发需提供 Guard the Context Window 与 Prove It Works 的注册、安装实物和可发现证据。各正式提供者尚待落实。 [r8 依赖交接](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/session-pickup-r8-dependencies.json)
+- [ ] **Session Pickup 两项正式原则。** Guard the Context Window 和 Prove It Works 已注册，隔离项目安装的入口与源码同字节。实际 Session Pickup 能否发现并按规则调用，仍随纯文本入口复验。 [r8 依赖交接](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/session-pickup-r8-dependencies.json)
 - [ ] **Session Pickup r9 正式入口复验。** 获批正文已通过 `9442060` 入库。整包验收时核对纯文本 CLI 在同一会话完整读取总入口，以及 Guard、Proof 从正式安装可调用，再用 r9 复验直给路径、索引和暂停回执接续。 [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/session-pickup.md/versions/r9/approved-publication.publication.json)
 - [ ] **Bugbot 总入口的错路径停点。** 正式根声明路径缺失时曾读取近名文件。总入口隔离版仅改第 65 行。Bugbot 原配对的六项组合复验已通过，错路径准确报错、零近名正文读取并在专项裁决前停止。证据已回交总入口，正式版本仍待该版人工审阅及写回。 [同版交接](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/bugbot-root-wrong-path-r5.json)

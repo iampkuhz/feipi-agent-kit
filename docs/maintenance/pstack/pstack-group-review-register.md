@@ -2,7 +2,7 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**已发布两批，历史审阅窗口 0/50。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动获批，在 `ce3861f` 入库。两批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**已发布两批，第三批审阅窗口 4/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动获批，在 `ce3861f` 入库。两批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
 
 ## 首批已确认的三项交付
 
@@ -114,6 +114,30 @@
 
 以第二批已同步提交为基线。原总控续跑时先对固定上游 554 条路径核实际落点和排除证据，再核 Feitato 正式调用与待接通项。优先处理写作入口旧 ID、Recall 提前返回的验证边界、Guard 的同版短案证据，以及独立记录的 Bugbot 正反选路。当地可运行的验证先做，确需正式宿主或授权的条件单列。需要改正式文件时，按实际差异整理下一批逐文件对照，一次集中交审。 [逐文件对照](feitato-translation-review.md) · [收尾待办](skill-migration-followups.md)
 
+第三批先按 `557044f` 核完固定来源。并行维护期间 HEAD 更新为 `e8cfcd8`，已复核四个主入口、附属 eval、逐路径表和 registry 的实际基线字节一致。Git 树逐条核对 **554 路径**，426 条字节和模式一致，116 条有正式适配落点，12 条有据排除。57 份已发布 Skill 的随包许可与固定 MIT 同字节。许可证归并另有独立工作区差异。 [正式路径核对](pstack-path-inventory.tsv)
+
+### 第三批逐文件对照
+
+| 交付项与正式落点 | 实际差异与验证 | 特殊要求及需要确认 |
+| --- | --- | --- |
+| [Feitato 总入口](../../../skills/feitato/feitato-mode/SKILL.md#L65) | L65 换成写作提供方的精确短 ID，并限定 Bugbot 只能在已确认来源及规范路径时读取。原生实测技术稿读两入口，普通答复只读去冗，路径误指近名时停止，人工评审不读专项。 | 确认采用精确选路和错路径停点。实测走本地证据和建议，真实 forge 裁决依宿主与授权。 |
+| [Investigation](../../../skills/feitato/feitato-mode/playbooks/investigation.md#L9) | L9 改用正式去冗入口。实际从调查分支读到该入口，遵守只读范围。 | 确认 Investigation 随总入口同批切换。 |
+| [Recall](../../../skills/feitato/feitato-recall-work-context/SKILL.md#L12) 与[评估用例](../../../skills/feitato/feitato-recall-work-context/evals/cases.json) | 明确完整简报可跳过深挖历史，仍要核获准的当前来源。相同过期输入下正式版与候选均回查 Git 和工单，未复现早退。候选保留授权历史回放并补一条反例。 | 确认保留更明确的核查边界。真实私密历史和 forge 仍需目标环境及授权。 |
+| [Guard](../../../skills/feitato/principle-guard-the-context-window/SKILL.md) | 正式 173 与旧案 167 Token 仅相差项目级安装字段，正文含标题均为 101 Token。官方注册器接受现版、拒绝短案。同宿主实派只读角色时均只回查两行，缺角色、授权或 Worker 首读权限时均在相应依赖动作前停住。 | 保留现版字节，确认同输入复验证据即可。 |
+| [发布后收尾待办](skill-migration-followups.md) | 已核 17 份 Playbook、两份 Reference、watcher、Guard/Proof 的实际项目分发。第三批合成版通过 69 项布局及分发校验，Feitato 包内入口和 Recall 现有测试通过。 | 仍按目标宿主能力核真实控制、PR 唤醒、队列与其余分支。已验证的分发结论可复用。 |
+
+### 受影响的提交路线
+
+`$feipi-engineering-clean-code-diff` 在 Kit 的正式 registry 和本项目实际副本均缺。上游同提交的 `cursor-team-kit/deslop` 位于本轮 554 路径之外。
+
+- [Feitato 总入口](../../../skills/feitato/feitato-mode/SKILL.md#L65) 停在提交前。
+- [Opening a PR](../../../skills/feitato/feitato-mode/playbooks/opening-a-pr.md#L5) 可交本地稿，停在提交前清理。
+- [Autopilot Full](../../../skills/feitato/feitato-mode/playbooks/autopilot-full.md#L8) 停在 code-ready 前。
+
+下一组给三处接入包内按需参考，分别验证提交前检查、获准最小整改及缺写授权的停点。该改动涉及入口、两条 Playbook 与新参考，留待本批收口后按窗口进入。`control-ui` 和 `control-cli` 继续依各自目标宿主实际入口核验。
+
+当前范围以正式 IDE 暂存为准，候选内容摘要 `482134a088d9991c243c8a4b53ee7c3c2083b919278df74409a0a21d63ffca55`。可按上表提调整，也可一次确认本批。
+
 ## 首批发布后实测
 
 - **Feitato watcher**。从 `668b3d9` 安装产物对公开上游 `cursor/plugins` 的已合并 PR #1433 运行只读首查，返回 terminal STATUS/0，PR 号、head、base 和状态与 `gh pr view` 一致。Kit 仓库各状态暂无 PR，Kit 自身同会话唤醒和队列生命周期待有真实目标后复验。
@@ -168,9 +192,25 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
     "groups/statechart": {
       "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
       "status": "approved"
+    },
+    "skills/feitato/feitato-mode/SKILL.md": {
+      "sha256": "7ac313d173c5c1e7c7add079bbf2f5d259e3372327fe7f5e71e6dff2ca2f47e9",
+      "status": "review_ready"
+    },
+    "skills/feitato/feitato-mode/playbooks/investigation.md": {
+      "sha256": "439cb626b528144aaa7b8b7927a5e032b067efb95d54dcad8f9ea5ed4ffcfd07",
+      "status": "review_ready"
+    },
+    "skills/feitato/feitato-recall-work-context/SKILL.md": {
+      "sha256": "0f58db8488d188933ca8ab6d4ba18c5f869ee9716ee6927bbb280a16bc818c19",
+      "status": "review_ready"
+    },
+    "skills/feitato/principle-guard-the-context-window/SKILL.md": {
+      "sha256": "57becd880a637966729d18a8dc62b9a8bc63c28182d4e2359ae1b1bc4db69a44",
+      "status": "review_ready"
     }
   },
-  "limit": 50,
+  "limit": 5,
   "paused": false
 }
 ```
