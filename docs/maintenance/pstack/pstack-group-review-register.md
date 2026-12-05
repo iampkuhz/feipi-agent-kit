@@ -22,6 +22,8 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
 
 工程组 40 个源路径中，10 个有既有冻结对应，7 个已补隔离候选，余下 21 个已完成四组隔离核验，2 个有据排除。Maintain Verification 已从同版 Create 的 Notes 功能地图冷启动，失效搜索经过定向维护后通过。形式验证、本机 UI、工程与 TypeScript、导航与回顾、工作方式和上下文均保留实际证据。正式 registry 待首批提交后读回基线，TypeScript 与 Ketchup 的消费者联动另走同版核准。Cursor webhook/密钥入口、Claude 行为登录、真实无人值守和多席、桌面内嵌视频、正式私有历史与角色配置联测按各组回执恢复。
 
+08:15 和 09:35 六包已在隔离区增量装配，20 个项目级入口并入 69 项 registry。17 项 Workbench 检查及 TypeScript、Ketchup、Model the Domain 三处消费者原生验证均通过。六个图标转为同字节相对链接。Bugbot 同根合成单列。正式入库须先实际读回首批 registry，再按是否分发 04:15 确定后续清单基线。 [批次范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-1055.wfqukqry/batch-scope.md) · [汇总回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-1055.wfqukqry/incremental-receipt.json)
+
 ### 收件要求
 
 逐路径填写迁移、等价承接或有据不入库。保留固定来源、许可和实际运行依赖。整份候选按路径和 SHA-256 冻结，同版批准后提交。组内未核路径保持待核。
