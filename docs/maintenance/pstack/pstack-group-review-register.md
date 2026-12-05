@@ -2,7 +2,7 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**已发布三批，第四批审阅窗口 4/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。三批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**已发布四批，审阅窗口 0/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。第四批提交前差异清理在 `4497fe4` 入库。四批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
 
 ## 首批已确认的三项交付
 
@@ -138,7 +138,7 @@
 
 第三批按 IDE 中的 7 个暂存文件整体获批，批准摘要 `482134a088d9991c243c8a4b53ee7c3c2083b919278df74409a0a21d63ffca55`。提交 `158bc45` 与获批暂存树相同，已验证远端同步。许可证归并独立发布于 `47c7b2e`。
 
-## 第四批差异清理交审
+## 第四批差异清理已发布
 
 提交与 code-ready 前读 Feitato 包内规则，核本候选相对目标 base 的差异。清理遵守本轮文件及写入授权。仅备稿时不触发。原差异清理要求来自同一固定提交的 [Cursor Team Kit Deslop](https://github.com/cursor/plugins/blob/41e400932eca14f289e7db717a70455256b6d388/cursor-team-kit/skills/deslop/SKILL.md)。
 
@@ -153,7 +153,7 @@
 
 同一项目安装候选在本地 Codex 夹具实测。普通提交前查得复述注释和绕过类型检查的强转，保留必要边界校验，缺写权限时停在提交前。仅备 PR 稿时跳过清理；获准清理时只修候选文件，实跑校验并保持他人编辑、HEAD 和暂存区。依赖父 PR 时以父分支为 base，排除父 PR 自身改动。Autopilot Full 的未清理候选停在 code-ready 前。本批测试使用本地夹具，真实 PR 写入与唤醒仍由实际宿主、授权和测试目标确定。
 
-本批包含上述 4 个运行文件，以及版本、变更记录和本台账。请在 IDE 一次确认 7 个暂存文件。候选内容摘要 `73dd76ce1b6652fe61cde5a66c79380124cf00c1eb94153097d8b492af9d5414`。
+本批包含上述 4 个运行文件，以及版本、变更记录和本台账。7 个 IDE 暂存文件已整体批准，摘要 `73dd76ce1b6652fe61cde5a66c79380124cf00c1eb94153097d8b492af9d5414`，以 `4497fe4` 发布并同步。
 
 ## 首批发布后实测
 
@@ -192,19 +192,19 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
   "files": {
     "skills/feitato/feitato-mode/SKILL.md": {
       "sha256": "d302d41db0cfca1da909d4d059448eebc6559a32545dbcf96c4ebfe7e8656fb1",
-      "status": "review_ready"
+      "status": "approved"
     },
     "skills/feitato/feitato-mode/playbooks/autopilot-full.md": {
       "sha256": "e8e94773ca4ac011ef8c9a804b6ff1b8523721e68eb9f35038d90a5b7b77d23e",
-      "status": "review_ready"
+      "status": "approved"
     },
     "skills/feitato/feitato-mode/playbooks/opening-a-pr.md": {
       "sha256": "07299f18bfed8d08cab2315337fa8486e2b3d068a471f736d7bf430e78650bfe",
-      "status": "review_ready"
+      "status": "approved"
     },
     "skills/feitato/feitato-mode/references/clean-code-diff.md": {
       "sha256": "602fe27d2adb35d5566c30718d81243d588e86950a977fe5977762531d499eff",
-      "status": "review_ready"
+      "status": "approved"
     }
   },
   "limit": 5,
