@@ -2,7 +2,7 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**已发布三批，审阅窗口 0/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。三批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**已发布三批，第四批审阅窗口 4/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。三批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
 
 ## 首批已确认的三项交付
 
@@ -134,9 +134,26 @@
 - [Opening a PR](../../../skills/feitato/feitato-mode/playbooks/opening-a-pr.md#L5) 可交本地稿，停在提交前清理。
 - [Autopilot Full](../../../skills/feitato/feitato-mode/playbooks/autopilot-full.md#L8) 停在 code-ready 前。
 
-下一组给三处接入包内按需参考，分别验证提交前检查、获准最小整改及缺写授权的停点。该改动涉及入口、两条 Playbook 与新参考，留待本批收口后按窗口进入。`control-ui` 和 `control-cli` 继续依各自目标宿主实际入口核验。
+第三批记录该缺项及三个停点。第四批把差异清理接到包内按需参考，见下节。`control-ui` 和 `control-cli` 继续依各自目标宿主实际入口核验。
 
 第三批按 IDE 中的 7 个暂存文件整体获批，批准摘要 `482134a088d9991c243c8a4b53ee7c3c2083b919278df74409a0a21d63ffca55`。提交 `158bc45` 与获批暂存树相同，已验证远端同步。许可证归并独立发布于 `47c7b2e`。
+
+## 第四批差异清理交审
+
+提交与 code-ready 前读 Feitato 包内规则，核本候选相对目标 base 的差异。清理遵守本轮文件及写入授权。仅备稿时不触发。原差异清理要求来自同一固定提交的 [Cursor Team Kit Deslop](https://github.com/cursor/plugins/blob/41e400932eca14f289e7db717a70455256b6d388/cursor-team-kit/skills/deslop/SKILL.md)。
+
+| 正式文件 | 原文 → 已发布 → 本次 Token | 本次改动 |
+| --- | ---: | --- |
+| [清理本次代码差异](../../../skills/feitato/feitato-mode/references/clean-code-diff.md) | 152 → — → 255 | 包内承接五类检查和最小修订，核定候选与 base，分清他人改动，保留必要保护。依赖父 PR 时按已核定父分支计算候选差异。 |
+| [Feitato 总入口](../../../skills/feitato/feitato-mode/SKILL.md#L65) | 2,618 → 4,227 → 4,230 | 普通提交前从已加载的 Skill 根读新参考。 |
+| [Opening a PR](../../../skills/feitato/feitato-mode/playbooks/opening-a-pr.md#L5) | 203 → 461 → 469 | 在整理改动阶段读新参考，保留仅备稿直接交稿的分支。 |
+| [Autopilot Full](../../../skills/feitato/feitato-mode/playbooks/autopilot-full.md#L8) | 1,565 → 1,287 → 1,299 | owner 在报告 code-ready 前读清理规约，后续注释审查和自验顺序沿原路线。 |
+
+全文按 tiktoken 0.12.0 的 o200k_base 计量。本次三个既有调用文件合计新增 23 Token。包内参考相对上游增写主要用于约束候选范围、父分支 base、权限和失败停点。339 Token 长案同输入对照后收拢至 255 Token，最终版补验父分支范围。
+
+同一项目安装候选在本地 Codex 夹具实测。普通提交前查得复述注释和绕过类型检查的强转，保留必要边界校验，缺写权限时停在提交前。仅备 PR 稿时跳过清理；获准清理时只修候选文件，实跑校验并保持他人编辑、HEAD 和暂存区。依赖父 PR 时以父分支为 base，排除父 PR 自身改动。Autopilot Full 的未清理候选停在 code-ready 前。本批测试使用本地夹具，真实 PR 写入与唤醒仍由实际宿主、授权和测试目标确定。
+
+本批包含上述 4 个运行文件，以及版本、变更记录和本台账。请在 IDE 一次确认 7 个暂存文件。候选内容摘要 `73dd76ce1b6652fe61cde5a66c79380124cf00c1eb94153097d8b492af9d5414`。
 
 ## 首批发布后实测
 
@@ -171,43 +188,23 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
 
 ```json pstack-review-window
 {
-  "batch": "pstack-grouped-20261205.11ij4iz0",
+  "batch": "pstack-clean-code-diff-20261205",
   "files": {
-    "groups/engineering-skills": {
-      "sha256": "56ade5e24b207b041c387ac2d3524770b3a574055dd89e0ce39e6978a8a59cb1",
-      "status": "approved"
-    },
-    "groups/feiteto-runtime": {
-      "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
-      "status": "approved"
-    },
-    "groups/plugin-docs": {
-      "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
-      "status": "approved"
-    },
-    "groups/principles-benchmark": {
-      "sha256": "56ade5e24b207b041c387ac2d3524770b3a574055dd89e0ce39e6978a8a59cb1",
-      "status": "approved"
-    },
-    "groups/statechart": {
-      "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
-      "status": "approved"
-    },
     "skills/feitato/feitato-mode/SKILL.md": {
-      "sha256": "7ac313d173c5c1e7c7add079bbf2f5d259e3372327fe7f5e71e6dff2ca2f47e9",
-      "status": "approved"
+      "sha256": "d302d41db0cfca1da909d4d059448eebc6559a32545dbcf96c4ebfe7e8656fb1",
+      "status": "review_ready"
     },
-    "skills/feitato/feitato-mode/playbooks/investigation.md": {
-      "sha256": "439cb626b528144aaa7b8b7927a5e032b067efb95d54dcad8f9ea5ed4ffcfd07",
-      "status": "approved"
+    "skills/feitato/feitato-mode/playbooks/autopilot-full.md": {
+      "sha256": "e8e94773ca4ac011ef8c9a804b6ff1b8523721e68eb9f35038d90a5b7b77d23e",
+      "status": "review_ready"
     },
-    "skills/feitato/feitato-recall-work-context/SKILL.md": {
-      "sha256": "0f58db8488d188933ca8ab6d4ba18c5f869ee9716ee6927bbb280a16bc818c19",
-      "status": "approved"
+    "skills/feitato/feitato-mode/playbooks/opening-a-pr.md": {
+      "sha256": "07299f18bfed8d08cab2315337fa8486e2b3d068a471f736d7bf430e78650bfe",
+      "status": "review_ready"
     },
-    "skills/feitato/principle-guard-the-context-window/SKILL.md": {
-      "sha256": "57becd880a637966729d18a8dc62b9a8bc63c28182d4e2359ae1b1bc4db69a44",
-      "status": "approved"
+    "skills/feitato/feitato-mode/references/clean-code-diff.md": {
+      "sha256": "602fe27d2adb35d5566c30718d81243d588e86950a977fe5977762531d499eff",
+      "status": "review_ready"
     }
   },
   "limit": 5,
