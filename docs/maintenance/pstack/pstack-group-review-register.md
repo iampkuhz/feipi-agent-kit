@@ -2,7 +2,7 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**审阅窗口 2/50。** 用户已确认首批，Feitato Mode、Statechart 与 Benny 参考包已在 `668b3d9` 入库并同步。后续两组已按正式 registry 合成，待 IDE 同版确认。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**已发布两批，历史审阅窗口 0/50。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动获批，在 `ce3861f` 入库。两批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
 
 ## 首批已确认的三项交付
 
@@ -24,9 +24,9 @@
 - 删掉 `reference-pack/upstream-metadata.json` 和该目录重复的 `LICENSE`。固定上游版本留在参考包首页。参考包引用仓内同字节的 MIT 许可证，两个可分别安装的 Skill 各自携带许可证。
 - `feitato-mode` 审核了原有 54 个文件。撤下 `assets/engineering-feiteto-mode.png` 后，剩余 53 项均有入口、调用、测试发现规则或分发用途，未发现其他孤立文件。`*.test.ts` 和 `types.compile.ts` 分别由 Bun 与 TypeScript 实际加载。[包内引用核查](../../../skills/feitato/feitato-mode/maintenance/README.md#包内引用核查)
 
-## 下一批请确认的交付
+## 第二批已确认的交付
 
-新增 55 个项目级 Skill，保留 24 个既有原则精确 ID。登记后共 69 个入口。本批只需要决定下列交付及四处 Feitato 调用联动是否入库。表中列出的真实启用、外发与网络权限仍按实际任务确认。
+本批新增 55 个项目级 Skill，保留 24 个既有原则精确 ID。登记后共 69 个入口。用户已确认下列交付及四处 Feitato 调用联动。表中列出的真实启用、外发与网络权限仍按实际任务确认。
 
 先读[逐文件翻译对照](feitato-translation-review.md)，看英文原件、旧译与本次版本的篇幅变化、移出内容和核心问题。
 
@@ -108,7 +108,11 @@
 | [feitato-review-technical-docs](../../../skills/feitato/feitato-review-technical-docs/SKILL.md) | 保留技术文档分流与具体复核 | 教程给各步可见结果。PR 正文精要并对日志链接、计数给复生方法 | 用户决定何种文档用途和哪些专有证据可公开 |
 | [feitato-sharpen-task](../../../skills/feitato/feitato-sharpen-task/SKILL.md) | 保留同范围深化和可逆证据 | 重写提示，要求原始输入、持久化记录、可逆原型及独立判据 | 用户决定实验不能裁决的产品或偏好取舍 |
 
-本批候选内容摘要为 `56ade5e24b207b041c387ac2d3524770b3a574055dd89e0ce39e6978a8a59cb1`。以正式 Kit 工作区的 IDE 暂存差异为审阅对象，给一条整体决定即可。需要调整的交付可按项指出。
+第二批按 IDE 暂存差异整体获批，批准摘要为 `56ade5e24b207b041c387ac2d3524770b3a574055dd89e0ce39e6978a8a59cb1`。提交 `ce3861f` 的 Git 树与该版暂存树一致，共 384 条变更。
+
+## 第三批收口范围
+
+以第二批已同步提交为基线。原总控续跑时先对固定上游 554 条路径核实际落点和排除证据，再核 Feitato 正式调用与待接通项。优先处理写作入口旧 ID、Recall 提前返回的验证边界、Guard 的同版短案证据，以及独立记录的 Bugbot 正反选路。当地可运行的验证先做，确需正式宿主或授权的条件单列。需要改正式文件时，按实际差异整理下一批逐文件对照，一次集中交审。 [逐文件对照](feitato-translation-review.md) · [收尾待办](skill-migration-followups.md)
 
 ## 首批发布后实测
 
@@ -120,9 +124,9 @@
 | 工作组 | 上游路径数 | 本轮状态 | 范围与证据 |
 | --- | ---: | --- | --- |
 | Feiteto 包内代码与测试 | 41 | 首批移至 `skills/feitato/feitato-mode/` | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/disposition.tsv) · [交审](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/交审说明.md) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/manifest.json) · [元数据派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/metadata-dependency/dispatch.json) · [合并审阅草案](../../../tmp/pstack-grouped-20261205.11ij4iz0/review-cohort-final-75cgd3lh/brief.md) · [同版证据](../../../tmp/pstack-grouped-20261205.11ij4iz0/review-cohort-final-75cgd3lh/integration-recheck.json) |
-| 原则与 Benchmark | 25 | 优先四项 r3 项目级验证通过，余下 21 项 r2 定向语义回签通过，待同版注册 | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/candidate) · [注册缺项](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/evidence/registration-gap.md) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/disposition.tsv) · [分发演练](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/evidence/registry/publication-rehearsal.md) · [21 项交接](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/handoff.md) · [语义派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/independent-semantic/dispatch.json) · [调用派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/independent-calls/dispatch.json) · [21 项 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-semantic-r2.tnFQdjn1/handoff.md) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-benchmark-claimed.json) · [优先四项 r3](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-priority/receipt.json) · [21 项 r2 回签](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-semantic/receipt.json) |
+| 原则与 Benchmark | 25 | 已随第二批注册及入库 `ce3861f` | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/candidate) · [注册缺项](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/evidence/registration-gap.md) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/disposition.tsv) · [分发演练](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/evidence/registry/publication-rehearsal.md) · [21 项交接](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/handoff.md) · [语义派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/independent-semantic/dispatch.json) · [调用派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/independent-calls/dispatch.json) · [21 项 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-semantic-r2.tnFQdjn1/handoff.md) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-benchmark-claimed.json) · [优先四项 r3](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-priority/receipt.json) · [21 项 r2 回签](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-semantic/receipt.json) |
 | Statechart | 410 | 首批移至 `skills/feitato/feitato-statechart/` | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/disposition.tsv) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/candidate-manifest.json) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/candidate-manifest.json) · [独立复核](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/receipts/independent-review.json) · [v2 清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/revisions/v2/candidate-manifest.json) · [v2 独立回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/receipts/independent-review-v2.json) |
-| 独立工程与写作 Skill | 40 | 工程整合 59 路径冻结，九案有界复验通过；写作 r2 项目级安装与 Teach 定向验证通过，余下 21 源路径隔离核验通过，待同版注册 | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/disposition.tsv) · [首批说明](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/写作组首批.md) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/writing-r1-frozen-manifest.json) · [设计 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/design-r2-project/design-r2-project-frozen-manifest.json) · [六项整合派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-gaps-draft.5339EbxR/engineering-integration/dispatch.json) · [工程整合回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-integration-r1/receipts/integration.json) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/engineering-skills-claimed.json) · [写作 r2 与 Teach](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/writing-project/receipt.json) · [40 源路径差分](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-path-delta.tsv) · [两小包回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-supplements/receipt.json) · [21 路径逐项覆盖](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/path-coverage.tsv) · [四组领取与回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/group-status.json) |
+| 独立工程与写作 Skill | 40 | 已随第二批注册及入库 `ce3861f`，含保持排除的两项 | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/disposition.tsv) · [首批说明](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/写作组首批.md) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/writing-r1-frozen-manifest.json) · [设计 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/design-r2-project/design-r2-project-frozen-manifest.json) · [六项整合派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-gaps-draft.5339EbxR/engineering-integration/dispatch.json) · [工程整合回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-integration-r1/receipts/integration.json) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/engineering-skills-claimed.json) · [写作 r2 与 Teach](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/writing-project/receipt.json) · [40 源路径差分](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-path-delta.tsv) · [两小包回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-supplements/receipt.json) · [21 路径逐项覆盖](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/path-coverage.tsv) · [四组领取与回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/group-status.json) |
 | 文档、agents、自动化与插件元数据 | 38 | Benny 静态稿 v2 列入首批 | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/disposition.tsv) · [v1 独立复核](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/independent-review.json) · [v2 冻结回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/candidate-frozen-v2.json) · [合并审阅草案](../../../tmp/pstack-grouped-20261205.11ij4iz0/review-cohort-final-75cgd3lh/brief.md) · [v2 回核通过](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/independent-review-v2.json) |
 
 已登记全部 554 条逐路径处置。已记录路径的候选成熟度随各组证据更新。首批执行位置、旧批收口和恢复顺序见[续跑检查点](../../../tmp/pstack-grouped-20261205.11ij4iz0/continuation.md)。组级变化由 [摘要脚本](../../../tmp/pstack-grouped-20261205.11ij4iz0/summarize.py) 读取。
@@ -147,7 +151,7 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
   "files": {
     "groups/engineering-skills": {
       "sha256": "56ade5e24b207b041c387ac2d3524770b3a574055dd89e0ce39e6978a8a59cb1",
-      "status": "review_ready"
+      "status": "approved"
     },
     "groups/feiteto-runtime": {
       "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
@@ -159,7 +163,7 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
     },
     "groups/principles-benchmark": {
       "sha256": "56ade5e24b207b041c387ac2d3524770b3a574055dd89e0ce39e6978a8a59cb1",
-      "status": "review_ready"
+      "status": "approved"
     },
     "groups/statechart": {
       "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
