@@ -22,6 +22,8 @@ Agent 启动后按以下顺序加载规则：
 
 涉及 pstack 或 Feiteto 的上游核查、迁移和续审时，启用 `$feipi-pstack-migrate-agent-skills-tmp`，从 Skill 根读 `references/intake.md`「接手与开工」。
 
+Feitato/Pstack 交审、回看和重发以仓库路径和可复核的 Git diff 为审阅入口。禁止为交审打开或激活 VS Code、其他编辑器或图形差异窗口。具体执行按迁移 Skill 的 `references/handoff.md`「交审交付」。
+
 ## 工具使用协议
 
 操作文件/搜索/测试前先查阅 `docs/governance/tool-usage.md`。使用低 token 成本的命令组合，禁止一次性读取大文件或全量扫描仓库。
