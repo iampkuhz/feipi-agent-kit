@@ -1,6 +1,6 @@
 # 维护入口
 
-上游为 cursor/plugins 的 pstack，固定提交 `41e400932eca14f289e7db717a70455256b6d388`，原 Skill 位于 `pstack/skills/statechart`，许可见包根 `LICENSE`。
+上游为 cursor/plugins 的 pstack，固定提交 `41e400932eca14f289e7db717a70455256b6d388`，原 Skill 位于 `pstack/skills/statechart`，许可见[仓库根目录的第三方声明](../../../../THIRD-PARTY-NOTICES)。
 
 运行入口是 `scripts/statechart`。TypeScript 运行实现与配置按上游字节保留。上游测试移动至 `tests/upstream`，安装时排除该目录。
 

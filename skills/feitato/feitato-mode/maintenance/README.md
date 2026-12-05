@@ -20,7 +20,7 @@ Feiteto Mode 按项目级安装。已迁入的 Investigation 从 `playbooks/inve
 - [PR watcher](../scripts/watch-pr/watch-pr) 从 PR State 调用。启动器读取 `bootstrap.ts` 和 CLI；bootstrap 读取 `package.json` 与 `bun.lock`；CLI 引入 GitHub、策略、输出和类型模块。Worktree cleanup 调用 [审计脚本](../scripts/worktree-audit.sh)。
 - [Kit 路线测试](../tests/run.sh) 调用 `check_runtime_routes.py`。watcher 测试由 `scripts/package.json` 的 `test` 发现三个 `*.test.ts`，并加载测试辅助模块；`typecheck` 使用 `watch-pr/tsconfig.json` 的 `include` 发现 `types.compile.ts`。从 `scripts/` 运行 `bun run test` 和 `bun run typecheck`。
 - Codex 读取 [agents/openai.yaml](../agents/openai.yaml)。Kit 布局校验加载 [评估用例](../evals/cases.json)；治理流程按约定读取本页与[术语表](terminology.md)。
-- [NOTICE](../NOTICE) 标明迁入代码的范围和固定版本，[LICENSE](../LICENSE) 随这个可单独安装的 Skill 分发。
+- [NOTICE](../NOTICE) 标明迁入代码的范围和固定版本，原文见[仓库根目录的第三方声明](../../../../THIRD-PARTY-NOTICES)，项目安装时复制到包根。
 
 确认到的孤立文件为零。自定义图标 `assets/engineering-feiteto-mode.png` 已按本次要求撤下，对应两个 Codex 图标字段也已移除。
 

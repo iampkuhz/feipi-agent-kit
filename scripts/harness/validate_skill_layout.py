@@ -102,6 +102,12 @@ def assert_installed_tree(root: Path, skills: list[Path], link_mode: bool) -> No
             packaged = installed / relative
             if original.is_file() and (not packaged.is_file() or packaged.read_bytes() != original.read_bytes()):
                 fail(f"安装包未保留 Skill 元数据：{packaged}")
+        if source.parent == REPO_ROOT / "skills/feitato":
+            for name in ("LICENSE", "THIRD-PARTY-NOTICES"):
+                packaged = installed / name
+                if (not packaged.is_file() or packaged.is_symlink()
+                        or packaged.read_bytes() != (REPO_ROOT / name).read_bytes()):
+                    fail(f"安装包未保留仓库根目录的许可文件：{packaged}")
         for original, master in shared_icons(source).items():
             packaged = installed / original.relative_to(source)
             if (not packaged.is_file() or packaged.is_symlink()

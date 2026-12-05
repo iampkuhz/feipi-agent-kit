@@ -6,6 +6,8 @@
 
 `./workbench` 提供安装、状态检查、项目初始化、会话简报和本地服务操作。`install` 补齐依赖并发布仓库配置，组件测试直接运行。命令和组件范围见 [工作台手册](docs/workbench.md)。安装、维护和验收可从 [文档导航](docs/README.md) 按任务查找。
 
+Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来源、版权和许可见[第三方声明](THIRD-PARTY-NOTICES)。
+
 ## 环境配置
 
 手动配置 `~/.env`。已有本机私有 vault 时，维护其实际文件。

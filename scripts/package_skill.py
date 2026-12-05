@@ -51,6 +51,18 @@ def entries(directory, icons):
     return [p for p in directory.iterdir() if p in icons or not excluded(p)]
 
 
+def package_entries(source, icons):
+    files = {path.name: path for path in entries(source, icons)}
+    if source.resolve().parent == REPO_ROOT / "skills/feitato":
+        for name in ("LICENSE", "THIRD-PARTY-NOTICES"):
+            if name not in files:
+                license_file = REPO_ROOT / name
+                if not license_file.is_file():
+                    raise ValueError(f"缺少安装包所需的许可文件：{license_file}")
+                files[name] = license_file
+    return files
+
+
 @lru_cache(maxsize=None)
 def needs_filter(directory):
     for child in directory.iterdir():
@@ -100,13 +112,14 @@ def runtime_equal(source, destination, mode, icons, ancestors=frozenset()):
 
 def installed_equal(source, destination, mode, icons):
     marker = destination / MARKER
+    files = package_entries(source, icons)
     return (destination.is_dir() and not destination.is_symlink()
             and stat.S_IMODE(destination.stat().st_mode) == 0o700
-            and {p.name for p in destination.iterdir()} == {p.name for p in entries(source, icons)} | {MARKER}
+            and {p.name for p in destination.iterdir()} == files.keys() | {MARKER}
             and marker.is_file() and not marker.is_symlink()
             and stat.S_IMODE(marker.stat().st_mode) == 0o600
             and marker.read_bytes() == (str(source) + "\n").encode()
-            and all(runtime_equal(p, destination / p.name, mode, icons) for p in entries(source, icons)))
+            and all(runtime_equal(path, destination / name, mode, icons) for name, path in files.items()))
 
 
 def stage_entry(source, destination, mode, icons, ancestors=frozenset()):
@@ -140,8 +153,8 @@ def main():
         return 0 if equal(source, destination) else 1
     icons = shared_icons(source)
     if operation == "stage":
-        for child in entries(source, icons):
-            stage_entry(child, destination / child.name, mode, icons)
+        for name, path in package_entries(source, icons).items():
+            stage_entry(path, destination / name, mode, icons)
         return 0
     return 0 if installed_equal(source, destination, mode, icons) else 1
 
