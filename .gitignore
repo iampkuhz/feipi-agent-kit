@@ -10,6 +10,7 @@ logs/
 
 # 项目本地 Agent 配置与安装结果。
 /.agents/
+/.claude/settings.local.json
 
 # Workbench 安装到其他客户端的受管 Skill 副本。
 /.claude/skills/feipi-*/
