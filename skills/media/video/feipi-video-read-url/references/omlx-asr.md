@@ -20,11 +20,11 @@ bash <本 skill>/scripts/extract_video_text.sh '<URL>' '<OUTPUT_ROOT>' auto
 bash <本 skill>/scripts/extract_video_text.sh '<URL>' '<OUTPUT_ROOT>' whisper
 ```
 
-## 认证失败后复跑
+## 复用本地音频
 
 收到 HTTP 401 时，在准备执行转写的同一命令环境运行 `scripts/install_deps.sh --check`。核对该进程能访问 `local_asr`，再开始恢复。凭据沿用该环境已有的注入方式。
 
-若失败前已保留同一视频的完整 `.whisper.wav`，先用 `video_identity.json` 核对原 URL 和视频 ID，并通过下载及转换日志或已有 ASR 缓存指纹确认 WAV 归属。用已核对的标题执行 `SKILL.md`「视频身份与聊天标题」，随后直接用同一客户端恢复转写。示例中的 `zh` 是 YouTube 入口使用的原语言参数，其他入口沿用其原参数。
+若已有同一视频的完整 `.whisper.wav`，先用 `video_identity.json` 核对原 URL 和视频 ID，并通过下载及转换日志或已有 ASR 缓存指纹确认 WAV 归属。用已核对的标题执行 `SKILL.md`「视频身份与聊天标题」，随后直接用同一客户端转写。示例中的 `zh` 是 YouTube 入口使用的原语言参数，其他入口沿用其原参数。
 
 ```bash
 python3 "$SKILL_DIR/scripts/lib/omlx_transcribe.py" "$WAV" "$NEW_OUTPUT_PREFIX" zh

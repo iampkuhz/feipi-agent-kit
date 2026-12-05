@@ -139,7 +139,7 @@ python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 - 统一调用本 skill 的 `scripts/lib/omlx_transcribe.py`，通过本机 LiteLLM 的 `/v1/audio/transcriptions` 请求 `local_asr`，由 oMLX 推理。
 - 网关路由 `local_asr` 使用 oMLX 的 `Qwen3-ASR-1.7B-8bit`。依赖检查验证网关向当前密钥提供 `local_asr`。
 - 服务默认 `http://127.0.0.1:4000/v1`；自定义本机端口用 `LITELLM_BASE_URL`，认证仅从进程环境读取 `LITELLM_LOCAL_API_KEY`。不得读取 `~/.env` 等配置文件、主动执行 shell 启动文件或输出密钥。运行时不启动服务、不下载模型、不改 oMLX 配置。
-- 常规提取通过 `scripts/extract_video_text.sh` 获取文本。若本机网关返回 HTTP 401 且已有可核验的 `.whisper.wav`，按 `references/omlx-asr.md`「认证失败后复跑」恢复。
+- 常规提取通过 `scripts/extract_video_text.sh` 获取文本。用户要求复用时，先直接检查当前任务目录下的 `tmp/video-text/`，例如 YouTube 的 `tmp/video-text/youtube-<视频 ID>/`。该目录可能被 Git 忽略，须用包含忽略目录的检查核对 `video_identity.json` 和 `.whisper.wav`。找到可核验音频，或本机网关返回 HTTP 401 后需要恢复时，按 `references/omlx-asr.md`「复用本地音频」处理。
 - 音频默认优先在停顿处切成不超过 30 秒的连续无重叠块，找不到合适停顿时按上限切开。切分脚本只有 `--max-seconds` 一个可调配置，不提供试听模式。时间戳表示音频块范围，并非逐句或逐字对齐；来源状态必须披露“oMLX 模型名、约30秒块级时间戳、识别风险”。只有全部块请求完成才交付文本；全空转写失败，不用标题补正文。详见 [oMLX 转写配置](references/omlx-asr.md)。
 
 4. 分段触发强约束
