@@ -310,7 +310,7 @@ mkdir -p "$LOG_DIR"
 NETWORK_CACHE_FILE="$LOG_DIR/network-ready"
 rm -f "$NETWORK_CACHE_FILE"
 
-# 长视频保护：检测视频时长，输出风险提示。
+# 在同一次时长探测中采集视频身份，供宿主提前设置标题。
 # 仅做信息提示，不阻断执行。
 LONG_VIDEO_FLAG="0"
 DURATION_SEC=""
@@ -320,9 +320,16 @@ if [[ "$SOURCE" != drvoice && "$SOURCE" != xiaohongshu && ( "$MODE" == "whisper"
   if [[ "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" == 1 ]]; then
     DURATION_CONFIG_ARGS+=(--ignore-config)
   fi
-  set +e
-  DURATION_RAW="$("$YT_DLP_BIN" "${DURATION_CONFIG_ARGS[@]+${DURATION_CONFIG_ARGS[@]}}" --socket-timeout 5 --skip-download --no-playlist --print "%(duration)s" "$URL" 2>/dev/null | head -n1)"
-  set -e
+  PROBE_RAW="$("$YT_DLP_BIN" "${DURATION_CONFIG_ARGS[@]+${DURATION_CONFIG_ARGS[@]}}" --socket-timeout 5 --skip-download --no-playlist --print '%(.{duration,id,title})j' "$URL" 2>/dev/null | head -n1)" || true
+  if [[ -n "$PROBE_RAW" ]]; then
+    PROBE_FIELDS="$(python3 "$YT_COMMON_LIB_DIR/video_identity.py" --probe "$URL" "$RUN_DIR" <<< "$PROBE_RAW")" || true
+    DURATION_RAW="${PROBE_FIELDS%%$'\n'*}"
+    if [[ "$PROBE_FIELDS" == *$'\n'* ]]; then
+      printf '%s\n' "${PROBE_FIELDS#*$'\n'}"
+    fi
+  else
+    DURATION_RAW=""
+  fi
   if [[ "$DURATION_RAW" =~ ^[0-9]+([.][0-9]+)?$ ]]; then
     DURATION_SEC="${DURATION_RAW%.*}"
     if [[ "$DURATION_SEC" -gt 3600 ]]; then

@@ -2,6 +2,7 @@
 
 ## 2026-12-05
 
+- feipi-video-read-url v24：提前更新会话标题，补齐认证失败后的音频复用
 - feitato-control-cli v1：验证真实终端操作及目标退出状态
 - feitato-control-ui v1：接入图形验证与网页备用驱动
 - feitato-mode v4：接通写作、Bugbot 与提交前差异清理，合并原则索引

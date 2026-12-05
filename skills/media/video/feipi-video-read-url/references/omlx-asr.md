@@ -20,6 +20,18 @@ bash <本 skill>/scripts/extract_video_text.sh '<URL>' '<OUTPUT_ROOT>' auto
 bash <本 skill>/scripts/extract_video_text.sh '<URL>' '<OUTPUT_ROOT>' whisper
 ```
 
+## 认证失败后复跑
+
+收到 HTTP 401 时，在准备执行转写的同一命令环境运行 `scripts/install_deps.sh --check`。核对该进程能访问 `local_asr`，再开始恢复。凭据沿用该环境已有的注入方式。
+
+若失败前已保留同一视频的完整 `.whisper.wav`，先用 `video_identity.json` 核对原 URL 和视频 ID，并通过下载及转换日志或已有 ASR 缓存指纹确认 WAV 归属。用已核对的标题执行 `SKILL.md`「视频身份与聊天标题」，随后直接用同一客户端恢复转写。示例中的 `zh` 是 YouTube 入口使用的原语言参数，其他入口沿用其原参数。
+
+```bash
+python3 "$SKILL_DIR/scripts/lib/omlx_transcribe.py" "$WAV" "$NEW_OUTPUT_PREFIX" zh
+```
+
+把原 URL、原标题和新转写路径交给摘要请求入口。找不到可核验的音频时，回到 `scripts/extract_video_text.sh`。
+
 ## 分块与时间精度
 
 音频统一为 16kHz、单声道、16-bit PCM WAV，由 `scripts/lib/split_audio.py` 规划停顿切口，再按连续、无重叠的块顺序请求。默认上限30秒，在该段最后三分之一（默认第20–30秒）内寻找音量不高于-35dBFS、持续至少250ms的停顿，优先取靠后停顿的中点，为前后语音留出余量；切口约束在搜索窗口、分块上限和静音两端至少30ms以内。长静音已覆盖搜索窗口时尽量保留长块。找不到合适停顿则按上限强制切开，最后不足上限的部分直接保留，包括很短的尾部。停顿检测不理解句义，也不能保证所有切口都避开词语。

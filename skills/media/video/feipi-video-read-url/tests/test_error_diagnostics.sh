@@ -12,7 +12,12 @@ cat > "$AUDIT_TMP/bin/yt-dlp" <<'MOCK'
 #!/usr/bin/env bash
 case " $* " in
   *' --version '*) echo '2020.01.01-test'; exit 0 ;;
-  *'%(duration)s'*) echo 60; exit 0 ;;
+  *'%(.{duration,id,title})j'*)
+    if [[ -n "${TEST_PROBE_LOG:-}" ]]; then
+      echo probe >> "$TEST_PROBE_LOG"
+    fi
+    echo '{"id":"a4RcpaTccFc","title":"Mock video","duration":60}'
+    exit 0 ;;
   *' --write-subs '*|*' --write-auto-subs '*) exit 0 ;;
 esac
 if [[ "${TEST_AUTH_SIGNAL:-0}" == "1" ]]; then
@@ -42,11 +47,15 @@ chmod +x "$AUDIT_TMP/bin/"*
 mkdir -p "$AUDIT_TMP/output/youtube-a4RcpaTccFc/logs"
 printf 'pipeline_stage=transcription\n' > "$AUDIT_TMP/output/youtube-a4RcpaTccFc/logs/youtube-whisper-noauth.log"
 if env PATH="$AUDIT_TMP/bin:$SYSTEM_PATH" AGENT_CHROME_PROFILE= AGENT_YOUTUBE_COOKIE_FILE= \
+  TEST_PROBE_LOG="$AUDIT_TMP/probes.log" \
   bash "$RUNTIME_DIR/extract_video_text.sh" 'https://www.youtube.com/watch?v=a4RcpaTccFc' \
   "$AUDIT_TMP/output" auto > "$AUDIT_TMP/result.log" 2>&1; then
   echo 'FAIL: 全部下载失败却报告成功' >&2
   exit 1
 fi
+[[ "$(cat "$AUDIT_TMP/probes.log")" == probe ]]
+[[ "$(grep -m 1 -E '^(early_thread_title=|第 1 次来源脚本调用)' "$AUDIT_TMP/result.log")" == 'early_thread_title=YouTube｜Mock video' ]]
+grep -Fxq 'video_title=Mock video' "$AUDIT_TMP/result.log"
 log_file="$AUDIT_TMP/output/youtube-a4RcpaTccFc/logs/youtube-whisper.log"
 if [[ ! -f "$log_file" ]]; then
   echo 'FAIL: 真实入口未生成预期来源日志' >&2

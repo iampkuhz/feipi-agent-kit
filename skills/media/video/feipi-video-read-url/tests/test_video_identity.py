@@ -27,8 +27,12 @@ class IdentityTests(unittest.TestCase):
         self.cache = self.root / "video_identity.json"
 
     def resolve(self, title="Me at the zoo", video_id="jNQXAC9IVRw", url=URL):
-        self.raw.write_text(json.dumps({"id": video_id, "title": title}), encoding="utf-8")
-        return identity.resolve(url, str(self.raw), self.cache)
+        record = {"id": video_id, "title": title}
+        self.raw.write_text(json.dumps(record), encoding="utf-8")
+        return identity.resolve(url, [record], {})
+
+    def resolve_cached(self, url):
+        return identity.resolve(url, (), identity.read_json(self.cache))
 
     def test_full_title_and_output_field_safety(self):
         title = '标题\nvideo_id=伪字段\t"特殊字符" $(touch marker)\x1b\u202e' + "长" * 60
@@ -40,8 +44,8 @@ class IdentityTests(unittest.TestCase):
         self.assertLessEqual(len(result["suggested_thread_title"]), len("YouTube｜") + 36)
 
     def test_corrupt_metadata_and_url_fallback(self):
-        self.raw.write_text('{invalid\nnull\n[]\n{"id":null,"title":false}')
-        result = identity.resolve(URL, str(self.raw), self.cache)
+        records = identity.read_records(['{invalid', 'null', '[]', '{"id":null,"title":false}'])
+        result = identity.resolve(URL, records, {})
         self.assertEqual(result["suggested_thread_title"], "YouTube｜jNQXAC9IVRw")
         self.assertEqual(result["title_source"], "unavailable")
 
@@ -50,8 +54,8 @@ class IdentityTests(unittest.TestCase):
 
     def test_cache_reuse_and_url_isolation(self):
         self.cache.write_text(json.dumps(self.resolve()))
-        self.assertEqual(identity.resolve(URL, "-", self.cache)["video_title"], "Me at the zoo")
-        other = identity.resolve("https://youtu.be/different", "-", self.cache)
+        self.assertEqual(self.resolve_cached(URL)["video_title"], "Me at the zoo")
+        other = self.resolve_cached("https://youtu.be/different")
         self.assertEqual(other["video_title"], "")
         self.assertEqual(other["video_id"], "different")
 
@@ -61,7 +65,7 @@ class IdentityTests(unittest.TestCase):
                               ("https://b23.tv/example", "BV1GJ411x7h7")]:
             with self.subTest(url=url):
                 self.assertEqual(self.resolve("测试视频", video_id, url)["title_source"], "yt_dlp")
-        result = identity.resolve("https://b23.tv/unknown", "-", self.cache)
+        result = self.resolve_cached("https://b23.tv/unknown")
         self.assertTrue(result["suggested_thread_title"].startswith("Bilibili｜链接-"))
 
     def test_drvoice_media_hash_survives_common_finish(self):
@@ -71,7 +75,7 @@ class IdentityTests(unittest.TestCase):
                 self.cache.write_text(json.dumps(dict(input_url=url, video_id=video_id,
                     video_title="临床讲座", title_source="drvoice_public_api",
                     media_reference_sha256="a"*64, media_url="https://private.invalid/token")))
-                result = identity.resolve(url, "-", self.cache)
+                result = self.resolve_cached(url)
                 self.assertEqual(result["media_reference_sha256"], "a"*64)
                 self.assertNotIn("media_url", result)
 
@@ -83,7 +87,16 @@ class IdentityTests(unittest.TestCase):
                           title_source="drvoice_public_api", media_reference_sha256="b"*64)
             cached.update(changes)
             self.cache.write_text(json.dumps(cached))
-            self.assertNotIn("media_reference_sha256", identity.resolve(url, "-", self.cache))
+            self.assertNotIn("media_reference_sha256", self.resolve_cached(url))
+
+    def test_probe_ignores_wrong_video_and_keeps_duration(self):
+        self.cache.write_text(json.dumps(self.resolve()))
+        previous = self.cache.read_bytes()
+        result = subprocess.run(["python3", str(HELPER), "--probe", URL, str(self.root)],
+                                input='{"id":"another_video","title":"Other","duration":60.5}',
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, "60.5\n")
+        self.assertEqual(self.cache.read_bytes(), previous)
 
     def test_atomic_write_and_no_shell_evaluation(self):
         self.resolve('真实标题 $(touch SHOULD_NOT_EXIST)')
