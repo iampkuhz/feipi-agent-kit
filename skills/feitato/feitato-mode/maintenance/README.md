@@ -2,7 +2,7 @@
 
 `SKILL.md` 负责选路、项目绑定、权限、派工和验证交付。各 `playbooks/` 文件维护本路线的触发、角色、步骤和停点。
 
-[总入口](../SKILL.md) 维护共用执行规则。[worker 规约](../worker.md) 供实际受派角色首读。[工程原则](../references/principles.md) 供执行者查通用判断。[PR 状态](../references/pr-state.md) 由 Babysit、Shipping 和 Autopilot 复用。[自动评论核对](../references/bugbot-triage.md) 由 Babysit 调用。
+[总入口](../SKILL.md) 维护共用执行规则和[原则索引](../SKILL.md#原则索引)。[worker 规约](../worker.md) 供实际受派角色首读。[PR 状态](../references/pr-state.md) 由 Babysit、Shipping 和 Autopilot 复用。[自动评论核对](../references/bugbot-triage.md) 由 Babysit 调用。
 
 Feiteto Mode 按项目级安装。已迁入的 Investigation 从 `playbooks/investigation.md` 接手。改动应复验实际影响到的路线、运行路径、退出条件和证据消费者。
 

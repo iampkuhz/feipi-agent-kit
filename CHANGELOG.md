@@ -2,7 +2,8 @@
 
 ## 2026-12-05
 
-- feitato-mode v4：接通写作、Bugbot 与提交前差异清理
+- feitato-mode v4：接通写作、Bugbot 与提交前差异清理，合并原则索引
+- feitato-verify-benchmarks v2：集中测前与采信前的核验门禁
 - feipi-skill-govern v19：术语表按需创建并验证
 - feipi-pstack-migrate-agent-skills-tmp v5：增长门禁、分组发布及逐文件对照
 
