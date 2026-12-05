@@ -2,9 +2,9 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**审阅窗口 5/50。** 首批短名版已放入正式 Kit 工作区。以 `cd86c2e` 为基线，在 IDE 的 Git 变更面板查看暂存差异。待同版确认后提交。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**审阅窗口 2/50。** 用户已确认首批，Feitato Mode、Statechart 与 Benny 参考包已在 `668b3d9` 入库并同步。后续两组按正式 registry 接续。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
 
-## 首批请确认的三项交付
+## 首批已确认的三项交付
 
 本批交付两个项目级 Skill 和一份静态资料。只需核下面三项的用途、摆放和启用范围。已核的脚本、样例、执行位和测试夹具随各组入库。
 
@@ -16,7 +16,7 @@
 
 配套 diff 更新 registry、Workbench 的短名识别，以及迁移 Skill 的 IDE 交审流程。它们支撑本批使用和审阅，不新增第三个可调用 Skill。原则、写作、Benchmark 和其他工程 Skill 另批列出用途、落点及未决项后交审。
 
-三项都符合预期即可一次确认。想调整某一项时，给项名及需改的处理方式、位置或启用边界。确认范围是上面的 Git 差异及配套修改。
+上述三项及配套改动已获一次确认，正式提交为 `668b3d9`。
 
 ## 图片、元数据与孤立文件
 
@@ -38,7 +38,7 @@
 
 正式候选 SKILL.md 启用项目级安装。跨组修改同一 registry 时先合成、验证并冻结同一版本，再发一次确认。[当前 registry 重叠核对](../../../tmp/pstack-grouped-20261205.11ij4iz0/shared-registry-preflight.json)
 
-Feitato 迁入 Skill 统一放在 `skills/feitato/`，使用 `feitato-*` 短名。24 个 `principle-*` 保留当前精确 ID。首批的正式工作区差异包含既有路径的移动，待用户审阅。后续组复用命名规则，按正式 registry 的实际入库版本接续。
+Feitato 迁入 Skill 统一放在 `skills/feitato/`，使用 `feitato-*` 短名。24 个 `principle-*` 保留当前精确 ID。首批提交已包含既有路径移动。后续组复用命名规则，按正式 registry 的实际入库版本接续。
 
 Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧载荷一致、项目安装及用户级排除、生成副本忽略。Teach 在同版隔离装配原生读取冻结 Unslop。Model the Domain 仅收窄总入口一处，四个原生对照通过。另有总入口同文件修订时，先合成并复验实际整文件，再以该版交审。 [消费者回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0415.t_4dqfqc/consumer/receipt.json)
 
@@ -60,11 +60,11 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
     },
     "groups/feiteto-runtime": {
       "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
-      "status": "review_ready"
+      "status": "approved"
     },
     "groups/plugin-docs": {
       "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
-      "status": "review_ready"
+      "status": "approved"
     },
     "groups/principles-benchmark": {
       "sha256": "c592363154ab7dff4688a7e94ffb40be6ed873e3d48365d90de59a9d5bf6ee06",
@@ -72,7 +72,7 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
     },
     "groups/statechart": {
       "sha256": "f9467ce4c2e2e908736ef26adac00ae30ab99b589df930a461a1307727be7fce",
-      "status": "review_ready"
+      "status": "approved"
     }
   },
   "limit": 50,
