@@ -4,7 +4,7 @@
 
 先确认笔记详情本身，而不是把登录推荐弹窗或首页推荐流当作访问结论。完整页面快照可能被推荐流截断；检查当前页面的详情容器（当前常见 `.note-container`），必要时用定向快照或截图核实。若落在首页且页面上确有与原链接同一笔记 ID 的卡片，可以正常关闭可关闭的推荐登录弹窗，再点击该卡片一次进入详情；不得改用其他笔记、提交登录表单或处理验证码。没有详情、没有同 ID 卡片，或点击后仍确实受限，才记录限制；不无限重试。
 
-将实际可见 DOM 取证写为调用方目录外的临时 JSON，再使用新的输出目录导入：
+在笔记详情页通过宿主的浏览器 evaluate 执行本 Skill 的 `scripts/xiaohongshu_visible_note.js`。该文件提供可直接传给 evaluate 的函数源码。将函数返回的取证对象写入 Skill 目录外的新临时 JSON，再使用新的输出目录导入：
 
 ```bash
 python3 <本 skill>/scripts/extract_note.py '<原链接>' '<新的 OUTPUT_DIR>' --rendered-note '<取证 JSON>'
@@ -31,7 +31,7 @@ python3 <本 skill>/scripts/extract_note.py '<原链接>' '<新的 OUTPUT_DIR>' 
 - `type=normal` 为图文，`type=video` 为视频，必须依据实际轮播或视频元素判断。作者/日期不可获得时省略，不从笔记 ID 推算发布日期。相对日期只保存 timeDisplay，不伪装精确 published_at。
 - `desc` 缺失表示没读到正文；明确看到空正文才传空字符串。页面标题与介绍不作为视频转写。
 - 图片按实际轮播顺序填 imageList，只包括笔记图片；排除头像、评论图标和轮播克隆项。XHS 当前常见 `.note-container .swiper-slide:not(.swiper-slide-duplicate) .note-slider-img img`，逐图核验图号/总数与 `src`，懒加载图先正常翻到该页。选择器只是当前页面示例，结构变化时重新检查可见 DOM，禁止无证据猜测图序。
-- 不把封面或 CSS 背景放进 frames。视频 `blob:` 地址不可交给 ffmpeg；可用浏览器 pageAssets 列表中实际已观察到的 http(s) 视频资源，不下载整个媒体。只有验证是当前笔记的资源时，额外添加 `video: {"url":"https://…xhscdn.com/…", "duration":373.45}`；duration 读取 video 元素显示/时长，不猜测。导入器会验证资源域名、Range/HLS 与采样时间。
+- 不把封面或 CSS 背景放进 frames。函数读取播放器直接提供的站点 CDN 视频流。播放器使用 `blob:` 时，仅在页面只有一个播放器且浏览器在当前页只观察到一条符合站点视频路径规则的候选流时记录该流。如果有多条候选，需经页面工具确认资源属于该笔记后才填入 `video: {"url":"https://…xhscdn.com/…", "duration":373.45}`。时长取自播放器。导入器验证资源域名、Range/HLS 和采样时间，并按需取帧。
 - 脚本严格校验 source_url、原链接解析 ID 与 noteId 一致，来源标记 browser_dom；此包是宿主取证输入，脚本不会伪装成匿名页面解析。不要把全浏览器状态或任意页面对象序列化进包。
 
 导入后仍需实际打开保存的每张图/帧，再登记 OCR/视觉观察。图片本身可能包含营销自述，摘要使用“文案称”“图上标注”等来源表述；商品参数、认证和功效不能自动视为核验事实。
