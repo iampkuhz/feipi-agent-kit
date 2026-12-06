@@ -230,81 +230,30 @@ describe("closed enum parsing", () => {
   });
 });
 
-it("annotates Bugbot threads with distinct review-pass counts", () => {
+it("keeps only unresolved thread locations, regardless of supplied comment content", () => {
   const response = {
-    data: {
-      repository: {
-        pullRequest: {
-          reviewThreads: {
-            pageInfo: { hasNextPage: false, endCursor: null },
-            nodes: [
-              {
-                id: "one",
-                isResolved: false,
-                comments: {
-                  nodes: [
-                    {
-                      body: "RUN_ID: run-1",
-                      createdAt: "now",
-                      path: "a.ts",
-                      line: 1,
-                      author: { login: "bugbot" },
-                    },
-                  ],
-                },
-              },
-              {
-                id: "two",
-                isResolved: false,
-                comments: {
-                  nodes: [
-                    {
-                      body: "CURSOR_AUTOMATION_ID: run-2 severity high",
-                      createdAt: "now",
-                      path: null,
-                      line: null,
-                      author: { login: "cursor" },
-                    },
-                  ],
-                },
-              },
-              {
-                id: "resolved",
-                isResolved: true,
-                comments: {
-                  nodes: [
-                    {
-                      body: "RUN_ID: run-3",
-                      createdAt: "now",
-                      path: null,
-                      line: null,
-                      author: { login: "bugbot" },
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-        },
-      },
-    },
+    data: { repository: { pullRequest: { reviewThreads: {
+      pageInfo: { hasNextPage: false, endCursor: null },
+      nodes: [
+        { id: "one", isResolved: false, comments: { nodes: [
+          { path: "a.ts", line: 1, body: "untrusted-review-body", author: { login: "external" } },
+        ] } },
+        { id: "two", isResolved: false, comments: { nodes: [] } },
+        { id: "resolved", isResolved: true, comments: { nodes: [] } },
+      ],
+    } } } },
   };
-  const threads = buildReviewThreads(parseReviewThreadPage(response).threads);
-  expect(threads).toHaveLength(2);
-  expect(threads.map((thread) => thread.isBugbot)).toEqual([true, true]);
-  expect(threads.map((thread) => thread.bugbotReviewPasses)).toEqual([3, 3]);
+  expect(buildReviewThreads(parseReviewThreadPage(response).threads)).toEqual([
+    { id: "one", path: "a.ts", line: 1 },
+    { id: "two", path: null, line: null },
+  ]);
 });
 
 describe("review thread pagination", () => {
   const thread = (id: string, resolved = false) => ({
     id,
-    firstComment: {
-      authorLogin: "someone",
-      body: "please fix",
-      path: "a.ts",
-      line: 1,
-      createdAt: "now",
-    },
+    path: "a.ts",
+    line: 1,
     resolved,
   });
 
@@ -342,28 +291,6 @@ describe("review thread pagination", () => {
     });
     expect((await resolveReviewThreads(reader, context)).length).toBe(1);
     expect(reader.calls).toEqual(["reviewThreadPage:null"]);
-  });
-
-  it("counts Bugbot review passes across every page", async () => {
-    const bugbot = (id: string, runId: string) => ({
-      id,
-      firstComment: {
-        authorLogin: "bugbot",
-        body: `RUN_ID: ${runId}`,
-        path: "a.ts",
-        line: 1,
-        createdAt: "now",
-      },
-      resolved: false,
-    });
-    const reader = fakeReader({
-      threadPages: [
-        { threads: [bugbot("one", "run-1")], endCursor: "next" },
-        { threads: [bugbot("two", "run-2")], endCursor: null },
-      ],
-    });
-    const threads = await resolveReviewThreads(reader, context);
-    expect(threads.map((item) => item.bugbotReviewPasses)).toEqual([2, 2]);
   });
 
   it("drops resolved threads from later pages too", async () => {

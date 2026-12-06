@@ -18,7 +18,6 @@ skills:
   - skills/media/video/feipi-video-read-url
   - skills/feitato/feitato-apply-typescript-practices
   - skills/feitato/feitato-assess-blast-radius
-  - skills/feitato/feitato-build-bot-ui
   - skills/feitato/feitato-capture-working-style
   - skills/feitato/feitato-challenge-design-changes
   - skills/feitato/feitato-compare-candidates
@@ -40,6 +39,7 @@ skills:
   - skills/feitato/feitato-reframe-problem
   - skills/feitato/feitato-remove-ai-patterns
   - skills/feitato/feitato-review-code-comments
+  - skills/feitato/feitato-review-instructions
   - skills/feitato/feitato-review-technical-docs
   - skills/feitato/feitato-run-complex-workflow
   - skills/feitato/feitato-sharpen-task

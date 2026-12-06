@@ -234,13 +234,15 @@ def check_manifest_exists(root):
 
 
 def check_referenced_paths_exist(root, path_list):
-    """Check all referenced paths exist as files or directories."""
+    """Check required repository paths without requiring personal settings on a fresh checkout."""
     all_ok = True
 
     for label, rel_path in path_list:
         full_path = os.path.join(root, rel_path)
         if os.path.exists(full_path):
             print(f"  [PASS] {label} path exists: {rel_path}")
+        elif label == "local_config":
+            print(f"  [INFO] optional local configuration absent: {rel_path}")
         else:
             print(f"  [FAIL] {label} path missing: {rel_path}")
             all_ok = False

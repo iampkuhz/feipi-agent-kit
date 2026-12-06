@@ -2,7 +2,7 @@
 
 **你负责逐条取得独立验证，只从栈底合入已验证的连续 PR。**
 
-1. **首查并派独立验证。** 从 Feiteto Skill 根读 `references/pr-state.md`「绑定仓库与 forge」「首查、等待与阻断」，固定本轮 PR 顺序和目标 trunk，逐条先取只读快照。按「验证证据与换 head」为每个 PR 派一名非作者 verifier，按操作面用 `$control-ui` 或 `$control-cli`，交回现场 verdict。
+1. **首查并派独立验证。** 从 Feiteto Skill 根读 `references/pr-state.md`「绑定仓库与 forge」「首查、等待与阻断」，固定本轮 PR 顺序和目标 trunk，逐条先取只读快照。按「验证证据与换 head」为每个 PR 派一名非作者 verifier，按操作面用 `$feitato-control-ui` 或 `$feitato-control-cli`，交回现场 verdict。
 2. **从栈底划定本轮顶点。** 从最低尚未落到目标 trunk 的 PR 起，到首个缺适用的 `PASS` 或 `PASS+NOTES` 时止，以此前最高项为本轮顶点。上层依赖项等待。独立推进上层前，按「放行与落地回读」处理脱离下层的分支。
 3. **核对原 verdict 是否覆盖当前补丁。** 复用前按「验证证据与换 head」检查 patch-id 及需重跑的验证。
 4. **逐条放行并回读到 trunk。** 每次只操作本轮最低待落地 PR。若已合进其他分支，报告实际目标并停。合入或开启 auto 前，按「放行与落地回读」核对本次授权与当前证据。回读确认该 PR 落到目标 trunk 后，才按该节处理下一条。

@@ -1,6 +1,6 @@
 # Pstack 迁移看板
 
-[本机进度与下一步](http://127.0.0.1:8896/migration-progress.html) · [本机思维导图](http://127.0.0.1:8896/)
+[本机进度与下一步](http://127.0.0.1:8896/migration-progress.html) · [本机思维导图](http://127.0.0.1:8896/) · [私有导图快照](https://pstack-entry-mindmap.lissomegull512.chatgpt.site)
 
 思维导图解释上游依赖、Kit 的安装链路和 Codex 选路。迁移看板说明哪些内容已有落点、哪些还在审、下一步由谁做。导图的私有站点保留发布时的快照。
 
@@ -24,7 +24,7 @@
 | 五组上游路径按落点、排除或待定位汇总 | [逐路径台账](pstack-path-inventory.tsv) · [分组台账](pstack-group-review-register.md) |
 | 单文件批次的状态和审阅占位 | [文件审阅台账](file-review-register.md) 中的 `pstack-review-window` |
 | 已入库、已暂存和工作区变化 | 当前 Kit 工作区的 Git HEAD、暂存区及工作区 |
-| 当前判断、审阅重点、待验条件 | 本页 · [分组台账](pstack-group-review-register.md) · [收尾待办](skill-migration-followups.md) |
+| 当前判断、审阅重点、待验条件 | 本页 · [统一审阅](pstack-unified-review.md) · [收尾待办](skill-migration-followups.md) |
 
 ## 本机预览
 

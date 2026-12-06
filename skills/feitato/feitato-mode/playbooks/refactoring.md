@@ -9,7 +9,7 @@
 3. **写明目标结构。** 按 `$principle-foundational-thinking` 和 `$principle-redesign-from-first-principles` 定模块布局、类型和调用图。跨函数边界时先用 `$feitato-design-code-structure` 定形，再动代码。
 4. **先删后加。** 用 `$principle-subtract-before-you-add` 先移除死代码、单调用者包装、多余校验和孤立引用。按 `$principle-laziness-protocol` 实施达到目标的最小改动，撤回猜测性整理。
 5. **小步迁移。** 每步都跑绿行为基线。改 API 时按 `$principle-migrate-callers-then-delete-legacy-apis` 在同一批迁全调用者并删旧 API，禁加兼容层或保留双路径。逐个对实物核查改名，涵盖字符串、正文和反向引用。获准派工时，按已加载入口「派工与回接」将机械改动交子 Agent，明确路径、改名和要守住的行为。
-6. **从真实产物验等价。** 按 `$principle-prove-it-works` 核验证据。较大改造跑新旧输出对比、录制基线回放，或用匹配操作面的 `$control-ui` / `$control-cli` 做 smoke test。
+6. **从真实产物验等价。** 按 `$principle-prove-it-works` 核验证据。较大改造跑新旧输出对比、录制基线回放，或用匹配操作面的 `$feitato-control-ui` / `$feitato-control-cli` 做 smoke test。
 7. **核阅读负担。** 用 `$principle-minimize-reader-load` 确认差异在哪降低阅读负担。没有收益就撤回本轮改动。
 8. **整理可验证的提交。** 按 `$principle-sequence-verifiable-units` rebase，按减法、结构调整、后续清理排序，每片跑绿行为基线后再到下一片。随后从同版 Skill 根完整读 `playbooks/opening-a-pr.md`，交变更范围及验证证据。
 

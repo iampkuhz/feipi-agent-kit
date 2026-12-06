@@ -36,6 +36,7 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 | [feipi-health-maintain-family-records](skills/health/feipi-health-maintain-family-records/SKILL.md) | 家庭报告归档、健康事件、问题跟踪与按需监测；[双端使用与维护](docs/family-health-skill.md) |
 | `feipi-skill-govern` | Skill 创建、重构与审计；功能交付契约、主题归类、验收与源码维护资料隔离 |
 | [feitato-mode](skills/feitato/feitato-mode/SKILL.md) | 显式启用工程协作，按需分工、做最小改动并实测 |
+| [feitato-control-ui](skills/feitato/feitato-control-ui/SKILL.md) / [feitato-control-cli](skills/feitato/feitato-control-cli/SKILL.md) | 在获准的实际界面或交互终端验证行为，仅项目级显式启用 |
 | [feipi-multica-manage-tasks](skills/collaboration/feipi-multica-manage-tasks/SKILL.md) | 本机 CLI 管理项目与资源；任务记录、派发、交接与验收。[设计依据](docs/multica-project-skill.md) |
 | `feipi-video-read-url` | 视频 URL 取证、本地音视频提取与总结、覆盖复核；领域流程由调用方维护 |
 | `feipi-xiaohongshu-read-note` | 小红书图文/视频笔记、顺序原图与独立来源证据提取（依赖同级视频 skill） |

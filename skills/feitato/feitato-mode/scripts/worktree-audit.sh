@@ -81,8 +81,9 @@ prs="[]"
 if command -v jq >/dev/null 2>&1; then
 	if command -v origin >/dev/null 2>&1 \
 		&& raw=$(origin pr list --author "@me" --state all --limit 1000 \
-			--json number,status,headRef 2>/dev/null); then
-		prs=$(printf '%s' "$raw" | jq '[.[] | {number, state: .status, head: .headRef}]' 2>/dev/null) || prs="[]"
+			--json number,status,headRef 2>/dev/null) \
+		&& origin_prs=$(printf '%s' "$raw" | jq -ce '[.[] | {number, state: (.status | ascii_downcase), head: .headRef}]' 2>/dev/null); then
+		prs="$origin_prs"
 	elif command -v gh >/dev/null 2>&1 \
 		&& raw=$(gh pr list --author "@me" --state all --limit 1000 \
 			--json number,state,headRefName 2>/dev/null); then
@@ -145,7 +146,7 @@ list_worktrees | while IFS= read -r -d '' wt; do
 	case "$dirty" in wip:*) bucket=hold-wip ;; *)
 		case "$pr" in */open|*/draft) bucket=hold-open-pr ;; *)
 			if [ "$recent" = yes ]; then bucket=verify-recent-chat
-			elif [ "$merged" = YES ] || [ "$pr" != "-" ]; then bucket=safe
+			elif [ "$merged" = YES ] || [[ "$pr" = */merged ]]; then bucket=safe
 			else bucket=review; fi ;;
 		esac ;;
 	esac

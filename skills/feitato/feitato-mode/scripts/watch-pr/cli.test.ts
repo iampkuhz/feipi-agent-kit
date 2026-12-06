@@ -1,6 +1,6 @@
 import { describe, expect, it } from "bun:test";
 import { type CliRuntime, main, parseArgs } from "./cli.ts";
-import { fakeReader, passingCheck } from "./fakes.test-helper.ts";
+import { failedCheck, fakeReader, passingCheck } from "./fakes.test-helper.ts";
 import { renderJson, renderPretty } from "./render.ts";
 import type { GitHubReader, WatcherVerdict } from "./types.ts";
 import { parsePrNumber } from "./types.ts";
@@ -154,6 +154,19 @@ describe("rendering", () => {
 });
 
 describe("main", () => {
+  it("omits external check labels and content in both output modes", async () => {
+    const check = { ...failedCheck("external-check"), description: "untrusted-check-body", link: "https://external.invalid/check", workflow: "untrusted-workflow" };
+    for (const options of [[], ["--pretty"]]) {
+      const harness = testRuntime(fakeReader({ fastPath: { kind: "checks", checks: [check] } }));
+      const exit = await main(["--owner", "owner", "--repo", "repo", "--pr", "1", ...options], harness.runtime);
+      const output = harness.stdout.join("");
+      expect(exit).toBe(4);
+      expect(output).toContain("FAILURE");
+      for (const field of [check.name, check.description, check.link, check.workflow])
+        expect(output).not.toContain(field);
+    }
+  });
+
   it("returns EX_USAGE 64 and writes usage errors only to stderr", async () => {
     const harness = testRuntime(fakeReader());
     expect(await main(["--interval", "0"], harness.runtime)).toBe(64);

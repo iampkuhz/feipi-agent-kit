@@ -1,7 +1,0 @@
-version: 1
-interface:
-  display_name: "制作 Bot 操作界面"
-  short_description: "以本机服务转发获准的 webhook 动作。"
-  default_prompt: "请按 $feitato-build-bot-ui 处理本项目任务。"
-policy:
-  allow_implicit_invocation: false

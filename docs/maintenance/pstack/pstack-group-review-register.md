@@ -2,7 +2,9 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**已发布四批，审阅窗口 0/5。** 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。第四批提交前差异清理在 `4497fe4` 入库。四批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+**已发布四批，第五至七批的 Git 暂存差异统一待审。** [看每批的核心改动、审阅点和实测结果](pstack-unified-review.md)。 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。第四批提交前差异清理在 `4497fe4` 入库。四批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+
+Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为 554 条，当前 541 条有正式落点，13 条有据排除。
 
 ## 首批已确认的三项交付
 
@@ -11,7 +13,7 @@
 | 交付项 | 本次怎么做、放在哪里 | 特殊处理与后续事项 | 请确认 |
 | --- | --- | --- | --- |
 | **Feitato Mode** | 把原工程协作 Skill 的 30 个文件移入 `skills/feitato/feitato-mode/`，调用改成 `$feitato-mode`。在包内补齐 PR watcher、Worktree 审计以及测试。 [正式入口](../../../skills/feitato/feitato-mode/SKILL.md) | 仅项目级安装，需显式启用。PR 首查只读，Worktree 审计只给建议，实际清理按原授权流程。真实 GitHub 回读、任务唤醒和待接入的后续 Skill 单列验收。 | 是否接受用这个短名取代原入口，把两项运行脚本随模式交付。 |
-| **Statechart** | 新增 `skills/feitato/feitato-statechart/`。输入 TLA+ 模型，输出 Mermaid 状态图和规则报告。 [正式入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [计数器报告](../../../skills/feitato/feitato-statechart/tests/upstream/corpus/Counter/report.md) | 仅项目级安装，需显式启用。默认检查本地 Java 和 TLC，缺依赖时报出缺项；联网安装须有授权。378 个测试文件留在 Git，安装时过滤。真实 TLC 和选定夹具已验证，Windows 实机和完整测试套件待验。 | 是否接受它作为独立的状态模型验证 Skill，以及目前的安装与依赖边界。 |
+| **Statechart** | 新增 `skills/feitato/feitato-statechart/`。输入 TLA+ 模型，输出 Mermaid 状态图和规则报告。 [正式入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [计数器报告](../../../skills/feitato/feitato-statechart/tests/upstream/corpus/Counter/report.md) | 仅项目级安装，需显式启用。默认检查本地 Java 和 TLC，缺依赖时报出缺项；联网安装须有授权。378 个测试文件留在 Git，安装时过滤。macOS 与 Linux 均已验证原生 TLC 和进程清理。 | 是否接受它作为独立的状态模型验证 Skill，以及目前的安装与依赖边界。 |
 | **Benny 参考包** | 19 个路径放在 `docs/maintenance/pstack/reference-pack/`，含指南、宿主说明和 Benny 配置与对接模板。 [资料入口](reference-pack/README.md) · [Benny 对接规则](reference-pack/benny/handoff.md) | 配置保持 `review_only`。对接规则限定谁能分流、何时停止重复修复、谁能外发。Slack、工单连接器、调度及真实 UI 待项目接通后验收。 | 是否接受本批先收录文档和模板，等有实际使用场景时再单独确认启用。 |
 
 配套 diff 更新 registry、Workbench 的短名识别，以及迁移 Skill 的 IDE 交审流程。它们支撑本批使用和审阅，不新增第三个可调用 Skill。原则、写作、Benchmark 和其他工程 Skill 另批列出用途、落点及未决项后交审。
@@ -21,7 +23,7 @@
 ## 图片、元数据与孤立文件
 
 - Guide 移除 6 张插图及其 Markdown 引用。参考包的上游 Logo 一并移除。两个首批 Skill 移除自定义 PNG 及 Codex 字段，使用客户端默认图标。
-- 删掉 `reference-pack/upstream-metadata.json` 和该目录重复的 `LICENSE`。固定上游版本留在参考包首页。参考包引用仓内同字节的 MIT 许可证，两个可分别安装的 Skill 各自携带许可证。
+- 删掉 `reference-pack/upstream-metadata.json` 和该目录重复的 `LICENSE`。固定上游版本留在参考包首页。自 `47c7b2e` 起，许可集中在[仓库根第三方声明](../../../THIRD-PARTY-NOTICES)，项目安装时随 Skill 分发。
 - `feitato-mode` 审核了原有 54 个文件。撤下 `assets/engineering-feiteto-mode.png` 后，剩余 53 项均有入口、调用、测试发现规则或分发用途，未发现其他孤立文件。`*.test.ts` 和 `types.compile.ts` 分别由 Bun 与 TypeScript 实际加载。[包内引用核查](../../../skills/feitato/feitato-mode/maintenance/README.md#包内引用核查)
 
 ## 第二批已确认的交付
@@ -36,7 +38,7 @@
 
 四处既有 Feitato 文件只调整已验证的句段。总入口将数据形状触发收窄到跨文件重复假定，Autopilot Full 两处接入文本回顾，Bug Fix 和 Investigation 采用 Why 的正式短名，Bug Fix 同时接入 TDD 的正式短名。Bugbot 同根修订仍在独立审阅范围。
 
-正式宿主验收按实际条件恢复。Claude CLI 行为联测需要已登录宿主。真实无人值守和多席评审需要宿主提供稳定派工、停止和唤醒。Bot UI 的 Cursor webhook 与密钥渠道、真实 UI 的 control-ui、桌面视频播放及真实角色配置联测仍需目标环境。Benchmark 需要可用测量目标和获准的实际负载。首批 watcher 和 Statechart 的新增实测见下节。
+正式宿主验收按实际用例恢复，所需前置见[收尾待办](skill-migration-followups.md)。Grok 专用 Skill 已按用户决定撤下，固定上游路径及原发布记录留在台账中。
 
 ### 原则与 Benchmark
 
@@ -94,7 +96,6 @@
 
 | 正式落点 | 处理 | 特殊要求与后续条件 | 用户决定 |
 | --- | --- | --- | --- |
-| [feitato-build-bot-ui](../../../skills/feitato/feitato-build-bot-ui/SKILL.md) | 保留双宿主连接门禁和本地运行 | 只做 loopback 页面与假端点验证。说明真实例程须有获准的宿主工具、密钥渠道和忽略动作回执 | 获准建真实例程及开放网络时由用户决定范围 |
 | [feitato-capture-working-style](../../../skills/feitato/feitato-capture-working-style/SKILL.md) | 保留稳定偏好与两道写入门槛 | 按上次修改后的两片证据归纳稳定规则并保留既有条款。一次性颜色留出 | 用户决定正式目标及同版内容。需落临时草稿也先有请求 |
 | [feitato-configure-role-models](../../../skills/feitato/feitato-configure-role-models/SKILL.md) | 保留实际可用模型、同家族回退及确认 | 说明离线目录不足以确认账号资格。合成目标 high，落入实有的同家族 medium | 用户决定宿主、已核生效表与实际写入位置 |
 | [feitato-navigate-feitato](../../../skills/feitato/feitato-navigate-feitato/SKILL.md) | 保留已装、候选、缺工具三路 | 解释已装 Feitato→Babysit check。给一条可发送的提示 | 用户决定发送哪项执行请求。可用宿主缺项另办 |
@@ -155,10 +156,29 @@
 
 本批包含上述 4 个运行文件，以及版本、变更记录和本台账。7 个 IDE 暂存文件已整体批准，摘要 `73dd76ce1b6652fe61cde5a66c79380124cf00c1eb94153097d8b492af9d5414`，以 `4497fe4` 发布并同步。
 
+## 第五至七批统一交审
+
+| 批次 | 范围 | 当前状态 |
+| --- | --- | --- |
+| 第五批 | Watcher 的当前 head、陈旧 base 和 PR 就绪判断 | 旧绿、换 head、陈旧 base 与正常对照已在隔离 forge 复验。 |
+| 第六批 | 两个控制 Skill、项目安装与十处 Feitato 调用 | Chromium、真实 PTY 与按项目分发已核验。 |
+| 第七批 | PR 跨轮恢复及已注册叶入口的路由对齐 | 真实 Codex CLI 手动接续、固定队列和实际合入分支已核验。 |
+
+用户要求所有剩余改动完成后一次确认，本轮统一交审。窗口按这次实际暂存范围记录，同版确认前停止新增派工。 [Git 差异审阅说明与篇幅对照](pstack-unified-review.md) · [真实环境待验](skill-migration-followups.md)
+
+## 正式工作区的独立增量
+
+| 交付 | 实际落点与核验 |
+| --- | --- |
+| 宿主专属审查清理 | [代码审查入口](../../../skills/feitato/feitato-mode/references/code-review.md)默认走 Codex 原生审查。[Watcher](../../../skills/feitato/feitato-mode/scripts/watch-pr/watch-pr)只读取评审线程状态和位置。当前 head、必需检查和审批继续由仓库门禁裁定。59 项 Watcher 测试通过。 |
+| 跨项目安装及规约审阅 | [Workbench 手册](../../workbench.md)、[安装器](../../../scripts/workbench/feitato.py)、[项目角色](../../../templates/agent/roles/)和[规约审阅 Skill](../../../skills/feitato/feitato-review-instructions/SKILL.md)在正式工作区。用同一命令装整套 Skill、两个角色并验收项目规约。正式入口实际装入 59 个当前注册成员，保留现行退役范围。66 项 Workbench 测试与 71 项全仓 Skill 布局检查通过。 |
+
+这两组增量用限定路径的工作区 Git diff 审阅。第五至七批按原暂存差异审阅。
+
 ## 首批发布后实测
 
 - **Feitato watcher**。从 `668b3d9` 安装产物对公开上游 `cursor/plugins` 的已合并 PR #1433 运行只读首查，返回 terminal STATUS/0，PR 号、head、base 和状态与 `gh pr view` 一致。Kit 仓库各状态暂无 PR，Kit 自身同会话唤醒和队列生命周期待有真实目标后复验。
-- **Statechart**。从 `668b3d9` 正式源码在 macOS 运行 407 项上游测试，全部通过，零跳过。覆盖 TLC corpus、反例、Mermaid 和 Pele，使用 Node 24.22.3、JetBrains OpenJDK 25.0.4.1、TLC 1.7.4。Windows 实机仍待验。
+- **Statechart**。从 `668b3d9` 正式源码在 macOS 运行 407 项上游测试，全部通过，零跳过。覆盖 TLC corpus、反例、Mermaid 和 Pele，使用 Node 24.22.3、JetBrains OpenJDK 25.0.4.1、TLC 1.7.4。Linux arm64 的补验见收尾待办。
 
 ## 分组进度与证据
 
@@ -167,7 +187,7 @@
 | Feiteto 包内代码与测试 | 41 | 首批移至 `skills/feitato/feitato-mode/` | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/disposition.tsv) · [交审](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/交审说明.md) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/manifest.json) · [元数据派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/feiteto-runtime/metadata-dependency/dispatch.json) · [合并审阅草案](../../../tmp/pstack-grouped-20261205.11ij4iz0/review-cohort-final-75cgd3lh/brief.md) · [同版证据](../../../tmp/pstack-grouped-20261205.11ij4iz0/review-cohort-final-75cgd3lh/integration-recheck.json) |
 | 原则与 Benchmark | 25 | 已随第二批注册及入库 `ce3861f` | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/candidate) · [注册缺项](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/evidence/registration-gap.md) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/disposition.tsv) · [分发演练](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/evidence/registry/publication-rehearsal.md) · [21 项交接](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/handoff.md) · [语义派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/independent-semantic/dispatch.json) · [调用派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-draft.a1tHK1XU/independent-calls/dispatch.json) · [21 项 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/principles-benchmark/remaining-semantic-r2.tnFQdjn1/handoff.md) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-benchmark-claimed.json) · [优先四项 r3](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-priority/receipt.json) · [21 项 r2 回签](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/principles-semantic/receipt.json) |
 | Statechart | 410 | 首批移至 `skills/feitato/feitato-statechart/` | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/disposition.tsv) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/candidate-manifest.json) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/candidate-manifest.json) · [独立复核](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/receipts/independent-review.json) · [v2 清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/revisions/v2/candidate-manifest.json) · [v2 独立回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart/receipts/independent-review-v2.json) |
-| 独立工程与写作 Skill | 40 | 已随第二批注册及入库 `ce3861f`，含保持排除的两项 | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/disposition.tsv) · [首批说明](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/写作组首批.md) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/writing-r1-frozen-manifest.json) · [设计 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/design-r2-project/design-r2-project-frozen-manifest.json) · [六项整合派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-gaps-draft.5339EbxR/engineering-integration/dispatch.json) · [工程整合回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-integration-r1/receipts/integration.json) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/engineering-skills-claimed.json) · [写作 r2 与 Teach](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/writing-project/receipt.json) · [40 源路径差分](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-path-delta.tsv) · [两小包回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-supplements/receipt.json) · [21 路径逐项覆盖](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/path-coverage.tsv) · [四组领取与回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/group-status.json) |
+| 独立工程与写作 Skill | 40 | 第二批入库 `ce3861f`。当前 37 条承接，三条有据排除，含已撤下的 Grok 专用 Skill | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/disposition.tsv) · [首批说明](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/写作组首批.md) · [冻结清单](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/writing-r1-frozen-manifest.json) · [设计 r2](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/design-r2-project/design-r2-project-frozen-manifest.json) · [六项整合派工](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-gaps-draft.5339EbxR/engineering-integration/dispatch.json) · [工程整合回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/engineering-skills/runtime-integration-r1/receipts/integration.json) · [本轮领取](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/engineering-skills-claimed.json) · [写作 r2 与 Teach](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0256.9nt82c_t/writing-project/receipt.json) · [40 源路径差分](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-path-delta.tsv) · [两小包回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0815.79omyhdp/engineering-supplements/receipt.json) · [21 路径逐项覆盖](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/path-coverage.tsv) · [四组领取与回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0935.uwpjl05p/group-status.json) |
 | 文档、agents、自动化与插件元数据 | 38 | Benny 静态稿 v2 列入首批 | [领取回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/claimed.json) · [冻结范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/scope.tsv) · [隔离候选](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/candidate) · [路径处置](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/disposition.tsv) · [v1 独立复核](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/independent-review.json) · [v2 冻结回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/candidate-frozen-v2.json) · [合并审阅草案](../../../tmp/pstack-grouped-20261205.11ij4iz0/review-cohort-final-75cgd3lh/brief.md) · [v2 回核通过](../../../tmp/pstack-grouped-20261205.11ij4iz0/plugin-docs/receipts/independent-review-v2.json) |
 
 已登记全部 554 条逐路径处置。已记录路径的候选成熟度随各组证据更新。首批执行位置、旧批收口和恢复顺序见[续跑检查点](../../../tmp/pstack-grouped-20261205.11ij4iz0/continuation.md)。组级变化由 [摘要脚本](../../../tmp/pstack-grouped-20261205.11ij4iz0/summarize.py) 读取。
@@ -178,7 +198,7 @@ Feitato 迁入 Skill 统一放在 `skills/feitato/`，使用 `feitato-*` 短名�
 
 Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧载荷一致、项目安装及用户级排除、生成副本忽略。Teach 在同版隔离装配原生读取冻结 Unslop。Model the Domain 仅收窄总入口一处，四个原生对照通过。另有总入口同文件修订时，先合成并复验实际整文件，再以该版交审。 [消费者回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-0415.t_4dqfqc/consumer/receipt.json)
 
-工程组 40 个源路径中，10 个有既有冻结对应，7 个已补隔离候选，余下 21 个已完成四组隔离核验，2 个有据排除。Maintain Verification 已从同版 Create 的 Notes 功能地图冷启动，失效搜索经过定向维护后通过。形式验证、本机 UI、工程与 TypeScript、导航与回顾、工作方式和上下文均保留实际证据。正式 registry 待首批提交后读回基线，TypeScript 与 Ketchup 的消费者联动另走同版核准。Cursor webhook/密钥入口、Claude 行为登录、真实无人值守和多席、桌面内嵌视频、正式私有历史与角色配置联测按各组回执恢复。
+工程组 40 个源路径中，10 个有既有冻结对应，7 个已补隔离候选，余下 21 个已完成四组隔离核验，2 个有据排除。Maintain Verification 已从同版 Create 的 Notes 功能地图冷启动，失效搜索经过定向维护后通过。形式验证、本机 UI、工程与 TypeScript、导航与回顾、工作方式和上下文均保留实际证据。正式 registry 待首批提交后读回基线，TypeScript 与 Ketchup 的消费者联动另走同版核准。需真实环境的验收按[收尾待办](skill-migration-followups.md)恢复。
 
 08:15 和 09:35 六包已在隔离区增量装配，20 个项目级入口并入 69 项 registry。17 项 Workbench 检查及 TypeScript、Ketchup、Model the Domain 三处消费者原生验证均通过。六个图标转为同字节相对链接。Bugbot 同根合成单列。此段记录改名前的验证证据。后续发布以首批短名版正式 registry 重新绑定。 [批次范围](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-1055.wfqukqry/batch-scope.md) · [汇总回执](../../../tmp/pstack-grouped-20261205.11ij4iz0/resume-1055.wfqukqry/incremental-receipt.json)
 
@@ -188,26 +208,48 @@ Workbench 实测 22 项通过，覆盖精确选择、近名与未知拒绝、旧
 
 ```json pstack-review-window
 {
-  "batch": "pstack-clean-code-diff-20261205",
+  "batch": "pstack-unified-closeout-20261205",
+  "limit": 38,
+  "paused": false,
   "files": {
-    "skills/feitato/feitato-mode/SKILL.md": {
-      "sha256": "d302d41db0cfca1da909d4d059448eebc6559a32545dbcf96c4ebfe7e8656fb1",
-      "status": "approved"
-    },
-    "skills/feitato/feitato-mode/playbooks/autopilot-full.md": {
-      "sha256": "e8e94773ca4ac011ef8c9a804b6ff1b8523721e68eb9f35038d90a5b7b77d23e",
-      "status": "approved"
-    },
-    "skills/feitato/feitato-mode/playbooks/opening-a-pr.md": {
-      "sha256": "07299f18bfed8d08cab2315337fa8486e2b3d068a471f736d7bf430e78650bfe",
-      "status": "approved"
-    },
-    "skills/feitato/feitato-mode/references/clean-code-diff.md": {
-      "sha256": "602fe27d2adb35d5566c30718d81243d588e86950a977fe5977762531d499eff",
-      "status": "approved"
-    }
-  },
-  "limit": 5,
-  "paused": false
+    "CHANGELOG.md": {"sha256": "6c752b237dc5c5397c60e086de20af099ddb29bbc8b9b1bf52bc0f17b923cd7d", "status": "review_ready"},
+    "README.md": {"sha256": "dac484e2f6397322cbb7cf6969d30b822dc37f384b04cd26f6b4acd68a5da44b", "status": "review_ready"},
+    "THIRD-PARTY-NOTICES": {"sha256": "9b83bcab3243dcc22670ec02136569c7f7c3dd7e89880428c2c5b202094996e8", "status": "review_ready"},
+    "docs/maintenance/pstack/pstack-path-inventory.tsv": {"sha256": "373c10f59ef415f79106c47a534c00f0922062494e7361a76cb7f49803190a44", "status": "review_ready"},
+    "docs/maintenance/pstack/pstack-unified-review.md": {"sha256": "9af9fbfe8d4eedf811a6014e16809a2b98c8e55d5267011d491cca6728993231", "status": "review_ready"},
+    "docs/maintenance/pstack/reference-pack/host-capabilities.md": {"sha256": "131dc15d82c6c912ae96bac749da66117c052dc92aa75ff13aeb5d6c5eb50154", "status": "review_ready"},
+    "docs/maintenance/pstack/skill-migration-followups.md": {"sha256": "01fddc7edb4d4848dc790b0e67243f7d66143bcc93ce8c625c8acc3d71b9e546", "status": "review_ready"},
+    "rules/global/terminology.md": {"sha256": "c130e21084470e24553b770a0494bbd87371c65ef20969f6fb1da531e1fc506f", "status": "review_ready"},
+    "skills/feitato/feitato-control-cli/SKILL.md": {"sha256": "7d0ec737535d6c2698682d57ab96beed8ac57d48eda0a249951342158c6dab14", "status": "review_ready"},
+    "skills/feitato/feitato-control-cli/agents/openai.yaml": {"sha256": "0be7e5f59c8ad66e0d1432d246ab8c9e9c95635ad7cb7a15165df6dadab9c541", "status": "review_ready"},
+    "skills/feitato/feitato-control-cli/evals/cases.json": {"sha256": "f5b576fc3646115fa2ffdeba354ffd866dbb9734784b7b417a4acfc9dcf5a856", "status": "review_ready"},
+    "skills/feitato/feitato-control-cli/maintenance/README.md": {"sha256": "1340696230ae3b2dce366d856165df3101f17c9bcad5ff5813e5ecde907eb25b", "status": "review_ready"},
+    "skills/feitato/feitato-control-cli/tests/run.sh": {"sha256": "1851c6659c0113e027cc85e32cfc0ac1fc0cc94bd0d2d4c586ab7741d78e2c72", "status": "review_ready"},
+    "skills/feitato/feitato-control-ui/SKILL.md": {"sha256": "123ec58923cb9b629bc35944e944addc5baad4ccb87031e30eff038cb8df87df", "status": "review_ready"},
+    "skills/feitato/feitato-control-ui/agents/openai.yaml": {"sha256": "1a20dbd4de71a6241815cd4c46ca79251c067d26a97c190a5fd9b1f6d8f4ad24", "status": "review_ready"},
+    "skills/feitato/feitato-control-ui/evals/cases.json": {"sha256": "f1e2b3a3408597f3f177b177f0552061bbbc8a473b9a62abed704ff86df93072", "status": "review_ready"},
+    "skills/feitato/feitato-control-ui/maintenance/README.md": {"sha256": "57dcc3393d4f40b43e67d241e42de1a54684c90d62d70d8a99e62af98f9cf1fc", "status": "review_ready"},
+    "skills/feitato/feitato-control-ui/tests/run.sh": {"sha256": "1851c6659c0113e027cc85e32cfc0ac1fc0cc94bd0d2d4c586ab7741d78e2c72", "status": "review_ready"},
+    "skills/feitato/feitato-mode/SKILL.md": {"sha256": "04c163d06915de3f426a52e798e19a8d2f43ecc9e1a5b15a8993e4bbdc51c48e", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/autonomous-run.md": {"sha256": "9d2e77edec6f40876b4af2c480fec31e997485b94234886fd170cc7dbd2a879f", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/autopilot-full.md": {"sha256": "4498c99b7b0ec030475fd8a72498f6bdf846de6776f6787a7bd39b4de5800492", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/bug-fix.md": {"sha256": "6192ac235512e36c5d384b438f251288cc001e35c0e1bc7a21fa33456a27887a", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/eval.md": {"sha256": "369958e41b052623ec2046c4477108d8ac7ccc46153b6543b2a476df0ad7877f", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/feature.md": {"sha256": "6d571a0e05ec1d34f3781c7db0ad88eb16521307cfba519c0982024430453013", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/multi-phase-plan.md": {"sha256": "484c5a63236ca3f91983beee3d0017f51bc7eaa4be49a0a0398c82e029371aa7", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/perf-issue.md": {"sha256": "9a6c9c94fabc3b2060374ca956db2973d9142a129c9222b16c02137898e1330c", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/prototype.md": {"sha256": "c2b0c26a6da20b55ce09bb816ba181ba045fb6682ef595d805af9a4d9c7ad540", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/refactoring.md": {"sha256": "dc809b1025732a0ee6cf514874ee8cdab46c8520adc3def95029c05df2eb1149", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/runtime-forensics.md": {"sha256": "b5b54963800ccf2c8cd62690e0efaf9ff2eecb92daff68c79a7492a62b3dc387", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/shipping.md": {"sha256": "5315cdc481c89cb7dfd541da2e0715d208d7d708cac33602156e5f388661844a", "status": "review_ready"},
+    "skills/feitato/feitato-mode/playbooks/visual-parity.md": {"sha256": "569322e45470011f0a18490d8b26b3d9101defc55172d15d9647c1bbec5c7499", "status": "review_ready"},
+    "skills/feitato/feitato-mode/references/pr-state.md": {"sha256": "98beadbed82dcb4b1f4ceb16f162884f7d2329ab0082352d6d7e5bb3d52d6e9c", "status": "review_ready"},
+    "skills/feitato/feitato-mode/scripts/watch-pr/github.ts": {"sha256": "245f31b8c1c2305c7f1b72b36f26f18d4087fb11cd7479e1ca470916ac0e16e8", "status": "review_ready"},
+    "skills/feitato/feitato-mode/scripts/watch-pr/policy.test.ts": {"sha256": "d4b0f2383416e327e85071db8d01754bc0c538e2656ca8044a12b77eeb243a69", "status": "review_ready"},
+    "skills/feitato/feitato-mode/scripts/watch-pr/policy.ts": {"sha256": "fed6791fc4d6dea194720412b1daec014512ae722956955751084a00db43de5a", "status": "review_ready"},
+    "skills/feitato/feitato-mode/scripts/watch-pr/render.ts": {"sha256": "3caa05d73ff276eebf859ab8e8d4b3c52bc49d27e98878b6a83b1337fcbd19ce", "status": "review_ready"},
+    "skills/feitato/feitato-mode/scripts/watch-pr/types.ts": {"sha256": "2b728267ea359a8bcaadd48e135073f1792b94ce71ba28e3e7a769d664f42e02", "status": "review_ready"},
+    "skills/registry.yaml": {"sha256": "edd0b24e3d0bcc6b40eaf5c39f8ea45c6f43bea551eb99bab83dd14f0bc294b5", "status": "review_ready"}
+  }
 }
 ```

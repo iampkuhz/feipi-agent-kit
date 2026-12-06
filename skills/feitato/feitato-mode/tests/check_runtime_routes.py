@@ -11,9 +11,6 @@ ROUTES = (
     ("playbooks/worktree-cleanup.md", ("scripts/worktree-audit.sh",)),
 )
 WATCHER_FILES = (
-    "scripts/bootstrap.ts",
-    "scripts/package.json",
-    "scripts/bun.lock",
     "scripts/watch-pr/cli.ts",
     "scripts/watch-pr/github.ts",
     "scripts/watch-pr/policy.ts",

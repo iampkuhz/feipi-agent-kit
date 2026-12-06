@@ -69,6 +69,102 @@ describe("readiness truth table", () => {
     }
   });
 
+  it("keeps waiting when the visible checks are green but the exact head is unfinished", async () => {
+    for (const state of ["PENDING", "EXPECTED"] as const) {
+      const reader = fakeReader({
+        facts: { headRefOid: "new-head", mergeStateStatus: "BLOCKED" },
+        fastPath: { kind: "checks", checks: [passingCheck()] },
+        commitRollups: [
+          { oid: "old-head", state: "SUCCESS" },
+          { oid: "new-head", state },
+        ],
+      });
+      const snapshot = await readSnapshot({
+        reader,
+        context: context(1),
+        pendingHistory: "omit",
+        allowDraft: false,
+      });
+      expect(snapshot).toMatchObject({
+        kind: "open",
+        ci: {
+          kind: "ci-pending",
+          hadPreviousPassingCi: true,
+          pending: [{ name: "Current head status rollup", reportedState: state }],
+        },
+      });
+      expect(classifyPr(snapshot)).toMatchObject({ kind: "waiting" });
+      expect(reader.calls).not.toContain("checkRollupPage:null");
+    }
+  });
+
+  it("rejects unbound green checks when the current head rollup is unavailable", async () => {
+    for (const commitRollups of [
+      [{ oid: "old-head", state: "SUCCESS" }],
+      [{ oid: "old-head", state: "SUCCESS" }, { oid: "new-head", state: null }],
+    ] as const) {
+      await expect(
+        readSnapshot({
+          reader: fakeReader({
+            facts: { headRefOid: "new-head" },
+            commitRollups,
+          }),
+          context: context(1),
+          pendingHistory: "include",
+          allowDraft: false,
+        })
+      ).rejects.toMatchObject({
+        failure: { kind: "checks-unavailable", retryable: true },
+      });
+    }
+  });
+
+  it("checks the current head and reports the remaining owner gate", async () => {
+    const reviewGate = {
+      ...pendingCheck("Code Review Gate"),
+      kind: "code-review-gate",
+      name: "Code Review Gate",
+    } as const;
+    const base = {
+      facts: { headRefOid: "new-head", mergeStateStatus: "BLOCKED" },
+      fastPath: { kind: "checks", checks: [passingCheck(), reviewGate] },
+      commitRollups: [{ oid: "new-head", state: "PENDING" }],
+    } as const;
+    const pendingReader = fakeReader({
+      ...base,
+      rollupPages: [{ checks: [pendingCheck("current build")], endCursor: null }],
+    });
+    const gateReader = fakeReader({
+      ...base,
+      rollupPages: [{ checks: [passingCheck(), reviewGate], endCursor: null }],
+    });
+    for (const [reader, kind] of [[pendingReader, "waiting"], [gateReader, "blocker"]] as const) {
+      const snapshot = await readSnapshot({
+        reader,
+        context: context(1),
+        pendingHistory: "omit",
+        allowDraft: false,
+      });
+      expect(classifyPr(snapshot)).toMatchObject({ kind });
+      expect(reader.calls).toContain("checkRollupPage:null");
+    }
+  });
+
+  it("keeps required reviews and an unresolved platform gate from reporting ready", async () => {
+    for (const [facts, reason] of [
+      [{ reviewDecision: "REVIEW_REQUIRED" }, "review-required"],
+      [{ reviewDecision: "APPROVED", mergeStateStatus: "BLOCKED" }, "platform-blocked"],
+    ] as const) {
+      const snapshot = await readSnapshot({
+        reader: fakeReader({ facts }),
+        context: context(1),
+        pendingHistory: "include",
+        allowDraft: false,
+      });
+      expect(classifyPr(snapshot)).toMatchObject({ kind: "blocker", blocker: { reason } });
+    }
+  });
+
   it("turns a clean visible list plus GitHub refusal into an explicit CI blocker", async () => {
     const reader = fakeReader({
       facts: { mergeStateStatus: "BLOCKED" },
@@ -196,6 +292,26 @@ it("attributes a stack wait to the PR whose checks are pending, not the bottom",
     frontier: { number: 21 },
     pending: [{ name: "upstack-build" }],
   });
+});
+
+it("stops on a stale base before using current-head CI to advance", async () => {
+  for (const check of [passingCheck(), pendingCheck()]) {
+    const snapshot = await readSnapshot({
+      reader: fakeReader({
+        facts: { mergeStateStatus: "BEHIND" },
+        fastPath: { kind: "checks", checks: [check] },
+      }),
+      context: context(12),
+      pendingHistory: "omit",
+      allowDraft: false,
+    });
+    const blocker = { kind: "merge-gate", reason: "stale-base" };
+    expect(classifyPr(snapshot)).toMatchObject({ kind: "blocker", blocker });
+    expect(selectTierMajorStackDecision([snapshot])).toMatchObject({
+      kind: "blocker",
+      blocker,
+    });
+  }
 });
 
 it("waits on a draft while checks are pending, then reports the draft gate", async () => {

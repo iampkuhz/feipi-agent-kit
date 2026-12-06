@@ -9,7 +9,7 @@
 
    **留下可接手的记录。** 获准后尽早推送，用 `$feitato-record-task-progress` 在主会话可读处留决策记录。每个单元发布后再做下一个。派工人记录每个 agent 的 ID、状态及同类历史运行得出的失联阈值。只强推自己的分支，用 `--force-with-lease` 绑定自己最后推送或接手时核实的 SHA。发现他人推送，停写并上报。
 3. **从 trunk 并行推进。** 各 PR 单独以 trunk 为 base，分别落地。有实际依赖时，由主会话先定顺序。Full 等前置落地并复验后再推进依赖项。需要基于父 PR 验证后移交时，按总入口选 Autopilot-stack。
-4. **验证 code-ready SHA。** 用 `$feitato-coordinate-parallel-work` 派未参与实现的 verifier，复跑门禁、按操作面用 `$control-ui`、`$control-cli` 或任务指定的驱动实跑关键行为，并审 diff。全套只在 code-ready 和新增行为、重设计或新增大 diff 时跑。换 head 或沿用 verdict 前，按 PR 状态「验证证据与换 head」判定核验范围。主会话查到现场记录并复核 merge-ready 回执后才裁定。
+4. **验证 code-ready SHA。** 用 `$feitato-coordinate-parallel-work` 派未参与实现的 verifier，复跑门禁、按操作面用 `$feitato-control-ui`、`$feitato-control-cli` 或任务指定的驱动实跑关键行为，并审 diff。全套只在 code-ready 和新增行为、重设计或新增大 diff 时跑。换 head 或沿用 verdict 前，按 PR 状态「验证证据与换 head」判定核验范围。主会话查到现场记录并复核 merge-ready 回执后才裁定。
 
    **以证据判阻断。** 按 PR 状态「首查、等待与阻断」判定，用当前 head 的失败运行或本次改错的发布文档行举证。其余发现列为后续事项。
 5. **按落地结果放行 owner 合入。** 独立核验各项启动后，获准的 owner rebase 到当前 trunk，报告新 head 并等该 head CI 绿。核对下文的 trunk 影响后，才按 PR 状态「放行与落地回读」放行 owner 合入并回读结果。

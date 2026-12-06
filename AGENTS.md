@@ -46,6 +46,8 @@ Feitato/Pstack 交审、回看或重发按迁移 Skill 根的 `references/handof
 
 改动须对应用户目标，执行必要验证并报告结果，代码和文档同步更新，遵循 `rules/` 和 `AGENTS.md`。
 
+仓库改动须落到正式工作区，并能从 Git diff 审阅。独立候选用于验证。
+
 ## 运行与私有边界
 
 - 通过 `workbench install` 显式发布仓库配置，运行 `workbench doctor` 检查状态。

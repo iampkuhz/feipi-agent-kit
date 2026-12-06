@@ -1,14 +1,20 @@
 # 变更记录
 
+## 2026-12-06
+
+- feitato-mode v5：通用评审与门禁，修复无依赖冷启动及工作树审计
+
 ## 2026-12-05
 
 - feipi-video-read-url v24：提前更新会话标题，补齐认证恢复与音频复用
 - feitato-control-cli v1：验证真实终端操作及目标退出状态
 - feitato-control-ui v1：接入图形验证与网页备用驱动
-- feitato-mode v4：接通写作、Bugbot 与提交前差异清理，合并原则索引
+- feitato-mode v4：接通写作、差异清理和控制，修正 PR 就绪，合并原则索引
 - feitato-verify-benchmarks v2：集中测前与采信前的核验门禁
+- 移除 Grok 专用操作界面 Skill 及其项目级安装入口
+- feitato-statechart v1：统一使用 POSIX 清理并校验测试 PID
 - feipi-skill-govern v19：术语表按需创建并验证
-- feipi-pstack-migrate-agent-skills-tmp v5：增长门禁、分组发布与 Git 差异交审
+- feipi-pstack-migrate-agent-skills-tmp v5：增长门禁、分组发布、Git 差异与进度看板
 
 ## 2026-12-04
 

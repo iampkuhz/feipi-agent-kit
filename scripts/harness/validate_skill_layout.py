@@ -491,12 +491,39 @@ def validate_installation(skills: list[Path]) -> None:
         project.mkdir()
         env = dict(os.environ)
 
+        feitato = [skill for skill in skills if skill.is_relative_to(REPO_ROOT / "skills/feitato")]
+        general = [skill for skill in skills if skill not in feitato]
+
+        for agent, directory in (("", ".agents"), ("codex", ".agents"),
+                                 ("claudecode", ".claude"), ("cursor", ".cursor")):
+            options = ["--agent", agent] if agent else []
+            run_installer([*options, "--dir", str(project)], env)
+            installed = project / directory / "skills"
+            assert_installed_tree(installed, general, link_mode=False)
+            for source in feitato:
+                if os.path.lexists(installed / source.name):
+                    fail(f"常规项目安装包含 Feitato 成员：{installed / source.name}")
+
+        # Keep layout validation offline. The native review is checked separately.
+        bin_dir = root / "bin"
+        bin_dir.mkdir()
+        write_codex_fixture = run_path(str(REPO_ROOT / "tests/workbench/feitato_audit_fixture.py"))["write_codex_fixture"]
+        write_codex_fixture(bin_dir)
+        subprocess.run(["git", "init", "-q", str(project)], check=True)
+        bundle_env = dict(env, PATH=os.pathsep.join((str(bin_dir), env.get("PATH", ""))),
+                          CODEX_HOME=str(root / "bundle-codex-home"))
+        result = subprocess.run([str(REPO_ROOT / "workbench"), "install", "feitato", str(project)],
+                                cwd=REPO_ROOT, env=bundle_env, capture_output=True, text=True, timeout=60)
+        if result.returncode:
+            fail(f"Feitato 整套安装失败：{result.stdout[-1200:]}\n{result.stderr[-1200:]}")
+        for role in ("feitato_worker", "feitato_comment_reviewer"):
+            source = REPO_ROOT / "templates/agent/roles" / f"{role}.toml"
+            target = project / ".codex/agents" / source.name
+            if not target.is_file() or target.read_bytes() != source.read_bytes():
+                fail(f"Feitato 角色未随套件安装：{target}")
+
         run_installer(["--dir", str(project)], env)
         assert_installed_tree(project / ".agents/skills", skills, link_mode=False)
-
-        for agent, directory in (("codex", ".agents"), ("claudecode", ".claude"), ("cursor", ".cursor")):
-            run_installer(["--agent", agent, "--dir", str(project)], env)
-            assert_installed_tree(project / directory / "skills", skills, link_mode=False)
 
         codex_home = root / "codex-home"
         env["CODEX_HOME"] = str(codex_home)

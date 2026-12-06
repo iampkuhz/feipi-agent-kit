@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import type * as T from "./types.ts";
 import { nonEmpty, parsePrNumber } from "./types.ts";
 export const REVIEW_THREADS_QUERY =
-  "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100, after: $after) {\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n        nodes {\n          id\n          isResolved\n          comments(first: 10) {\n            nodes {\n              body\n              createdAt\n              path\n              line\n              author { login }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+  "\nquery ReviewThreads($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      reviewThreads(first: 100, after: $after) {\n        pageInfo {\n          hasNextPage\n          endCursor\n        }\n        nodes {\n          id\n          isResolved\n          comments(first: 1) {\n            nodes {\n              path\n              line\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 export const PR_COMMIT_STATUS_QUERY =
   "\nquery PrCommitStatuses($owner: String!, $repo: String!, $pr: Int!) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 50) {\n        nodes {\n          commit {\n            oid\n            statusCheckRollup {\n              state\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 export const PR_CHECK_ROLLUP_QUERY =
-  "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
+  "\nquery PrCheckRollup($owner: String!, $repo: String!, $pr: Int!, $after: String) {\n  repository(owner: $owner, name: $repo) {\n    pullRequest(number: $pr) {\n      commits(last: 1) {\n        nodes {\n          commit {\n            oid\n            statusCheckRollup {\n              contexts(first: 100, after: $after) {\n                pageInfo {\n                  hasNextPage\n                  endCursor\n                }\n                nodes {\n                  __typename\n                  ... on CheckRun {\n                    name\n                    status\n                    conclusion\n                    detailsUrl\n                  }\n                  ... on StatusContext {\n                    context\n                    state\n                    targetUrl\n                  }\n                }\n              }\n            }\n          }\n        }\n      }\n    }\n  }\n}\n";
 
 interface CommandResult {
   readonly code: number;
@@ -304,55 +304,6 @@ export function mapRollupNode(value: unknown): T.Check | null {
     ? { ...details, link, kind: "passed", reportedState: state }
     : { ...details, link, kind: "failed", reportedState: state || "FAILURE" };
 }
-function parseComment(value: unknown): T.ReviewComment {
-  const object = record(value, "review comment");
-  const author =
-    object.author === null
-      ? null
-      : record(object.author, "review comment.author");
-  return {
-    authorLogin:
-      author === null
-        ? null
-        : optionalString(author.login, "review comment.author.login"),
-    body: string(object.body, "review comment.body"),
-    path: optionalString(object.path, "review comment.path"),
-    line:
-      object.line === null
-        ? null
-        : Number.isInteger(object.line)
-          ? Number(object.line)
-          : missing("review comment.line", object.line),
-    createdAt: string(object.createdAt, "review comment.createdAt"),
-  };
-}
-function isBugbot(comment: T.ReviewComment | null): boolean {
-  if (comment === null) return false;
-  const author = (comment.authorLogin ?? "").toLowerCase();
-  const body = comment.body.toLowerCase();
-  return (
-    author.includes("bugbot") ||
-    (author === "cursor" &&
-      [
-        "bugbot",
-        "cursor_automation_id",
-        "agentic security review",
-        "description start",
-        "severity",
-      ].some((token) => body.includes(token)))
-  );
-}
-function passKey(comment: T.ReviewComment | null): string | null {
-  if (comment === null) return null;
-  for (const pattern of [
-    /RUN_ID:\s*([a-zA-Z0-9_.:-]+)/,
-    /CURSOR_AUTOMATION_ID:\s*([a-zA-Z0-9_.:-]+)/,
-  ]) {
-    const match = pattern.exec(comment.body);
-    if (match?.[1]) return match[1];
-  }
-  return null;
-}
 export function parseReviewThreadPage(value: unknown): T.ReviewThreadPage {
   const reviewThreads = record(
     at(value, ["data", "repository", "pullRequest", "reviewThreads"]),
@@ -368,9 +319,15 @@ export function parseReviewThreadPage(value: unknown): T.ReviewThreadPage {
       at(thread, ["comments", "nodes"]),
       "review thread.comments.nodes"
     );
+    const location = comments.length === 0 ? null : record(comments[0], "review location");
     threads.push({
       id: string(thread.id, "review thread.id"),
-      firstComment: comments.length === 0 ? null : parseComment(comments[0]),
+      path: location === null ? null : optionalString(location.path, "review location.path"),
+      line: location === null || location.line === null
+        ? null
+        : Number.isInteger(location.line)
+          ? Number(location.line)
+          : missing("review location.line", location.line),
       resolved: thread.isResolved,
     });
   }
@@ -386,23 +343,9 @@ export function parseReviewThreadPage(value: unknown): T.ReviewThreadPage {
 export function buildReviewThreads(
   threads: readonly T.RawReviewThread[]
 ): readonly T.ReviewThread[] {
-  const keys = new Set<string>();
-  let keyless = false;
-  for (const thread of threads) {
-    if (!isBugbot(thread.firstComment)) continue;
-    const key = passKey(thread.firstComment);
-    if (key === null) keyless = true;
-    else keys.add(key);
-  }
-  const passes = keys.size > 0 ? keys.size : keyless ? 1 : 0;
   return threads
     .filter((thread) => !thread.resolved)
-    .map(({ id, firstComment }) => ({
-      id,
-      firstComment,
-      isBugbot: isBugbot(firstComment),
-      bugbotReviewPasses: passes,
-    }));
+    .map(({ id, path, line }) => ({ id, path, line }));
 }
 export function parsePullRequest(
   value: unknown,
@@ -529,7 +472,7 @@ export class GhGitHubReader implements T.GitHubReader {
       "--repo",
       `${context.owner}/${context.repo}`,
       "--json",
-      "name,state,description,link,workflow,bucket",
+      "name,state,bucket",
     ]);
     if ([0, 1, 8].includes(result.code) && result.stdout.trim()) {
       try {
@@ -544,7 +487,8 @@ export class GhGitHubReader implements T.GitHubReader {
   }
   async checkRollupPage(
     context: T.PrContext,
-    after: string | null
+    after: string | null,
+    expectedHead?: string
   ): Promise<T.RollupPage> {
     const argv = graphqlArgs(PR_CHECK_ROLLUP_QUERY, context);
     if (after !== null) argv.push("-f", `after=${after}`);
@@ -553,13 +497,22 @@ export class GhGitHubReader implements T.GitHubReader {
       at(value, ["data", "repository", "pullRequest", "commits", "nodes"]),
       "commits.nodes"
     );
-    if (commits.length === 0) return { checks: [], endCursor: null };
+    if (commits.length === 0) {
+      if (expectedHead !== undefined)
+        throw new ChecksUnavailable("current head disappeared during checks lookup");
+      return { checks: [], endCursor: null };
+    }
     const commit = record(
       at(commits[commits.length - 1], ["commit"]),
       "commit"
     );
-    if (commit.statusCheckRollup === null)
+    if (expectedHead !== undefined && commit.oid !== expectedHead)
+      throw new ChecksUnavailable("head changed during checks lookup");
+    if (commit.statusCheckRollup === null) {
+      if (expectedHead !== undefined && after !== null)
+        throw new ChecksUnavailable("current head rollup disappeared during pagination");
       return { checks: [], endCursor: null };
+    }
     const contexts = record(
       at(commit, ["statusCheckRollup", "contexts"]),
       "contexts"
@@ -574,6 +527,8 @@ export class GhGitHubReader implements T.GitHubReader {
       page.endCursor,
       "contexts.pageInfo.endCursor"
     );
+    if (expectedHead !== undefined && page.hasNextPage && !cursor)
+      throw new ChecksUnavailable("current head rollup has an incomplete checks page");
     return { checks, endCursor: page.hasNextPage && cursor ? cursor : null };
   }
   async reviewThreadPage(
@@ -610,6 +565,21 @@ export class GhGitHubReader implements T.GitHubReader {
   }
 }
 
+export async function readRollupChecks(
+  reader: T.GitHubReader,
+  context: T.PrContext,
+  expectedHead?: string
+): Promise<T.NonEmpty<T.Check> | null> {
+  const checks: T.Check[] = [];
+  let after: string | null = null;
+  do {
+    const page = await reader.checkRollupPage(context, after, expectedHead);
+    checks.push(...page.checks);
+    after = page.endCursor;
+  } while (after !== null);
+  return nonEmpty(checks);
+}
+
 export async function resolveChecks(
   reader: T.GitHubReader,
   context: T.PrContext
@@ -617,14 +587,7 @@ export async function resolveChecks(
   const fast = await reader.checksFastPath(context);
   const direct = fast.kind === "checks" ? nonEmpty(fast.checks) : null;
   if (direct !== null) return { source: "gh-pr-checks", checks: direct };
-  const checks: T.Check[] = [];
-  let after: string | null = null;
-  do {
-    const page = await reader.checkRollupPage(context, after);
-    checks.push(...page.checks);
-    after = page.endCursor;
-  } while (after !== null);
-  const fallback = nonEmpty(checks);
+  const fallback = await readRollupChecks(reader, context);
   if (fallback !== null) return { source: "graphql-rollup", checks: fallback };
   const suffix =
     fast.kind === "unusable"

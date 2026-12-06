@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import urllib.request
@@ -16,9 +17,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # 工作台与脱离源码运行的自启脚本共用同一就绪合同。
 sys.path.insert(0, str(ROOT/'tools/runtime'))
 sys.path.insert(0, str(ROOT/'scripts/harness'))
-from validate_registry import parse_registry
+from validate_registry import SEGMENT, parse_registry
 from service_health import wait_service
 from rollback import rollback_on_failure
+from feitato import install_feitato, doctor_feitato
 from agent_config import (MODES, current_project, initialize_project, installation_lock,
                           profile_mappings, profile_receipt, profile_updates, session_brief, write_atomic)
 
@@ -109,7 +111,7 @@ def mappings(component):
                            for client in skill_clients}
         for src in source_files(ROOT/'skills'):
             directory = next((parent for parent in src.parents if parent in skill_entries), None)
-            if directory is None:
+            if directory is None or skill_entries[directory]['domain'] == 'feitato':
                 continue
             relative = src.relative_to(directory)
             if any(part in ('maintenance', 'tests', 'evals', 'node_modules', '__pycache__')
@@ -188,8 +190,10 @@ def install_codex():
 
 
 def install(component, agent=None, skill=None):
-    if (agent or skill) and component != 'skills':
+    if (agent is not None or skill is not None) and component != 'skills':
         raise ValueError('--agent/--skill 只适用于 install skills')
+    if skill is not None and not re.fullmatch(SEGMENT, skill):
+        raise ValueError(f'无效的 Skill 名称：{skill!r}')
     skill_args = []
     if agent:
         skill_args += ['--agent', agent]
@@ -238,6 +242,8 @@ def install(component, agent=None, skill=None):
             entry = next((entry for entry in parse_registry(ROOT) if entry['name'] == skill), None)
             if entry is None:
                 raise ValueError('未找到唯一 skill：'+skill)
+            if entry['domain'] == 'feitato':
+                raise ValueError('Feitato 只支持整套项目安装：workbench install feitato [项目目录]')
             source = ROOT/entry['path']
             if entry['install-scope'] == 'project':
                 directory = '.agents' if agent in (None, 'codex') else clients[agent]
@@ -473,12 +479,19 @@ def mac_link_conflicts(pairs):
     return replace
 
 
+def interrupt_feitato_install(_signum, _frame):
+    # 让第一次终止请求进入安装回滚，避免再次终止打断恢复。
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    raise InterruptedError('收到终止信号')
+
+
 def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(prog='./workbench', description='个人工作台')
     sub = p.add_subparsers(dest='action')
     doctor_parser = sub.add_parser('doctor', help='检查配置与运行状态')
-    doctor_parser.add_argument('component', choices=COMPONENTS, nargs='?')
+    doctor_parser.add_argument('component', choices=(*COMPONENTS, 'feitato'), nargs='?')
+    doctor_parser.add_argument('path', nargs='?', type=Path, help='Feitato 项目目录')
     install_parser = sub.add_parser('install', help='准备依赖并发布组件配置')
     install_components = install_parser.add_subparsers(dest='component', required=True)
     for component in COMPONENTS:
@@ -487,6 +500,8 @@ def main():
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
             parser.add_argument('--skill', help='限定已注册的技能')
+    feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato、Codex 角色和项目规约')
+    feitato_parser.add_argument('path', nargs='?', type=Path, help='项目目录，默认当前 Git 项目')
     project_parser = sub.add_parser('project', help='初始化或检查本机项目绑定')
     project_actions = project_parser.add_subparsers(dest='operation', required=True)
     for operation in ('init', 'doctor'):
@@ -511,9 +526,23 @@ def main():
     if a.action is None:
         p.print_help()
     elif a.action == 'doctor':
+        if a.component == 'feitato':
+            return doctor_feitato(ROOT, a.path)
+        if a.path is not None:
+            doctor_parser.error('项目目录只适用于 doctor feitato')
         return doctor(a.component)
     elif a.action == 'install':
-        install(a.component, getattr(a, 'agent', None), getattr(a, 'skill', None))
+        if a.component == 'feitato':
+            previous_handler = signal.signal(signal.SIGTERM, interrupt_feitato_install)
+            try:
+                install_feitato(ROOT, a.path)
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                print(f'Feitato 安装未完成：{exc}', file=sys.stderr)
+                return 1
+            finally:
+                signal.signal(signal.SIGTERM, previous_handler)
+        else:
+            install(a.component, getattr(a, 'agent', None), getattr(a, 'skill', None))
     elif a.action == 'project':
         if a.operation == 'init':
             initialize_project(ROOT, a.path)

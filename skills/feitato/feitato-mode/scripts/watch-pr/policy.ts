@@ -1,5 +1,7 @@
 import {
+  ChecksUnavailable,
   WatcherQueryError,
+  readRollupChecks,
   resolveChecks,
   resolveReviewThreads,
 } from "./github.ts";
@@ -34,12 +36,13 @@ async function mergeAssessment(
   reader: T.GitHubReader,
   facts: T.PullRequestFacts
 ) {
+  if (facts.headRefOid === null)
+    throw new ChecksUnavailable("PR head is missing from the status snapshot");
   const commits = await reader.commitRollups(facts.context);
-  const headRollupState =
-    facts.headRefOid === null
-      ? null
-      : (commits.find((commit) => commit.oid === facts.headRefOid)?.state ??
-        null);
+  const head = commits.find((commit) => commit.oid === facts.headRefOid);
+  if (head === undefined || head.state === null)
+    throw new ChecksUnavailable("status rollup is unavailable for the current head");
+  const headRollupState = head.state;
   return {
     hadPreviousPassingCi: commits.some(
       (commit) => commit.oid !== facts.headRefOid && commit.state === "SUCCESS"
@@ -50,12 +53,59 @@ async function mergeAssessment(
     }),
   };
 }
-const AUTOMATION_TOKENS = [
-  "bugbot",
-  "security review",
-  "pr review automation",
-  "review automation",
-] as const;
+function checkOutcomes(checks: T.NonEmpty<T.Check>) {
+  return {
+    failed: nonEmpty(
+      checks.filter((check): check is T.FailedCheck => check.kind === "failed")
+    ),
+    pending: nonEmpty(
+      checks.filter((check): check is T.PendingCheck => check.kind === "pending")
+    ),
+  };
+}
+
+async function reconcilePendingHead(
+  reader: T.GitHubReader,
+  facts: T.PullRequestFacts,
+  checks: T.CheckRead,
+  state: "PENDING" | "EXPECTED"
+): Promise<T.CheckRead> {
+  // The fast check list has no head SHA. Confirm the approval-gate exception
+  // against the exact head before treating an unfinished rollup as clear.
+  if (
+    facts.headRefOid !== null &&
+    checks.checks.some((check) => check.kind === "code-review-gate")
+  ) {
+    const headChecks = await readRollupChecks(
+      reader,
+      facts.context,
+      facts.headRefOid
+    );
+    if (headChecks !== null) {
+      checks = { source: "graphql-rollup", checks: headChecks };
+      if (
+        headChecks.some(
+          (check) =>
+            check.kind === "failed" ||
+            check.kind === "pending" ||
+            (check.kind === "code-review-gate" &&
+              check.reportedState === "PENDING")
+        )
+      )
+        return checks;
+    }
+  }
+  const headPending: T.PendingCheck = {
+    kind: "pending",
+    name: "Current head status rollup",
+    reportedState: state,
+    description: `GitHub reports unfinished checks for head ${facts.headRefOid}`,
+    link: "",
+    workflow: "",
+  };
+  return { ...checks, checks: [headPending, ...checks.checks] };
+}
+
 export async function readSnapshot(args: {
   readonly reader: T.GitHubReader;
   readonly context: T.PrContext;
@@ -68,17 +118,8 @@ export async function readSnapshot(args: {
   if (facts.state === "CLOSED")
     return { kind: "closed", context: args.context, facts };
   const threads = await resolveReviewThreads(args.reader, args.context);
-  const checks = await resolveChecks(args.reader, args.context);
-  const failed = nonEmpty(
-    checks.checks.filter(
-      (check): check is T.FailedCheck => check.kind === "failed"
-    )
-  );
-  const pending = nonEmpty(
-    checks.checks.filter(
-      (check): check is T.PendingCheck => check.kind === "pending"
-    )
-  );
+  let checks = await resolveChecks(args.reader, args.context);
+  let { failed, pending } = checkOutcomes(checks.checks);
   let ci: T.CiState;
   if (failed === null && pending !== null && args.pendingHistory === "omit")
     ci = {
@@ -91,6 +132,15 @@ export async function readSnapshot(args: {
     };
   else {
     const merge = await mergeAssessment(args.reader, facts);
+    const headState = merge.github.headRollupState;
+    if (
+      failed === null &&
+      pending === null &&
+      (headState === "PENDING" || headState === "EXPECTED")
+    ) {
+      checks = await reconcilePendingHead(args.reader, facts, checks, headState);
+      ({ failed, pending } = checkOutcomes(checks.checks));
+    }
     const base = {
       source: checks.source,
       all: checks.checks,
@@ -129,22 +179,21 @@ export async function readSnapshot(args: {
     facts,
     threads,
     ci,
-    reviewAutomationRunning: checks.checks.some(
-      (check) =>
-        check.kind === "pending" &&
-        AUTOMATION_TOKENS.some((token) =>
-          check.name.toLowerCase().includes(token)
-        )
-    ),
   };
 }
-const conflictBlocker = (row: T.PrSnapshot): T.MergeBlocker | null =>
-  row.kind === "open" &&
-  (row.facts.mergeable === "CONFLICTING" ||
-    row.facts.mergeStateStatus === "DIRTY" ||
-    row.facts.mergeStateStatus === "CONFLICTING")
-    ? { kind: "merge-conflicts", pr: row.context, facts: row.facts }
+function branchBlocker(row: T.PrSnapshot): T.MergeBlocker | null {
+  if (row.kind !== "open") return null;
+  const { mergeable, mergeStateStatus } = row.facts;
+  if (
+    mergeable === "CONFLICTING" ||
+    mergeStateStatus === "DIRTY" ||
+    mergeStateStatus === "CONFLICTING"
+  )
+    return { kind: "merge-conflicts", pr: row.context, facts: row.facts };
+  return mergeStateStatus === "BEHIND"
+    ? { kind: "merge-gate", pr: row.context, reason: "stale-base" }
     : null;
+}
 function threadBlocker(row: T.PrSnapshot): T.MergeBlocker | null {
   if (row.kind !== "open") return null;
   const threads = nonEmpty(row.threads);
@@ -164,9 +213,11 @@ function gateReason(
   if (row.kind === "merged") return null;
   if (row.kind === "closed") return "closed-without-merge";
   if (row.facts.isDraft && !allowDraft) return "draft-pr";
-  return row.facts.reviewDecision === "CHANGES_REQUESTED"
-    ? "changes-requested"
-    : null;
+  if (row.facts.reviewDecision === "CHANGES_REQUESTED") return "changes-requested";
+  if (row.facts.reviewDecision === "REVIEW_REQUIRED") return "review-required";
+  if (row.kind === "open" && row.facts.mergeStateStatus === "BLOCKED" && row.ci.kind === "ci-clean")
+    return "platform-blocked";
+  return null;
 }
 function gateBlocker(
   row: T.PrSnapshot,
@@ -194,12 +245,12 @@ function readyContribution(
     row.kind !== "open" ||
     row.ci.kind !== "ci-clean" ||
     row.threads.length !== 0 ||
-    conflictBlocker(row) !== null ||
+    branchBlocker(row) !== null ||
     gateReason(row, allowDraft) !== null
   )
     return null;
   const reviewDecision = row.facts.reviewDecision;
-  if (reviewDecision === "CHANGES_REQUESTED") return null;
+  if (reviewDecision === "CHANGES_REQUESTED" || reviewDecision === "REVIEW_REQUIRED") return null;
   return {
     kind: "ready-pr",
     context: row.context,
@@ -220,7 +271,7 @@ export function classifyPr(
   allowDraft = false
 ): T.PrDecision {
   for (const blocker of [
-    conflictBlocker(row),
+    branchBlocker(row),
     threadBlocker(row),
     ciBlocker(row),
     gateBlocker(row, allowDraft),
@@ -238,7 +289,7 @@ export function selectTierMajorStackDecision(
   rows: T.NonEmpty<T.PrSnapshot>,
   allowDraft = false
 ): T.StackDecision {
-  for (const tier of [conflictBlocker, threadBlocker, ciBlocker])
+  for (const tier of [branchBlocker, threadBlocker, ciBlocker])
     for (const row of rows) {
       const blocker = tier(row);
       if (blocker !== null) return { kind: "blocker", blocker };

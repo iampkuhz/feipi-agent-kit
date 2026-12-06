@@ -2,6 +2,7 @@
 """构建或比较过滤后的 Skill 安装树；链接与拷贝共用排除规则。"""
 
 import filecmp
+from hashlib import sha256
 from functools import lru_cache
 import os
 from pathlib import Path
@@ -91,6 +92,23 @@ def equal(left, right):
     return stat.S_ISREG(left_mode) and filecmp.cmp(left, right, shallow=False)
 
 
+def has_current_watcher_cache(source, destination):
+    if source.resolve() != REPO_ROOT / "skills/feitato/feitato-mode/scripts":
+        return False
+    cache = destination / "node_modules"
+    key = cache / ".poteto-mode-tools-install-key"
+    commander = cache / "commander"
+    manifest = commander / "package.json"
+    if (not cache.is_dir() or cache.is_symlink()
+            or not key.is_file() or key.is_symlink()
+            or not commander.is_dir() or commander.is_symlink()
+            or not manifest.is_file() or manifest.is_symlink()):
+        return False
+    # Match the generated stamp in Feitato Mode's scripts/bootstrap.ts.
+    data = (source / "package.json").read_bytes() + b"\0" + (source / "bun.lock").read_bytes()
+    return key.read_bytes() == f"{sha256(data).hexdigest()}\n".encode()
+
+
 def runtime_equal(source, destination, mode, icons, ancestors=frozenset()):
     if source in icons:
         return equal(icons[source], destination)
@@ -104,10 +122,15 @@ def runtime_equal(source, destination, mode, icons, ancestors=frozenset()):
     ancestors = ancestors | {resolved}
     if mode == "link" and not needs_filter(source):
         return destination.is_symlink() and os.readlink(destination) == str(source)
-    return (destination.is_dir() and not destination.is_symlink()
-            and stat.S_IMODE(source.stat().st_mode) == stat.S_IMODE(destination.stat().st_mode)
-            and {p.name for p in entries(source, icons)} == {p.name for p in destination.iterdir()}
-            and all(runtime_equal(p, destination / p.name, mode, icons, ancestors) for p in entries(source, icons)))
+    if (not destination.is_dir() or destination.is_symlink()
+            or stat.S_IMODE(source.stat().st_mode) != stat.S_IMODE(destination.stat().st_mode)):
+        return False
+    expected = entries(source, icons)
+    installed_names = {p.name for p in destination.iterdir()}
+    if mode == "copy" and "node_modules" in installed_names and has_current_watcher_cache(source, destination):
+        installed_names.remove("node_modules")
+    return ({p.name for p in expected} == installed_names
+            and all(runtime_equal(p, destination / p.name, mode, icons, ancestors) for p in expected))
 
 
 def installed_equal(source, destination, mode, icons):

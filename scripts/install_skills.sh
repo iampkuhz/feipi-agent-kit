@@ -28,8 +28,8 @@ set -euo pipefail
 #   ./scripts/install_skills.sh --agent qwen --dir /path/to/project
 #     拷贝到 /path/to/project/.qwen/skills
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
+REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
 SRC_ROOT="$REPO_ROOT/skills"
 INSTALL_SOURCE_MARKER=".feipi-agent-kit-source"
 
@@ -105,6 +105,7 @@ while [[ $# -gt 0 ]]; do
       echo "  --skill <name>  只安装该 skill 及其直接共享依赖，不清理其他入口"
       echo "  --dir <path>    指定目标路径"
       echo "  --copy          用户级安装也使用实拷（日常工作台默认）；不随源码编辑变化"
+      echo "  Feitato 使用 workbench install feitato [项目目录] 整套安装。"
       echo ""
       echo "安装前自动验证："
       echo "  1. 运行 registry 校验（validate_registry.py）"
@@ -120,7 +121,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --agent)
       shift
-      if [[ $# -eq 0 ]]; then
+      if [[ $# -eq 0 || -z "$1" ]]; then
         status_line failed "--agent 缺少参数。" >&2
         exit 1
       fi
@@ -128,7 +129,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --dir)
       shift
-      if [[ $# -eq 0 ]]; then
+      if [[ $# -eq 0 || -z "$1" ]]; then
         status_line failed "--dir 缺少参数。" >&2
         exit 1
       fi
@@ -136,7 +137,7 @@ while [[ $# -gt 0 ]]; do
       ;;
     --skill)
       shift
-      if [[ $# -eq 0 || "$1" == -* || -n "$SKILL_NAME" ]]; then
+      if [[ $# -eq 0 || -z "$1" || "$1" == -* || -n "$SKILL_NAME" ]]; then
         status_line failed "--skill 需要一个名称，且不能重复。" >&2
         exit 1
       fi
@@ -418,6 +419,10 @@ SELECTED_SKILL_PATH=""
 if [[ -n "$SKILL_NAME" ]]; then
   while IFS= read -r skill_path; do
     if [[ "$(basename "$skill_path")" == "$SKILL_NAME" ]]; then
+      if [[ "$skill_path" == "$SRC_ROOT/feitato/"* ]]; then
+        status_line failed "Feitato 只支持整套项目安装：workbench install feitato [项目目录]" >&2
+        exit 1
+      fi
       SELECTED_SKILL_PATH="$skill_path"
       break
     fi
@@ -427,6 +432,13 @@ if [[ -n "$SKILL_NAME" ]]; then
     exit 1
   fi
   printf '%s\n' "$SELECTED_SKILL_PATH" > "$_tmp_skills_collected"
+else
+  general_paths="$(FEIPI_BUNDLE_PREFIX="$SRC_ROOT/feitato/" awk 'index($0, ENVIRON["FEIPI_BUNDLE_PREFIX"]) != 1' "$_tmp_skills_collected")"
+  if [[ -n "$general_paths" ]]; then
+    printf '%s\n' "$general_paths" > "$_tmp_skills_collected"
+  else
+    : > "$_tmp_skills_collected"
+  fi
 fi
 
 # ===== 安装前汇总；明细随实际结果输出，避免重复技能清单 =====
@@ -439,7 +451,7 @@ cleanup_retired_skills() {
   local dest_root="$1"
   shift
 
-  # 不按名称前缀或链接是否失效判断归属；旧版安装通过直接链接迁移识别。
+  # 不按名称前缀或链接是否失效判断归属；Feitato 来源由专用安装器维护。
   # Python 按链接所在目录解析相对路径，即使源码已经删除也能判断归属。
   local repository_origin
   repository_origin="$(git -C "$REPO_ROOT" config --get remote.origin.url 2>/dev/null || true)"
@@ -505,6 +517,7 @@ def openclaw_repository_source(entry, origin):
         return (
             repository_identity(git_source.get("url")) == repository
             and len(parts) >= 3 and parts[0] == "skills" and parts[-1] == entry.name
+            and parts[1] != "feitato"
             and all(part not in {"", ".", ".."} for part in parts)
         )
     except (OSError, UnicodeError, ValueError):
@@ -515,7 +528,8 @@ def is_repository_source(source):
     if not source.is_absolute():
         return False
     # realpath 可解析仍存在的祖先，兼容 /var 与 /private/var 等路径别名。
-    return source_root in Path(os.path.realpath(source)).parents
+    parents = Path(os.path.realpath(source)).parents
+    return source_root in parents and source_root / "feitato" not in parents
 
 
 def link_target(link):

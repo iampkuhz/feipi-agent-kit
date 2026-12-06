@@ -20,6 +20,24 @@
 
 安装前会检查 `skills/registry.yaml`。全量同步会清理能确认由本仓库安装的旧入口。按 Skill 发布只更新选定技能及直接共享依赖。安装过程中会递归过滤 `maintenance/`、`tests/` 和 `evals/`。
 
+### 在其他项目复用 Feitato 角色
+
+从 Kit 根把 Feitato 的执行规约发布到目标项目。两个角色使用同一项目内的安装副本。
+
+```bash
+bash scripts/install_skills.sh --agent codex --dir /path/to/project --skill feitato-mode
+bash scripts/install_skills.sh --agent codex --dir /path/to/project --skill feitato-review-code-comments
+```
+
+需要在 Codex 中按名称派工时，将所需模板复制到目标项目的 `.codex/agents/`。如目标已有同名角色，先核对其指令。配置后在该项目开启新会话。角色沿用父会话的权限和项目的验收规则。
+
+| 角色 | 随 Skill 发布的指令 | 派工时提供 |
+| --- | --- | --- |
+| [`feitato_worker`](../templates/agent/roles/feitato_worker.toml) | `.agents/skills/feitato-mode/worker.md` | 安装副本中的规约绝对路径、指定入口和路线、候选、读写范围及验收条件 |
+| [`feitato_comment_reviewer`](../templates/agent/roles/feitato_comment_reviewer.toml) | `.agents/skills/feitato-review-code-comments/references/comment-review.md` | 同版 Worker 规约和注释审阅参考的绝对路径、限定文件或 diff、授权范围 |
+
+模板负责按名称发现角色，执行规约随各自 Skill 更新。仅委派审阅时给只读任务。若需要宿主强制只读，使用项目的只读审阅入口启动父会话。 [Codex 自定义子 Agent](https://learn.chatgpt.com/docs/agent-configuration/subagents#custom-agents)
+
 ## 阅读安装结果
 
 | 标记 | 含义 |

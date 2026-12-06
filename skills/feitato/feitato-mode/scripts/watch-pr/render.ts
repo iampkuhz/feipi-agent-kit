@@ -1,6 +1,21 @@
 import type * as T from "./types.ts";
+const CHECK_STATES = new Set([
+  "ACTION_REQUIRED", "CANCELLED", "ERROR", "EXPECTED", "FAILURE",
+  "IN_PROGRESS", "NEUTRAL", "PENDING", "QUEUED", "REQUESTED",
+  "SKIPPED", "STALE", "SUCCESS", "TIMED_OUT", "WAITING",
+]);
+function publicCheckState(state: string): string {
+  return CHECK_STATES.has(state) ? state : "UNKNOWN";
+}
 export const renderJson = (verdict: T.WatcherVerdict): string =>
-  `${JSON.stringify(verdict)}\n`;
+  `${JSON.stringify(verdict, (key, value: unknown) => {
+    if (key === "failure" && value !== null && typeof value === "object" && "kind" in value)
+      return { kind: value.kind };
+    if (value !== null && typeof value === "object" && "kind" in value &&
+        "reportedState" in value && typeof value.reportedState === "string")
+      return { kind: value.kind, reportedState: publicCheckState(value.reportedState) };
+    return value;
+  })}\n`;
 function ciCell(row: T.PrSnapshot): string {
   if (row.kind !== "open") return "\u2014";
   const was = row.ci.hadPreviousPassingCi ? ", was ✅" : "";
@@ -22,18 +37,17 @@ function ciCell(row: T.PrSnapshot): string {
 function reviewCell(row: T.PrSnapshot): string {
   if (row.kind !== "open") return "\u2014";
   const open = row.threads.length;
-  return row.reviewAutomationRunning
-    ? open
-      ? `🤖 running, ${open} open`
-      : "🤖 running"
-    : open
-      ? `📝 ${open} open`
-      : "✅";
+  if (open) return `📝 ${open} open`;
+  if (row.facts.reviewDecision === "REVIEW_REQUIRED") return "⏸ review required";
+  if (row.facts.reviewDecision === "CHANGES_REQUESTED") return "⚠️ changes requested";
+  return "✅";
 }
 function mergeCell(row: T.PrSnapshot): string {
   if (row.kind === "merged") return "✅ merged";
   if (row.kind === "closed") return "❌ closed";
+  if (row.facts.mergeStateStatus === "BEHIND") return "⚠️ stale base";
   if (row.facts.isDraft) return "⏸ draft";
+  if (row.facts.mergeStateStatus === "BLOCKED") return "⏸ platform blocked";
   if (row.facts.reviewDecision === "CHANGES_REQUESTED")
     return "⚠️ changes requested";
   return row.facts.mergeable === "CONFLICTING" ||
@@ -53,21 +67,12 @@ export function renderStatusTable(rows: T.NonEmpty<T.PrSnapshot>): string {
   return `${lines.join("\n")}\n`;
 }
 function threadLine(thread: T.ReviewThread): string {
-  const comment = thread.firstComment;
-  return [
-    thread.id,
-    comment?.path ?? "None",
-    comment?.line ?? "None",
-    comment?.authorLogin ?? "None",
-    `isBugBot=${thread.isBugbot}`,
-    `bugbotReviewPasses=${thread.bugbotReviewPasses}`,
-    (comment?.body ?? "").split(/\r?\n/, 1)[0]?.slice(0, 180) ?? "",
-  ].join(" ");
+  return [thread.id, thread.path ?? "None", thread.line ?? "None"].join(" ");
 }
 type StatusQueryBlocker = {
   readonly kind: "status-query";
   readonly failures: number;
-  readonly failure: { readonly detail: string };
+  readonly failure: T.QueryFailure;
 };
 function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
   switch (blocker.kind) {
@@ -89,8 +94,7 @@ function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
     case "failing-checks": {
       const failed = blocker.ci.kind === "ci-failing" ? blocker.ci.failed : [];
       const details = failed.map(
-        (check) =>
-          `${check.name} ${check.reportedState} ${check.description} ${check.link}`
+        (check, index) => `check ${index + 1}: ${publicCheckState(check.reportedState)}`
       );
       if (blocker.ci.kind === "ci-github-rejected")
         details.push(
@@ -101,27 +105,30 @@ function renderBlocker(blocker: T.MergeBlocker | StatusQueryBlocker): string {
         "BLOCKER: failing-checks",
         `pr=${blocker.pr.number}`,
         `failed=${failed.length}`,
+        `checks=https://github.com/${blocker.pr.owner}/${blocker.pr.repo}/pull/${blocker.pr.number}/checks`,
         ...details,
       ].join("\n");
     }
     case "merge-gate": {
-      const action =
-        blocker.reason === "closed-without-merge"
-          ? "restore or remove the closed PR from the queued stack"
-          : blocker.reason === "draft-pr"
-            ? "mark the PR ready for review before waiting for the merge queue"
-            : "resolve the changes-requested review before waiting for the merge queue";
+      const actions: Record<T.MergeGateReason, string> = {
+        "closed-without-merge": "restore or remove the closed PR from the queued stack",
+        "draft-pr": "mark the PR ready for review before waiting for the merge queue",
+        "changes-requested": "resolve the changes-requested review before waiting for the merge queue",
+        "review-required": "wait for required repository approvals",
+        "platform-blocked": "read the PR merge requirements before advancing",
+        "stale-base": "verify base with the PR owner and recheck after the branch is updated",
+      };
       return [
         `BLOCKER: ${blocker.reason}`,
         `pr=${blocker.pr.number}`,
-        `action=${action}`,
+        `action=${actions[blocker.reason]}`,
       ].join("\n");
     }
     case "status-query":
       return [
         "BLOCKER: status-query",
         `failures=${blocker.failures}`,
-        `detail=${blocker.failure.detail}`,
+        `detail=${blocker.failure.kind}`,
         "action=verify current PR context, GitHub authentication, and API availability, then rearm",
       ].join("\n");
     default: {
@@ -143,7 +150,7 @@ export function renderPretty(verdict: T.WatcherVerdict): string {
     case "ADVANCE":
       return `ADVANCE: merged #${verdict.merged.number}; next=#${verdict.frontier.number}; remaining=${verdict.remaining}\n`;
     case "RETRY":
-      return `RETRY: GitHub status query failed; retrying in ${verdict.retryInSeconds}s\ndetail=${verdict.failure.detail}\n`;
+      return `RETRY: GitHub status query failed; retrying in ${verdict.retryInSeconds}s\ndetail=${verdict.failure.kind}\n`;
     case "BLOCKER":
       return `${renderBlocker(verdict.blocker)}\n`;
     case "READY": {

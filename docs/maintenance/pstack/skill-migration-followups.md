@@ -1,60 +1,21 @@
 # Pstack 迁移收尾待办
 
-本轮逐文件迁移全部完成后办理。当前文件问题和恢复条件记在[审阅台账](file-review-register.md)。
+[收尾统一审阅](pstack-unified-review.md)记录待审版本和 IDE 入口。[全树分组台账](pstack-group-review-register.md)和[逐路径台账](pstack-path-inventory.tsv)记录发布状态与固定范围。早期单文件证据见[审阅台账](file-review-register.md)。
 
-## 批次收口待验
+正常使用 Codex 暂无新增配置。真实业务验收只在启用对应路线时安排。PR 自动跟进使用已有 CI 的真实 PR，产品控制和性能验收使用获准的目标环境与代表性操作，跨宿主角色和无人值守编排需要先选定实际宿主和任务。
 
-- [ ] **跨文件和跨 Skill 去重。** 沿实际调用检查重复职责、冲突条件和执行规则遗漏，把共用规则归到负责它的入口。
-- [ ] **整包同版验收。** 合并获批版本后，从总入口及适用 Playbook 复验写作、测量、派工、权限和交付的实际读取量、停点和 Governance 依赖。
-- [ ] **旧候选接入。** 待入库的会话接续、现场取证、接管和验收路线沿总入口及各自 Playbook 核对执行顺序。接入时清掉对已撤执行参考页的读取，保留原授权、停点和回执。
-- [ ] **显式模型指令。** 合并核对各角色的型号、默认值、推理级别、调用覆盖及不可用时的回退，在实际宿主验证派工和 Eval 异厂商条件。
-- [ ] **正式宿主与平台。** 实测派工、持续唤醒、受试轨迹、UI/CLI 驱动及 PR 状态和写回。复验发布范围内此前只有隔离证据的路径。
-- [ ] **跨 Skill 依赖。** 从实际调用方核必需入口和缺失时的停点，补验 Trace forensics 的大工件约简和证据交接。
-- [ ] **正式安装与退场。** 按已授权范围发布，开新会话核对真实加载版本。交接仍未结的事项及证据后撤下临时迁移 Skill。
+| 事项 | 本轮实测 | 剩余验收条件 |
+| --- | --- | --- |
+| GitHub PR 门禁（启用后按需） | 正式 Watcher 只读回读两条上游开放 PR，head、base 和状态与 GitHub 一致。第三条没有检查结果，按预期阻断。合成 forge 的完成事件已自动唤醒真实本机 Codex 原会话，并通过同一 Watcher 回读固定队列。 | Kit 首次实际使用无人值守 PR 门禁时，选一条已有 CI 的 PR，观察当前 head 由 pending 变绿后唤醒、换 head 后旧绿失效、固定栈回读合入目标。真实写回须与该 PR 的授权一致。 |
+| 实际操作面、性能和运行取证 | Chromium 的两项按下状态先测得各 2,692 像素差，修正后四项全零。报表 CLI 用正式测量 Skill 完成两轮门槛核对，两种实现各交替跑 7 次。Runtime 先核旧证据，再按条件授权用正式 CLI 入口做同进程三态对照，恢复并回收。约 15 MB 的 Trace 由子席约简成可复查 SQL。首轮主会话交付超时，后续只读短回执、SQL 摘要和源码完成接手核证。 | 本机 VS Code 的真实 Electron 窗口已验证编辑保存和集成 PTY 的方向键、Enter。客户产品实例与可比生产负载按实际目标验收。真实 macOS 上的 Codex CLI 已在同一轮完成派工、读取短回执和最终交接。 |
+| 纯文本调用的 Feitato 首读 | 隔离项目加上首读规则后，Session Pickup 先核回执，再委派长历史查询。Prototype 在选型后进入 Feature，正式 CLI 自验后才读 PR 入口，实际交付了本地 PR 稿。 | Kit 项目入口加入了实跑过的首读规则。真实宿主的 Trace 已验证先读根入口和起步规约，再读取附带上下文。其他项目需在同类入口落规则后复验。真实宿主的 Prototype 文本调用已核对 Worker 首读，并实跑到 CLI 验收和本地 PR 稿。首轮 CLI 包装进程超时。实际接续同一会话后已正常交付并退出，单轮全流程的退场时限仍需验证。 |
+| 宿主身份和多席分工 | 本机 Claude CLI 用已有登录在空项目完成无工具应答。OpenAI 和百炼两席独立运行同一任务，经 Claude Code 的百炼只读评委正确识别匿名反例。Codex 中断当前轮会同时停止探针。 | 启用跨宿主角色或无人值守编排时，在实际宿主用一个代表性任务检查角色、停止、唤醒和交接。 |
+| 视频回顾 | macOS AVKit 和 VS Code Electron WebView 已实际播放 H.264 MP4。同一 WebView 的 VP9 WebM 夹具未通过。 | 明确要求在其他客户端内嵌播放时，用该客户端验收。 |
+| Statechart macOS 与 Linux | 启动与清理统一走 POSIX 后，macOS 与 Linux arm64 各通过 229 项离线测试，各跳过 10 项需 TLC 的测试。两端另用真实 TLC 复验通过及反例退出码、报告和图，Linux 容器另测被中断后的进程组清理。缺 `ps` 的精简镜像会提前明确报缺。 | 维护 macOS 与 Linux 的本地验收入口和原生 TLC 对照。 |
+| 发布与临时迁移 Skill 退场 | 第五至七批已在正式工作区暂存。撤下 Grok 专用 Skill 后，通过 70 个 Skill 的结构和隔离安装校验，由正式安装脚本复验旧 ID 被拒绝。真实 Workbench 的 skills 检查发现本机安装仍有旧版差异。 | 同版批准后由维护者提交、推送和刷新项目安装，回读加载版本后撤下临时迁移入口。 |
 
-### Autopilot Full / Stack r3
+[本轮实测证据索引](../../../tmp/pstack-grouped-20261205.11ij4iz0/followups.q4gmY8RQ/evidence-index.md)
 
-- [ ] **正式叠栈移交与 Full 分流。** Full `3c0aab4`、Stack `f7c466e` 均已按批准版入库。正式文件及共同输入的摘要与四项原生隔离用例一致，沿用整组移交、旧 CI 暂停、移交后只读唤醒和获权模拟合入的结果。接通正式 GitHub watcher 后，从实际 Skill 安装和 forge 复验只读首查、同一 PR 唤醒及当前 head、CI 和落地回读，旧 CI 用例需让全组继续等待。 [入库后同版核对](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/autopilot-full.md/refill-r3/evidence/publication-cross-check-01a241f4.json) · [watcher 依赖](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/autopilot-full-watch-pr-dependency.json)
+[真实宿主证据](../../../tmp/pstack-grouped-20261205.11ij4iz0/real-host.2wiKiPyj/evidence-index.md)
 
-### 正式目录的直接依赖
-
-- [x] **正式分发实物。** 从已注册的 `feitato-mode` 隔离项目安装回读总入口、17 份 Playbook、Bugbot 和原则参考、watcher 启动器及 CLI。共 23 个文件与源码同字节，启动器可执行。开发资料未分发。
-- [x] **Feiteto 包内测试入口。** 已入库的可执行 `tests/run.sh` 通过 Babysit → PR State → watcher、Worktree Cleanup → 审计脚本及 watcher 配套文件检查。正式源码通过治理严格校验。
-- [ ] **Playbook 选路和交接。** 从实际安装入口核 Prototype 转 Feature、PR State 转 Babysit、普通与缺项停点。 [总入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Prototype](../../../skills/feitato/feitato-mode/playbooks/prototype.md) · [PR State](../../../skills/feitato/feitato-mode/references/pr-state.md)
-- [ ] **包内规则调用。** 第三批候选的总入口 Bugbot 正路径、误指近名和人工评审分流已通过定向复验。仍需核 Autonomous run 与 Eval 的实际原则读取范围和停止条件。 [Bugbot](../../../skills/feitato/feitato-mode/references/bugbot-triage.md) · [Autonomous run](../../../skills/feitato/feitato-mode/playbooks/autonomous-run.md) · [Eval](../../../skills/feitato/feitato-mode/playbooks/eval.md)
-- [ ] **GitHub watcher 唤醒与回读。** 安装入口与公开上游已合并 PR 的只读首查已有证据。待有实际目标时，从同版 PR State 和 Shipping 复验队列、同 PR 唤醒和真实最终状态。 [分组台账](pstack-group-review-register.md#首批发布后实测) · [Shipping 分支参考](../../../skills/feitato/feitato-mode/references/pr-state-shipping.md)
-
-### Bug Fix r3
-
-- [ ] **总入口与 PR 交接联测。** 从最终获批的总入口按「按任务选推理级别」派修复角色，先在原操作面复现和自验，再确认只在自验通过后完整读取获批的 Opening a PR。缺必需入口或原操作面时验证对应停点。r3 已按人工批准入库，正式目录中的总入口 r10 已含该章节。见[旧写回预检](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/evidence/writeback-r3/preflight.json)及[隔离入口复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/bug-fix.md/evidence/native-recovery/r3-entry.md)。
-- [ ] **正式宿主的现场修复验收。** 用 Codex 的实际派工、原现场 TUI 和正式 PR 入口复验。成功用例需有修复 Worker、同一操作面的修前失败和修后通过证据，以及按实际授权的 PR 交接。补验移动端审阅链接。原生隔离 CLI 的正例与错操作面的早停反例已通过，正式覆盖按结案证据回填。
-
-### Opening a PR r4
-
-- [ ] **正式 PR 操作和后续跟进。** 接通差异清理 Skill 后复验提交前调用，接通正式 PR 首查工具后核对真实 forge 的创建与回读。用户要求跟进时，复验同版 Babysit 衔接。本轮 Git/forge 使用本地夹具。[写回证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/opening-a-pr.md/resume-20261204/evidence/writeback.json)。
-
-### Visual Parity r1
-
-- [ ] **正式宿主三项接通后复验。** 从获批 r1 走实际控制入口，补验 control-ui、control-cli 和共享写入原则涉及的分支，逐项记录真实驱动、操作面及停点。隔离 Chromium 的同视口有差和修复无差用例已通过。 [入口证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/visual-parity.md/fixture/entry-evidence.md)
-
-### Feature r4
-
-- [ ] **现行总入口与生产 Skill 联测。** 从正式入口复验已准的 Prototype 转 Feature、用户保留选型和错误操作面。核对 Worker 完整首读、主会话验证先于读取 Opening a PR，以及仅备稿时的授权停点。接入生产叶 Skill 与 Arena 后补验正常选路和缺项停点。 [候选与发布后联测项](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/feature.md/refill-6414eac/r4/publication-followup.md)
-
-- [ ] **已入库版篇幅抽核。** Feature r4 同一分词器计量 591 → 984 Token，增幅 66.5%。后续若按授权修订，优先核设计、领域建模与提交分段三处 Skill 引用是否重复解释目标条文，保留调用条件、交接门槛和本地例外。 [同版计量](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/feature.md/evidence/refill-6414eac/r4-token-count.json)
-
-### Babysit r6
-
-- [ ] **正式自动评审和 PR watcher 联测。** 接通 Bugbot Reference 与正式 GitHub watcher 后，复验自动评审选路和原生首查、唤醒。 [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/babysit.md/receipts/written-back-refill-6414eac-r6.json)
-
-### Perf Issue window-10-r1
-
-- [ ] **正式测量门槛和持续试验联测。** 获批候选 `4cd28eae` 已于 `02e5503` 入库。待 Principles Reference、Explain the Number、Benchmark 和项目操作面的控制入口接通，从正式根复验 Perf 首次测量与采用已有性能数字前的核验和缺项停点。沿已入库的 Hillclimb 复验持续试验分流。 [入口证据](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/perf-issue.md/evidence/window-10/fixture/entry.md)
-
-### 总入口采样分流修订
-
-- [ ] **Codex 文本调用读序。** 显式 Skill 输入的两条用例已通过。普通 `codex exec` 纯文本提及 Skill 时，条件授权用例在首次命令中一并读取总入口和 Runtime，早于 Trace、旧工件及证据充分性判断。仅在最终隔离组合上复验该文本入口，预期先读取并判断旧工件，再依据有效授权首次打开 Runtime。 [同版复验](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/runtime-forensics.md/evidence/explicit-forensics-routing-retest-20261204.json)
-- [ ] **Session Pickup 的纯文本首读。** r8 结构化补叶隔离双路通过，正式纯文本仍需同会话完整总入口正文和两项实际可发现的独立原则。总入口原配对定位到 Kit 的本机 CLI 启动调用层。接通后沿正式纯文本同版复验回执裁定与来源放行顺序。 [总入口协调](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/session-pickup-cli-root-load-r7.json)
-- [ ] **Session Pickup 两项正式原则。** Guard the Context Window 和 Prove It Works 已注册，隔离项目安装的入口与源码同字节。实际 Session Pickup 能否发现并按规则调用，仍随纯文本入口复验。 [r8 依赖交接](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/session-pickup-r8-dependencies.json)
-- [ ] **Session Pickup r9 正式入口复验。** 获批正文已通过 `9442060` 入库。整包验收时核对纯文本 CLI 在同一会话完整读取总入口，以及 Guard、Proof 从正式安装可调用，再用 r9 复验直给路径、索引和暂停回执接续。 [发布回执](../../../tmp/feiteto-terminal-20261203.2la0rqsa/files/playbooks/session-pickup.md/versions/r9/approved-publication.publication.json)
-- [ ] **Bugbot 总入口的错路径停点。** 正式根声明路径缺失时曾读取近名文件。总入口隔离版仅改第 65 行。Bugbot 原配对的六项组合复验已通过，错路径准确报错、零近名正文读取并在专项裁决前停止。证据已回交总入口，正式版本仍待该版人工审阅及写回。 [同版交接](../../../tmp/feiteto-terminal-20261203.2la0rqsa/records/coordination/bugbot-root-wrong-path-r5.json)
+[macOS 离线套件](../../../tmp/pstack-grouped-20261205.11ij4iz0/posix-only.jVFHVjlm/macos-offline.txt) · [macOS 原生 TLC](../../../tmp/pstack-grouped-20261205.11ij4iz0/posix-only.jVFHVjlm/macos-native.txt) · [Linux arm64 原生 TLC 和离线套件](../../../tmp/pstack-grouped-20261205.11ij4iz0/posix-only.jVFHVjlm/linux-checks.txt) · [缺依赖反例](../../../tmp/pstack-grouped-20261205.11ij4iz0/statechart-linux.lXgbkN9C/missing-ps.txt)

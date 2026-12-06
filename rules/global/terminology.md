@@ -34,7 +34,7 @@
 | 原词或别名 | 建议写法和选用判据 |
 | --- | --- |
 | Skill、`SKILL.md`、Playbook、Reference | **Skill** 有包根 `SKILL.md` 与宿主元数据。**Playbook** 是包内的执行路线。**Reference** 在相应动作处按需读取。跨 Skill 写准确 ID，包内执行引用写包根可达路径。 |
-| control skill、`$control-ui`、`$control-cli` | 上游控制能力的分支总称。UI、IDE、Electron 对应 `$control-ui`，交互 CLI、TUI 对应 `$control-cli`。身份和接通状态查 pstack 项目记录。 |
+| control skill、`$control-ui`、`$control-cli` | 上游控制能力的分支总称。Kit 中 Web UI、IDE、Electron 用 [`$feitato-control-ui`](../../skills/feitato/feitato-control-ui/SKILL.md)，交互 CLI、TUI 用 [`$feitato-control-cli`](../../skills/feitato/feitato-control-cli/SKILL.md)。 |
 | guard-the-context-window、`$principle-guard-the-context-window` | 上游简称与独立原则 Skill 的准确 ID。处理大工件时由获准角色约简，主会话留可追溯的发现。 |
 | context window、fan-out、Subagents、subagent、reasoning level、main thread | **上下文窗口**是会话可用的上下文容量。**fan-out** 把可独立执行的工作分给多个角色。**subagent（子 Agent）**按授权范围工作并回交摘要和证据，按任务与宿主选 **reasoning level（推理级别）**。**main thread** 是负责当前任务的主会话。`Subagents` 也是上游 Poteto Mode 的章节名。 |
 | 待接通候选 | 候选版本存在，实际宿主尚未完成安装或调用验证。分别核对 registry、Skill 正文和当前宿主。 |

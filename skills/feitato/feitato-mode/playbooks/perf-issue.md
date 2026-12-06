@@ -2,7 +2,7 @@
 
 **主会话负责规划测量、复核证据和验收修复。** 沿代码定位机制，用实测验证每项修复。
 
-1. **采集并核验 baseline trace。** 按根入口「实际操作与测量」，在测前和采用性能数字前用 `$feitato-verify-benchmarks`。CLI/TUI 用 `$control-cli`，UI/IDE 用 `$control-ui` 采集。baseline 核验通过后才据此规划修复。
+1. **采集并核验 baseline trace。** 按根入口「实际操作与测量」，在测前和采用性能数字前用 `$feitato-verify-benchmarks`。CLI/TUI 用 `$feitato-control-cli`，UI/IDE 用 `$feitato-control-ui` 采集。baseline 核验通过后才据此规划修复。
 2. **按成本排序尝试。** 沿代码路径核实假设所指的机制。实跑后才判断性能上限。按以下顺序选办法，较早的办法实测达标后即停止尝试后项。
    1. 省去结果无人使用的工作。
    2. 只做一次，避免重做。

@@ -27,7 +27,7 @@ export interface FakeReaderOptions {
 }
 
 function toRawThread(thread: ReviewThread): RawReviewThread {
-  return { id: thread.id, firstComment: thread.firstComment, resolved: false };
+  return { ...thread, resolved: false };
 }
 
 export function passingCheck(name = "ci"): Check {

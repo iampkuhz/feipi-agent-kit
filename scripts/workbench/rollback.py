@@ -8,7 +8,7 @@ import tempfile
 
 
 @contextmanager
-def rollback_on_failure(paths):
+def rollback_on_failure(paths, *, restore=None):
     scratch = Path(tempfile.mkdtemp(prefix='feipi-install-'))
     saved = {}
     keep_scratch = False
@@ -28,6 +28,8 @@ def rollback_on_failure(paths):
             print('安装中断，正在还原受管文件。', file=sys.stderr)
             try:
                 for path, copy in reversed(saved.items()):
+                    if restore is not None and not restore(path):
+                        continue
                     if path.is_symlink() or path.is_file():
                         path.unlink()
                     elif path.is_dir():

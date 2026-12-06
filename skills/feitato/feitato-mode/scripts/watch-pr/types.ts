@@ -56,18 +56,10 @@ export interface OpenPullRequest {
   readonly headRefName: string;
   readonly baseRefName: string;
 }
-export interface ReviewComment {
-  readonly authorLogin: string | null;
-  readonly body: string;
-  readonly path: string | null;
-  readonly line: number | null;
-  readonly createdAt: string;
-}
 export interface ReviewThread {
   readonly id: string;
-  readonly firstComment: ReviewComment | null;
-  readonly isBugbot: boolean;
-  readonly bugbotReviewPasses: number;
+  readonly path: string | null;
+  readonly line: number | null;
 }
 interface CheckDetails {
   readonly name: string;
@@ -155,7 +147,6 @@ export type PrSnapshot =
       readonly facts: PullRequestFacts;
       readonly threads: readonly ReviewThread[];
       readonly ci: CiState;
-      readonly reviewAutomationRunning: boolean;
     };
 export interface ReadyPr {
   readonly kind: "ready-pr";
@@ -166,7 +157,7 @@ export interface ReadyPr {
     readonly ci: CiClean;
     readonly gate: {
       readonly state: "OPEN";
-      readonly reviewDecision: Exclude<ReviewDecision, "CHANGES_REQUESTED">;
+      readonly reviewDecision: Exclude<ReviewDecision, "CHANGES_REQUESTED" | "REVIEW_REQUIRED">;
       readonly draft: "not-draft" | "draft-allowed";
     };
   };
@@ -179,7 +170,10 @@ export interface MergedPr {
 export type MergeGateReason =
   | "closed-without-merge"
   | "draft-pr"
-  | "changes-requested";
+  | "changes-requested"
+  | "review-required"
+  | "platform-blocked"
+  | "stale-base";
 export type MergeBlocker =
   | {
       readonly kind: "merge-conflicts";
@@ -380,9 +374,7 @@ export interface RollupPage {
   readonly checks: readonly Check[];
   readonly endCursor: string | null;
 }
-export interface RawReviewThread {
-  readonly id: string;
-  readonly firstComment: ReviewComment | null;
+export interface RawReviewThread extends ReviewThread {
   readonly resolved: boolean;
 }
 export interface ReviewThreadPage {
@@ -397,7 +389,8 @@ export interface GitHubReader {
   checksFastPath(context: PrContext): Promise<ChecksFastPath>;
   checkRollupPage(
     context: PrContext,
-    after: string | null
+    after: string | null,
+    expectedHead?: string
   ): Promise<RollupPage>;
   reviewThreadPage(
     context: PrContext,
