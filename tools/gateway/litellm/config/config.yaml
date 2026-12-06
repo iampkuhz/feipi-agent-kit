@@ -7,12 +7,17 @@ model_list:
       model: openai/Qwen3-ASR-1.7B-8bit
       api_base: os.environ/OMLX_API_BASE
       api_key: os.environ/OMLX_API_KEY
+      timeout: 180
+      num_retries: 0
 
   - model_name: local_llm
     litellm_params:
       model: os.environ/OMLX_TEXT_UPSTREAM
       api_base: os.environ/OMLX_API_BASE
       api_key: os.environ/OMLX_API_KEY
+      timeout: 60
+      stream_timeout: 60
+      num_retries: 0
       extra_body:
         chat_template_kwargs:
           enable_thinking: false
@@ -22,6 +27,9 @@ model_list:
       model: openai/deepseek-v4.1-flash-1017
       api_base: https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
       api_key: os.environ/BAILIAN_TOKEN_PLAN_API_KEY
+      timeout: 75
+      stream_timeout: 75
+      num_retries: 0
 
 # ===== LiteLLM 运行时设置 =====
 # 这里不能只保留注释而没有实际键值；YAML 会把 `litellm_settings` 解析成 null，

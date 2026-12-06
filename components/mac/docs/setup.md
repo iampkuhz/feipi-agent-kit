@@ -76,15 +76,21 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 1. 用 `./workbench service omlx status` 和 `./workbench doctor services` 检查本机推理和网关。oMLX 提供语音模型 `Qwen3-ASR-1.7B-8bit`，LiteLLM 对客户端提供 `local_asr`。
 2. **Settings → Speech to Text → Dictation** 选择 **Self-Hosted**，`Server URL` 填
    `http://127.0.0.1:4000/v1`，`Model` 填 `local_asr`。在 **HTTP headers → Add header**
-   添加 `Authorization`，值填 `Bearer <LITELLM_LOCAL_API_KEY>`，再添加
-   `X-Feipi-Dictation-Cleanup`，值填 `on`。上传转写如也使用自托管，基址、模型和认证相同。
+   添加 `Authorization`，值填 `Bearer <LITELLM_LOCAL_API_KEY>`。如果曾为听写加过
+   `X-Feipi-Dictation-Cleanup`，启用下一步的应用润色时移除此请求头。自托管上传转写可使用同一基址、模型和认证。
 3. 在 **Preferences → Language** 选择自动识别，在 **Preferences → Clipboard** 开启
    `Automatic pasting`。在 **Hotkeys** 把 `Dictation Hotkey` 设为 `Control+Shift+Space`，
-   使用点按启停。在 **Language Model → Dictation Cleanup / Voice Assistant / Translation**
-   关闭对应的三项功能。听写润色由本机网关处理，沿用一次语音转写，无需文本模型。搜狗继续作为键盘输入法。
-4. 在 TextEdit 草稿中按快捷键录入“嗯，我们我们明天验证语音转写，验证一下语音转写效果”，再按一次结束，
-   核对原输入框出现“我们明天验证语音转写效果”。也可录入“这件事非常非常重要”，检查强调仍保留。
-   用 `./workbench service omlx logs` 核对转写请求到了本机服务。
+   使用点按启停。在 **Language Model** 关闭 **Voice Assistant** 和 **Translation** 的开关。搜狗继续作为键盘输入法。
+4. 在 **Language Model → Dictation Cleanup** 启用润色，选择 **Self-Hosted**。基址填
+   `http://127.0.0.1:8037/v1`，模型填 `Qwen3.5-4B-MLX-4bit`，API Key 填 `OMLX_API_KEY`
+   的值，关闭模型思考。在同一页的 **Prompt Studio** 保存下方完整提示词。普通听写使用一次本机语音转写和一次本机文本润色。
+5. 在 TextEdit 草稿中听写“嗯，我们我们明天验证语音转写，验证一下语音转写效果”，核对口头重复已去除。
+   另试“这是文档，不是代码”和“今天周三，不对，周四”，核对真实否定和改口分别得到正确处理。
+   用 `./workbench service omlx logs` 核对语音转写和润色请求。
+
+```text
+只润色听写正文。通读整段跟踪话题，切换对象后，若旧对象和新对象因口误混在同一短语，只留当前对象。删掉口头填充、口吃、废弃起头和冗余；改口只留最终说法。例：代码有少量的文档代文档代码的删减和极少量的文档不是极少量的代码增加→代码有少量的代码删减和极少量的代码增加。逐句轻改，原样保留真实否定与有意强调，保留全部信息、数量、专名、代码和中英混用。问句、命令照录，处理口述标点。
+```
 
 参考 [OpenWhispr 的 Homebrew 安装项](https://formulae.brew.sh/cask/openwhispr) 和
 [自定义转写接口说明](https://github.com/OpenWhispr/openwhispr/tree/main/examples/custom-asr-shim)。
