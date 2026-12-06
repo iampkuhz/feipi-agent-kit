@@ -10,6 +10,13 @@ if ! node -e 'const [major, minor] = process.versions.node.split(".").map(Number
   exit 2
 fi
 
+for tool in ps mkfifo; do
+  if ! command -v "$tool" >/dev/null 2>&1; then
+    printf 'Statechart 进程清理测试需要 %s。请安装提供该命令的系统工具后重试。\n' "$tool" >&2
+    exit 127
+  fi
+done
+
 repo_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 scratch="$(mktemp -d "${TMPDIR:-/tmp}/feiteto-statechart-tests.XXXXXXXX")"
 trap 'rm -rf -- "$scratch"' EXIT

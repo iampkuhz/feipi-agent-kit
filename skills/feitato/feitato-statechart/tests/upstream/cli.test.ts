@@ -102,7 +102,7 @@ for (const name of fs.readdirSync(corpus)) {
   });
 }
 
-function asTlcPrintsOnWindows(text: string) {
+function withCrlfOutsideTlcMessages(text: string) {
   const lines = text.split("\n");
   let depth = 0;
   for (let i = 0; i < lines.length - 1; i++) {
@@ -114,11 +114,11 @@ function asTlcPrintsOnWindows(text: string) {
 }
 
 for (const name of fs.readdirSync(corpus)) {
-  test(`${name} writes the committed chart and report from TLC's output with Windows line ends`, () => {
+  test(`${name} writes the committed chart and report from TLC's output with CRLF line ends`, () => {
     const dir = copyCase(name, (d) => {
       for (const f of fs.readdirSync(d))
         if (f.endsWith(".out"))
-          fs.writeFileSync(path.join(d, f), asTlcPrintsOnWindows(read(path.join(d, f))));
+          fs.writeFileSync(path.join(d, f), withCrlfOutsideTlcMessages(read(path.join(d, f))));
     });
     const r = run(dir);
     assert.equal(r.stderr, "");
@@ -431,7 +431,10 @@ test(
     const closed = once(child, "close");
     while (!fs.existsSync(pidFile) || !read(pidFile)) await sleep(20);
     const ps = spawnSync("ps", ["-o", "ppid=", "-p", read(pidFile)], { encoding: "utf8" });
-    process.kill(Number(ps.stdout), "SIGKILL");
+    assert.equal(ps.status, 0, ps.error?.message ?? ps.stderr);
+    const checkPid = Number(ps.stdout.trim());
+    assert.ok(Number.isSafeInteger(checkPid) && checkPid > 1, "ps must identify the check process");
+    process.kill(checkPid, "SIGKILL");
     const [status] = await closed;
     assert.equal(stderr, "SIGKILL killed the check, so the command wrote nothing.\n");
     assert.equal(status, 2);
@@ -519,7 +522,11 @@ import { spawn, spawnSync } from "node:child_process";
 const args = process.argv.slice(2);
 const dot = args[args.indexOf("-dump") + 2] + ".dot";
 spawnSync("mkfifo", [dot]);
-const command = spawnSync("ps", ["-o", "ppid=", "-p", String(process.ppid)], { encoding: "utf8" }).stdout.trim();
+const ps = spawnSync("ps", ["-o", "ppid=", "-p", String(process.ppid)], { encoding: "utf8" });
+if (ps.status !== 0) throw new Error(ps.error?.message ?? ps.stderr);
+const command = ps.stdout.trim();
+const checkPid = Number(command);
+if (!Number.isSafeInteger(checkPid) || checkPid <= 1) throw new Error("ps must identify the check process");
 spawn(process.execPath, ["-e", ${JSON.stringify(sendWhileRead)}, dot, command, ${JSON.stringify(signal)}, ${JSON.stringify(path.join(corpus, "Login", "graph.dot"))}], { detached: true, stdio: "ignore" }).unref();
 `,
       { mode: 0o755 },

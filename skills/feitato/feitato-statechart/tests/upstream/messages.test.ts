@@ -14,12 +14,12 @@ const tool = (code: number, level: number, ...lines: string[]) =>
 
 const plain = (text: string) => [...plainText(readMessages(text))].join("");
 
-test("TLC output with Windows line ends names the rule that breaks and prints as with Unix ones", () => {
+test("TLC output with CRLF line ends names the rule that breaks and matches LF output", () => {
   const unix = fs.readFileSync(path.join(here, "corpus", "FirstRule", "verdict-1.out"), "utf8");
-  const windows = unix.replaceAll("\n", "\r\n");
-  assert.deepEqual(readVerdict(readMessages(windows)).broke, { kind: "invariant", name: "NotOne" });
-  assert.deepEqual(readVerdict(readMessages(windows)), readVerdict(readMessages(unix)));
-  assert.equal(plain(windows), plain(unix));
+  const crlfOutput = unix.replaceAll("\n", "\r\n");
+  assert.deepEqual(readVerdict(readMessages(crlfOutput)).broke, { kind: "invariant", name: "NotOne" });
+  assert.deepEqual(readVerdict(readMessages(crlfOutput)), readVerdict(readMessages(unix)));
+  assert.equal(plain(crlfOutput), plain(unix));
 });
 
 test("TLC's -tool output prints as plain TLC prints it", () => {

@@ -17,7 +17,7 @@ color: purple
 
 默认先复用本机已验证的依赖。将 `TLA2TOOLS` 设为可读 TLC JAR 的绝对路径，确认 `JAVA` 或 PATH 中的 `java` 是可运行的 Java 11 及以上。任一依赖无法确认时，在启动命令前报告缺项。启动器找不到预置 TLC 时会调用 mise，必要时自动下载 Java 和 TLC。只有确认安装及联网权限都已授权，才允许运行这一分支。
 
-从临时模型目录在 POSIX 环境运行：
+从 macOS 或 Linux 的临时模型目录运行：
 
 ```sh
 if [ ! -f "${TLA2TOOLS:-}" ] || [ ! -r "$TLA2TOOLS" ]; then
@@ -33,15 +33,7 @@ export TLA2TOOLS JAVA
 "$skill_root/scripts/statechart" SPEC.tla --out model-chart
 ```
 
-POSIX 启动器从可用的 Node、Bun 或 Deno 选择运行时。原生 Windows 使用 Node 22.18 至 22.x 或 23.6 及以上。将 `$model_dir` 设为临时模型目录。按同一前置要求用 `Test-Path -LiteralPath $env:TLA2TOOLS -PathType Leaf` 检查 JAR，确认 `$env:JAVA` 或 PATH 中的 `java` 通过 `-version` 检查。先从已加载的 Skill 根解析脚本绝对路径，再进模型目录：
-
-```powershell
-$entry = (Resolve-Path -LiteralPath (Join-Path $skill_root 'scripts/statechart.ts')).Path
-Set-Location -LiteralPath $model_dir
-node --disable-warning=ExperimentalWarning $entry SPEC.tla --out model-chart
-```
-
-两个入口都支持 `--config FILE`、`--view FILE` 和 `--out DIR`。命令中的输出目录必须是新目录或空目录；也可省略，由命令使用模型旁的默认目录。
+启动器从可用的 Node、Bun 或 Deno 选择运行时。命令支持 `--config FILE`、`--view FILE` 和 `--out DIR`。命令中的输出目录必须是新目录或空目录；也可省略，由命令使用模型旁的默认目录。
 
 ## 定义规则和状态
 
