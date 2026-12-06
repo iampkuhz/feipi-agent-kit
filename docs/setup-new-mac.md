@@ -27,7 +27,7 @@ Podman 尚未就绪时，先运行 `./workbench service podman ensure`。它按�
 
 服务端口默认绑定 `127.0.0.1`。LiteLLM 使用 `4000`，PostgreSQL 使用 `5432`，SearXNG 使用 `8873`，Crawl4AI 使用 `11235`，FastMCP 使用 `18080`，OTel 使用 `4317` 和 `4318`。
 
-工作台启动 LiteLLM、SearXNG、Crawl4AI 和 FastMCP 时会等待 HTTP 就绪，最多 10 分钟。超时返回非零并保留容器，可查看 `./workbench service <服务> logs`。随后用实际客户端确认模型调用、搜索或抓取。 [服务验收指南](verification/README.md)
+工作台启动 LiteLLM、SearXNG、Crawl4AI 和 FastMCP 时会等待 HTTP 就绪，最多 10 分钟。超时返回非零并保留容器，可查看 `./workbench service <服务> logs`。HTTP 就绪后，用实际客户端确认模型调用、搜索或抓取。 [服务验收指南](verification/README.md)
 
 修改仓库中的服务配置后，先运行 `./workbench install services` 发布，再运行 `./workbench service <服务> restart` 重建所选服务的容器。LiteLLM 只重建网关容器，PostgreSQL 继续运行。
 
@@ -95,13 +95,13 @@ $HOME/Documents/service-data/
 └── otel/                     # 可重新生成的日志
 ```
 
-需要更换位置时只设置一个根目录，脚本推导子目录。LiteLLM 将下列变量写在 `~/.env`；OTel 仍读取当前 shell 中导出的值：
+更换数据目录只需设置一个根目录，脚本会推导子目录。启动前设置下列变量。LiteLLM 写入 `~/.env`，OTel 在启动终端导出。
 
 ```bash
 export AGENT_SERVICE_DATA_DIR="$HOME/LocalServiceData"
 ```
 
-保存后再启动服务；OTel 的终端需先加载该变量：
+设置后启动所需服务。
 
 ```bash
 ./workbench service litellm up

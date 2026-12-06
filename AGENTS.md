@@ -1,37 +1,36 @@
 # Feipi Agent Kit
 
-个人工作台与 AI 工程助手仓库。仓库入口统一为 `./workbench`。既有 skills / tools / rules / commands 职责保留；Mac、Multica、OpenClaw、OpenClash 集成在 `components/`。
+个人工作台与 AI 工程助手仓库统一从 `./workbench` 进入。保留既有 skills / tools / rules / commands 职责。Mac、Multica、OpenClaw、OpenClash 集成在 `components/`。
 
 ## 强约束
 
 1. **中文优先**：面向用户输出默认简体中文。详见 `rules/global/language.md`。
 2. **规则先行**：先遵循 `rules/` 和 `skills/agent/skills/feipi-skill-govern/`，再实现。
 3. **职责分离**：`skills/`（Agent 能力）| `tools/`（外部服务封装）| `rules/`（行为规范）| `runtimes/`（运行时框架）。
-4. **默认行为优先**。脚本和工具直接采用适合常规场景的默认行为。能由默认行为或现有配置满足的需求，不新增命令行参数、环境变量或配置项。只有调用方确实需要不同且无法自动判断的行为时，才提供最小的配置入口。批量安装默认显示下载与安装进度。
+4. **默认行为优先**。脚本和工具采用适合常规场景的默认行为。仅当现有默认或配置无法满足、调用方确需不同且无法自动判断时，才新增最小的命令行参数、环境变量或配置项。批量安装默认显示下载与安装进度。
 
 ## 规则加载顺序
 
-Agent 启动后按以下顺序加载规则：
+一般任务手工依次加载 `AGENTS.md`、`rules/README.md`、适用规则，再按需读目标 Skill 的 `SKILL.md`。
 
-1. `AGENTS.md`（本文件）— 核心约束与入口
-2. `rules/README.md` — 规则索引
-3. 具体规则文件（如 `rules/global/language.md`）
-4. 目标 skill 的 `SKILL.md`（按需加载）
+编写 Agent 指令时，按 `skills/agent/skills/feipi-skill-govern/references/entry-writing.md`「包内执行引用」写仓内路径和必要章节，按渠道要求提供可点击的交付入口。
 
-编写供 Agent 执行的说明时，按 `skills/agent/skills/feipi-skill-govern/references/entry-writing.md` 的「包内执行引用」写仓内文件路径和必要章节。用户可点击的交付入口按渠道要求提供。
+Pstack/Feiteto 上游核查、迁移或续审时，启用 `$feipi-pstack-migrate-agent-skills-tmp`，从 Skill 根读 `references/intake.md`「接手与开工」。
 
-涉及 pstack 或 Feiteto 的上游核查、迁移和续审时，启用 `$feipi-pstack-migrate-agent-skills-tmp`，从 Skill 根读 `references/intake.md`「接手与开工」。
+Feitato/Pstack 交审、回看或重发按迁移 Skill 根的 `references/handoff.md`「交审交付」，以仓库路径和可复核的 Git diff 交付。禁止为交审打开或激活 VS Code、其他编辑器或图形差异窗口。
 
-Feitato/Pstack 交审、回看和重发以仓库路径和可复核的 Git diff 为审阅入口。禁止为交审打开或激活 VS Code、其他编辑器或图形差异窗口。具体执行按迁移 Skill 的 `references/handoff.md`「交审交付」。
+显式以普通文本启用 `feitato-mode` 时，定位当前项目安装版，单独完整读 `SKILL.md`，再按「选路」单独完整读同版起步 Playbook。读完两份后，首次项目调查、证据访问、写入或测试前补读适用仓规及工具协议，按路线核权。必读项缺失、不可读、身份不符或缺条文时，报准确路径及缺项，停在依赖的决定或动作前。
+
+历史或采样路径先仅作定位。按「选路」处理接手旧会话（Session pickup）、已有采样（Trace forensics，另核附带上下文）及获准的未定方案比较（Prototype）。长轨迹交获准的只读子席。
 
 ## 工具使用协议
 
-操作文件/搜索/测试前先查阅 `docs/governance/tool-usage.md`。使用低 token 成本的命令组合，禁止一次性读取大文件或全量扫描仓库。
+启动阶段，仅可先做定位和加载启动说明（含工具规约）所必需的只读操作。首次实际操作前必须查阅 `docs/governance/tool-usage.md`。使用低 token 成本的命令组合，禁止一次性读取大文件或全量扫描仓库。
 
 ## Skill 路径与平台兼容
 
 - Skill 与脚本不得依赖开发者机器上的绝对路径。由脚本自身位置推导 skill/repo 路径（如 `BASH_SOURCE`、`__file__`、`import.meta.url`）；用户目录、缓存和临时目录从环境变量、系统 API 或显式参数取得。
-- Skill 安装和自带校验需支持 macOS 与 Linux；兼容 macOS 系统 Bash 3.2、BSD 工具及常见 Linux Bash/GNU 工具。平台专属能力必须探测后使用，并提供可理解的跳过或失败信息。
+- 研发环境为 macOS，运行环境为 macOS 和 Linux。Skill 安装和自带校验覆盖这两个平台，兼容 macOS 系统 Bash 3.2、BSD 工具及常见 Linux Bash/GNU 工具。平台专属能力必须探测后使用，并提供可理解的跳过或失败信息。
 - 不把 `rg`、GNU 专属参数或其他非基础工具当作隐含前置条件。确需外部依赖时，先检查依赖并说明如何安装。
 - 测试通过 `mktemp` 或系统临时目录 API 创建唯一目录，只清理本次创建的路径；禁止写入或清理固定的共享临时路径。
 - Skill 治理校验需扫描 skill 的脚本与测试代码；仓库级验收需覆盖 registry 中全部 skills。静态扫描通过不等于已在 macOS 与 Linux 都完成真实运行验证。
@@ -45,10 +44,7 @@ Feitato/Pstack 交审、回看和重发以仓库路径和可复核的 Git diff �
 
 ## 完成定义（DoD）
 
-1. 可追溯：改动与用户目标直接对应
-2. 可验证：必要验证已执行并反馈结果
-3. 文档同步：代码和文档同步更新
-4. 规范一致：遵循 `rules/` 和 AGENTS.md
+改动须对应用户目标，执行必要验证并报告结果，代码和文档同步更新，遵循 `rules/` 和 `AGENTS.md`。
 
 ## 运行与私有边界
 
