@@ -4,6 +4,8 @@
 
 包内 `references/glossary.csv` 存放译写术语。`scripts/` 提供术语加载、扫描、交接检查及历史队列核查，`tests/` 提供源码回归。
 
+看板的当前判断、数据来源和网页入口见 Kit 根的 `docs/maintenance/pstack/progress-view.md`。总控按 `references/intake.md`「刷新可视化进度」执行。
+
 改动后从治理 Skill 根执行 `bash scripts/validate.sh "$target_skill" --require-maintenance`，并运行本包 `tests/run.sh`。从 Kit 根运行 `./workbench install skills --agent codex --skill feipi-pstack-migrate-agent-skills-tmp` 单项安装到项目，再按 `references/verification.md`「复验项目入口」核对实际加载版本。
 
 项目收口并转交未结事项后退出本 Skill。历史批准和在途证据由项目版本记录接续。
