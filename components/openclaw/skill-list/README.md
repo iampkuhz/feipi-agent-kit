@@ -1,6 +1,8 @@
 # Skill installation manifests
 
-这里不保存 skill 源码。每个 `*.json` 独立声明一个 skill 的 Git 来源和安装配置，`bash components/openclaw/scripts/bootstrap.sh` 根据这些文件把对应子目录同步到固定的 `~/.openclaw/skills/<name>`。
+每个 `*.json` 声明一个 skill 的 Git 来源和安装配置，`bash components/openclaw/scripts/bootstrap.sh` 将对应子目录同步到 `~/.openclaw/skills/<name>`。同一个仓库的清单统一引用该仓库的长期主干 `main` 或 `master`。
+
+来源仓库可使用任意开发分支。获准写回源码时，先获取远端主干，将本次改动合入并验证，再推送主干并回读确认本地与远端一致。使用本地仓库作为安装来源时，先同步其本地主干。
 
 最小格式：
 
@@ -38,12 +40,21 @@ bash components/openclaw/scripts/bootstrap.sh
 bash components/openclaw/scripts/bootstrap.sh --manifest skill-list/feipi-video-read-url.json
 ```
 
+按本地仓库检查和安装其已声明的 Skill。从 Agent Kit 根目录运行：
+
+```bash
+bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life/child-growth-diary" --dry-run
+bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life/child-growth-diary" --yes
+```
+
+`--local-repo` 检测 Git 工作树根目录，匹配已声明从该仓库安装的 manifest。预检会读取清单指定的主干和 Skill 路径，并显示目标状态。安装走同一个 bootstrap 流程和 OpenClaw 原生安装命令。
+
 删除 manifest 不会自动删除已安装 skill；卸载属于独立的显式操作，避免清单误删导致 live 状态被破坏。
 
 已在仓库提交 `94fcd48` 删除的专利创新交底 skill 不再列入新机安装清单；旧清单残留会使
 冷安装因不存在的子目录整体失败。此处移除失效声明，不卸载旧机器可能保留的副本。
 
-`feipi-growth-record-diary` 使用本机独立资料库的 Git 来源 `~/Documents/life/child-growth-diary`，不需要发布孩子资料。迁移或从零部署时，先恢复该目录的源码分支；日记与媒体由独立备份恢复，Git 不包含它们。
+`feipi-growth-record-diary`、`feipi-baby-care-query`、`child-care-summary` 和 `child-ledger-backfill` 从 `~/Documents/life/child-growth-diary` 的 `main` 提取已提交的源码，安装时可以保持当前检出的开发分支。先恢复源码仓库，再从独立备份恢复日记、媒体和照护台账。后两项保留原 Workshop 调用名且不参与自动匹配，日报委托给 `feipi-baby-care-query`，补录要求明确的本次授权。首次迁移已存在的 Workshop 副本时，在受管安装成功后用 `openclaw skills workshop archive` 归档旧副本。
 
 本地 Git 来源可显式设置 `setup.useLocalWorkingTree: true`，要求当前分支与 ref 一致，并记录运行源码树 SHA-256；安装不触发 Git 提交。未启用该选项的来源仍按 Git ref 克隆。
 

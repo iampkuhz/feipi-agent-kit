@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "child-ledger-backfill",
+  "source": {
+    "type": "git-subdirectory",
+    "repository": "~/Documents/life/child-growth-diary",
+    "ref": "main",
+    "path": ".agents/skills/child-ledger-backfill"
+  }
+}

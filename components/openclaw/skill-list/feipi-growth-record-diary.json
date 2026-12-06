@@ -4,10 +4,7 @@
   "source": {
     "type": "git-subdirectory",
     "repository": "~/Documents/life/child-growth-diary",
-    "ref": "codex/growth-diary",
+    "ref": "main",
     "path": ".agents/skills/feipi-growth-record-diary"
-  },
-  "setup": {
-    "useLocalWorkingTree": true
   }
 }

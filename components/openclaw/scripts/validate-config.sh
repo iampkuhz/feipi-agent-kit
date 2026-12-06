@@ -40,7 +40,7 @@ jq -e -s '
     and (.name | type == "string" and test("^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$"))
     and (.source.type == "git-subdirectory")
     and (.source.repository | type == "string" and length > 0 and (startswith("-") | not))
-    and (.source.ref | type == "string" and length > 0 and (startswith("-") | not))
+    and (.source.ref == "main" or .source.ref == "master")
     and (.source.path
       | type == "string"
       and length > 0
@@ -55,6 +55,7 @@ jq -e -s '
     and all((.runtime.requiredEnv // [])[]; type == "string" and test("^[A-Z_][A-Z0-9_]*$"))
   )
   and ([.[].name] | length == (unique | length))
+  and (group_by(.source.repository) | all(.[]; map(.source.ref) | unique | length == 1))
 ' "${manifest_files[@]}" >/dev/null
 
 workspace_manifest="$REPO_DIR/templates/workspace/manifest.json"

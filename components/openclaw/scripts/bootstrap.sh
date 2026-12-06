@@ -8,6 +8,7 @@ OPENCLAW_STATE_ROOT="$HOME/.openclaw"
 MANAGED_SKILLS_DIR="$OPENCLAW_STATE_ROOT/skills"
 TEMP_PARENT="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
 MANIFEST_INPUT=""
+LOCAL_REPO_INPUT=""
 DRY_RUN=0
 ASSUME_YES=0
 TEMP_ROOT=""
@@ -17,14 +18,15 @@ usage() {
 用法：
   scripts/bootstrap.sh
   scripts/bootstrap.sh --manifest skill-list/feipi-video-read-url.json
-  scripts/bootstrap.sh [--manifest FILE] [--dry-run] [--yes]
+  scripts/bootstrap.sh --local-repo DIR [--dry-run] [--yes]
 
 默认读取 skill-list/*.json 并同步全部 skill。安装目标不可配置，始终为
 ~/.openclaw/skills/<skill-name>。
 
 参数：
   --manifest FILE  只处理一个仓库内的 skill manifest
-  --dry-run        下载来源并显示计划，不修改 ~/.openclaw/skills
+  --local-repo DIR  检测本地 Git 仓库，只处理声明来自该仓库的 skill
+  --dry-run        校验来源并显示计划，不修改 ~/.openclaw/skills
   --yes            跳过执行前确认；适合非交互调用
   -h, --help       显示帮助
 EOF
@@ -77,6 +79,22 @@ is_safe_subdirectory() {
   [[ "$path_value" != ".." && "$path_value" != ../* ]] || return 1
   [[ "$path_value" != */../* && "$path_value" != */.. ]] || return 1
   [[ "$path_value" != *\\* ]] || return 1
+}
+
+expand_repository_path() {
+  # manifest 的相对路径以 OpenClaw 组件为基准。
+  case "$1" in
+    \~/*) printf '%s/%s\n' "$HOME" "${1#\~/}" ;;
+    ./* | ../*) printf '%s/%s\n' "$REPO_DIR" "$1" ;;
+    *) printf '%s\n' "$1" ;;
+  esac
+}
+
+is_local_working_tree() {
+  local root
+  [[ "$1" == /* ]] || return 1
+  root="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
+  [[ "$root" == "$1" ]]
 }
 
 origin_matches_manifest() {
@@ -184,6 +202,14 @@ while [[ $# -gt 0 ]]; do
       MANIFEST_INPUT="$2"
       shift 2
       ;;
+    --local-repo)
+      if [[ $# -lt 2 || -z "$2" || "$2" == -* ]]; then
+        echo "--local-repo 缺少 Git 工作树目录。" >&2
+        exit 2
+      fi
+      LOCAL_REPO_INPUT="$2"
+      shift 2
+      ;;
     --dry-run)
       DRY_RUN=1
       shift
@@ -204,6 +230,11 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+if [[ -n "$MANIFEST_INPUT" && -n "$LOCAL_REPO_INPUT" ]]; then
+  echo "--manifest 和 --local-repo 请选择其一。" >&2
+  exit 2
+fi
+
 for command_name in git jq shasum python3; do
   if ! command -v "$command_name" >/dev/null 2>&1; then
     echo "未检测到命令：$command_name" >&2
@@ -213,6 +244,19 @@ done
 if [[ "$DRY_RUN" -eq 0 ]] && ! command -v openclaw >/dev/null 2>&1; then
   echo "未检测到 openclaw，无法安装 skill。" >&2
   exit 1
+fi
+
+local_repo=""
+if [[ -n "$LOCAL_REPO_INPUT" ]]; then
+  if ! local_repo="$(cd -- "$LOCAL_REPO_INPUT" >/dev/null 2>&1 && pwd -P)"; then
+    echo "本地仓库目录不可访问：${LOCAL_REPO_INPUT}。请先恢复该源码工作树。" >&2
+    exit 1
+  fi
+  if ! is_local_working_tree "$local_repo"; then
+    echo "请提供本地 Git 工作树的根目录：$local_repo" >&2
+    exit 1
+  fi
+  echo "检测到本地 Git 工作树：$local_repo"
 fi
 
 manifest_files=()
@@ -262,8 +306,17 @@ seen_names="|"
 
 echo "读取 skill manifests 并下载 Git 来源..."
 
+matched_manifests=0
 for manifest_file in "${manifest_files[@]}"; do
   manifest_path="${manifest_file#"$REPO_DIR"/}"
+  if [[ -n "$local_repo" ]]; then
+    selected_source="$(jq -er '.source.repository | strings' "$manifest_file")" || continue
+    selected_source="$(expand_repository_path "$selected_source")"
+    [[ "$selected_source" == /* ]] || continue
+    selected_source="$(cd -- "$selected_source" >/dev/null 2>&1 && pwd -P)" || continue
+    [[ "$selected_source" == "$local_repo" ]] || continue
+    matched_manifests=$((matched_manifests + 1))
+  fi
   if ! jq -e '
     (if has("enabled") then .enabled else true end) as $enabled
     | .version == 1
@@ -311,8 +364,8 @@ for manifest_file in "${manifest_files[@]}"; do
     echo "manifest 中的 Git repository 不安全：$manifest_path" >&2
     exit 1
   fi
-  if [[ "$ref" == -* || "$ref" == *$'\n'* ]]; then
-    echo "manifest 中的 Git ref 不安全：$manifest_path" >&2
+  if [[ "$ref" != main && "$ref" != master && ! "$ref" =~ ^[0-9a-fA-F]{40}$ ]]; then
+    echo "manifest 的 Git ref 必须为 main、master 或固定 commit SHA：$manifest_path" >&2
     exit 1
   fi
   if ! is_safe_subdirectory "$subdirectory"; then
@@ -326,25 +379,25 @@ for manifest_file in "${manifest_files[@]}"; do
     continue
   fi
 
-  # 本地来源跟随当前 HOME 或组件位置；不 eval manifest，不依赖开发者用户名。
-  # shellcheck disable=SC2088
-  case "$repository" in
-    '~/'*) repository="$HOME/${repository#\~/}" ;;
-    ./* | ../*) repository="$REPO_DIR/$repository" ;;
-  esac
+  repository="$(expand_repository_path "$repository")"
   if [[ "$repository" == /* ]]; then
-    repository="$(cd "$repository" && pwd -P)"
+    if ! resolved_repository="$(cd -- "$repository" >/dev/null 2>&1 && pwd -P)"; then
+      echo "无法访问本地 Git 来源：$repository ($manifest_path)。请先恢复该仓库。" >&2
+      exit 1
+    fi
+    repository="$resolved_repository"
   fi
 
   repo_key="$(printf '%s\n%s\n' "$repository" "$ref" | shasum -a 256 | awk '{print substr($1, 1, 20)}')"
   checkout_dir="$TEMP_ROOT/repos/$repo_key"
   if [[ "$use_local_working_tree" == "true" ]]; then
-    if [[ "$repository" != /* || ! -d "$repository/.git" ]]; then
-      echo "useLocalWorkingTree 仅支持声明的本地 Git 仓库。" >&2
+    if ! is_local_working_tree "$repository"; then
+      echo "useLocalWorkingTree 需要本地 Git 工作树根目录：$repository ($manifest_path)" >&2
       exit 1
     fi
-    if [[ "$(git -C "$repository" symbolic-ref --quiet --short HEAD)" != "$ref" ]]; then
-      echo "本地工作树当前分支与 manifest ref 不一致：$manifest_path" >&2
+    current_branch="$(git -C "$repository" symbolic-ref --quiet --short HEAD || true)"
+    if [[ "$current_branch" != "$ref" ]]; then
+      echo "本地工作树分支不匹配：$repository 当前为 ${current_branch:-分离的 HEAD}，$manifest_path 要求 ${ref}。" >&2
       exit 1
     fi
     checkout_dir="$repository"
@@ -360,8 +413,9 @@ for manifest_file in "${manifest_files[@]}"; do
         echo "无法下载 Git commit：$repository @ $ref" >&2
         exit 1
       fi
-    elif ! git clone --quiet --depth 1 --branch "$ref" "$repository" "$checkout_dir"; then
-      echo "无法下载 Git 来源：$repository @ $ref" >&2
+    elif ! git clone --quiet --no-local --depth 1 --branch "$ref" "$repository" "$checkout_dir" \
+      || [[ "$(git -C "$checkout_dir" symbolic-ref --quiet --short HEAD)" != "$ref" ]]; then
+      echo "无法检出 Git 主干分支：$repository @ $ref" >&2
       exit 1
     fi
   fi
@@ -428,6 +482,11 @@ PY
   commits+=("$(git -C "$checkout_dir" rev-parse HEAD)")
   source_tree_hashes+=("$source_tree_hash")
 done
+
+if [[ -n "$local_repo" && "$matched_manifests" -eq 0 ]]; then
+  echo "skill-list/ 中没有声明来自该仓库的 skill：$local_repo" >&2
+  exit 1
+fi
 
 if [[ "${#skill_names[@]}" -eq 0 ]]; then
   echo "没有启用的 skill manifest。"

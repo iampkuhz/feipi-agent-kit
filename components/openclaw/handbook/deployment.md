@@ -154,12 +154,12 @@ openclaw gateway restart
 
 托管浏览器保持直连和严格 SSRF，只为小红书主站与分享短链声明精确域名例外。锁定版 OpenClaw 会拒绝“显式浏览器代理＋严格 SSRF”的组合；不要通过允许整个私有网络解决。Telegram、模型和视频提取仍按各自环境配置使用代理。浏览器若需要登录，由用户在正常浏览器中完成，不导出登录凭据。
 
-`/growth` 使用 `feipi-growth-record-diary`。规则和数据在独立资料库维护，该资料库也是本地 Git skill 来源。换机或变更目录后，先恢复资料库，再核对 `source.repository` 是否指向本机位置。安装器支持 `~/` 和相对于 `components/openclaw/` 的 `./` 或 `../` 路径。 [成长日记安装清单](../skill-list/feipi-growth-record-diary.json)
+`/growth` 使用 `feipi-growth-record-diary`。规则和数据在独立资料库维护，Skill 从该库 `main` 的已提交源码安装。换机或变更目录后，恢复资料库，将本地 `main` 同步到 `origin/main`，再核对 `source.repository` 是否指向本机位置。安装器支持 `~/` 和相对于 `components/openclaw/` 的 `./` 或 `../` 路径。 [成长日记安装清单](../skill-list/feipi-growth-record-diary.json)
 
 从仓库根执行以下命令。
 
 ```bash
-bash components/openclaw/scripts/bootstrap.sh --manifest skill-list/feipi-growth-record-diary.json
+bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life/child-growth-diary"
 ./workbench install openclaw
 ```
 

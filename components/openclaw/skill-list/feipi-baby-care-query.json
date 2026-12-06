@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "feipi-baby-care-query",
+  "source": {
+    "type": "git-subdirectory",
+    "repository": "~/Documents/life/child-growth-diary",
+    "ref": "main",
+    "path": ".agents/skills/feipi-baby-care-query"
+  }
+}

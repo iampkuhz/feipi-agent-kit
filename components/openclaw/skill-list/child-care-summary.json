@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "child-care-summary",
+  "source": {
+    "type": "git-subdirectory",
+    "repository": "~/Documents/life/child-growth-diary",
+    "ref": "main",
+    "path": ".agents/skills/child-care-summary"
+  }
+}
