@@ -28,6 +28,9 @@ model_list:
 # LiteLLM 1.81.x 的 Playground / Team 配置读取路径会直接对其调用 `.get(...)`，
 # 从而触发 `'NoneType' object has no attribute 'get'`。
 litellm_settings:
+  # 仅整理带 X-Feipi-Dictation-Cleanup: on 请求头的 local_asr 文本。
+  callbacks:
+    - dictation_cleanup.callback
   success_callback: []
   failure_callback: []
   default_team_settings: {}

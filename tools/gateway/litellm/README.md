@@ -37,7 +37,7 @@
 
 ## 本地应用接入
 
-- OpenWhispr 的 Self-Hosted 听写基址填 `http://127.0.0.1:4000/v1`，模型填 `local_asr`。在 HTTP Headers 添加 Authorization，值填 `Bearer <LITELLM_LOCAL_API_KEY>`。上传转写如也使用自托管，使用同一套设置。
+- OpenWhispr 的 Self-Hosted 听写基址填 `http://127.0.0.1:4000/v1`，模型填 `local_asr`。在 HTTP Headers 添加 `Authorization: Bearer <LITELLM_LOCAL_API_KEY>` 和 `X-Feipi-Dictation-Cleanup: on`。网关在一次语音转写后用文本规则删除明显的口头填充词、重复起头和部分重复分句，保留有意强调、引文及其他有意义的内容。该规则无法可靠判断含蓄的同义复述。响应头 `X-Feipi-Dictation-Cleanup` 为 `applied` 表示文本有改动，为 `unchanged` 表示保留原文。上传转写、OpenClaw 和脚本默认返回原始文本。
 - Easydict 的 OpenAI 服务把 API Endpoint 设为 `http://127.0.0.1:4000/v1/chat/completions`，模型列表和使用模型设为 `local_llm`，API Key 使用 `LITELLM_LOCAL_API_KEY`。
 - Neovim 从交互 Shell 读取网关基址、`local_llm` 和本地虚拟密钥。新进程会读取新配置。
 - 视频 Skill 和 OpenClaw 语音转写读取进程环境中的 `LITELLM_BASE_URL` 与 `LITELLM_LOCAL_API_KEY`。OpenClaw 的后台环境由原生网关安装入口刷新。

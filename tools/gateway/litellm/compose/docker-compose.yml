@@ -80,6 +80,8 @@ services:
       - "--use_prisma_db_push"
     volumes:
       - ../config/config.yaml:/app/config.yaml:ro
+      # 在返回听写转写结果时就地清理文本。
+      - ../config/dictation_cleanup.py:/app/dictation_cleanup.py:ro
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:4000/health/readiness', timeout=3).read()\""]
       interval: 30s

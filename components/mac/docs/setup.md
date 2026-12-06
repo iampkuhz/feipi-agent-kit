@@ -76,13 +76,15 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 1. 用 `./workbench service omlx status` 和 `./workbench doctor services` 检查本机推理和网关。oMLX 提供语音模型 `Qwen3-ASR-1.7B-8bit`，LiteLLM 对客户端提供 `local_asr`。
 2. **Settings → Speech to Text → Dictation** 选择 **Self-Hosted**，`Server URL` 填
    `http://127.0.0.1:4000/v1`，`Model` 填 `local_asr`。在 **HTTP headers → Add header**
-   添加 `Authorization`，值填 `Bearer <LITELLM_LOCAL_API_KEY>`。上传转写如也使用自托管，使用同一套设置。
+   添加 `Authorization`，值填 `Bearer <LITELLM_LOCAL_API_KEY>`，再添加
+   `X-Feipi-Dictation-Cleanup`，值填 `on`。上传转写如也使用自托管，基址、模型和认证相同。
 3. 在 **Preferences → Language** 选择自动识别，在 **Preferences → Clipboard** 开启
    `Automatic pasting`。在 **Hotkeys** 把 `Dictation Hotkey` 设为 `Control+Shift+Space`，
    使用点按启停。在 **Language Model → Dictation Cleanup / Voice Assistant / Translation**
-   关闭对应的三项功能。搜狗继续作为键盘输入法。
-4. 在 TextEdit 草稿中按快捷键录一条含中英文术语的短句，再按一次结束，核对文字出现在
-   原输入框。用 `./workbench service omlx logs` 核对转写请求到了本机服务。
+   关闭对应的三项功能。听写润色由本机网关处理，沿用一次语音转写，无需文本模型。搜狗继续作为键盘输入法。
+4. 在 TextEdit 草稿中按快捷键录入“嗯，我们我们明天验证语音转写，验证一下语音转写效果”，再按一次结束，
+   核对原输入框出现“我们明天验证语音转写效果”。也可录入“这件事非常非常重要”，检查强调仍保留。
+   用 `./workbench service omlx logs` 核对转写请求到了本机服务。
 
 参考 [OpenWhispr 的 Homebrew 安装项](https://formulae.brew.sh/cask/openwhispr) 和
 [自定义转写接口说明](https://github.com/OpenWhispr/openwhispr/tree/main/examples/custom-asr-shim)。
