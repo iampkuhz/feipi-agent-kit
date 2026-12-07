@@ -26,6 +26,7 @@ from rollback import rollback_on_failure
 from feitato import install_feitato, doctor_feitato
 from agent_config import (MODES, current_project, initialize_project, installation_lock,
                           profile_mappings, profile_receipt, profile_updates, session_brief, write_atomic)
+from local_gate import run_local_gate
 
 HOME = Path.home()
 STATE = HOME / '.local/state/feipi-workbench'
@@ -512,6 +513,12 @@ def main():
     session_parser = sub.add_parser('session', help='为指定项目生成一次性会话简报')
     session_parser.add_argument('mode', choices=MODES)
     session_parser.add_argument('path', nargs='?', type=Path, default=Path.cwd())
+    session_parser.add_argument('--base', help='只读审阅的基线提交')
+    session_parser.add_argument('--head', help='只读审阅的候选提交')
+    verify_parser = sub.add_parser('verify', help='在本机独立副本中运行指定提交的项目 Gate')
+    verify_parser.add_argument('--project', type=Path, default=Path.cwd(), help='项目目录，默认当前 Git 项目')
+    verify_parser.add_argument('--head', required=True, help='待验收的本地提交或引用')
+    verify_parser.add_argument('command', nargs=argparse.REMAINDER, metavar='-- 命令 [参数 ...]')
     service_parser = sub.add_parser('service', help='管理工作台托管的本地服务')
     services = service_parser.add_subparsers(dest='component', required=True)
     for component, actions in SERVICE_ACTIONS.items():
@@ -553,7 +560,13 @@ def main():
             project, _ = current_project(ROOT, a.path)
             print(f'项目绑定一致，入口可定位：{project}')
     elif a.action == 'session':
-        session_brief(ROOT, a.path, a.mode)
+        if (a.base is not None or a.head is not None) and (a.mode != 'review' or a.base is None or a.head is None):
+            session_parser.error('--base 和 --head 须在 review 模式下同时提供')
+        session_brief(ROOT, a.path, a.mode, base=a.base, head=a.head)
+    elif a.action == 'verify':
+        if len(a.command) < 2 or a.command[0] != '--':
+            verify_parser.error('请在 -- 后提供项目 Gate 命令')
+        return run_local_gate(a.project, a.head, a.command[1:])
     elif a.action == 'service':
         arguments = [a.operation]
         if getattr(a, 'log_scope', None):

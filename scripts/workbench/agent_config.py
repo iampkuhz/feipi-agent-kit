@@ -80,18 +80,28 @@ def profile_updates(pairs, receipt, codex_home):
     return updates
 
 
-def git(project, *args):
+def git(project, *args, env=None):
     return subprocess.run(['git', '-C', str(project), *args], check=False,
-                          text=True, capture_output=True)
+                          text=True, capture_output=True, env=env)
 
 
-def project_identity(path):
-    result = git(path, 'rev-parse', '--show-toplevel')
+def commit_sha(project: Path, ref: str, *, env=None) -> str:
+    result = git(project, '--no-replace-objects', 'rev-parse', '--verify', '--end-of-options',
+                 ref + '^{commit}', env=env)
+    if result.returncode:
+        raise ValueError(f'无法从本机 Git 仓库解析提交：{ref}')
+    return result.stdout.strip()
+
+
+def project_identity(path, *, env=None, allow_no_origin=False):
+    result = git(path, 'rev-parse', '--show-toplevel', env=env)
     if result.returncode:
         raise ValueError('请从 Git 项目内运行，或传入项目目录')
     project = Path(result.stdout.strip()).resolve()
-    origin = git(project, 'config', '--local', '--get', 'remote.origin.url')
+    origin = git(project, 'config', '--local', '--get', 'remote.origin.url', env=env)
     if origin.returncode:
+        if allow_no_origin and origin.returncode == 1:
+            return project, str(project)
         raise ValueError('项目缺少可匹配的 origin')
     remote = origin.stdout.strip()
     if '://' in remote:
@@ -100,6 +110,8 @@ def project_identity(path):
     else:
         match = re.fullmatch(r'(?:[^@:\s]+@)?([^:\s]+):([^\s]+)', remote)
         host, remote_path = match.groups() if match else (None, '')
+    if allow_no_origin and not host:
+        return project, str(project)
     identity = (str(host)+'/'+remote_path.strip('/').removesuffix('.git')).lower()
     return project, identity
 
@@ -158,10 +170,11 @@ def current_project(source, path):
     return project, desired
 
 
-def session_brief(source, path, mode):
+def session_brief(source, path, mode, *, base=None, head=None):
     project, config = current_project(source, path)
     instructions = (source/'templates/agent'/(mode+'.md')).read_text().strip()
     profile = MODES[mode]
+    commits = (commit_sha(project, base), commit_sha(project, head)) if base is not None else None
     if mode == 'review':
         options = ['--sandbox', 'read-only', '--ask-for-approval', 'never']
     else:
@@ -172,6 +185,12 @@ def session_brief(source, path, mode):
     print(f'目标 checkout：{project}')
     for key, label in ENTRY_LABELS.items():
         print(f'- {label}：`{config["entries"][key]}`')
+    if commits is not None:
+        base_sha, head_sha = commits
+        print(f'- 审阅基线：`{base_sha}`')
+        print(f'- 审阅候选：`{head_sha}`')
+        print(f'- 限定差异：`git --no-replace-objects diff {base_sha} {head_sha} --`')
+        print(f'- 候选文件：用 `git --no-replace-objects show {head_sha}:<路径>` 读取提交中的版本。')
     print(f'\n{instructions}\n')
     print('从本轮用户输入获取任务、候选与权限。本简报不代替项目规则或验收身份。')
     print(f'\nCodex CLI 启动建议\n\n```bash\n{command}\n```')

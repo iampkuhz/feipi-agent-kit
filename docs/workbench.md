@@ -51,6 +51,29 @@
 
 新增项目时，在 `templates/agent/projects.json` 登记相对于目标项目根目录的四个入口。每个 checkout 或 worktree 都要初始化，且绑定路径必须被 Git 忽略。`project init` 保留内容相同的绑定及其时间戳。`project doctor` 报告过期绑定，重新初始化即可刷新。Profile 更新用 `install codex` 发布。命令会报告同名个人配置、本机漂移、路径越界或未知项目。项目要随仓分发 Skill 时，见 [单项项目安装](agent-handbook.md#安装或更新-skill)。
 
+### 在本机独立审阅和验证
+
+在跨版本升级、权限变更或正式交付前，先确定基线和候选提交。两个提交都须在目标项目的本机 Git 仓库中可读。以当前项目的最近一次提交为例：
+
+```bash
+base=$(git rev-parse --verify 'HEAD^')
+candidate=$(git rev-parse --verify HEAD)
+./workbench session review . --base "$base" --head "$candidate"
+```
+
+运行简报末尾的命令，开一个独立的 Codex CLI 会话，再把简报交给该会话。简报中的差异和文件读取指令使用完整提交 SHA。启动参数将本地命令限制为只读，并关闭扩权审批。需要限制远程写入时，审阅会话也须停用有写权限的连接器。
+
+项目 Gate 需要写测试产物时，用同一个候选 SHA 在本机运行。确保本机 `codex sandbox --help` 提供 `--permission-profile`。下面以 Kit 的 Harness 检查为例，在 `--` 后填入目标项目规定的 Gate 命令。
+
+```bash
+receipt=$(mktemp)
+./workbench verify --head "$candidate" -- bash scripts/harness/doctor.sh > "$receipt"
+```
+
+`verify` 用本机 Codex CLI 的沙箱直接运行命令。它从候选提交创建一次性 Git 副本，写入限于本轮临时目录，网络关闭。副本没有 Git 远端。Gate 日志写到标准错误，标准输出给出候选 SHA、命令、环境版本与退出码。退出码为 `0` 表示该命令成功。需要联网、私有数据或连接器的 Gate 按项目已有入口验收。
+
+按项目规则把回执连同验收身份写入现有记录。候选提交变化后，以新的 SHA 复跑受影响的检查。
+
 ### 从需求推进到合入 Kit 主干
 
 在本项目 checkout 先运行 `./workbench project init .`、`./workbench install feitato .`，再用对应的 `project doctor` 和 `doctor feitato` 核对绑定、套件和角色。Kit 的两个项目角色与套件模板使用同一份内容，修改模板时同步项目角色。
@@ -78,6 +101,8 @@ Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来�
 | `workbench project init [目录]` | 从项目 Git 根目录生成本机配置。省略目录时使用调用位置 |
 | `workbench project doctor [目录]` | 只读检查项目身份、配置版本与现有入口 |
 | `workbench session <模式> [目录]` | 生成 `develop / review / verify` 会话简报和 Codex CLI 启动命令 |
+| `workbench session review [目录] --base <基线> --head <候选>` | 生成固定两个提交的只读审阅简报 |
+| `workbench verify --head <候选> [--project <目录>] -- <命令> [参数]` | 在本机临时副本中运行已提交候选的 Gate，输出 JSON 回执并返回退出码 |
 | `workbench service <服务> <操作>` | 管理工作台托管的服务，见下表 |
 
 `--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。两个筛选项可分别使用，也可组合。用户级安装会跳过 `install-scope: project`。常规安装跳过 Feitato，单项安装也会拒绝 Feitato 成员。使用 `workbench install skills --skill <已注册名称>` 单项安装其他项目级 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。

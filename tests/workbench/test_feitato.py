@@ -93,6 +93,7 @@ class FeitatoInstallTests(unittest.TestCase):
         kit = self.base/'kit'
         for relative in (
             'workbench', 'scripts/workbench/main.py', 'scripts/workbench/agent_config.py',
+            'scripts/workbench/local_gate.py',
             'scripts/workbench/feitato.py', 'scripts/workbench/rollback.py',
             'templates/agent/roles/feitato_worker.toml', 'templates/agent/roles/feitato_comment_reviewer.toml',
             'scripts/package_skill.py', 'scripts/harness/validate_registry.py',

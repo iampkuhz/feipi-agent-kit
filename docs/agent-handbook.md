@@ -40,7 +40,7 @@
 | [`feitato_worker`](../templates/agent/roles/feitato_worker.toml) | `.agents/skills/feitato-mode/worker.md` | 安装副本中的规约绝对路径、指定入口和路线、候选、读写范围及验收条件 |
 | [`feitato_comment_reviewer`](../templates/agent/roles/feitato_comment_reviewer.toml) | `.agents/skills/feitato-review-code-comments/references/comment-review.md` | 同版 Worker 规约和注释审阅参考的绝对路径、限定文件或 diff、授权范围 |
 
-Codex 根据项目角色配置按名称发现角色，执行规约随各自 Skill 更新。仅委派审阅时给只读任务。若需要宿主强制只读，使用项目的只读审阅入口启动父会话。 [Codex 自定义子 Agent](https://learn.chatgpt.com/docs/agent-configuration/subagents#custom-agents)
+Codex 根据项目角色配置按名称发现角色，执行规约随各自 Skill 更新。仅委派审阅时给只读任务。若需要宿主强制只读，先启动独立的只读会话并绑定候选提交。需要写入的项目 Gate 在一次性副本中执行。 [本机独立审阅和验证](workbench.md#在本机独立审阅和验证) [Codex 自定义子 Agent](https://learn.chatgpt.com/docs/agent-configuration/subagents#custom-agents)
 
 ## 阅读安装结果
 
