@@ -27,7 +27,7 @@
 
 固定来源为 pstack Git `41e400932eca14f289e7db717a70455256b6d388` 下 `pstack/skills/poteto-mode/playbooks/runtime-forensics.md` L3–L11、同目录 `trace-forensics.md`、`perf-issue.md`，以及 `hillclimb.md` L8 的测量工件和回归门禁。查仓内实际选路见 [Feiteto Mode](../../skills/feitato/feitato-mode/SKILL.md)，查上游身份与检索方法见 [pstack 上游术语与对象索引](../../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/references/upstream-terminology.md)。
 
-测量口径与报告见 [Benchmark 核验](../../skills/feitato/feitato-verify-benchmarks/SKILL.md)和 [解释数字的原则](../../skills/feitato/principle-explain-the-number/SKILL.md)。
+测量口径与报告见 [Benchmark 核验](../../skills/feitato/feitato-verify-benchmarks/SKILL.md)和 [解释数字的原则](../../skills/feitato/feitato-mode/references/principles/explain-the-number.md)。
 
 ## Skill、派工与证据
 
@@ -35,7 +35,7 @@
 | --- | --- |
 | Skill、`SKILL.md`、Playbook、Reference | **Skill** 有包根 `SKILL.md` 与宿主元数据。**Playbook** 是包内的执行路线。**Reference** 在相应动作处按需读取。跨 Skill 写准确 ID，包内执行引用写包根可达路径。 |
 | control skill、`$control-ui`、`$control-cli` | 上游控制能力的分支总称。Kit 中 Web UI、IDE、Electron 用 [`$feitato-control-ui`](../../skills/feitato/feitato-control-ui/SKILL.md)，交互 CLI、TUI 用 [`$feitato-control-cli`](../../skills/feitato/feitato-control-cli/SKILL.md)。 |
-| guard-the-context-window、`$principle-guard-the-context-window` | 上游简称与独立原则 Skill 的准确 ID。处理大工件时由获准角色约简，主会话留可追溯的发现。 |
+| guard-the-context-window、`$principle-guard-the-context-window` | 上游简称与旧调用名。现从 Feitato Mode 原则索引读取相应参考。处理大工件时由获准角色约简，主会话留可追溯的发现。 |
 | context window、fan-out、Subagents、subagent、reasoning level、main thread | **上下文窗口**是会话可用的上下文容量。**fan-out** 把可独立执行的工作分给多个角色。**subagent（子 Agent）**按授权范围工作并回交摘要和证据，按任务与宿主选 **reasoning level（推理级别）**。**main thread** 是负责当前任务的主会话。`Subagents` 也是上游 Poteto Mode 的章节名。 |
 | 待接通候选 | 候选版本存在，实际宿主尚未完成安装或调用验证。分别核对 registry、Skill 正文和当前宿主。 |
 | 同题竞案、cross-judge | 候选席共用同一任务和只读背景，各持独立写入位置。**cross-judge** 是独立只读评委。跨厂商或盲评有硬性要求时，分别核对实际模型归属和候选去标识结果。 |
@@ -44,7 +44,7 @@
 
 对象边界参照 [Skill 治理术语](../../skills/agent/skills/feipi-skill-govern/maintenance/terminology.md)、[Feiteto Mode 术语](../../skills/feitato/feitato-mode/maintenance/terminology.md)和 [pstack 上游术语与对象索引](../../skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp/references/upstream-terminology.md)。
 
-派工、入口和竞案的实际用法见 [上下文管理](../../skills/feitato/principle-guard-the-context-window/SKILL.md)、[Feitato 导航](../../skills/feitato/feitato-navigate-feitato/SKILL.md)、[Feature](../../skills/feitato/feitato-mode/playbooks/feature.md)和 [同题竞案](../../skills/feitato/feitato-compare-candidates/SKILL.md)。
+派工、入口和竞案的实际用法见 [上下文管理](../../skills/feitato/feitato-mode/references/principles/guard-the-context-window.md)、[Feitato 导航](../../skills/feitato/feitato-navigate-feitato/SKILL.md)、[Feature](../../skills/feitato/feitato-mode/playbooks/feature.md)和 [同题竞案](../../skills/feitato/feitato-compare-candidates/SKILL.md)。
 
 ## 验证与会话回顾
 
@@ -52,8 +52,8 @@
 | --- | --- | --- |
 | feature map、Doctor | **功能地图**按真实用户入口列功能和可执行步骤。**Doctor** 在驱动前只读核查验证实例身份、状态及前置条件。 | [创建项目验证](../../skills/feitato/feitato-create-verification-skill/SKILL.md)、[维护项目验证](../../skills/feitato/feitato-maintain-verification-skill/SKILL.md) |
 | 同步提交、同步点、反例 | **同步提交**是最近一次确认验证描述与覆盖代码一致的 Git 提交。**反例**是违反待验证性质的输入或动作序列。 | [创建形式验证](../../skills/feitato/feitato-create-formal-verification-skill/SKILL.md)、[维护形式验证](../../skills/feitato/feitato-maintain-formal-verification-skill/SKILL.md) |
-| Eval | 用可观察的实际任务表现和预先设定的判据评估行为。涉及性能主张时另核测量证据。 | [Skill 行为评估](../../skills/agent/skills/feipi-skill-govern/references/development-layout.md#evals)、[解释数字的原则](../../skills/feitato/principle-explain-the-number/SKILL.md) |
-| 代理证据、确定性复核、可独立验证 | 时间戳、自述、旧缓存或仅编译成功，至多间接反映待验行为。**确定性复核**能用相同输入重跑并检查同一结果。**可独立验证**要求第三方能用原始证据和判据复核。 | [实证原则](../../skills/feitato/principle-prove-it-works/SKILL.md)、[明确任务](../../skills/feitato/feitato-sharpen-task/SKILL.md) |
+| Eval | 用可观察的实际任务表现和预先设定的判据评估行为。涉及性能主张时另核测量证据。 | [Skill 行为评估](../../skills/agent/skills/feipi-skill-govern/references/development-layout.md#evals)、[解释数字的原则](../../skills/feitato/feitato-mode/references/principles/explain-the-number.md) |
+| 代理证据、确定性复核、可独立验证 | 时间戳、自述、旧缓存或仅编译成功，至多间接反映待验行为。**确定性复核**能用相同输入重跑并检查同一结果。**可独立验证**要求第三方能用原始证据和判据复核。 | [实证原则](../../skills/feitato/feitato-mode/references/principles/prove-it-works.md)、[明确任务](../../skills/feitato/feitato-sharpen-task/SKILL.md) |
 | 可逆原型 | 在原授权和任务范围内试做，用实际观察判断可验证的方案分岔，试后可撤回。 | [明确任务](../../skills/feitato/feitato-sharpen-task/SKILL.md) |
 | 本人消息锚点、待用户决定 | **本人消息锚点**取本次回顾请求前最近一条本人用户消息。排除宿主通知、工具和其他角色的输出。**待用户决定**保留仍未解决且确须用户处理的事项与有效选项。 | [文字回顾](../../skills/feitato/feitato-recap-session/SKILL.md)、[视频回顾](../../skills/feitato/feitato-recap-session-video/SKILL.md) |
 

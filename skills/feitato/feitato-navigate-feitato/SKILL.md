@@ -14,7 +14,7 @@ color: default
 ## 查实际入口
 
 1. 从实际 Kit 项目读 `skills/registry.yaml`，核对 exact Skill ID、`SKILL.md` 和当前宿主是否加载该入口。正式已登记但当前未加载时，说明安装或刷新条件。对隔离候选，只读获准清单，标为候选且待登记或发布。宿主能力未见入口时，说明缺少什么，给获准的本地下一步。
-2. Playbook 从 `$feitato-mode` 的「选路」找到并读命中文件。原则查同一入口的「原则索引」，按决定选用并核精确入口。Playbook 使用任务描述选路，原则作为具体决策条件；独立 Skill 按宿主实际调用方式。已有正文优先于本页索引。
+2. Playbook 从 `$feitato-mode` 的「选路」找到并读命中文件。工程原则和 TypeScript 实践从同一入口的「原则索引」定位参考文件。用户点名旧原则命令时，给一个通过 `$feitato-mode` 描述任务的起步提示。独立 Skill 按宿主实际调用方式。
 3. 安装和配置查仓库 `docs/workbench.md` 与实际 `./workbench` 帮助，核登记范围和宿主；仅在用户要求安装时写入。只在角色配置影响当前答案时核实际模型、推理选项和宿主限制。需要项目可执行验真入口时查 `$feitato-create-verification-skill`；已有 harness 或 formal verification 入口时先读实际条款。
 
 ## 快速选路

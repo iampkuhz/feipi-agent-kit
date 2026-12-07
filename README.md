@@ -29,7 +29,7 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 
 ## Skills
 
-仓库 Skill 明确声明自动匹配或仅显式调用，并随包提供 Cursor Custom Mode 徽章和 Codex 图标。宿主字段见[治理规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)。Codex 母版与选图方法见[图标素材库](assets/skill-icons/README.md)。
+用 `$feitato-mode` 启用工程协作。工程原则和 TypeScript 实践随 Mode 安装，由 Agent 按任务读取。已有项目运行 `./workbench install feitato <项目目录>` 升级，安装器会移除这 25 个旧的受管入口。详见[原则索引](skills/feitato/feitato-mode/SKILL.md#原则索引)和[宿主配置规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)。
 
 | Skill | 用途 |
 |-------|------|

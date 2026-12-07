@@ -1,7 +1,8 @@
-"""Check the packaged Babysit and worktree-cleanup routes in the Feiteto source tree."""
+"""核对 Feiteto Mode 入口、执行路线和包内原则引用。"""
 
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -17,6 +18,7 @@ WATCHER_FILES = (
     "scripts/watch-pr/render.ts",
     "scripts/watch-pr/types.ts",
 )
+PRINCIPLE_PATH = re.compile(r"`(?:feitato-mode/)?(references/(?:principles/[a-z0-9-]+|typescript-[a-z]+)\.md)`")
 
 
 def read_document(relative_path):
@@ -52,8 +54,27 @@ def check_routes(governance_scripts):
     print("[PASS] watcher 的同包运行依赖完整")
 
 
+def check_principle_references():
+    principles = {path.relative_to(SKILL_ROOT).as_posix()
+                  for path in (SKILL_ROOT / "references/principles").glob("*.md")}
+    indexed = set(PRINCIPLE_PATH.findall(read_document("SKILL.md")))
+    if indexed != principles | {"references/typescript-practices.md"}:
+        raise ValueError("原则索引须覆盖全部原则和 TypeScript 实践")
+
+    documents = [*SKILL_ROOT.parent.glob("*/SKILL.md"), *SKILL_ROOT.glob("playbooks/*.md"),
+                 *SKILL_ROOT.glob("references/**/*.md")]
+    for document in documents:
+        text = document.read_text(encoding="utf-8")
+        if re.search(r"`\$(?:principle-[a-z0-9-]+|feitato-apply-typescript-practices)`", text):
+            raise ValueError(f"运行入口仍引用已退役的命令：{document}")
+        for relative_path in PRINCIPLE_PATH.findall(text):
+            read_document(relative_path)
+    print(f"[PASS] {len(principles)} 条原则、TypeScript 实践及调用路径完整")
+
+
 if __name__ == "__main__":
     try:
         check_routes(Path(sys.argv[1]))
+        check_principle_references()
     except (ImportError, OSError, ValueError) as error:
         sys.exit(f"[FAIL] {error}")

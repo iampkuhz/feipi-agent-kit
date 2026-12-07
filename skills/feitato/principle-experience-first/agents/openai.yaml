@@ -1,7 +1,0 @@
-version: 1
-interface:
-  display_name: "以用户体验为先"
-  short_description: "产品、UX 或功能范围要取舍时，优先选择让用户用起来更好的做法。宁可少交几项，也要打磨到位。"
-  default_prompt: "请用 $principle-experience-first 核对此项工作。"
-policy:
-  allow_implicit_invocation: false

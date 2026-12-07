@@ -1,7 +1,0 @@
-version: 1
-interface:
-  display_name: "TypeScript 实践"
-  short_description: "读或改 .ts、.tsx 时应用 TypeScript 的类型建模、数据边界、控制流、测试和日志规则。"
-  default_prompt: "请用 $feitato-apply-typescript-practices 处理本次核查。"
-policy:
-  allow_implicit_invocation: false

@@ -74,43 +74,43 @@ color: yellow
 
 ## 原则索引
 
-作决定前按下列触发选原则，从宿主直接定位其行内 ID，完整读对应叶 Skill。缺入口、身份不符或正文不可读时，记缺项，停在依赖该原则的决定前，继续有依据的工作，并交代停点和恢复条件。答复只点名本会话完整读过且改变决定的原则，说清它改变的选择。
+按下列触发选择原则。原则路径从当前安装的 Feitato Mode 根解析，作决定前完整读取命中的文件。文件缺失或不可读时，记录缺项，停在依赖它的决定前，继续有依据的工作并交代恢复条件。答复只点名本会话已读且改变决定的原则。
 
 ### 核心
 
-- 重构、估算 diff 或准备加抽象、层级、信号传递时，按 `$principle-laziness-protocol`。
-- 写逻辑前，按 `$principle-foundational-thinking`。
-- 把新要求接入现有设计时，按 `$principle-redesign-from-first-principles`。
-- 基于同一前提的两种或更多修法卡在同一道门禁时，按 `$principle-attack-the-premise`。
-- 安排新增、重构或重写的先后时，按 `$principle-subtract-before-you-add`。
-- 审查或设计难追踪的代码时，按 `$principle-minimize-reader-load`。
-- 重写或迁移有明确阶段边界时，按 `$principle-outcome-oriented-execution`。
-- 取舍产品、用户体验或功能范围时，按 `$principle-experience-first`。
-- 遇到缺少先例的交互或架构决策时，按 `$principle-exhaust-the-design-space`。
-- 任务有一定规模或复杂度时，按 `$principle-build-the-lever`。
+- 重构、估算 diff 或准备加抽象、层级、信号传递时，按 `references/principles/laziness-protocol.md`。
+- 写逻辑前，按 `references/principles/foundational-thinking.md`。
+- 把新要求接入现有设计时，按 `references/principles/redesign-from-first-principles.md`。
+- 基于同一前提的两种或更多修法卡在同一道门禁时，按 `references/principles/attack-the-premise.md`。
+- 安排新增、重构或重写的先后时，按 `references/principles/subtract-before-you-add.md`。
+- 审查或设计难追踪的代码时，按 `references/principles/minimize-reader-load.md`。
+- 重写或迁移有明确阶段边界时，按 `references/principles/outcome-oriented-execution.md`。
+- 取舍产品、用户体验或功能范围时，按 `references/principles/experience-first.md`。
+- 遇到缺少先例的交互或架构决策时，按 `references/principles/exhaust-the-design-space.md`。
+- 任务有一定规模或复杂度时，按 `references/principles/build-the-lever.md`。
 
 ### 架构
 
-- 写含状态、多分支或跨文件重复假定同一数据形状的逻辑时，按 `$principle-model-the-domain`。
-- 接入校验、错误处理或框架适配器时，按 `$principle-boundary-discipline`。
-- 在有类型的语言中设计类型或签名时，按 `$principle-type-system-discipline`。
-- 设计可能崩溃或重试的命令、生命周期步骤或循环时，按 `$principle-make-operations-idempotent`。
-- 旧调用方仍在用时引入新内部 API，按 `$principle-migrate-callers-then-delete-legacy-apis`。
-- 并发角色可能改同一文件、branch、key 或对象时，按 `$principle-separate-before-serializing-shared-state`。
+- 写含状态、多分支或跨文件重复假定同一数据形状的逻辑时，按 `references/principles/model-the-domain.md`。
+- 接入校验、错误处理或框架适配器时，按 `references/principles/boundary-discipline.md`。
+- 在有类型的语言中设计类型或签名时，按 `references/principles/type-system-discipline.md`。读写 TypeScript 代码时，按 `references/typescript-practices.md`。
+- 设计可能崩溃或重试的命令、生命周期步骤或循环时，按 `references/principles/make-operations-idempotent.md`。
+- 旧调用方仍在用时引入新内部 API，按 `references/principles/migrate-callers-then-delete-legacy-apis.md`。
+- 并发角色可能改同一文件、branch、key 或对象时，按 `references/principles/separate-before-serializing-shared-state.md`。
 
 ### 验证
 
-- 宣布任务完成前，按 `$principle-prove-it-works`。
-- 调试时，按 `$principle-fix-root-causes`。
-- 推进多步骤工作或编排 commit、PR 时，按 `$principle-sequence-verifiable-units`。
-- 新增、修改或保留测试时，按 `$principle-test-behavior-not-implementation`。
-- 测量前，以及采信、报告或据实测数字行动前，按 `$principle-explain-the-number`。
+- 宣布任务完成前，按 `references/principles/prove-it-works.md`。
+- 调试时，按 `references/principles/fix-root-causes.md`。
+- 推进多步骤工作或编排 commit、PR 时，按 `references/principles/sequence-verifiable-units.md`。
+- 新增、修改或保留测试时，按 `references/principles/test-behavior-not-implementation.md`。
+- 测量前，以及采信、报告或据实测数字行动前，按 `references/principles/explain-the-number.md`。
 
 ### 分工与改进
 
-- 处理大输出、长文件、重复读取或规划多路派工时，按 `$principle-guard-the-context-window`。
-- 犹豫是否请用户决定已授权且可回退的工作时，按 `$principle-never-block-on-the-human`。
-- 发现重复写同一条指令时，按 `$principle-encode-lessons-in-structure`。
+- 处理大输出、长文件、重复读取或规划多路派工时，按 `references/principles/guard-the-context-window.md`。
+- 犹豫是否请用户决定已授权且可回退的工作时，按 `references/principles/never-block-on-the-human.md`。
+- 发现重复写同一条指令时，按 `references/principles/encode-lessons-in-structure.md`。
 
 ## 派工与回接
 

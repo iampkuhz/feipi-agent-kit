@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "复杂工作流"
   short_description: "为大型迁移、跨领域改动或无人值守任务设计可审计的工作流。没有合适的窄路线时使用，先交计划，再按授权逐项验证。"

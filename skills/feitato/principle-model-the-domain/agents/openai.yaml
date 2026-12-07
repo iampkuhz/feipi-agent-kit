@@ -1,7 +1,0 @@
-version: 1
-interface:
-  display_name: "用数据结构表达领域"
-  short_description: "写有状态的逻辑、遇到很多分支或跨文件重复假定同一数据形状时，用合适的结构表达领域，排除无效状态。"
-  default_prompt: "请用 $principle-model-the-domain 核对此项工作。"
-policy:
-  allow_implicit_invocation: false

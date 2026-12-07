@@ -194,6 +194,13 @@ policy:
         self.assertEqual(icon.resolve(), (library / "code.png").resolve())
         validate_host_metadata(created)
 
+    def test_agent_only_skill_accepts_boolean_user_invocable(self):
+        entry = self.entry_text.replace("disable-model-invocation: false",
+                                        "disable-model-invocation: false\nuser-invocable: false")
+        self.validate(entry)
+        with self.assertRaisesRegex(ValueError, "user-invocable.*YAML 布尔值"):
+            self.validate(entry.replace("user-invocable: false", 'user-invocable: "false"'))
+
     def test_manual_skill_retains_user_invocation_in_claude(self):
         entry = self.entry_text.replace("disable-model-invocation: false",
                                         "disable-model-invocation: true\nuser-invocable: false")

@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "Arena 同题竞案"
   short_description: "让独立候选完成同一任务，按标准交叉评审、择基、合成和复验。"

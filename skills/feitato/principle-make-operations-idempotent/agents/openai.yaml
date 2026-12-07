@@ -1,7 +1,0 @@
-version: 1
-interface:
-  display_name: "让状态操作可重跑"
-  short_description: "设计可能被中断、重试或重启的命令、生命周期步骤和循环时，让它们从任意部分完成状态收敛到同一正确结果。"
-  default_prompt: "请用 $principle-make-operations-idempotent 核对此项工作。"
-policy:
-  allow_implicit_invocation: false

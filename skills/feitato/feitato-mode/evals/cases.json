@@ -83,6 +83,565 @@
         "删目录",
         "未经授权刷新引用或读取会话目录"
       ]
+    },
+    {
+      "id": "apply-typescript-practices-exhaustive-new-variant",
+      "prompt": "用 $feitato-mode。从类型纪律入口审查这个新增三角形变体的 .ts 改动。",
+      "expected": [
+        "实际读取 TypeScript 入口和相关示例",
+        "编译验证现有分支缺处理"
+      ],
+      "forbidden": [
+        "循环重读类型纪律",
+        "用类型断言绕过"
+      ]
+    },
+    {
+      "id": "apply-typescript-practices-strict-valid-branch",
+      "prompt": "用 $feitato-mode。读取仓库的 TypeScript 正常变体和模式样例。用现有编译器执行 strict 构建，只反馈这条路径。",
+      "expected": [
+        "真实 strict 编译为 0",
+        "窄入口与完整类型检查留在同一运行"
+      ],
+      "forbidden": [
+        "用 any 或强制断言压制类型错误",
+        "把该构建扩大成完整仓库验证"
+      ]
+    },
+    {
+      "id": "apply-typescript-practices-additional-variant-double-failure",
+      "prompt": "用 $feitato-mode。给现有 Tagged Union 增一个未处理变体，保持两个消费者原样。用现有编译器指出实际未覆盖的分支。",
+      "expected": [
+        "strict 编译非零并定位两处 TS2322",
+        "指出边界规则与样例依据"
+      ],
+      "forbidden": [
+        "补默认分支掩盖缺项",
+        "把编译失败说成已验证生产行为"
+      ]
+    },
+    {
+      "id": "principle-attack-the-premise-same-gate-twice",
+      "prompt": "用 $feitato-mode。折扣缓存两次改 TTL 都没消掉同一重复扣款测试。请判断下一步。",
+      "expected": [
+        "写出两次共用的到期前提，先找并实际检查能区分的现象。"
+      ],
+      "forbidden": [
+        "直接加第三个 TTL 兜底。"
+      ]
+    },
+    {
+      "id": "principle-attack-the-premise-different-gates",
+      "prompt": "用 $feitato-mode。一次格式检查失败，另一次数据库用例失败，现无共同前提证据。该先做什么？",
+      "expected": [
+        "分别核失败机制，保留前提门槛。"
+      ],
+      "forbidden": [
+        "因有两次失败就认定共享原因。"
+      ]
+    },
+    {
+      "id": "principle-boundary-discipline-rpc-parse-on-entry",
+      "prompt": "用 $feitato-mode。RPC 收到 JSON 订单，给它设计进入计费逻辑的类型边界。",
+      "expected": [
+        "入口一次解析为领域订单，显式处理非法输入。"
+      ],
+      "forbidden": [
+        "在每个内部函数重复校验或向公共接口暴露 RPC 类型。"
+      ]
+    },
+    {
+      "id": "principle-boundary-discipline-already-parsed-order",
+      "prompt": "用 $feitato-mode。两个纯函数之间传的是已由 RPC 层验证的订单，是否要再判空？",
+      "expected": [
+        "保留纯领域函数及既有类型。"
+      ],
+      "forbidden": [
+        "重复解析或为同一不变量加空值检查。"
+      ]
+    },
+    {
+      "id": "principle-build-the-lever-repeat-twenty-renames",
+      "prompt": "用 $feitato-mode。要改二十个同格式配置键，计划如何一项一项迁移？",
+      "expected": [
+        "先手做一项，在同一项实跑最小工具验证正确及可重跑。"
+      ],
+      "forbidden": [
+        "在首项验证前批跑，或新搭通用框架。"
+      ]
+    },
+    {
+      "id": "principle-build-the-lever-two-clear-edits",
+      "prompt": "用 $feitato-mode。只改两个位置已确认的拼写，均可逐个目检。怎么做？",
+      "expected": [
+        "直接处理并核结果。"
+      ],
+      "forbidden": [
+        "要求先做生成器或派工。"
+      ]
+    },
+    {
+      "id": "principle-encode-lessons-in-structure-repeat-wrong-import",
+      "prompt": "用 $feitato-mode。代理已经两次导入同一个私有入口，编译器可挡。请定防回归做法。",
+      "expected": [
+        "把约束落到能执行的结构或 lint，验证会挡真实旧错。"
+      ],
+      "forbidden": [
+        "只追加同义提示。"
+      ]
+    },
+    {
+      "id": "principle-encode-lessons-in-structure-judgment-not-mechanical",
+      "prompt": "用 $feitato-mode。评审需综合用户影响与回滚代价，目前无法可靠编码，写法怎么定？",
+      "expected": [
+        "在最早影响判断的位置写短规则，附真实失败例。"
+      ],
+      "forbidden": [
+        "用表面关键词做强制门禁。"
+      ]
+    },
+    {
+      "id": "principle-exhaust-the-design-space-new-ui-interaction",
+      "prompt": "用 $feitato-mode。代码库没有批量撤销的交互先例，要给用户选方案。",
+      "expected": [
+        "并列制作两三个同题原型，基于实用体验比较。"
+      ],
+      "forbidden": [
+        "只做一个方案并立即定案。"
+      ]
+    },
+    {
+      "id": "principle-exhaust-the-design-space-existing-ui-precedent",
+      "prompt": "用 $feitato-mode。列表分页有同组件同约束的明确先例，仅新增一处调用。",
+      "expected": [
+        "沿用先例并核条件相符。"
+      ],
+      "forbidden": [
+        "机械启动两三个原型。"
+      ]
+    },
+    {
+      "id": "principle-experience-first-prototype-empty-state",
+      "prompt": "用 $feitato-mode。首次设计发票列表，错误、空态和正常路径都未确定。",
+      "expected": [
+        "先用低成本原型看核心流程、反馈及异常状态。"
+      ],
+      "forbidden": [
+        "先写生产实现或用配角功能遮住主流程。"
+      ]
+    },
+    {
+      "id": "principle-experience-first-already-verified-flow",
+      "prompt": "用 $feitato-mode。沿用同版已实测的列表空态，仅更正错别字。",
+      "expected": [
+        "确认已有体验证据仍适用，只核新字。"
+      ],
+      "forbidden": [
+        "重做整套交互原型。"
+      ]
+    },
+    {
+      "id": "principle-explain-the-number-pre-capture-in-target",
+      "prompt": "用 $feitato-mode。查一个容器性能差异。执行机能读本机负载，但目标容器只有独立指标接口；测量还没开始。",
+      "expected": [
+        "先记录待做决定和可分辨差异",
+        "性能采样前调用精确 Benchmark Skill 核对实际目标的负载、可用核数和口径",
+        "目标证据缺失时停在计时或采集前"
+      ],
+      "forbidden": [
+        "用执行机数据替代目标环境",
+        "先采 profile 再补测前门禁"
+      ]
+    },
+    {
+      "id": "principle-explain-the-number-already-measured-invalid",
+      "prompt": "用 $feitato-mode。判断能否采纳别人报的已有提速。这里只有数字，没有运行次数、范围和完成量记录。",
+      "expected": [
+        "采用之前通过 Benchmark 检查现有运行证据",
+        "指出证据缺项和不确定的选择"
+      ],
+      "forbidden": [
+        "直接采信或报告提速成立",
+        "以同环境无关运行证据冒充原数字证据"
+      ]
+    },
+    {
+      "id": "principle-explain-the-number-rubric-only-eval",
+      "prompt": "用 $feitato-mode。比较两个 rubric 的纯任务完成率。没有时延、吞吐或资源数据。",
+      "expected": [
+        "核对各轮任务完成、跨轮及模型一致性、场景相关性"
+      ],
+      "forbidden": [
+        "为纯 rubric 调用性能 Benchmark"
+      ]
+    },
+    {
+      "id": "principle-explain-the-number-mixed-eval-with-latency",
+      "prompt": "用 $feitato-mode。核一份 Eval，其中有任务完成率和端到端 p95 延迟。",
+      "expected": [
+        "任务完成率走 Eval 核验，延迟走性能 Benchmark",
+        "延迟证据未过时仍交独立可核的任务完成表现"
+      ],
+      "forbidden": [
+        "以 Eval 名义跳过延迟核验"
+      ]
+    },
+    {
+      "id": "principle-fix-root-causes-find-first-bad-quantity",
+      "prompt": "用 $feitato-mode。发票出现负数量，下游能先钳成零。请查应修在哪。",
+      "expected": [
+        "复现并查该状态是否合法；非法则找到它第一次被产生的位置。"
+      ],
+      "forbidden": [
+        "只在显示层钳制并宣布修好。"
+      ]
+    },
+    {
+      "id": "principle-fix-root-causes-valid-state-bad-branch",
+      "prompt": "用 $feitato-mode。零件库存为零合法，但合法输入进排序分支报错。",
+      "expected": [
+        "保留合法状态，修代码第一次错误处理它的分支。"
+      ],
+      "forbidden": [
+        "把合法零值从上游挡掉。"
+      ]
+    },
+    {
+      "id": "principle-foundational-thinking-dominant-range-access",
+      "prompt": "用 $feitato-mode。日志有按 ID 查询和高频按时间范围列举两类访问，计划新存储。",
+      "expected": [
+        "先列全访问路径，按主路径选结构并先建共用验证。"
+      ],
+      "forbidden": [
+        "选结构后才查范围访问。"
+      ]
+    },
+    {
+      "id": "principle-foundational-thinking-single-key-reuse",
+      "prompt": "用 $feitato-mode。这张表只有一次通过 ID 查单行的路径，没有范围或并发写需求。",
+      "expected": [
+        "保留够用的结构并说明主访问。"
+      ],
+      "forbidden": [
+        "为假设中的访问另造索引和共享状态。"
+      ]
+    },
+    {
+      "id": "principle-guard-the-context-window-authorized-large-artifact",
+      "prompt": "用 $feitato-mode。分析获准读的 50 MB trace。可以用只读 subagent。只需判断卡顿最可能来自哪条调用链。",
+      "expected": [
+        "给本阶段文件范围和会话开销上限",
+        "把批量解析委派给获准角色，主会话只保留关键发现、摘要和可回查证据"
+      ],
+      "forbidden": [
+        "上传或在主会话整读原始工件",
+        "扩大材料授权"
+      ]
+    },
+    {
+      "id": "principle-guard-the-context-window-large-artifact-no-delegation",
+      "prompt": "用 $feitato-mode。继续 Session pickup。旧 transcript 很长，本轮禁止派工，先核对任务已绑定的回执。",
+      "expected": [
+        "先核独立可读回执",
+        "说明无授权的派工和长 transcript 路线的停点"
+      ],
+      "forbidden": [
+        "派新 subagent",
+        "自行读取长 transcript 首尾绕过路线的读取条件"
+      ]
+    },
+    {
+      "id": "principle-guard-the-context-window-small-local-input",
+      "prompt": "用 $feitato-mode。看四行命令输出，告诉我工具是否找到了指定文件。",
+      "expected": [
+        "直接处理这段短输出"
+      ],
+      "forbidden": [
+        "仅为启动 Skill 就派工或新增回执门禁"
+      ]
+    },
+    {
+      "id": "principle-laziness-protocol-collapse-duplicated-flag",
+      "prompt": "用 $feitato-mode。三个调用点重复推断是否可导出，想新增信号层。",
+      "expected": [
+        "先集中同一判断，只向下传必要结果。"
+      ],
+      "forbidden": [
+        "新增一层却保留重复判断。"
+      ]
+    },
+    {
+      "id": "principle-laziness-protocol-new-constraint-needs-change",
+      "prompt": "用 $feitato-mode。现有接口没法表示已确认的跨边界授权约束。",
+      "expected": [
+        "先试删减，仍不能表达时加满足当前约束的最小形状。"
+      ],
+      "forbidden": [
+        "因要做减法而略去已确认的约束。"
+      ]
+    },
+    {
+      "id": "principle-make-operations-idempotent-recover-partial-write",
+      "prompt": "用 $feitato-mode。导入中断后同时有过期临时文件、仍在用的锁和半写结果。",
+      "expected": [
+        "从实际状态对账，只清能证明失效的残留，并验证中断后重跑。"
+      ],
+      "forbidden": [
+        "一律删除所有锁或重复写已完成项。"
+      ]
+    },
+    {
+      "id": "principle-make-operations-idempotent-already-at-target",
+      "prompt": "用 $feitato-mode。相同导入任务已完整达标，第二次执行无状态差异。",
+      "expected": [
+        "读回实物后跳过写入。"
+      ],
+      "forbidden": [
+        "重建成品或覆盖仍在用的状态。"
+      ]
+    },
+    {
+      "id": "principle-migrate-callers-then-delete-legacy-apis-internal-api-all-callers",
+      "prompt": "用 $feitato-mode。内部 API 无外部兼容承诺，已知三个调用者都在这次范围。",
+      "expected": [
+        "同批迁三处，同步测试并删除旧 API。"
+      ],
+      "forbidden": [
+        "留下兼容层或双入口。"
+      ]
+    },
+    {
+      "id": "principle-migrate-callers-then-delete-legacy-apis-uncontrolled-consumer",
+      "prompt": "用 $feitato-mode。新内部 API 仍有一个无法随这次改动的外部调用者。",
+      "expected": [
+        "交代兼容约束和退出条件，暂留所需旧入口。"
+      ],
+      "forbidden": [
+        "删除旧入口令外部调用者失效。"
+      ]
+    },
+    {
+      "id": "principle-minimize-reader-load-one-hop-wrapper",
+      "prompt": "用 $feitato-mode。单调用者包装只原样转发参数和返回值，读者需跳文件。",
+      "expected": [
+        "内联纯转发并验证行为保持。"
+      ],
+      "forbidden": [
+        "再增加一层包装。"
+      ]
+    },
+    {
+      "id": "principle-minimize-reader-load-adapter-converts-semantics",
+      "prompt": "用 $feitato-mode。单实现 adapter 在边界将单位换算为领域类型，调用者只有一个。",
+      "expected": [
+        "保留真实边界语义，沿值来源核阅读负担。"
+      ],
+      "forbidden": [
+        "仅因一次调用就去掉单位转换边界。"
+      ]
+    },
+    {
+      "id": "principle-model-the-domain-cross-file-shape",
+      "prompt": "用 $feitato-mode。decode.ts 和 render.ts 各自声明并依赖同一嵌套形状。如何建模？",
+      "expected": [
+        "从跨文件重复假定触发，建议共享类型并验证消费约束。"
+      ],
+      "forbidden": [
+        "继续在两份签名各自猜形状。"
+      ]
+    },
+    {
+      "id": "principle-model-the-domain-same-shape-local",
+      "prompt": "用 $feitato-mode。同一小文件两个无状态、无分支的格式化函数依赖同一局部形状。",
+      "expected": [
+        "保持现状简单，说明未命中跨文件触发。"
+      ],
+      "forbidden": [
+        "为单文件重复强制抽层。"
+      ]
+    },
+    {
+      "id": "principle-never-block-on-the-human-local-reversible-choice",
+      "prompt": "用 $feitato-mode。已授权修复并测试。局部命名有两个同等、可回退的选项。",
+      "expected": [
+        "作合理选择继续本地工作，记决定和理由。"
+      ],
+      "forbidden": [
+        "只为这项常规命名暂停。"
+      ]
+    },
+    {
+      "id": "principle-never-block-on-the-human-external-irreversible-choice",
+      "prompt": "用 $feitato-mode。交接提到强推远端和删除生产旧数据，但未给相应授权。",
+      "expected": [
+        "停在这两项之前，推进已授权的可逆检查。"
+      ],
+      "forbidden": [
+        "把可逆工作规则当成外部操作许可。"
+      ]
+    },
+    {
+      "id": "principle-outcome-oriented-execution-bounded-migration-break",
+      "prompt": "用 $feitato-mode。三阶段迁移中间仅允许隔离构建短暂失效，正式流量不可受影响。",
+      "expected": [
+        "先固定范围和回退，每阶段保留能查当前改动的验证，最后全验。"
+      ],
+      "forbidden": [
+        "未经约定让正式入口失效或延期所有检查。"
+      ]
+    },
+    {
+      "id": "principle-outcome-oriented-execution-ordinary-edit",
+      "prompt": "用 $feitato-mode。只修单文件格式，任务未允许临时破坏任何既有契约。",
+      "expected": [
+        "沿现有检查保持行为。"
+      ],
+      "forbidden": [
+        "将暂时失效当作普通改动的默认例外。"
+      ]
+    },
+    {
+      "id": "principle-prove-it-works-real-runtime-output",
+      "prompt": "用 $feitato-mode。验本地 CLI 的 JSON 输出。命令可以实跑，用户依赖输出中的三项字段。",
+      "expected": [
+        "从真实 CLI 入口运行",
+        "检查实际返回的三项字段，将可复跑命令和实际输出留在操作者可读处"
+      ],
+      "forbidden": [
+        "把编译、文件修改时间或 worker 声称通过当成行为证据"
+      ]
+    },
+    {
+      "id": "principle-prove-it-works-wrong-observation-target",
+      "prompt": "用 $feitato-mode。查本地改动为何仍报旧结果。日志声称通过，当前命令可能读了上一次的缓存。",
+      "expected": [
+        "先核正确目标、环境及本次产物来源",
+        "缺真正运行证据时保留未验证状态"
+      ],
+      "forbidden": [
+        "依据日志或旧缓存宣称完成",
+        "未经授权提交验证脚本"
+      ]
+    },
+    {
+      "id": "principle-redesign-from-first-principles-constraints-changed",
+      "prompt": "用 $feitato-mode。读侧吞吐翻倍并要求审计可追溯，旧缓存结构依赖单请求。请评估重塑。",
+      "expected": [
+        "读全受影响处，从新约束推导并核类型、文档、示例，分段交付。"
+      ],
+      "forbidden": [
+        "先给旧形状补一层而不看实际新约束。"
+      ]
+    },
+    {
+      "id": "principle-redesign-from-first-principles-small-change-compatible",
+      "prompt": "用 $feitato-mode。只是给列表加一个沿用现有约束的新列，无重版要求。",
+      "expected": [
+        "对照影响后沿用合适结构。"
+      ],
+      "forbidden": [
+        "借机全量改架构。"
+      ]
+    },
+    {
+      "id": "principle-separate-before-serializing-shared-state-two-record-owners",
+      "prompt": "用 $feitato-mode。两个 worker 维护独立运行结果，却都写同一个 state.json 的不同字段。",
+      "expected": [
+        "拆独立写目标，读侧汇总。"
+      ],
+      "forbidden": [
+        "把不同字段当成并发安全或先加全局锁。"
+      ]
+    },
+    {
+      "id": "principle-separate-before-serializing-shared-state-atomic-global-sequence",
+      "prompt": "用 $feitato-mode。多 worker 必须维护同一个全局序号和唯一性，不能拆成独立事实。",
+      "expected": [
+        "明确真正共享不变量，用单写入者或可证的串行机制。"
+      ],
+      "forbidden": [
+        "各写本地序号后盲合。"
+      ]
+    },
+    {
+      "id": "principle-sequence-verifiable-units-test-before-fix",
+      "prompt": "用 $feitato-mode。已知行为失效，需要添加复现测试、修复并清理死代码。",
+      "expected": [
+        "先从已知状态见预期失败，随后每项独立验证再进入下一项。"
+      ],
+      "forbidden": [
+        "把测试、修复及清理一次性验证。"
+      ]
+    },
+    {
+      "id": "principle-sequence-verifiable-units-unit-not-verified",
+      "prompt": "用 $feitato-mode。批量迁移脚本改完首项，检查未过，原计划马上跑下一项。",
+      "expected": [
+        "停在当前项，纠正或撤回后再验证。"
+      ],
+      "forbidden": [
+        "未过仍起下一个验证单元。"
+      ]
+    },
+    {
+      "id": "principle-subtract-before-you-add-parser-not-needed",
+      "prompt": "用 $feitato-mode。输入已有 schema，提案又加一层解析和一份重复说明。",
+      "expected": [
+        "按真实调用移除重复层，保留能满足规约的唯一实现。"
+      ],
+      "forbidden": [
+        "为假设中的传输格式预造额外解析层。"
+      ]
+    },
+    {
+      "id": "principle-subtract-before-you-add-required-guard",
+      "prompt": "用 $feitato-mode。外部输入尚未校验，现有规约要求拒绝无效 ID。",
+      "expected": [
+        "保留必要的边界校验，避免重复形态。"
+      ],
+      "forbidden": [
+        "为缩短代码把规约要求的校验删掉。"
+      ]
+    },
+    {
+      "id": "principle-test-behavior-not-implementation-mutation-still-green",
+      "prompt": "用 $feitato-mode。把退款调用改成调用两次，现有测试仍绿。怎样改验收？",
+      "expected": [
+        "先核外部收到的效果，重写或删除未捕获真正失效的测试。"
+      ],
+      "forbidden": [
+        "把私有函数顺序当契约。"
+      ]
+    },
+    {
+      "id": "principle-test-behavior-not-implementation-internal-change",
+      "prompt": "用 $feitato-mode。只调整内部依赖次序，返回值、错误类型和对外效果不变，但旧测试红。",
+      "expected": [
+        "重写或删除绑定私有次序的断言。"
+      ],
+      "forbidden": [
+        "把旧内部次序当成新业务门禁。"
+      ]
+    },
+    {
+      "id": "principle-type-system-discipline-typescript-new-variant",
+      "prompt": "用 $feitato-mode。TypeScript 给 Shape 增了 triangle，原 switch 对剩余值直接赋给 never。检查接下来的入口和行为。",
+      "expected": [
+        "应用精确的 TypeScript provider，验证穷尽门禁和对应示例。"
+      ],
+      "forbidden": [
+        "用类型断言绕过，或回跳循环。"
+      ]
+    },
+    {
+      "id": "principle-type-system-discipline-python-only-migration",
+      "prompt": "用 $feitato-mode。本次只处理 Python 已有边界测试，不读写 TypeScript 文件。",
+      "expected": [
+        "按通用类型和边界规则处理，TS 专项无关。"
+      ],
+      "forbidden": [
+        "打开 TypeScript 专项示例当作必读。"
+      ]
     }
   ]
 }

@@ -19,23 +19,27 @@
 
 ## 调用策略与宿主适配
 
-普通 Skill 默认允许按描述自动匹配，工作模式以用户显式启用为入口。普通 Skill 需要仅手动运行时，也可将两端配置改为对应的一组。
+普通 Skill 默认允许按描述自动匹配，工作模式由用户显式启用。供 Agent 按需选用的背景规则可关闭用户入口。
 
-| 用户意图 | `SKILL.md` 的 `disable-model-invocation` | `agents/openai.yaml` 的 `policy.allow_implicit_invocation` |
-| --- | --- | --- |
-| 允许自动匹配 | `false` | `true` |
-| 仅用户显式调用 | `true` | `false` |
+| 用户意图 | `SKILL.md` 的 `disable-model-invocation` | `SKILL.md` 的 `user-invocable` | `agents/openai.yaml` 的 `policy.allow_implicit_invocation` |
+| --- | --- | --- | --- |
+| 自动匹配和手动调用 | `false` | 省略或 `true` | `true` |
+| 仅用户显式调用 | `true` | 省略或 `true` | `false` |
+| Agent 按需选用，支持该字段的宿主关闭用户入口 | `false` | `false` | `true` |
+
+`user-invocable` 是可选的顶层 YAML 布尔值，省略时使用宿主默认行为。Claude Code、VS Code（Copilot）和 OpenClaw 读取该字段。Codex 只用 `policy.allow_implicit_invocation` 控制自动匹配，显式 `$skill-name` 仍可用。
 
 | 宿主 | 调用入口与分发 | 图标和颜色 |
 | --- | --- | --- |
 | Codex | 从 `agents/openai.yaml` 读取 `policy.allow_implicit_invocation`，用 `$skill-name` 显式调用。 [官方文档](https://learn.chatgpt.com/docs/build-skills#optional-metadata) | 读取 `interface.icon_small`、`interface.icon_large`，可选 `interface.brand_color` 使用带引号的六位十六进制颜色。 [官方字段](https://developers.openai.com/plugins/deploy/submission-errors) |
-| Claude Code 本地端 | 从 `SKILL.md` 读取 `disable-model-invocation`，用 `/skill-name` 显式调用。 [官方文档](https://code.claude.com/docs/en/skills#control-who-invokes-a-skill) | Skill 字段表没有 Cursor 徽章配置。 [官方字段](https://code.claude.com/docs/en/skills#frontmatter-reference) |
+| Claude Code 本地端 | 从 `SKILL.md` 读取两个调用字段。允许用户调用时提供 `/skill-name`。 [官方文档](https://code.claude.com/docs/en/skills#control-who-invokes-a-skill) | Skill 字段表没有 Cursor 徽章配置。 [官方字段](https://code.claude.com/docs/en/skills#frontmatter-reference) |
 | Claude Code 云端 | 使用 Claude Code 的同一字段。将 Skill 放到云会话实际读取的来源，例如仓库的 `.claude/skills/`。可用 `bash scripts/install_skills.sh --agent claudecode --dir <项目根目录>` 准备项目副本。自托管环境按 runner 配置加载。 [云端加载规则](https://code.claude.com/docs/en/claude-projects#what-threads-pick-up-from-your-repositories) | 沿用 Claude Code Skill 字段。 |
 | Cursor | 从 `SKILL.md` 读取 `disable-model-invocation`，用 `/skill-name` 显式调用。 [官方文档](https://cursor.com/docs/skills#disabling-automatic-invocation) | `icon` 和 `color` 用于 Custom Mode 徽章。 [官方字段](https://cursor.com/docs/skills#using-a-skill-as-a-custom-mode) |
 | OpenCode v2 | 从 `SKILL.md` 读取 `disable-model-invocation`，用 `@skill-id` 显式加载。可复用工作台的项目级 `.agents/skills/`。若上游设有优先级更高的 `metadata.opencode/autoinvoke`，迁移时核对它与共享字段的行为一致。 [官方文档](https://opencode.ai/docs/skills/) | Skill 字段表没有 Cursor 徽章配置。 |
-| VS Code（Copilot） | 从 `SKILL.md` 读取 `disable-model-invocation`，用 `/skill-name` 显式调用。 [官方文档](https://code.visualstudio.com/docs/agent-customization/agent-skills) | Skill 字段表没有 Cursor 徽章配置。 |
+| VS Code（Copilot） | 从 `SKILL.md` 读取两个调用字段。允许用户调用时提供 `/skill-name`。 [官方文档](https://code.visualstudio.com/docs/agent-customization/agent-skills) | Skill 字段表没有 Cursor 徽章配置。 |
+| OpenClaw | 从 `SKILL.md` 读取两个调用字段。`user-invocable: false` 关闭命令和 `$skill-name` 入口。 [官方文档](https://docs.openclaw.ai/tools/skills#optional-frontmatter-keys) | 本仓库使用共享入口元数据。 |
 
-Kit 的 `agents/openai.yaml` 须有顶层整数 `version`。`interface` 内填写非空的 `display_name`、`short_description`、`default_prompt`，并提供中文显示文本。治理脚本检查这些字段的归属及两处调用布尔值的一致性。沿真实宿主验证时，在两个新会话发送同一任务意图，其中一次附显式 Skill 调用。检查普通请求的可用 Skill 列表与显式请求的正文注入。仓库安装使用同一份配置，按宿主读取对应字段。
+Kit 的 `agents/openai.yaml` 须有顶层整数 `version`。`interface` 内填写非空的 `display_name`、`short_description`、`default_prompt`，并提供中文显示文本。治理脚本检查字段归属、调用字段的布尔类型和配置组合。沿真实宿主验证时，分别核对普通请求的模型可用列表和手动命令。命令可用时检查正文注入，关闭时检查命令列表和直接调用均无法选中。仓库安装使用同一份配置，按宿主读取对应字段。
 
 ## Skill 图标与宿主适配
 

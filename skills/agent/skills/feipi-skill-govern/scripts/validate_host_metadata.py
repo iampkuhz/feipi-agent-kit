@@ -181,8 +181,8 @@ def validate_host_metadata(skill):
     disabled = scalar_field(frontmatter, 0, "disable-model-invocation", "SKILL.md", boolean=True)
     if skill.name.endswith("-mode") and not disabled:
         raise ValueError("工作模式须声明 disable-model-invocation: true")
-    if disabled and scalar_field(frontmatter, 0, "user-invocable", "SKILL.md",
-                                 boolean=True, required=False) is False:
+    user_invocable = scalar_field(frontmatter, 0, "user-invocable", "SKILL.md", boolean=True, required=False)
+    if disabled and user_invocable is False:
         raise ValueError("仅手动调用的 Skill 须保留 user-invocable: true")
 
     config = (skill / "agents/openai.yaml").read_text(encoding="utf-8")

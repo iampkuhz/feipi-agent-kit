@@ -1,7 +1,0 @@
-version: 1
-interface:
-  display_name: "按可验收的终态推进"
-  short_description: "有明确阶段界线的重写或迁移，以目标结构和可验证结果为准，避免为平稳过渡留下临时兼容层。"
-  default_prompt: "请用 $principle-outcome-oriented-execution 核对此项工作。"
-policy:
-  allow_implicit_invocation: false
