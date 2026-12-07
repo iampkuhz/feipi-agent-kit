@@ -78,7 +78,7 @@ receipt=$(mktemp)
 
 在本项目 checkout 先运行 `./workbench project init .`、`./workbench install feitato .`，再用对应的 `project doctor` 和 `doctor feitato` 核对绑定、套件和角色。Kit 的两个项目角色与套件模板使用同一份内容，修改模板时同步项目角色。
 
-在任务简报里写清目标是合入 `origin/main`、获准的 PR 范围和用户验收条件。已有 PR 按 Feitato 的 `Shipping` 推进，从开发到合入的一批独立 PR 走 `Autopilot-full`。由同一负责人维护 PR 和已核验的 head，进入下一轮前在现有任务记录留下 PR、head、验证结果和待办。接手时沿 `Session pickup` 继续。
+在任务简报里记录按 `AGENTS.md`「Git 提交与远端同步」确定的远端和目标分支，以及 PR 范围和用户验收条件。已有 PR 按 Feitato 的 `Shipping` 推进，从开发到合入的一批独立 PR 走 `Autopilot-full`。由同一负责人维护 PR 和已核验的 head，进入下一轮前在现有任务记录留下 PR、head、验证结果和待办。接手时沿 `Session pickup` 继续。
 
 合入前核对当前 PR head 的 `Kit verification` 检查及独立验证。合入后回读 PR 的状态、目标分支和合入提交，并确认该提交已进入远端 `main`。缺审批、CI 或独立验证时，在同一 PR 或任务记录留下阻断及恢复条件。
 
