@@ -2,6 +2,8 @@
 
 ## 2026-12-08
 
+- feipi-xiaohongshu-read-note v9：读取网页播放器的独立音频与画面流
+- feipi-video-read-url v26：复用本地转写处理已提取的独立音频
 - feitato-mode v7：接通主动排查，核对派工可写工作区
 - feitato-run-complex-workflow v3：按根因接续专项修复与验证
 

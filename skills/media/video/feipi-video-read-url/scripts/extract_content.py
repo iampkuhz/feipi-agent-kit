@@ -15,7 +15,7 @@ from content_manifest import (artifact, channel, diagnostic, finish, new_manifes
 from extract_frames import extract_frames
 
 
-def collect_video(url, root, manifest, times=None, media_info=None):
+def collect_video(url, root, manifest, times=None, media_info=None, audio_path=None):
     info = media_info
     try:
         info = info or resolve_media(url, SCRIPTS, root)
@@ -35,8 +35,10 @@ def collect_video(url, root, manifest, times=None, media_info=None):
     # 复用统一字幕优先/本地 oMLX。公共模式禁止配置文件与浏览器凭据，
     # 只准独立音频流；平台只有合流视频时不下载原片来换取语音。
     log = root / "text-extraction.log"
-    code, output = run_logged(["bash", str(SCRIPTS / "extract_video_text.sh"), url,
-                              str(root / "text"), "auto"],
+    text_source = str(audio_path) if audio_path is not None else url
+    mode = "whisper" if audio_path is not None else "auto"
+    code, output = run_logged(["bash", str(SCRIPTS / "extract_video_text.sh"), text_source,
+                              str(root / "text"), mode],
                              log, timeout=1800)
     (root / "text-entrypoint.txt").write_bytes(output)
     fields = dict(line.split("=", 1) for line in output.decode(errors="replace").splitlines() if "=" in line)
@@ -62,7 +64,8 @@ def collect_video(url, root, manifest, times=None, media_info=None):
         if whisper_logs and "Requested format is not available" in whisper_logs[-1].read_text(errors="replace"):
             asr_reason = "independent_audio_stream_unavailable"
         channel(manifest, "subtitles", "unavailable", sub_reason)
-        channel(manifest, "asr", "unavailable", asr_reason, "audio_only_required_no_full_video_fallback")
+        previous_reasons = manifest["channels"]["asr"]["reasons"]
+        channel(manifest, "asr", "unavailable", *previous_reasons, asr_reason, "audio_only_required_no_full_video_fallback")
     finish(manifest, root)
     extract_frames(url, root, manifest, SCRIPTS, info=info, times=times)
 

@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
+import subprocess
 import sys
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -51,11 +52,15 @@ class PublicRedirects(HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, target)
 
 
-def fetch(url, limit, image=False):
-    req = Request(public_url(url, image), headers={"User-Agent": "Mozilla/5.0",
+def fetch(url, limit, image=False, audio=False):
+    public = audio_stream_url(url) if audio else public_url(url, image)
+    req = Request(public, headers={"User-Agent": "Mozilla/5.0",
                   "Referer": "https://www.xiaohongshu.com/", "Accept-Encoding": "identity"})
     try:
-        with build_opener(PublicRedirects(image)).open(req, timeout=20) as r:
+        redirects = AudioRedirects() if audio else PublicRedirects(image)
+        with build_opener(redirects).open(req, timeout=20) as r:
+            if audio and r.headers.get_content_type() not in {"audio/mp4", "audio/m4a", "audio/x-m4a", "application/octet-stream"}:
+                raise FetchError("audio_content_type_invalid")
             data = r.read(limit + 1)
             if len(data) > limit:
                 raise FetchError("response_size_limit")
@@ -66,6 +71,21 @@ def fetch(url, limit, image=False):
         raise FetchError(reason) from None
     except (URLError, TimeoutError, OSError):
         raise FetchError("network_request_failed") from None
+
+
+def audio_stream_url(url):
+    target = public_url(url, image=True)
+    parts = urlsplit(target)
+    if (not re.fullmatch(r"sns-video(?:-[a-z0-9]+)?\.xhscdn\.com", parts.hostname or "")
+            or not re.fullmatch(r"/stream/[^?#]+\.m4a", parts.path, re.I)):
+        raise FetchError("independent_audio_stream_not_allowed")
+    return target
+
+
+class AudioRedirects(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        target = audio_stream_url(urljoin(req.full_url, newurl))
+        return super().redirect_request(req, fp, code, msg, headers, target)
 
 
 def normalize_state(raw):
@@ -144,6 +164,7 @@ def extract(url, root, times=None, rendered=None):
         m["content_id"] = note_id
         m["canonical_url"] = "https://www.xiaohongshu.com/explore/" + note_id
         media_info = None
+        audio_url = None
         if rendered is not None:
             # 仅接受宿主从可见 DOM/页面资源取得的明确取证包，不接受 Cookie。
             if not isinstance(rendered, dict) or rendered.get("schema") != "feipi-xiaohongshu-rendered-note-v1":
@@ -158,11 +179,16 @@ def extract(url, root, times=None, rendered=None):
             artifact(m, root, "note-source", "source", source, {"type": "note", "content_id": note_id},
                      provenance="browser_dom")
             video = rendered.get("video")
-            if isinstance(video, dict) and video.get("url"):
-                media_url = public_url(video["url"], image=True)
+            if isinstance(video, dict):
+                formats = []
+                if video.get("url"):
+                    media_url = public_url(video["url"], image=True)
+                    # m4s 片段使用 ISO BMFF 容器，沿用 MP4 的 Range 抽帧。
+                    formats.append({"url": media_url, "ext": "mp4", "protocol": "https", "vcodec": "unknown"})
                 media_info = {"id": note_id, "title": note.get("title"), "duration": video.get("duration"),
-                              "formats": [{"url": media_url, "ext": "mp4", "protocol": "https", "vcodec": "unknown"}],
+                              "formats": formats,
                               "http_headers": {"Referer": "https://www.xiaohongshu.com/"}, "provenance": "browser_page_asset"}
+                audio_url = video.get("audio_url")
         else:
             data, final_url, mime = fetch(access_url, 8 * 1024 * 1024)
             source = root / "source.html"
@@ -214,7 +240,27 @@ def extract(url, root, times=None, rendered=None):
         visual_pending(m)
         finish(m, root)
         if m["content_type"] == "video_note":
-            collect_video(access_url, root, m, times, media_info=media_info)
+            audio_path = None
+            if audio_url:
+                try:
+                    audio_data, _, _ = fetch(audio_url, 64 * 1024 * 1024, audio=True)
+                    if audio_data[4:8] != b"ftyp":
+                        raise FetchError("audio_response_invalid")
+                    candidate = root / "rendered-audio.m4a"
+                    candidate.write_bytes(audio_data)
+                    probe = subprocess.run(
+                        ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(candidate)],
+                        capture_output=True, text=True, timeout=15,
+                    )
+                    if probe.returncode or probe.stdout.splitlines() != ["audio"]:
+                        candidate.unlink()
+                        raise FetchError("independent_audio_stream_invalid")
+                    audio_path = candidate
+                except (FetchError, ValueError) as error:
+                    channel(m, "asr", "unavailable", str(error))
+                except (OSError, subprocess.TimeoutExpired):
+                    channel(m, "asr", "unavailable", "independent_audio_probe_failed")
+            collect_video(access_url, root, m, times, media_info=media_info, audio_path=audio_path)
         elif m["content_type"] == "unknown":
             channel(m, "source", "partial", "unsupported_note_type")
     except (SourceError, FetchError, ValueError) as e:
