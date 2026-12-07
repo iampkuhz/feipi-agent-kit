@@ -79,6 +79,7 @@ export function fakeReader(
     reviewDecision: "APPROVED",
     headRefOid: "head",
     headRefName: "feature",
+    baseRefOid: "base",
     baseRefName: "main",
     state: "OPEN",
     mergedAt: null,

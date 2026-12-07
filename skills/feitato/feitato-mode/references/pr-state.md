@@ -13,7 +13,7 @@
 - Babysit 在首行声明模式再查询。`check` 只查一次并报告，`threads-only` 的处理范围限评审线程，`drive` 跟到 merge-ready。GitHub 从 Feiteto Skill 根运行 `scripts/watch-pr/watch-pr`，`check` 传 `--status-only`。Origin 首查用 `origin pr view <pr> --checks`，需要等 CI 时用 `origin pr checks <pr> --watch`，唤醒后回读 PR。
 - 先看冲突及陈旧 base，再看评审线程和 CI。GitHub 报 `BEHIND` 时，watcher 返回 `BLOCKER/stale-base`。Babysit 遇冲突或陈旧 base 即报 owner、待 rebase 分支及需要核对的 trunk 调用者变化，停止推进。rebase、改 base 和强推归获授权的 owner。flaky 检查只重跑一次，提交修复限本次差异引入的问题。
 - GitHub watcher 的 `STATUS` 首查只报告快照。等待时沿用同一仓库、PR 及运行中的 watcher。`WAITING` 继续等待，`READY` 后回读当前 head/base、CI、线程及批准。当前 head 的 CI 未完成、证据缺失或与快速检查结果不一致时，保留等待或重查。换 head/base 后丢弃旧结论。等待进程结束后的跨轮续跑使用已验证的宿主唤醒能力。缺该能力时交同仓、PR、head/base 与下一次只读首查的恢复点。
-- 把未解决线程、已核实的延期项、所需审批及必需检查绑定到同一 head/base。平台明确待审、要求变更或阻断时，先报告对应门禁。Watcher 只回传检查状态及线程位置，可从同仓 PR 的 Checks 页查看原始检查。待审、待批、排队、运行中和缺少结果分别按原状态报告。快照缺关键字段时暂停依赖该字段的动作。head 或 base 变更后重新核对相关状态，依赖项复核后按新状态判定。
+- 把未解决线程、已核实的延期项、所需审批及必需检查绑定到同一 head/base。平台明确待审、要求变更或阻断时，先报告对应门禁。Watcher 回传检查状态及线程位置，原始检查从同仓 PR 的 Checks 页查看。`READY` 与 `COMPLETE` 的 JSON 按 PR 附 `refs`，记录当次读到的 head、base 提交及 base 分支，供后续回读对照。待审、待批、排队、运行中和缺少结果分别按原状态报告。快照缺关键字段时暂停依赖该字段的动作。head 或 base 变更后重新核对相关状态，依赖项复核后按新状态判定。
 - Worker 按派工约定和项目强制门禁做。派工未给验收标准时保持 base 已有行为并运行本次变更的测试。阻断给出当前 head 的失败运行、用户会遇的问题或该差异导致的发布文档错误。base 已有问题单记，变更新复制或触达时重新判断。owner 或操作者审批未到时等待。Babysit 按本路线的检查、评审和审批交接，止于 merge-ready。为后续合入另设的独立验证由对应路线取得。
 
 ## 验证证据与换 head

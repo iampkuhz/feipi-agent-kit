@@ -40,6 +40,7 @@ const cleanCi = {
 const readyPr = {
   kind: "ready-pr",
   context,
+  refs: { headRefOid: "head", baseRefOid: "base", baseRefName: "main" },
   proof: {
     mergeability: "clear",
     threads: [],

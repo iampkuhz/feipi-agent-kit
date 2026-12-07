@@ -183,6 +183,7 @@ describe("closed enum parsing", () => {
     reviewDecision: "APPROVED",
     headRefOid: "head",
     headRefName: "feature",
+    baseRefOid: "base",
     baseRefName: "main",
     state: "OPEN",
     mergedAt: null,
@@ -196,6 +197,12 @@ describe("closed enum parsing", () => {
         context
       ).mergeStateStatus
     ).toBe("CONFLICTING");
+  });
+
+  it("keeps the observed base OID and accepts its absence", () => {
+    expect(parsePullRequest(rawPullRequest, context).baseRefOid).toBe("base");
+    expect(parsePullRequest({ ...rawPullRequest, baseRefOid: "later" }, context).baseRefOid).toBe("later");
+    expect(parsePullRequest({ ...rawPullRequest, baseRefOid: null }, context).baseRefOid).toBeNull();
   });
 
   it("reads gh's empty reviewDecision as no decision rather than a parse failure", () => {

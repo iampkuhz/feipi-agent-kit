@@ -45,6 +45,7 @@ export interface PullRequestFacts {
   readonly reviewDecision: ReviewDecision;
   readonly headRefOid: string | null;
   readonly headRefName: string;
+  readonly baseRefOid: string | null;
   readonly baseRefName: string;
   readonly state: "OPEN" | "CLOSED" | "MERGED";
   readonly mergedAt: string | null;
@@ -151,6 +152,7 @@ export type PrSnapshot =
 export interface ReadyPr {
   readonly kind: "ready-pr";
   readonly context: PrContext;
+  readonly refs: PullRequestRefs;
   readonly proof: {
     readonly mergeability: "clear";
     readonly threads: readonly [];
@@ -165,8 +167,13 @@ export interface ReadyPr {
 export interface MergedPr {
   readonly kind: "merged-pr";
   readonly context: PrContext;
+  readonly refs: PullRequestRefs;
   readonly mergedAt: string | null;
 }
+export type PullRequestRefs = Pick<
+  PullRequestFacts,
+  "headRefOid" | "baseRefOid" | "baseRefName"
+>;
 export type MergeGateReason =
   | "closed-without-merge"
   | "draft-pr"

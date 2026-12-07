@@ -235,6 +235,11 @@ function gateBlocker(
     ? null
     : { kind: "merge-gate", pr: row.context, reason };
 }
+function pullRequestRefs(facts: T.PullRequestFacts): T.PullRequestRefs {
+  const { headRefOid, baseRefOid, baseRefName } = facts;
+  return { headRefOid, baseRefOid, baseRefName };
+}
+
 function readyContribution(
   row: T.PrSnapshot,
   allowDraft: boolean
@@ -243,6 +248,7 @@ function readyContribution(
     return {
       kind: "merged-pr",
       context: row.context,
+      refs: pullRequestRefs(row.facts),
       mergedAt: row.facts.mergedAt,
     };
   if (
@@ -258,6 +264,7 @@ function readyContribution(
   return {
     kind: "ready-pr",
     context: row.context,
+    refs: pullRequestRefs(row.facts),
     proof: {
       mergeability: "clear",
       threads: [],
@@ -716,6 +723,7 @@ export function evaluateQueue(
               {
                 kind: "merged-pr" as const,
                 context: row.context,
+                refs: pullRequestRefs(row.facts),
                 mergedAt: row.facts.mergedAt,
               },
             ]

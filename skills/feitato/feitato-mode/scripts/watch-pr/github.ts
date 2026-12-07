@@ -369,6 +369,7 @@ export function parsePullRequest(
     reviewDecision: reviewDecision(object.reviewDecision),
     headRefOid: optionalString(object.headRefOid, "pull request.headRefOid"),
     headRefName: string(object.headRefName, "pull request.headRefName"),
+    baseRefOid: optionalString(object.baseRefOid, "pull request.baseRefOid"),
     baseRefName: string(object.baseRefName, "pull request.baseRefName"),
     state: enumValue(
       object.state,
@@ -424,7 +425,7 @@ export class GhGitHubReader implements T.GitHubReader {
         "--repo",
         `${context.owner}/${context.repo}`,
         "--json",
-        "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,state,mergedAt,isDraft",
+        "mergeable,mergeStateStatus,reviewDecision,headRefOid,headRefName,baseRefName,baseRefOid,state,mergedAt,isDraft",
       ]),
       context
     );

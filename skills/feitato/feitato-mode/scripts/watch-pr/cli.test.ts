@@ -129,6 +129,7 @@ describe("rendering", () => {
           reviewDecision: "APPROVED",
           headRefOid: "head",
           headRefName: "feature",
+          baseRefOid: "base",
           baseRefName: "main",
           state: "MERGED",
           mergedAt: "now",
@@ -154,6 +155,27 @@ describe("rendering", () => {
 });
 
 describe("main", () => {
+  it("includes the observed head and base in ready and merged verdicts", async () => {
+    const refs = { headRefOid: "head", baseRefOid: "base-1", baseRefName: "main" };
+    const ready = testRuntime(fakeReader({ facts: refs }));
+    const merged = testRuntime(fakeReader({
+      facts: { ...refs, baseRefOid: "base-2", state: "MERGED", mergedAt: "now" },
+    }));
+    const args = ["--owner", "owner", "--repo", "repo", "--pr", "1"];
+    expect(await main(args, ready.runtime)).toBe(0);
+    expect(JSON.parse(ready.stdout[0])).toMatchObject({
+      kind: "READY",
+      scope: { pr: { kind: "ready-pr", refs } },
+    });
+    expect(await main(
+      [...args, "--queued-stack", "--stack-prs", "1"], merged.runtime
+    )).toBe(0);
+    expect(JSON.parse(merged.stdout[merged.stdout.length - 1])).toMatchObject({
+      kind: "COMPLETE",
+      merged: [{ kind: "merged-pr", refs: { ...refs, baseRefOid: "base-2" } }],
+    });
+  });
+
   it("omits external check labels and content in both output modes", async () => {
     const check = { ...failedCheck("external-check"), description: "untrusted-check-body", link: "https://external.invalid/check", workflow: "untrusted-workflow" };
     for (const options of [[], ["--pretty"]]) {
