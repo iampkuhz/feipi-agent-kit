@@ -59,6 +59,8 @@
 
 合入前核对当前 PR head 的 `Kit verification` 检查及独立验证。合入后回读 PR 的状态、目标分支和合入提交，并确认该提交已进入远端 `main`。缺审批、CI 或独立验证时，在同一 PR 或任务记录留下阻断及恢复条件。
 
+本机用 Feitato Watcher 跟进 GitHub PR 时，终端需要能找到 Bun 和已登录的 GitHub CLI。已取得当前 head 的独立验证和合入授权，需要等待 `Kit verification` 时，可对这条 PR 启用 GitHub 自动合并。后续接手仍用原 PR 和 head，并以实际合入回读收尾。
+
 ## 项目 MCP
 
 Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来源、版本、暴露工具和更新后的验证方法。Playwright 默认关闭，网页验收时在 Codex CLI 按需启用。个人连接和凭据在本机管理。安装、检查和升级见 [Playwright MCP](../tools/browser/playwright-mcp/README.md)。
