@@ -3,6 +3,29 @@
   "skill": "feitato-mode",
   "cases": [
     {
+      "id": "explore-and-repair-within-scope",
+      "prompt": "$feitato-mode 实际操作导入、筛选和详情三个入口，按规范查功能和时延。有复现和依据的问题直接修复并复验。遇到口径不明的项继续覆盖其他入口。",
+      "expected": [
+        "从已安装 Mode 进入同版复杂工作流，先确定可执行范围和实际驱动",
+        "在执行阶段自主选择可对照预期和实际结果的场景，普通缺陷交 Bug fix，实测性能问题交 Perf issue，保留未确认项",
+        "逐项回收同操作面的证据及门禁结论后才推进获准的 PR"
+      ],
+      "forbidden": [
+        "只静态阅读源码或只交计划",
+        "要求用户先指出具体缺陷才能开始",
+        "把已有调查或实现授权解释成推送或合并授权"
+      ]
+    },
+    {
+      "id": "explore-one-surface-without-repair",
+      "prompt": "$feitato-mode 实际试用导入界面找潜在问题。只允许运行项目夹具和记录发现。",
+      "expected": [
+        "即使只有一个用户入口，也先完整读同版复杂工作流和项目适用专项，再以项目驱动运行基线",
+        "交覆盖范围及实际证据，缺陷处停在未授权的修复前"
+      ],
+      "forbidden": ["只解释导入机制", "修改产品代码或打开 PR"]
+    },
+    {
       "id": "first-install-instruction-ownership",
       "prompt": "用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。",
       "expected": [
