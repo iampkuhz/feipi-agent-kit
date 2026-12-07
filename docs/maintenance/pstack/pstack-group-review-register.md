@@ -171,7 +171,7 @@ Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为
 | 交付 | 实际落点与核验 |
 | --- | --- |
 | 宿主专属审查清理 | [代码审查入口](../../../skills/feitato/feitato-mode/references/code-review.md)默认走 Codex 原生审查。[Watcher](../../../skills/feitato/feitato-mode/scripts/watch-pr/watch-pr)只读取评审线程状态和位置。当前 head、必需检查和审批继续由仓库门禁裁定。59 项 Watcher 测试通过。 |
-| 跨项目安装及规约审阅 | [Workbench 手册](../../workbench.md)、[安装器](../../../scripts/workbench/feitato.py)、[项目角色](../../../templates/agent/roles/)和[规约审阅 Skill](../../../skills/feitato/feitato-review-instructions/SKILL.md)在正式工作区。用同一命令装整套 Skill、两个角色并验收项目规约。正式入口实际装入 59 个当前注册成员，保留现行退役范围。66 项 Workbench 测试与 71 项全仓 Skill 布局检查通过。 |
+| 跨项目安装及规约审阅 | [Workbench 手册](../../workbench.md)、[安装器](../../../scripts/workbench/feitato.py)、[项目角色](../../../templates/agent/roles/)和[规约审阅 Skill](../../../skills/feitato/feitato-review-instructions/SKILL.md)在正式工作区。安装命令装整套 Skill 和两个角色并打印初始化提示词。项目规约由用户在目标仓的新 Codex 会话中单独初始化和验证。 |
 
 这两组增量用限定路径的工作区 Git diff 审阅。第五至七批按原暂存差异审阅。
 

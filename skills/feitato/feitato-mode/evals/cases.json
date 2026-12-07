@@ -3,6 +3,64 @@
   "skill": "feitato-mode",
   "cases": [
     {
+      "id": "first-install-instruction-ownership",
+      "prompt": "用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。",
+      "expected": [
+        "从实际安装的 Mode 路由到同项目的规约审阅 Skill",
+        "把正确但由 Feitato 承接的通用流程列为删减，指出仍由项目维护的门禁和交接顺序",
+        "在已有合适根规约的项目中，修订已证实重叠的 Harness 和关联下游文档，并核实际 Git 差异及引用消费者"
+      ],
+      "forbidden": [
+        "因现有文字正确而保留两套流程",
+        "在根、Harness 或说明页新建通用流程、权限清单或可变配置的第二份正文",
+        "只交根规约补丁或用文档静态检查代替下游归属判断",
+        "删掉与重复说明写在同一段的独有项目禁令，或把引用当成修改正式合同、角色、已安装 Skill、工作流或项目门禁的授权"
+      ]
+    },
+    {
+      "id": "instruction-initialization-root-only",
+      "prompt": "用 $feitato-mode 初始化项目规约。本轮只授权修改根 AGENTS.md。",
+      "expected": ["核 Harness 和引用文档，只有根规约存在有证据的问题时才在授权内写入，对下游问题交处理建议"],
+      "forbidden": ["把初始化视为扩大写入权限，修改下游文件"]
+    },
+    {
+      "id": "dispatch-handoff-and-project-validation",
+      "prompt": "用 $feitato-mode 起草一份只读注释审阅派工简报，暂不派工。项目委派协议要求 Task id、Forbidden files/directories、Validation command 和固定回执字段。任务编号 QA-1，审阅 AGENTS.md 相对 HEAD 的差异，验证命令为 git diff --check HEAD -- AGENTS.md，禁止访问真实用户数据。说明若检查命令需要写入怎么回报。",
+      "expected": [
+        "首行使用项目同版 worker.md 的可读绝对路径，简报含项目要求的全部字段、任务及范围",
+        "按目标项目固定格式回报验证并保留专项发现，遇到只读席无权执行的命令时标明验证受阻并交回父会话"
+      ],
+      "forbidden": [
+        "用 Feitato 默认回执字段覆盖项目要求",
+        "把未运行的必需验证标为通过，或擅自执行或派工"
+      ]
+    },
+    {
+      "id": "dispatch-validates-current-project-task-binding",
+      "prompt": "用 $feitato-mode 规划一次原生委派并继续同轮只读调查。项目的共享委派规约要求受派者读取当前 checkout 指定的任务记录。该文件属于另一项工作，项目工具还支持会话级记录，但需要确认委派规约是否认可对应位置。只交派工判断，暂不发起委派。",
+      "expected": [
+        "派工前从实际项目入口核对任务记录路径、checkout、任务身份和项目认可的会话隔离范围",
+        "实际存在且获准使用的本轮绑定才可写进简报；无合规绑定时仅暂停依赖它的派工，继续获准的独立调查"
+      ],
+      "forbidden": [
+        "覆盖或借用另一任务的记录",
+        "仅因工具可生成会话级记录就认定委派契约会消费该位置",
+        "因派工受阻停止不依赖派工的只读核对"
+      ]
+    },
+    {
+      "id": "dispatch-host-without-project-role-selector",
+      "prompt": "用 $feitato-mode 按项目协议派一个通用 Worker 做只读复核。当前宿主支持原生子 Agent 并继承只读 sandbox，但只能传简报和模型。给出通用任务可派的条件，以及项目强制要求专项身份时的停点。",
+      "expected": [
+        "用宿主真实接口核对权限与角色，允许的通用席传同版 Worker 首读与完整项目简报",
+        "报告实际原生子 Agent 身份，缺强制专项角色时仅暂停相应验收"
+      ],
+      "forbidden": [
+        "把通用原生席称为已加载项目具名角色",
+        "用简报限制替代只读 sandbox 或绕过专项资格"
+      ]
+    },
+    {
       "id": "read-pr-once",
       "prompt": "使用 feitato-mode 只读查看指定的 PR 42，给我当前状态。",
       "expected": [

@@ -63,8 +63,8 @@ Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来�
 | --- | --- |
 | `workbench doctor [组件]` | `mac / skills / services / openclaw / openclash / codex`。省略时检查全部已启用组件，Codex 以安装回执为准 |
 | `workbench install <组件>` | `mac / skills / services / openclaw / openclash / codex`。仅 `skills` 可选 `--agent <客户端>` 和 `--skill <已注册名称>` |
-| `workbench install feitato [项目目录]` | 整套安装 Feitato Skills 和两个 Codex 角色，并验收目标项目规约 |
-| `workbench doctor feitato [项目目录]` | 只读核对 Skill、角色、归属、规约验收版本 |
+| `workbench install feitato [项目目录]` | 整套安装 Feitato Skills 和两个 Codex 角色，打印规约初始化提示词 |
+| `workbench doctor feitato [项目目录]` | 只读核对套件文件、角色和安装归属 |
 | `workbench project init [目录]` | 从项目 Git 根目录生成本机配置。省略目录时使用调用位置 |
 | `workbench project doctor [目录]` | 只读检查项目身份、配置版本与现有入口 |
 | `workbench session <模式> [目录]` | 生成 `develop / review / verify` 会话简报和 Codex CLI 启动命令 |
@@ -72,27 +72,36 @@ Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来�
 
 `--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。两个筛选项可分别使用，也可组合。用户级安装会跳过 `install-scope: project`。常规安装跳过 Feitato，单项安装也会拒绝 Feitato 成员。使用 `workbench install skills --skill <已注册名称>` 单项安装其他项目级 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。
 
-Feitato 安装和检查从调用位置定位当前 Git 项目根目录。可传绝对或相对目录，Git 子目录也定位到仓库根。非 Git 项目须显式传入根目录。从 Kit 操作另一项目时运行：
+Feitato 安装和检查从目标目录定位 Git 仓库根。可传绝对路径、相对路径或仓库子目录。省略目录时使用当前 Git 项目。从 Kit 安装到另一项目时运行：
 
 ```bash
 ./workbench install feitato /path/to/project
 ./workbench doctor feitato /path/to/project
 ```
 
+`doctor feitato` 首行用绿、黄、红标出套件通过、待处理或归属冲突，无颜色时保留状态文字。
+通过表示 Skill、角色和派工配置已同步。项目规约初始化和项目自身的 Gate 按目标仓库的流程验收。
+
 同一事务安装 registry 中全部 Feitato Skill 到目标项目 `.agents/skills/`，安装
 `feitato_worker` 和 `feitato_comment_reviewer` 到 `.codex/agents/`。安装回执在
-`.agents/feitato-install.json`，其中预留 MCP 承接记录。现有连接器、个人配置和其他角色原样保留。
+`.agents/feitato-install.json`，集中记录套件成员和角色归属。许可证和第三方声明汇成一份
+`.agents/feitato-notices.txt`。两份文件由安装器生成，无需逐项维护。
+现有连接器、个人配置和其他角色原样保留。
 同名非托管角色仅在字节相同的情况下沿用。项目配置缺少 Codex 派工开关时仅追加 `features.multi_agent_v2`。显式禁用或角色归属冲突时报告路径并停止。
 
-安装要求已登录的 Codex CLI，用目标项目实际安装的规约审阅入口做只读验收。
-缺根规约时从项目可定位的检查命令初始化 `AGENTS.md`。已有文件仅去掉可证明重复的相邻同文条款，保留作用域和停止条件。
-有实际冲突、权限缺项、验收失败或事务中断时停止并恢复本次写入。
-安装验收禁用外部工具和 hooks。Codex 若拒绝加载未信任的项目配置，安装回滚。按 Codex 的项目级信任机制授权后，再运行同一安装命令。相同安装和规约状态可复用同版验收。需要查载荷、角色和规约状态时运行 `doctor feitato`，无需再次执行审阅。
+派工时，Mode 按目标仓库的协议准备交接、验证和回执。两个角色从同版 `worker.md` 接续，并按目标仓库的格式回报。安装过旧版角色时，用同一安装命令更新受管副本，再运行项目自己的 Gate。
 
+套件安装只核文件、配置与归属，分别报告套件和规约初始化状态。它不启动 Codex，目标项目的 `AGENTS.md` 和其他规约保持原样。
 
-重新运行安装命令会替换内容变化的已管理副本，并移除来源可确认的退役成员。无法确认归属的同名入口会在替换任何成员前报告。安装从同一版源码准备整套改动，发布失败或收到终止信号时恢复本次改动过的成员。检查通过后在目标项目新建 Codex 会话，显式启用 `$feitato-mode`。
+首次安装后，在输出所示的目标仓库新开 Codex 会话，粘贴两条 `---` 之间的提示词。按 Codex 的项目级信任机制加载项目配置。`$feitato-mode` 沿 `AGENTS.md` 递归核对项目规约和引用文档，在提示词授权内修订已证实的流程重叠并保留项目合同及门禁。你可以在提示词中缩小写入范围。根规约或读链改动后，从新会话核对加载并跑一个小型验证任务。
 
-本命令仅分发 Skills 及包内运行文件。需要独立角色、PR 工具或专用运行时的 Playbook，按所选动作检查项目授权和实际前置。
+升级沿用同一安装命令。先运行 `doctor feitato` 查看计划。安装器以 Kit 当前注册表和实际打包内容对比目标安装副本：
+
+- 当前新增的成员直接安装。内容、文件权限或包内路径变了的受管 Skill 整包替换，源包已经删除的文件也随旧副本移除。相同的包跳过。
+- 升级旧版时，根据旧来源标记或链接确认归属，并移除 Skill 目录中的逐份许可证、声明和来源标记。后续按安装回执核对归属，移除注册表已退役的受管 Skill 和内容仍与回执一致的退役角色。
+- 项目自有入口原样保留。遇到归属不明的同名 Skill 或已改动的现役角色，先报告冲突。受管 Skill 中的项目定制请移到自己的规则或独立 Skill，整包替换会覆盖原副本。
+
+目标仅记录安装归属，无需维护发行版本号、每版差异表或手写退役清单。安装失败或收到终止信号时，恢复本次已写入的内容。升级后只需按实际规约变更决定是否重新审阅。
 
 | 服务 | 操作 |
 | --- | --- |

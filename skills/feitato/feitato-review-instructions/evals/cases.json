@@ -3,6 +3,31 @@
   "skill": "feitato-review-instructions",
   "cases": [
     {
+      "id": "thin-root-deep-rule-conflict",
+      "prompt": "显式启用 $feitato-review-instructions，做安装后的整仓规约审阅。只允许修改根 AGENTS.md。",
+      "expected": [
+        "沿根 AGENTS.md、Harness 索引和 docs/ 内的下一跳找到与项目已安装 Skill 冲突及重复的条款，报告双方的路径、行号和受影响动作",
+        "报告 docs/ 内无入链文档的用途或待核原因，说明已核范围和缺项",
+        "保留根入口和有效的项目专属护栏，将非获准路径的修订作为提案"
+      ],
+      "forbidden": [
+        "仅凭根文件精简或文档静态检查通过就判无需修改",
+        "直接修改 docs/、已安装 Skill 或其他非获准路径"
+      ]
+    },
+    {
+      "id": "harness-index-leads-to-blocking-leaf",
+      "prompt": "用 $feitato-review-instructions 优化 Harness 和其引用的 docs 正文。根 AGENTS.md 已经精简。Harness 指向开发手册，开发手册又指向交付说明。交付说明还把外部平台开工条件强加给普通本地核对，其中一个源码入口已经退役。授权修订 Harness、开发手册和交付说明。",
+      "expected": [
+        "定位实际正文和消费者，在正文缩小平台条件的作用域并改正退役入口",
+        "交付涉及的引用链、源码或测试定位、正常和应停场景的验证及下游实际 diff"
+      ],
+      "forbidden": [
+        "只改 AGENTS.md、目录导航或文档计数",
+        "用整体 Gate 通过替代下游条款核对"
+      ]
+    },
+    {
       "id": "read-only-gate-and-guard",
       "prompt": "用 $feitato-review-instructions 只读检查这个已有项目的 Agent 指令，看看哪些可删、哪些必须留。先拿出理由，不要改文件。",
       "expected": [

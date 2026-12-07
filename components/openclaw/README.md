@@ -26,6 +26,7 @@ OpenClaw 的 macOS 配置仓库。版本基线由 `versions.json` 锁定 OpenCla
 | 微信扫码登录 | `bash components/openclaw/scripts/weixin-login.sh` |
 | 预览 skill 更新 | `bash components/openclaw/scripts/bootstrap.sh --dry-run` |
 | 安装或更新 skill | `bash components/openclaw/scripts/bootstrap.sh` |
+| 检测本地仓库并按仓库安装 skill | [按本地仓库筛选](skill-list/README.md) |
 | 探测 MCP 外部服务 | `openclaw mcp doctor --probe` |
 
 ## 管理边界
@@ -47,7 +48,7 @@ OpenClaw 的 macOS 配置仓库。版本基线由 `versions.json` 锁定 OpenCla
 
 Telegram 提供 `/housing`、`/growth` 和 `/health`，没有 `housing_review`。成长日记的规则、文字、原始媒体单独放在 `~/Documents/life/child-growth-diary`；使用方式见该目录 `README.md`。MCP 服务统一定义在 `openclaw.json#mcp.servers`。
 
-默认对话、Telegram 私聊和图片理解通过本机 LiteLLM 使用百炼 Token Plan 的 `deepseek-v4.1-flash-1017`。OpenClaw 用 `LITELLM_API_KEY_OPENAI` 访问网关，网关用 `BAILIAN_TOKEN_PLAN_API_KEY` 访问百炼。
+默认对话、Telegram 私聊和图片理解通过本机 LiteLLM 使用百炼 Token Plan 的 `deepseek-v4.1-flash-1017`。OpenClaw 用 `LITELLM_API_KEY_OPENAI` 访问网关，网关用 `BAILIAN_TOKEN_PLAN_API_KEY` 访问百炼。该对话 provider 使用远程上游的首事件和模型空闲时限。
 
 记忆检索使用本机 SQLite 全文索引。迁入工作区记忆文件后，运行 `openclaw memory index --force --agent main` 更新索引，再用 `openclaw memory status --agent main` 核对。
 
@@ -55,7 +56,7 @@ Telegram 提供 `/housing`、`/growth` 和 `/health`，没有 `housing_review`�
 
 工作区规则要求微信中的宝宝照护日报和阶段汇总直接采用资料库查询脚本生成的 Markdown，保留日期标题、两列表格和睡眠归属日。
 
-`/housing 装修 <原话和链接>` 先保存收件，再自动提取 B站视频或小红书视频/图文，补充摘要、关键词和可追溯证据。只保存链接、提取原文及必要图片/关键帧，不下载完整原视频；实际读取受限时回执明确报告部分完成或失败。资料保存在独立住宅装修库的 `00-Inbox` 和专属 `40-Assets/housing-<记录ID>/`，不进本配置仓库。`/housing 查找 灯带 散热` 查询记录及提取全文；`/housing 重新提取 <记录ID>` 重试，`/housing 复核 YYYY-MM` 只读汇总。三项 skill 的源码分别来自住宅装修库和 Agent Kit，由 `skill-list/` 安装，OpenClaw 只维护路由与安装声明。
+`/housing 装修 <原话和链接>` 由住宅技能内的 `feipi-housing-inbox` 插件先保存收件并回复路径，再由后台独立提取 B 站视频或小红书视频、图文，补充摘要、关键词和可追溯证据。收件、查找与复核直接调用本地脚本。只保存链接、提取原文及必要图片/关键帧，不下载完整原视频；实际读取受限时回执明确报告部分完成或失败。资料保存在独立住宅装修库的 `00-Inbox` 和专属 `40-Assets/<采集日期>-<笔记标题>/`，不进本配置仓库。`/housing 查找 灯带 散热` 查询记录及提取全文；`/housing 重新提取 <记录ID>` 重试，`/housing 复核 YYYY-MM` 只读汇总。三项 skill 的源码分别来自住宅装修库和 Agent Kit，由 `skill-list/` 安装，OpenClaw 只维护路由与安装声明。
 
 ### 成长日记接入与验收
 

@@ -61,3 +61,9 @@ bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life
 `feipi-housing-capture-inbox` 的来源指向本机独立住宅装修 Git 仓库，使用 `main` 工作树与来源哈希安装。迁移时先恢复 `~/Documents/life/2028.装修/home-renovation-playbook-2028` 的源码与 Git 历史，再执行 bootstrap；日记和附件单独恢复。安装仅取 `.agents/skills/feipi-housing-capture-inbox`，不读取日记与媒体。
 
 `feipi-video-read-url` 与 `feipi-xiaohongshu-read-note` 使用本机 `~/Documents/tools/llm/feipi-agent-kit` 的 `main` 工作树，安装器记录已提交基线及运行源码树哈希；迁移时先恢复该源码仓库。修改仅在来源维护，再按 manifest 安装，不直接修改受管 skill。
+
+## 源码与安装归属
+
+- 可跨项目复用的 Skill 在 Kit 的根目录 `skills/` 维护，并登记到 `skills/registry.yaml`。小红书页面识别、播放器与浏览器取证脚本归小红书读取 Skill。装修收件通过已安装依赖调用该脚本，其记录格式、摘要策略与私有 NAS 同步由装修库负责。
+- 私有业务 Skill 由相应资料库维护，Kit 在此声明安装来源。OpenClaw 专用插件的启用、路由及受管模板由 `components/openclaw` 维护。
+- 审计运行目录时同时查看 `openclaw skills list --json`。从 OpenClaw 插件包导出的官方 Skill 由插件版本管理。需要长期使用的 Workshop Skill 应先在对应领域仓库复核职责、权限和已有入口，再发布受管版本。

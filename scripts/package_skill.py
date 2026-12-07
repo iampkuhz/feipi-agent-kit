@@ -15,6 +15,10 @@ import sys
 
 EXCLUDED = {"maintenance", "tests", "evals", "node_modules", "__pycache__"}
 MARKER = ".feipi-agent-kit-source"
+FEITATO_BUNDLE_MODE = "feitato-bundle"
+FEITATO_SHARED_NOTICES = ("LICENSE", "THIRD-PARTY-NOTICES")
+FEITATO_SKILL_NOTICES = (*FEITATO_SHARED_NOTICES, "NOTICE", "LICENSE-UPSTREAM")
+FEITATO_NOTICE_FILE = "feitato-notices.txt"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 ICON_LIBRARY = REPO_ROOT / "assets/skill-icons"
 
@@ -52,10 +56,12 @@ def entries(directory, icons):
     return [p for p in directory.iterdir() if p in icons or not excluded(p)]
 
 
-def package_entries(source, icons):
+def package_entries(source, icons, mode):
     files = {path.name: path for path in entries(source, icons)}
+    if mode == FEITATO_BUNDLE_MODE:
+        return {name: path for name, path in files.items() if name not in (*FEITATO_SKILL_NOTICES, MARKER)}
     if source.resolve().parent == REPO_ROOT / "skills/feitato":
-        for name in ("LICENSE", "THIRD-PARTY-NOTICES"):
+        for name in FEITATO_SHARED_NOTICES:
             if name not in files:
                 license_file = REPO_ROOT / name
                 if not license_file.is_file():
@@ -93,7 +99,8 @@ def equal(left, right):
 
 
 def has_current_watcher_cache(source, destination):
-    if source.resolve() != REPO_ROOT / "skills/feitato/feitato-mode/scripts":
+    if (source.resolve() != REPO_ROOT / "skills/feitato/feitato-mode/scripts"
+            or not (source / "bootstrap.ts").is_file()):
         return False
     cache = destination / "node_modules"
     key = cache / ".poteto-mode-tools-install-key"
@@ -127,22 +134,27 @@ def runtime_equal(source, destination, mode, icons, ancestors=frozenset()):
         return False
     expected = entries(source, icons)
     installed_names = {p.name for p in destination.iterdir()}
-    if mode == "copy" and "node_modules" in installed_names and has_current_watcher_cache(source, destination):
+    if mode != "link" and "node_modules" in installed_names and has_current_watcher_cache(source, destination):
         installed_names.remove("node_modules")
     return ({p.name for p in expected} == installed_names
             and all(runtime_equal(p, destination / p.name, mode, icons, ancestors) for p in expected))
 
 
 def installed_equal(source, destination, mode, icons):
-    marker = destination / MARKER
-    files = package_entries(source, icons)
-    return (destination.is_dir() and not destination.is_symlink()
-            and stat.S_IMODE(destination.stat().st_mode) == 0o700
-            and {p.name for p in destination.iterdir()} == files.keys() | {MARKER}
-            and marker.is_file() and not marker.is_symlink()
-            and stat.S_IMODE(marker.stat().st_mode) == 0o600
-            and marker.read_bytes() == (str(source) + "\n").encode()
-            and all(runtime_equal(path, destination / name, mode, icons) for name, path in files.items()))
+    files = package_entries(source, icons, mode)
+    if not destination.is_dir() or destination.is_symlink() or stat.S_IMODE(destination.stat().st_mode) != 0o700:
+        return False
+    names = {p.name for p in destination.iterdir()}
+    if mode != FEITATO_BUNDLE_MODE:
+        marker = destination / MARKER
+        if (not marker.is_file() or marker.is_symlink()
+                or stat.S_IMODE(marker.stat().st_mode) != 0o600
+                or marker.read_bytes() != (str(source) + "\n").encode()):
+            return False
+        names.remove(MARKER)
+    return names == files.keys() and all(
+        runtime_equal(path, destination / name, mode, icons) for name, path in files.items()
+    )
 
 
 def stage_entry(source, destination, mode, icons, ancestors=frozenset()):
@@ -176,7 +188,7 @@ def main():
         return 0 if equal(source, destination) else 1
     icons = shared_icons(source)
     if operation == "stage":
-        for name, path in package_entries(source, icons).items():
+        for name, path in package_entries(source, icons, mode).items():
             stage_entry(path, destination / name, mode, icons)
         return 0
     return 0 if installed_equal(source, destination, mode, icons) else 1

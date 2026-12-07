@@ -13,19 +13,33 @@ import tomllib
 from tempfile import TemporaryDirectory
 
 from agent_config import git, installation_lock, project_identity, read_regular, write_atomic
-from feitato_project_rules import REVIEW_ENTRY, audit_fingerprint, rules_plan, verify_rules
 from rollback import rollback_on_failure
 from validate_registry import parse_registry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from package_skill import MARKER
+from package_skill import (
+    FEITATO_BUNDLE_MODE, FEITATO_NOTICE_FILE, FEITATO_SHARED_NOTICES, FEITATO_SKILL_NOTICES, MARKER,
+)
 
 ROLE_NAMES = ('feitato_worker', 'feitato_comment_reviewer')
-BUNDLE_FORMAT = 1
+BUNDLE_FORMAT = 2
+INSTALL_STYLES = {
+    '缺失': ('新增', '1;32'),
+    '待更新': ('更新', '1;34'),
+    '已退役': ('移除退役', '1;33'),
+    '已同步': ('跳过', '2'),
+}
 ROLE_RESOURCES = ('feitato-mode/SKILL.md', 'feitato-mode/worker.md',
                   'feitato-mode/references/project-tool-boundary.md',
                   'feitato-review-code-comments/references/comment-review.md',
                   'feitato-review-instructions/SKILL.md')
+INITIALIZATION_PROMPT = '用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。'
+
+
+def styled(style, text):
+    if sys.stdout.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') not in (None, '', 'dumb'):
+        return f'\033[{style}m{text}\033[0m'
+    return text
 
 
 def project_destination(path):
@@ -37,10 +51,8 @@ def project_destination(path):
         project = Path(result.stdout.strip()).resolve(strict=True)
         if not directory.is_relative_to(project):
             raise ValueError(f'目标目录 {directory} 不属于 Git 定位的项目 {project}')
-    elif path is not None and git(directory, 'rev-parse', '--git-dir').returncode != 0:
-        project = directory
     else:
-        raise ValueError('请从 Git 项目内运行，或传入明确的项目根目录')
+        raise ValueError(f'Feitato 安装需要已初始化的 Git 项目：{directory}')
     home = Path.home().resolve()
     if project == home or any(project.is_relative_to(home / name) for name in ('.agents', '.codex')):
         raise ValueError(f'Feitato 只允许安装到项目目录：{project}')
@@ -62,13 +74,17 @@ def same_repository(root, other):
         return False
 
 
-def managed(root, target):
+def managed(root, target, owned_skills):
     try:
         if target.is_symlink():
             source = Path(os.path.abspath(target.parent / target.readlink()))
         else:
             marker = target / MARKER
-            if not target.is_dir() or marker.is_symlink() or not marker.is_file():
+            if not target.is_dir() or marker.is_symlink():
+                return False
+            if not marker.exists():
+                return target.name in owned_skills
+            if not marker.is_file():
                 return False
             source = Path(marker.read_text(encoding='utf-8').strip())
         return (source.is_absolute()
@@ -80,14 +96,14 @@ def managed(root, target):
 
 def package(root, operation, source, destination):
     result = subprocess.run([sys.executable, root/'scripts/package_skill.py',
-                             operation, source, destination, 'copy'])
+                             operation, source, destination, FEITATO_BUNDLE_MODE])
     if operation == 'compare' and result.returncode == 1:
         return False
     result.check_returncode()
     return True
 
 
-def installation_plan(root, destination):
+def installation_plan(root, destination, owned_skills):
     sources = {entry['name']: root / entry['path'] for entry in parse_registry(root)
                if entry['domain'] == 'feitato'}
     if not sources:
@@ -97,7 +113,7 @@ def installation_plan(root, destination):
         target = destination / name
         if not os.path.lexists(target):
             status = '缺失'
-        elif not managed(root, target):
+        elif not managed(root, target, owned_skills):
             status = '归属冲突'
         elif package(root, 'compare', source, target):
             status = '已同步'
@@ -106,7 +122,7 @@ def installation_plan(root, destination):
         plan[target] = (source, status)
     if destination.is_dir():
         for target in sorted(destination.iterdir()):
-            if target not in plan and managed(root, target):
+            if target not in plan and managed(root, target, owned_skills):
                 plan[target] = (None, '已退役')
     return plan
 
@@ -118,10 +134,17 @@ def project_roles(root, project):
             raise ValueError(f'Codex 角色目录须为项目内的实际目录：{directory}')
     receipt_path = project/'.agents/feitato-install.json'
     raw = read_regular(receipt_path)
-    receipt = json.loads(raw) if raw is not None else {'format': BUNDLE_FORMAT, 'roles': {}, 'mcp': {}}
-    if (receipt.get('format') != BUNDLE_FORMAT or not isinstance(receipt.get('roles'), dict)
+    receipt = json.loads(raw) if raw is not None else {'format': BUNDLE_FORMAT, 'skills': [], 'roles': {}, 'mcp': {}}
+    if (not isinstance(receipt, dict) or receipt.get('format') not in (1, BUNDLE_FORMAT)
+            or not isinstance(receipt.get('roles'), dict)
             or receipt.get('mcp') != {}):
         raise ValueError(f'Feitato 项目安装回执格式或 MCP 承接记录异常：{receipt_path}')
+    if receipt['format'] == 1:
+        receipt['skills'] = []
+    skills = receipt.get('skills')
+    if (not isinstance(skills, list)
+            or any(not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', name) for name in skills)):
+        raise ValueError(f'Feitato Skill 安装归属记录异常：{receipt_path}')
     roles = {}
     for name in ROLE_NAMES:
         source = root/f'templates/agent/roles/{name}.toml'
@@ -144,7 +167,49 @@ def project_roles(root, project):
             status = '归属冲突'
         roles[target] = (existing, data, status, {'sha256': sha256(data).hexdigest(),
                                                   'managed': owned or existing is None})
+    for name, prior in receipt['roles'].items():
+        if (name in ROLE_NAMES or not re.fullmatch(r'feitato_[a-z0-9_]+', name)
+                or not isinstance(prior, dict) or prior.get('managed') is not True):
+            continue
+        target = role_dir/f'{name}.toml'
+        if target.is_symlink() or not target.is_file():
+            continue
+        existing = read_regular(target)
+        if existing is not None and sha256(existing).hexdigest() == prior.get('sha256'):
+            roles[target] = (existing, None, '已退役', None)
     return receipt_path, raw, receipt, roles
+
+
+def notices_plan(root, project, receipt, skills):
+    target = project/'.agents'/FEITATO_NOTICE_FILE
+    sources = [root/name for name in FEITATO_SHARED_NOTICES]
+    for source in sorted(path for path, _ in skills.values() if path is not None):
+        sources.extend(source/name for name in FEITATO_SKILL_NOTICES if (source/name).is_file())
+    sections = []
+    texts = []
+    for path in sources:
+        body = path.read_bytes().rstrip()
+        if not body:
+            raise ValueError(f'套件许可来源为空：{path}')
+        if any(body in included for included in texts):
+            continue
+        texts.append(body)
+        sections.append(str(path.relative_to(root)).encode('utf-8') + b'\n\n' + body)
+    wanted = b'\n\n'.join(sections) + b'\n'
+    before = read_regular(target)
+    owned = before is not None and sha256(before).hexdigest() in (
+        receipt.get('notices_sha256'), receipt.get('pending_notices_sha256')
+    )
+    if before is None:
+        status = '缺失'
+    elif before == wanted:
+        status = '已同步'
+    elif owned:
+        status = '待更新'
+    else:
+        status = '归属冲突'
+    managed_digest = sha256(wanted).hexdigest() if owned or before is None else None
+    return target, before, wanted, status, managed_digest
 
 
 def project_role_config(project):
@@ -181,12 +246,11 @@ def project_role_config(project):
     return path, original, updated.encode('utf-8')
 
 
-def role_sources(root):
+def verify_source_files(root):
     for name in ROLE_RESOURCES:
         path = root/'skills/feitato'/name
         if read_regular(path) is None:
             raise ValueError(f'缺少 Feitato 角色或项目规约的运行文件：{path}')
-    return (root/'skills/feitato/feitato-review-instructions/SKILL.md').read_bytes()
 
 
 def verify_bundle_files(project, roles):
@@ -201,62 +265,85 @@ def verify_bundle_files(project, roles):
 
 def doctor_feitato(root, path):
     destination = project_destination(path)
-    plan = installation_plan(root, destination)
+    verify_source_files(root)
     project = destination.parent.parent
     _, _, receipt, roles = project_roles(root, project)
-    _, config_before, config_after = project_role_config(project)
-    instructions = rules_plan(project)
-    fingerprint = audit_fingerprint(project, instructions, role_sources(root))
-    print(f'Feitato 项目安装目录：{destination}')
+    plan = installation_plan(root, destination, set(receipt.get('skills', [])))
+    notice_path, _, _, notice_status, _ = notices_plan(root, project, receipt, plan)
+    config_path, config_before, config_after = project_role_config(project)
     issues = [(target, status) for target, (_, status) in plan.items() if status != '已同步']
     role_issues = [(target, status) for target, (_, _, status, _) in roles.items() if status != '已同步']
-    for target, status in issues + role_issues:
-        print(f'  [{status}] {target}')
-    rules_ready = (receipt.get('instruction_audit') == fingerprint and receipt.get('native_project_roles') is True
-                   and instructions[1] == instructions[2])
-    print(f'已同步 {len(plan) - len(issues)} 项，待处理 {len(issues)} 项。')
-    print(f'Codex 角色已同步 {len(roles) - len(role_issues)} 项，项目规约{"已验收" if rules_ready else "待验收"}。')
+    pending = issues + role_issues
+    if notice_status != '已同步':
+        pending.append((notice_path, notice_status))
     if config_before != config_after:
-        print(f'  [待接通派工] {project}/.codex/config.toml')
-    return int(bool(issues or role_issues or not rules_ready or config_before != config_after))
+        pending.append((config_path, '待接通派工'))
+
+    if any(status == '归属冲突' for _, status in pending):
+        print(styled('1;31', '[归属冲突] Feitato 套件有同名入口需要处理。'))
+    elif pending:
+        print(styled('1;33', '[待处理] Feitato 套件需同步。'))
+    else:
+        print(styled('1;32', '[通过] Feitato 套件已同步。'))
+
+    print(f'Feitato 项目安装目录：{destination}')
+    for target, status in pending:
+        color = '1;31' if status == '归属冲突' else '1;33'
+        label = styled(color, f'[{status}]')
+        print(f'  {label} {target}')
+    print(f'Skills 已同步 {len(plan) - len(issues)} 项，待处理 {len(issues)} 项。')
+    print(f'Codex 角色已同步 {len(roles) - len(role_issues)} 项，待处理 {len(role_issues)} 项。')
+    print('项目规约初始化在独立 Codex 会话办理。')
+    return int(bool(pending))
 
 
 def install_feitato(root, path):
     destination = project_destination(path)
     project = destination.parent.parent
-    skill_bytes = role_sources(root)
+    verify_source_files(root)
     with installation_lock(destination.parent):
         if project_destination(project) != destination:
             raise ValueError(f'项目安装目录在预检期间发生变化：{destination}')
-        plan = installation_plan(root, destination)
         receipt_path, receipt_before, receipt, roles = project_roles(root, project)
+        owned_skills = set(receipt['skills'])
+        plan = installation_plan(root, destination, owned_skills)
+        notice_path, notice_before, notice_after, notice_status, notice_digest = notices_plan(root, project, receipt, plan)
         conflicts = [str(target) for target, (_, status) in plan.items() if status == '归属冲突']
         conflicts.extend(str(target) for target, (_, _, status, _) in roles.items() if status == '归属冲突')
+        if notice_status == '归属冲突':
+            conflicts.append(str(notice_path))
         if conflicts:
             raise ValueError('Feitato 同名入口归属冲突，已停止安装：\n  ' + '\n  '.join(conflicts))
         config_path, config_before, config_after = project_role_config(project)
-        instructions = rules_plan(project)
-        agents_path, agents_before, agents_after, _, _, _ = instructions
-        fingerprint = audit_fingerprint(project, instructions, skill_bytes)
-        audit_changed = (receipt.get('instruction_audit') != fingerprint or agents_before != agents_after
-                         or config_before != config_after or not receipt.get('native_project_roles'))
         skill_changes = {target: (source, status) for target, (source, status) in plan.items()
                          if status != '已同步'}
         role_changes = {target: (old, data, status) for target, (old, data, status, _) in roles.items()
                         if status != '已同步'}
-        receipt.update({'roles': {target.stem: role[3] for target, role in roles.items()},
-                        'instruction_audit': fingerprint, 'native_project_roles': True})
+        active_skills = sorted(target.name for target, (source, _) in plan.items() if source is not None)
+        claims = {**receipt, 'format': BUNDLE_FORMAT, 'skills': sorted(set(receipt['skills']).union(active_skills))}
+        if notice_before != notice_after:
+            claims['pending_notices_sha256'] = notice_digest
+        # Claim new markerless directories before publishing them so retries can recover after a process exit.
+        receipt_claimed = (json.dumps(claims, ensure_ascii=False, indent=2) + '\n').encode('utf-8') if claims != receipt else None
+        receipt['roles'] = {target.stem: role[3] for target, role in roles.items() if role[3] is not None}
+        receipt['format'] = BUNDLE_FORMAT
+        receipt['skills'] = active_skills
+        receipt['notices_sha256'] = notice_digest
+        receipt.pop('pending_notices_sha256', None)
+        # This receipt tracks installed files. Old audit fields predate the separate initialization step.
+        receipt.pop('instruction_audit', None)
+        receipt.pop('native_project_roles', None)
         receipt_after = (json.dumps(receipt, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
         # Include every path that may change in the existing rollback transaction.
         changes = [*skill_changes, *role_changes]
+        if notice_before != notice_after:
+            changes.append(notice_path)
         if config_before != config_after:
             changes.append(config_path)
-        if agents_before != agents_after:
-            changes.append(agents_path)
-        if receipt_before != receipt_after:
+        if receipt_before != receipt_after or receipt_claimed is not None:
             changes.append(receipt_path)
         print(f'Feitato 项目安装目录：{destination}', flush=True)
-        if changes or audit_changed:
+        if changes:
             with TemporaryDirectory(prefix='.feitato-', dir=destination.parent) as temp:
                 staging = Path(temp)
                 for target, (source, _) in skill_changes.items():
@@ -265,12 +352,10 @@ def install_feitato(root, path):
                     staged = staging/target.name
                     staged.mkdir(mode=0o700)
                     package(root, 'stage', source, staged)
-                    marker = staged/MARKER
-                    marker.write_text(f'{source}\n', encoding='utf-8')
-                    marker.chmod(0o600)
                 published = set()
                 expected_files = {target: data for target, (_, data, _) in role_changes.items()}
-                expected_files.update({agents_path: agents_after, receipt_path: receipt_after, config_path: config_after})
+                expected_files.update({receipt_path: receipt_after, config_path: config_after})
+                expected_files[notice_path] = notice_after
 
                 def should_restore(target):
                     if target not in published:
@@ -278,13 +363,31 @@ def install_feitato(root, path):
                     if target not in expected_files:
                         return True
                     try:
-                        return read_regular(target) == expected_files[target]
+                        content = read_regular(target)
+                        return content == expected_files[target] or (
+                            target == receipt_path and receipt_claimed is not None and content == receipt_claimed
+                        )
                     except ValueError:
                         return False
 
                 with rollback_on_failure(changes, restore=should_restore):
                     destination.mkdir(exist_ok=True)
+                    receipt_current = receipt_before
+                    if receipt_claimed is not None:
+                        if read_regular(receipt_path) != receipt_current:
+                            raise ValueError(f'安装回执在安装期间发生变化：{receipt_path}')
+                        published.add(receipt_path)
+                        write_atomic(receipt_path, receipt_claimed)
+                        receipt_current = receipt_claimed
+                    if notice_before != notice_after:
+                        if read_regular(notice_path) != notice_before:
+                            raise ValueError(f'套件许可文件在安装期间发生变化：{notice_path}')
+                        published.add(notice_path)
+                        write_atomic(notice_path, notice_after)
+                        print(f'  {notice_path.name}', flush=True)
                     for target, (source, status) in skill_changes.items():
+                        if os.path.lexists(target) and not managed(root, target, owned_skills):
+                            raise ValueError(f'Skill 在安装期间出现归属冲突：{target}')
                         published.add(target)
                         if target.is_symlink():
                             target.unlink()
@@ -292,14 +395,19 @@ def install_feitato(root, path):
                             shutil.rmtree(target)
                         if source is not None:
                             (staging/target.name).replace(target)
-                        action = {'缺失': '新增', '待更新': '更新', '已退役': '移除退役'}[status]
-                        print(f'  [{action}] {target.name}', flush=True)
-                    for target, (old, data, _) in role_changes.items():
+                        action, color = INSTALL_STYLES[status]
+                        print(f'  {styled(color, f"[{action}]")} {target.name}', flush=True)
+                    for target, (old, data, status) in role_changes.items():
                         if read_regular(target) != old:
                             raise ValueError(f'角色在安装期间发生变化：{target}')
-                        target.parent.mkdir(parents=True, exist_ok=True)
                         published.add(target)
-                        write_atomic(target, data)
+                        if data is None:
+                            target.unlink()
+                        else:
+                            target.parent.mkdir(parents=True, exist_ok=True)
+                            write_atomic(target, data)
+                        action, color = INSTALL_STYLES[status]
+                        print(f'  {styled(color, f"[{action}角色]")} {target.stem}', flush=True)
                     if config_before != config_after:
                         if read_regular(config_path) != config_before:
                             raise ValueError(f'项目 Codex 配置在安装期间发生变化：{config_path}')
@@ -308,27 +416,25 @@ def install_feitato(root, path):
                         published.add(config_path)
                         write_atomic(config_path, config_after)
                         config_path.chmod(config_mode)
-                    if agents_before != agents_after:
-                        if read_regular(agents_path) != agents_before:
-                            raise ValueError(f'项目规约在安装期间发生变化：{agents_path}')
-                        original_mode = agents_path.stat().st_mode & 0o777 if agents_before is not None else 0o644
-                        published.add(agents_path)
-                        write_atomic(agents_path, agents_after)
-                        agents_path.chmod(original_mode)
                     verify_bundle_files(project, roles)
-                    if audit_changed:
-                        if read_regular(project/REVIEW_ENTRY) != skill_bytes:
-                            raise ValueError(f'安装版项目规约审阅入口版本失配：{project/REVIEW_ENTRY}')
-                        verify_rules(project, instructions, staging)
-                    if audit_fingerprint(project, rules_plan(project), skill_bytes) != fingerprint:
-                        raise ValueError(f'项目规约在验收期间发生变化：{project}')
-                    if receipt_before != receipt_after:
-                        if read_regular(receipt_path) != receipt_before:
+                    if read_regular(notice_path) != notice_after:
+                        raise ValueError(f'Feitato 套件许可文件安装字节不一致：{notice_path}')
+                    for target, (source, _) in skill_changes.items():
+                        if source is not None and not package(root, 'compare', source, target):
+                            raise ValueError(f'Feitato 安装副本与当前来源不一致：{target}')
+                    if receipt_current != receipt_after:
+                        if read_regular(receipt_path) != receipt_current:
                             raise ValueError(f'安装回执在安装期间发生变化：{receipt_path}')
                         published.add(receipt_path)
                         write_atomic(receipt_path, receipt_after)
-        counts = {status: sum(value == status for _, value in plan.values())
-                  for status in ('缺失', '待更新', '已退役', '已同步')}
-        print(f"新增 {counts['缺失']} · 更新 {counts['待更新']} · "
-              f"移除退役 {counts['已退役']} · 跳过 {counts['已同步']}")
-        print(f'Codex 角色 {len(roles)} 项，项目规约已验收，MCP 无安装项。')
+        totals = []
+        for status, (action, color) in INSTALL_STYLES.items():
+            count = sum(value == status for _, value in plan.values())
+            totals.append(styled(color if count else '2', f'{action} {count}'))
+        print(' · '.join(totals))
+        print(f"套件安装：完成。Codex 角色 {len(receipt['roles'])} 项，MCP 无安装项。")
+        print('项目规约初始化：本次安装未执行。')
+        print(f'\n{styled("1;36", "初始化提示词")}')
+        print(f'目标仓库：{project}')
+        print('复制两条 --- 之间的内容，粘贴到该目录的新 Codex 会话。')
+        print(f'\n---\n{styled("36", INITIALIZATION_PROMPT)}\n---')

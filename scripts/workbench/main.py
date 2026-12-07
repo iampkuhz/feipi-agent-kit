@@ -500,7 +500,7 @@ def main():
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
             parser.add_argument('--skill', help='限定已注册的技能')
-    feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato、Codex 角色和项目规约')
+    feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato 和 Codex 角色，打印规约初始化提示词')
     feitato_parser.add_argument('path', nargs='?', type=Path, help='项目目录，默认当前 Git 项目')
     project_parser = sub.add_parser('project', help='初始化或检查本机项目绑定')
     project_actions = project_parser.add_subparsers(dest='operation', required=True)

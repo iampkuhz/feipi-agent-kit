@@ -2,13 +2,16 @@
 
 ## 2026-12-07
 
-- feipi-video-read-url v25：新增按重点输出的简要摘要
+- feipi-video-read-url v25：新增按重点输出的简要摘要，共用来源指纹、引用和语义检查。
 
 ## 2026-12-06
 
 - OpenClaw 安装清单统一引用来源仓库的主干，成长日记和照护 Skill 从已提交的 `main` 安装。
+- workbench feitato：合并套件许可与归属记录，升级清理旧副本
+
 - feipi-xiaohongshu-read-note v8：收归通用浏览器取证脚本
-- feitato-mode v5：通用评审与门禁，修复无依赖冷启动及工作树审计
+- feitato-mode v5：规约初始化、派工绑定、冷启动、工作树审计及产物语言
+- feitato-review-instructions v1：复验 Harness 引用的正文和消费者
 
 ## 2026-12-05
 

@@ -9,6 +9,4 @@
 5. **验证前后差异。** 已有成对采样时比较前后 artifact，差异支持该机制才记为已确认。只有单份采样或对照未能证实时，报告证据支持的最强假设。
 6. **交付诊断并交接。** 交付带证据引用的诊断。原因明确后指出适用的修复路线。原因明确且获修复授权后，按问题类型从 Skill 根完整读取 `playbooks/bug-fix.md` 或 `playbooks/perf-issue.md`，再进入该路线。
 
-**回复**列出 artifact 及格式、约简发现、源码位置或缺口、artifact 路径，以及是否由成对采样确认。只读诊断的 checkpoint 保持单行。
-
-`throughput checkpoint: n/a, read-only forensics`
+**回复**列出 artifact 及格式、约简发现、源码位置或缺口、artifact 路径，以及是否由成对采样确认。用本轮产物语言留一行检查点，说明本次为只读取证，吞吐量检查不适用。

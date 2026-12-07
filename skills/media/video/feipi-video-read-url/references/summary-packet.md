@@ -53,5 +53,6 @@
 4. 运行 `python3 scripts/summary_packet.py build OUTPUT_DIR summary_draft.json`；业务调用方提供 finalize 时直接交给 finalize，不重复构建。
 
 面向摘录的业务调用方可传入 `--concise`。正文按 `highlights` 顺序渲染选定要点和必要的 `detail`，覆盖清单只映射实际交付的正文，仍要求宿主阅读完整证据。题名中的条目总数不限制摘录。两种版式分别计算提交次数；业务流程提供 finalize 时统一由它调用构建器。
+Housing集成仅执行其finalize，不先跑通用build；两者共同受同一证据批次的两次构建上限约束。
 
 5. 失败一次列全，集中修复一次；仍失败停止并报告准确状态。不能改来源、伪造编号、删除状态文件或换目录绕过次数。新来源必须重新prepare并读完变更。

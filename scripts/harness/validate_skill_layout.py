@@ -15,7 +15,8 @@ from runpy import run_path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 parse_registry = run_path(str(REPO_ROOT / "scripts/harness/validate_registry.py"))["parse_registry"]
-shared_icons = run_path(str(REPO_ROOT / "scripts/package_skill.py"))["shared_icons"]
+packaging = run_path(str(REPO_ROOT / "scripts/package_skill.py"))
+shared_icons = packaging["shared_icons"]
 INSTALLER = REPO_ROOT / "scripts/install_skills.sh"
 CREATOR_NAME = "feipi-skill-govern"
 SKILL_VALIDATOR = REPO_ROOT / "skills/agent/skills/feipi-skill-govern/scripts/validate.sh"
@@ -103,11 +104,10 @@ def assert_installed_tree(root: Path, skills: list[Path], link_mode: bool) -> No
             if original.is_file() and (not packaged.is_file() or packaged.read_bytes() != original.read_bytes()):
                 fail(f"安装包未保留 Skill 元数据：{packaged}")
         if source.parent == REPO_ROOT / "skills/feitato":
-            for name in ("LICENSE", "THIRD-PARTY-NOTICES"):
+            for name in (*packaging["FEITATO_SKILL_NOTICES"], packaging["MARKER"]):
                 packaged = installed / name
-                if (not packaged.is_file() or packaged.is_symlink()
-                        or packaged.read_bytes() != (REPO_ROOT / name).read_bytes()):
-                    fail(f"安装包未保留仓库根目录的许可文件：{packaged}")
+                if os.path.lexists(packaged):
+                    fail(f"Feitato 套件元数据泄漏到 Skill 目录：{packaged}")
         for original, master in shared_icons(source).items():
             packaged = installed / original.relative_to(source)
             if (not packaged.is_file() or packaged.is_symlink()
@@ -504,23 +504,32 @@ def validate_installation(skills: list[Path]) -> None:
                 if os.path.lexists(installed / source.name):
                     fail(f"常规项目安装包含 Feitato 成员：{installed / source.name}")
 
-        # Keep layout validation offline. The native review is checked separately.
-        bin_dir = root / "bin"
-        bin_dir.mkdir()
-        write_codex_fixture = run_path(str(REPO_ROOT / "tests/workbench/feitato_audit_fixture.py"))["write_codex_fixture"]
-        write_codex_fixture(bin_dir)
         subprocess.run(["git", "init", "-q", str(project)], check=True)
-        bundle_env = dict(env, PATH=os.pathsep.join((str(bin_dir), env.get("PATH", ""))),
-                          CODEX_HOME=str(root / "bundle-codex-home"))
         result = subprocess.run([str(REPO_ROOT / "workbench"), "install", "feitato", str(project)],
-                                cwd=REPO_ROOT, env=bundle_env, capture_output=True, text=True, timeout=60)
+                                cwd=REPO_ROOT, env=env, capture_output=True, text=True, timeout=60)
         if result.returncode:
             fail(f"Feitato 整套安装失败：{result.stdout[-1200:]}\n{result.stderr[-1200:]}")
+        if os.path.lexists(project / "AGENTS.md"):
+            fail("Feitato 套件安装自动创建了项目 AGENTS.md")
         for role in ("feitato_worker", "feitato_comment_reviewer"):
             source = REPO_ROOT / "templates/agent/roles" / f"{role}.toml"
             target = project / ".codex/agents" / source.name
             if not target.is_file() or target.read_bytes() != source.read_bytes():
                 fail(f"Feitato 角色未随套件安装：{target}")
+
+        notices = project / ".agents" / packaging["FEITATO_NOTICE_FILE"]
+        notice_data = notices.read_bytes()
+        notice_sources = [REPO_ROOT / name for name in packaging["FEITATO_SHARED_NOTICES"]]
+        notice_sources.extend(
+            source / name for source in feitato for name in packaging["FEITATO_SKILL_NOTICES"]
+            if (source / name).is_file()
+        )
+        for source in notice_sources:
+            if source.read_bytes().rstrip() not in notice_data:
+                fail(f"Feitato 套件许可文件遗漏：{source}")
+        receipt = json.loads((project / ".agents/feitato-install.json").read_text(encoding="utf-8"))
+        if receipt["skills"] != sorted(source.name for source in feitato):
+            fail("Feitato 安装回执未记录完整的套件成员")
 
         run_installer(["--dir", str(project)], env)
         assert_installed_tree(project / ".agents/skills", skills, link_mode=False)

@@ -1,15 +1,18 @@
 """通过实际安装入口检查 Feitato 项目边界与信号恢复。"""
 
+import errno
+from hashlib import sha256
+import json
 import os
 from pathlib import Path
+import pty
+import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-
-from feitato_audit_fixture import write_codex_fixture
-
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -24,11 +27,49 @@ class FeitatoInstallTests(unittest.TestCase):
         home = self.base/'home'
         bindir = self.base/'bin'
         bindir.mkdir()
+        invoked = self.base/'codex-invoked'
         self.env = dict(os.environ, HOME=str(home), CODEX_HOME=str(home/'.codex'),
-                        PATH=f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}")
-        write_codex_fixture(bindir)
+                        PATH=f"{bindir}{os.pathsep}{os.environ.get('PATH', '')}",
+                        FEITATO_TEST_CODEX_SENTINEL=str(invoked))
+        codex = bindir/'codex'
+        codex.write_text('#!/bin/sh\nprintf invoked > "$FEITATO_TEST_CODEX_SENTINEL"\nexit 97\n')
+        codex.chmod(0o755)
+        self.addCleanup(lambda: self.assertFalse(invoked.exists(), 'Suite installation invoked Codex'))
         for name in ('GIT_DIR', 'GIT_WORK_TREE'):
             self.env.pop(name, None)
+
+    def run_in_terminal(self, command, *, expected_exit=0, **terminal_env):
+        env = dict(self.env, TERM='xterm-256color')
+        env.update(terminal_env)
+        if 'NO_COLOR' not in terminal_env:
+            env.pop('NO_COLOR', None)
+        reader, terminal = pty.openpty()
+        process = None
+        try:
+            try:
+                process = subprocess.Popen(command, env=env, stdout=terminal, stderr=terminal)
+            finally:
+                os.close(terminal)
+            output = bytearray()
+            while True:
+                self.assertTrue(select.select([reader], [], [], 20)[0], 'Workbench output timed out')
+                try:
+                    chunk = os.read(reader, 8192)
+                except OSError as error:
+                    if error.errno != errno.EIO:
+                        raise
+                    break
+                if not chunk:
+                    break
+                output.extend(chunk)
+            text = output.decode().replace('\r\n', '\n')
+            self.assertEqual(process.wait(timeout=5), expected_exit, text)
+            return text
+        finally:
+            os.close(reader)
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.wait()
 
     def test_git_override_cannot_redirect_install(self):
         other = self.base/'other'
@@ -51,7 +92,7 @@ class FeitatoInstallTests(unittest.TestCase):
         kit = self.base/'kit'
         for relative in (
             'workbench', 'scripts/workbench/main.py', 'scripts/workbench/agent_config.py',
-            'scripts/workbench/feitato.py', 'scripts/workbench/feitato_project_rules.py', 'scripts/workbench/rollback.py',
+            'scripts/workbench/feitato.py', 'scripts/workbench/rollback.py',
             'templates/agent/roles/feitato_worker.toml', 'templates/agent/roles/feitato_comment_reviewer.toml',
             'scripts/package_skill.py', 'scripts/harness/validate_registry.py',
             'tools/runtime/service_health.py', 'LICENSE', 'THIRD-PARTY-NOTICES',
@@ -87,6 +128,11 @@ class FeitatoInstallTests(unittest.TestCase):
                     for path in destination.rglob('*') if path.is_file()}
 
         before = snapshot()
+        notices = destination.parent/'feitato-notices.txt'
+        old_notices = notices.read_bytes()
+        receipt = destination.parent/'feitato-install.json'
+        old_receipt = receipt.read_bytes()
+        (kit/'LICENSE').write_bytes((kit/'LICENSE').read_bytes() + b'\nUpdated attribution.\n')
         for name in names:
             source = kit/'skills/feitato'/name/'SKILL.md'
             source.write_text(source.read_text().replace('old', 'new'))
@@ -120,19 +166,103 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertIn('正在还原受管文件', result.stderr)
         self.assertIn('收到终止信号', result.stderr)
         self.assertEqual(snapshot(), before)
+        self.assertEqual(notices.read_bytes(), old_notices)
+        self.assertEqual(receipt.read_bytes(), old_receipt)
         self.assertEqual(list(destination.parent.glob('.feitato-*')), [])
 
         subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+        self.assertIn(b'Updated attribution.', notices.read_bytes())
         for name in names:
             self.assertEqual((destination/name/'SKILL.md').read_bytes(),
                              (kit/'skills/feitato'/name/'SKILL.md').read_bytes())
 
+    def test_legacy_install_collects_notices_and_removes_per_skill_metadata(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        kit, names = self.fixture_kit()
+        source = kit/'skills/feitato'
+        (source/'feitato-mode/NOTICE').write_text('Fixture provenance.\n')
+        (source/'feitato-review-instructions/LICENSE-UPSTREAM').write_text('Fixture upstream permission.\n')
+        command = [kit/'workbench', 'install', 'feitato', self.project]
+        subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+
+        destination = self.project/'.agents/skills'
+        notices = destination.parent/'feitato-notices.txt'
+        receipt_path = destination.parent/'feitato-install.json'
+        receipt = json.loads(receipt_path.read_text())
+        receipt.update(format=1)
+        receipt.pop('skills')
+        receipt.pop('notices_sha256')
+        receipt_path.write_text(json.dumps(receipt))
+        notices.unlink()
+        removed_files = ('LICENSE', 'THIRD-PARTY-NOTICES', 'NOTICE', 'LICENSE-UPSTREAM', '.feipi-agent-kit-source')
+        for name in names:
+            installed = destination/name
+            for filename in removed_files[:4]:
+                path = source/name/filename
+                if filename in removed_files[:2] and not path.exists():
+                    path = kit/filename
+                if path.exists():
+                    shutil.copy2(path, installed/filename)
+            marker = installed/'.feipi-agent-kit-source'
+            marker.write_text(f'{source/name}\n')
+            marker.chmod(0o600)
+        (source/'feitato-mode/SKILL.md').write_text(
+            (source/'feitato-mode/SKILL.md').read_text().replace('old', 'new')
+        )
+        local = destination/'project-local'
+        local.mkdir()
+        (local/'LICENSE').write_text('Local project permission.\n')
+
+        runner = """
+import os
+from pathlib import Path
+import runpy
+import sys
+
+replace = Path.replace
+def publish(self, target):
+    result = replace(self, target)
+    if self.parent.name.startswith('.feitato-'):
+        os._exit(97)
+    return result
+
+Path.replace = publish
+sys.argv = sys.argv[1:]
+sys.path.insert(0, str(Path(sys.argv[0]).parent))
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        interrupted = subprocess.run(
+            [sys.executable, '-c', runner, kit/'scripts/workbench/main.py', *command[1:]],
+            env=dict(self.env, TMPDIR=str(self.base)), capture_output=True, timeout=20,
+        )
+        self.assertEqual(interrupted.returncode, 97, interrupted.stderr)
+        self.assertFalse((destination/'feitato-mode/.feipi-agent-kit-source').exists())
+
+        subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+        self.assertTrue((destination/'feitato-mode/SKILL.md').read_text().endswith('new\n'))
+        for name in names:
+            for filename in removed_files:
+                self.assertFalse((destination/name/filename).exists())
+        self.assertEqual((local/'LICENSE').read_text(), 'Local project permission.\n')
+        legal_text = notices.read_bytes()
+        for path in (kit/'LICENSE', kit/'THIRD-PARTY-NOTICES', source/'feitato-mode/NOTICE',
+                     source/'feitato-review-instructions/LICENSE-UPSTREAM'):
+            self.assertEqual(legal_text.count(path.read_bytes().rstrip()), 1)
+        receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(receipt['skills'], sorted(names))
+        self.assertNotIn('pending_notices_sha256', receipt)
+        self.assertNotIn(str(kit), receipt_path.read_text())
+
+        repeat = subprocess.run(command, env=self.env, text=True, capture_output=True, check=True, timeout=20)
+        self.assertIn('新增 0 · 更新 0 · 移除退役 0 · 跳过 4', repeat.stdout)
 
     def test_existing_rules_and_nonmanaged_configuration_remain_intact(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
         kit, _ = self.fixture_kit()
         agents = self.project/'AGENTS.md'
-        agents.write_bytes(b'# Project\n\n- Keep the release gate.\n- Keep the release gate.\n')
+        original = b'# Project\n\n- Keep the release gate.\n- Keep the release gate.\n'
+        agents.write_bytes(original)
+        (self.project/'AGENTS.override.md').write_bytes(b'# User override\n')
         mcp = self.project/'.mcp.json'
         mcp.write_bytes(b'{"mcpServers": {}}\n')
         custom = self.project/'.codex/agents/project_helper.toml'
@@ -140,7 +270,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         custom.write_text('name = "project_helper"\n')
         command = [kit/'workbench', 'install', 'feitato', self.project]
         subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
-        self.assertEqual(agents.read_bytes(), b'# Project\n\n- Keep the release gate.\n')
+        self.assertEqual(agents.read_bytes(), original)
+        self.assertEqual((self.project/'AGENTS.override.md').read_bytes(), b'# User override\n')
         self.assertEqual(mcp.read_bytes(), b'{"mcpServers": {}}\n')
         self.assertEqual(custom.read_text(), 'name = "project_helper"\n')
         worker = custom.parent/'feitato_worker.toml'
@@ -153,18 +284,199 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertIn('归属冲突', result.stderr)
         self.assertEqual(worker.read_text(), edited)
 
-    def test_failed_codex_audit_rolls_back_rules_roles_and_skills(self):
+    def test_upgrade_reconciles_current_sources_and_removes_only_managed_retirements(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        kit, _ = self.fixture_kit()
+        installer = kit/'scripts/workbench/feitato.py'
+        current_installer = installer.read_text()
+        retired_roles = ('feitato_retired', 'feitato_retired_edited')
+        installer.write_text(current_installer.replace(
+            "ROLE_NAMES = ('feitato_worker', 'feitato_comment_reviewer')",
+            f"ROLE_NAMES = {('feitato_worker', 'feitato_comment_reviewer', *retired_roles)!r}"))
+        templates = kit/'templates/agent/roles'
+        for role in retired_roles:
+            (templates/f'{role}.toml').write_text(
+                f'name = "{role}"\ndeveloper_instructions = "old role"\n')
+
+        source = kit/'skills/feitato'
+        scripts = source/'feitato-mode/scripts'
+        scripts.mkdir()
+        (scripts/'bootstrap.ts').write_text('old runtime launcher\n')
+        (scripts/'package.json').write_text('{}\n')
+        (scripts/'bun.lock').write_text('fixture lockfile\n')
+        launcher = scripts/'task.sh'
+        launcher.write_text('#!/bin/sh\nexit 0\n')
+        (scripts/'obsolete.md').write_text('old reference\n')
+        command = [kit/'workbench', 'install', 'feitato', self.project]
+        subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+
+        installed = self.project/'.agents/skills'
+        roles = self.project/'.codex/agents'
+        owned_mode = installed/'feitato-mode'
+        unchanged = installed/'feitato-review-code-comments/SKILL.md'
+        unchanged_inode = unchanged.stat().st_ino
+        receipt_path = installed.parent/'feitato-install.json'
+        old_receipt = json.loads(receipt_path.read_text())
+        old_receipt.update(instruction_audit='previous one-step audit', native_project_roles=True)
+        receipt_path.write_text(json.dumps(old_receipt))
+        local_skill = installed/'principle-local'
+        local_skill.mkdir()
+        (local_skill/'SKILL.md').write_text('project-owned material\n')
+        local_role = roles/'feitato_retired_edited.toml'
+        local_role.write_text(local_role.read_text() + '# project edit\n')
+        local_role_before = local_role.read_bytes()
+        (owned_mode/'scripts/local-only.md').write_text('managed payload drift\n')
+
+        installer.write_text(current_installer)
+        (scripts/'bootstrap.ts').unlink()
+        (scripts/'obsolete.md').unlink()
+        launcher.chmod(0o755)
+        (scripts/'replacement.md').write_text('current reference\n')
+        (source/'feitato-mode/SKILL.md').write_text((source/'feitato-mode/SKILL.md').read_text().replace('old', 'new'))
+        (templates/'feitato_worker.toml').write_text((templates/'feitato_worker.toml').read_text() + '# updated role\n')
+        shutil.rmtree(source/'principle-example')
+        additional = source/'principle-added'
+        additional.mkdir()
+        (additional/'SKILL.md').write_text('---\nname: principle-added\ndescription: fixture\ninstall-scope: project\n---\nnew\n')
+        registry = kit/'skills/registry.yaml'
+        registry.write_text(registry.read_text().replace('principle-example', 'principle-added'))
+
+        doctor = [kit/'workbench', 'doctor', 'feitato', self.project]
+        plan = subprocess.run(doctor, env=self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(plan.returncode, 1, plan.stdout + plan.stderr)
+        for status, name in (('待更新', 'feitato-mode'), ('缺失', 'principle-added'),
+                             ('已退役', 'principle-example'), ('已退役', 'feitato_retired.toml')):
+            self.assertRegex(plan.stdout, rf'\[{status}\] [^\n]*/{name}\n')
+        self.assertTrue((owned_mode/'scripts/obsolete.md').is_file())
+
+        terminal_output = self.run_in_terminal(command)
+        for label, style, name in (('新增', '1;32', 'principle-added'),
+                                   ('更新', '1;34', 'feitato-mode'),
+                                   ('移除退役', '1;33', 'principle-example'),
+                                   ('移除退役角色', '1;33', 'feitato_retired')):
+            self.assertIn(f'\x1b[{style}m[{label}]\x1b[0m {name}\n', terminal_output)
+        self.assertIn('\n---\n\x1b[36m用 $feitato-mode 初始化项目规约', terminal_output)
+        self.assertIn('\x1b[0m\n---\n', terminal_output)
+        self.assertIn('\x1b[1;32m新增 1\x1b[0m · \x1b[1;34m更新 1\x1b[0m · \x1b[1;33m移除退役 1\x1b[0m',
+                      terminal_output)
+        plain = re.sub(r'\x1b\[[0-9;]*m', '', terminal_output)
+        self.assertIn('新增 1 · 更新 1 · 移除退役 1 · 跳过 2', plain)
+        self.assertIn(f'目标仓库：{self.project}', plain)
+        for name in ('bootstrap.ts', 'obsolete.md', 'local-only.md'):
+            self.assertFalse((owned_mode/'scripts'/name).exists())
+        self.assertEqual((owned_mode/'scripts/replacement.md').read_text(), 'current reference\n')
+        self.assertTrue(os.access(owned_mode/'scripts/task.sh', os.X_OK))
+        self.assertFalse((installed/'principle-example').exists())
+        self.assertTrue((installed/'principle-added/SKILL.md').is_file())
+        self.assertEqual((local_skill/'SKILL.md').read_text(), 'project-owned material\n')
+        self.assertEqual(unchanged.stat().st_ino, unchanged_inode)
+        self.assertFalse((roles/'feitato_retired.toml').exists())
+        self.assertEqual(local_role.read_bytes(), local_role_before)
+        receipt = json.loads(receipt_path.read_text())
+        self.assertNotIn('feitato_retired', receipt['roles'])
+        self.assertNotIn('instruction_audit', receipt)
+        self.assertNotIn('native_project_roles', receipt)
+        self.assertEqual((roles/'feitato_worker.toml').read_bytes(), (templates/'feitato_worker.toml').read_bytes())
+        subprocess.run(doctor, env=self.env, check=True, capture_output=True, timeout=20)
+
+        # A matching legacy stamp does not keep a generated cache after the launcher retires.
+        cache = owned_mode/'scripts/node_modules'
+        (cache/'commander').mkdir(parents=True)
+        (cache/'commander/package.json').write_text('{}\n')
+        key = sha256((scripts/'package.json').read_bytes() + b'\0' + (scripts/'bun.lock').read_bytes()).hexdigest()
+        (cache/'.poteto-mode-tools-install-key').write_text(f'{key}\n')
+        subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+        self.assertFalse(cache.exists())
+        repeat = subprocess.run(command, env=self.env, text=True, capture_output=True, check=True, timeout=20)
+        self.assertIn('新增 0 · 更新 0 · 移除退役 0 · 跳过 4', repeat.stdout)
+
+    def test_install_rejects_a_non_git_folder_before_writing(self):
+        result = subprocess.run([ROOT/'workbench', 'install', 'feitato', self.project],
+                                env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('需要已初始化的 Git 项目', result.stderr)
+        self.assertEqual(list(self.project.iterdir()), [])
+
+    def test_blank_project_install_prints_initialization_prompt_without_creating_rules(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        kit, _ = self.fixture_kit()
+        result = subprocess.run([kit/'workbench', 'install', 'feitato', self.project],
+                                env=self.env, check=True, text=True, capture_output=True, timeout=20)
+        self.assertIn('套件安装：完成', result.stdout)
+        self.assertIn('项目规约初始化：本次安装未执行', result.stdout)
+        self.assertIn(f'目标仓库：{self.project}', result.stdout)
+        self.assertIn('粘贴到该目录的新 Codex 会话', result.stdout)
+        self.assertNotIn('\x1b[', result.stdout)
+        prompt, = result.stdout.split('\n---\n')[1:-1]
+        self.assertEqual(prompt, '用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。')
+        self.assertFalse((self.project/'AGENTS.md').exists())
+        for overrides in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}):
+            terminal_output = self.run_in_terminal([kit/'workbench', 'install', 'feitato', self.project], **overrides)
+            self.assertNotIn('\x1b[', terminal_output)
+            self.assertEqual(terminal_output.split('\n---\n')[1:-1], [prompt])
+        subprocess.run([kit/'workbench', 'doctor', 'feitato', self.project],
+                       env=self.env, check=True, capture_output=True, timeout=20)
+
+    def test_doctor_reports_installation_status_with_or_without_color(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        kit, _ = self.fixture_kit()
+        doctor = [kit/'workbench', 'doctor', 'feitato', self.project]
+
+        pending = self.run_in_terminal(doctor, expected_exit=1)
+        self.assertTrue(pending.startswith('\x1b[1;33m[待处理]'))
+        self.assertIn('\x1b[1;33m[缺失]\x1b[0m', pending)
+        self.assertIn('\x1b[1;33m[待接通派工]\x1b[0m', pending)
+
+        subprocess.run([kit/'workbench', 'install', 'feitato', self.project],
+                       env=self.env, check=True, capture_output=True, timeout=20)
+        self.assertTrue(self.run_in_terminal(doctor).startswith('\x1b[1;32m[通过]'))
+        for overrides in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}):
+            terminal_output = self.run_in_terminal(doctor, **overrides)
+            self.assertTrue(terminal_output.startswith('[通过]'))
+            self.assertNotIn('\x1b[', terminal_output)
+        plain = subprocess.run(doctor, env=self.env, check=True, text=True, capture_output=True, timeout=20).stdout
+        self.assertTrue(plain.startswith('[通过]'))
+        self.assertNotIn('\x1b[', plain)
+
+        role = self.project/'.codex/agents/feitato_worker.toml'
+        role.write_text(role.read_text() + '# locally edited\n')
+        conflict = self.run_in_terminal(doctor, expected_exit=1)
+        self.assertTrue(conflict.startswith('\x1b[1;31m[归属冲突]'))
+        self.assertIn(f'\x1b[1;31m[归属冲突]\x1b[0m {role}', conflict)
+
+    def test_failed_bundle_readback_rolls_back_roles_config_and_skills(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
         kit, _ = self.fixture_kit()
         agents = self.project/'AGENTS.md'
         original = b'# Project\n\n- Keep the release gate.\n- Keep the release gate.\n'
         agents.write_bytes(original)
-        command = [kit/'workbench', 'install', 'feitato', self.project]
-        result = subprocess.run(command, env=dict(self.env, FEITATO_AUDIT_RESULT='fail'),
+        runner = """
+from pathlib import Path
+import runpy
+import sys
+
+sys.argv = sys.argv[1:]
+scripts = Path(sys.argv[0]).parents[1]
+sys.path[:0] = [str(scripts/'workbench'), str(scripts/'harness')]
+import feitato
+verify = feitato.verify_bundle_files
+
+def fail_after_readback(project, roles):
+    verify(project, roles)
+    assert (project/'.codex/config.toml').is_file()
+    raise ValueError('injected suite readback failure')
+
+feitato.verify_bundle_files = fail_after_readback
+runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+        result = subprocess.run([sys.executable, '-c', runner, kit/'scripts/workbench/main.py',
+                                 'install', 'feitato', self.project], env=self.env,
                                 text=True, capture_output=True, timeout=20)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('规约验收未完成', result.stderr)
+        self.assertIn('injected suite readback failure', result.stderr)
+        self.assertIn('正在还原受管文件', result.stderr)
         self.assertEqual(agents.read_bytes(), original)
         self.assertFalse((self.project/'.agents/skills/feitato-mode').exists())
         self.assertFalse((self.project/'.codex/agents/feitato_worker.toml').exists())
+        self.assertFalse((self.project/'.codex/config.toml').exists())
         self.assertFalse((self.project/'.agents/feitato-install.json').exists())
