@@ -48,7 +48,7 @@ color: yellow
 | 审计或按授权清理 worktree | [Worktree cleanup](playbooks/worktree-cleanup.md) |
 | 准备 PR，或按授权打开 PR | [Opening a PR](playbooks/opening-a-pr.md) |
 
-大范围或跨领域工作超出已选路线、任务需要无人值守，或表内无匹配路线时，按本页「权限」和「调用独立 Skill」把目标、范围和门禁交 `$feitato-run-complex-workflow`。先交可复核的工作流，再按授权执行。无人值守前确认宿主能续跑或唤醒同一任务、读回记录、响应停止并交最终证据。缺能力时在当前会话有界推进并留恢复点。
+需要主动发现并修复多项尚未定位的问题、任务超出窄路线或需要无人值守时，按本页「权限」和「调用独立 Skill」把目标、范围和门禁交 `$feitato-run-complex-workflow`。先交可复核的工作流，再按授权执行。
 
 ## 工作区和任务绑定
 

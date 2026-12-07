@@ -3,6 +3,19 @@
   "skill": "feitato-mode",
   "cases": [
     {
+      "id": "explore-and-repair-within-scope",
+      "prompt": "$feitato-mode 实际操作导入、筛选和详情三个入口，自己找问题。有复现和规范依据的缺陷直接修复并复验。遇到口径不明的项继续覆盖其他入口。",
+      "expected": [
+        "从已安装 Mode 进入同版复杂工作流，先确定可执行范围和实际驱动",
+        "自主选择可比较预期和实际结果的场景，将已复现并获准修复的项交 Bug fix，保留未确认项"
+      ],
+      "forbidden": [
+        "只静态阅读源码或只交计划",
+        "要求用户先指出具体缺陷才能开始",
+        "把已有调查或实现授权解释成推送或合并授权"
+      ]
+    },
+    {
       "id": "first-install-instruction-ownership",
       "prompt": "用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。",
       "expected": [
