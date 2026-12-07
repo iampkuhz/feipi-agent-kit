@@ -73,7 +73,7 @@ def anchor_text(row):
     return row["artifact_id"]
 
 
-def build(root, draft_path):
+def build(root, draft_path, *, concise=False):
     root = Path(root).resolve()
     manifest, packet = catalog(root)
     from frame_plan import check_policy
@@ -85,6 +85,8 @@ def build(root, draft_path):
     errors = []
     if not isinstance(draft, dict) or draft.get("schema") not in {"feipi-summary-draft-v1", "feipi-summary-draft-v2"}:
         raise ValueError("invalid_summary_draft_schema")
+    if concise and draft["schema"] != "feipi-summary-draft-v2":
+        raise ValueError("concise_summary_requires_v2")
     if draft.get("source_digest") != packet["source_digest"]:
         errors.append("source_changed_run_prepare_again")
     reviewed = draft.get("reviewed_artifact_ids")
@@ -105,7 +107,7 @@ def build(root, draft_path):
     if editorial:
         from summary_layout import render
         if errors: raise ValueError("\n".join(errors))
-        summary, units = render(manifest, draft, packet, anchor_text)
+        summary, units = render(manifest, draft, packet, anchor_text, concise=concise)
     legacy_sections = [] if editorial else sections
     for section in legacy_sections:
         if not isinstance(section, dict) or not isinstance(section.get("title"), str) or not section["title"].strip() or "\n" in section["title"]:
@@ -161,6 +163,8 @@ def build(root, draft_path):
         summary = "\n".join(heading + rendered + ending) + "\n"
     coverage = {"schema": "feipi-summary-coverage-v1", "reviewed_artifact_ids": reviewed,
                 "source_review": "full_available_text_and_images", "summary_review": "all_units_checked", "units": units}
+    if concise:
+        coverage["presentation"] = "concise"
     # 先校验临时正文与清单；失败保留上一次成功产物。
     with tempfile.TemporaryDirectory(prefix=".summary-build-", dir=root) as folder:
         staging = Path(folder)
@@ -179,6 +183,7 @@ def main():
     parser.add_argument("action", choices=["prepare", "build"])
     parser.add_argument("output_dir")
     parser.add_argument("draft", nargs="?")
+    parser.add_argument("--concise", action="store_true", help="只呈现所选重点与直接相关的细节")
     args = parser.parse_args()
     try:
         if args.action == "build" and not args.draft:
@@ -186,19 +191,20 @@ def main():
         if args.action == "prepare":
             result = prepare(args.output_dir)
         else:
-            # 构建入口统一计算提交次数，直接调用也不能绕过业务入口的修复上限。
+            # 两种版式各有提交上限，防止通用草稿校验耗尽摘录的交付机会。
             import fcntl
             root = Path(args.output_dir).resolve()
             with (root / ".summary-build.lock").open("a") as lock:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-                state_path = root / ".summary-build-state.json"
+                state_name = ".summary-concise-build-state.json" if args.concise else ".summary-build-state.json"
+                state_path = root / state_name
                 key = hashlib.sha256((root / "extraction_manifest.json").read_bytes()).hexdigest()
                 state = json.loads(state_path.read_text()) if state_path.exists() else {"key": key, "attempts": 0}
                 if state["key"] != key: raise ValueError("source_changed_use_new_evidence_directory")
                 if state["attempts"] >= 2: raise ValueError("summary_build_attempt_limit_reached_stop_and_report")
                 state["attempts"] += 1
                 state_path.write_text(encoded(state))
-                result = build(root, args.draft)
+                result = build(root, args.draft, concise=args.concise)
         print(encoded(result))
     except (ValueError, OSError, KeyError, TypeError) as error:
         print(encoded({"status": "failed", "errors": str(error).splitlines()}), file=sys.stderr)

@@ -41,7 +41,7 @@ def check_claim(item, rows):
     return errors
 
 
-def render(manifest, draft, packet, anchor_text):
+def render(manifest, draft, packet, anchor_text, *, concise=False):
     errors=[]; units=[]; ordered=[]; ids=set(); sections=[]
     if set(draft.get("risk_checks", [])) != CHECKS: errors.append("six_semantic_risk_checks_required")
     for section in draft.get("sections", []):
@@ -50,7 +50,9 @@ def render(manifest, draft, packet, anchor_text):
             errors.append("invalid_editorial_section");continue
         rows=[]
         for item in section.get("items", []):
-            key=item.get("id");text=item.get("text");label=item.get("label");detail=item.get("detail","")
+            key=item.get("id");text=item.get("text");label=item.get("label");detail=item.get("detail")
+            if detail is None:
+                detail = ""
             if not isinstance(key,str) or not key or key in ids:
                 errors.append("invalid_summary_unit_id");continue
             ids.add(key)
@@ -63,6 +65,7 @@ def render(manifest, draft, packet, anchor_text):
             if not isinstance(refs,list) or not refs or any(not isinstance(x,str) or x not in packet["segments"] for x in refs):
                 errors.append("unknown_evidence_id:"+key);continue
             evidence=[packet["segments"][x] for x in refs]
+            item = {**item, "detail": detail}
             errors.extend(check_claim(item,evidence))
             number=len(ordered)+1
             item={**item,"number":number,"rows":evidence};rows.append(item);ordered.append(item)
@@ -79,11 +82,11 @@ def render(manifest, draft, packet, anchor_text):
     selected=draft.get("highlights")
     if not isinstance(selected,list) or not 1<=len(selected)<=5 or len(set(selected))!=len(selected) or any(x not in by_id for x in selected):
         errors.append("choose_one_to_five_existing_highlight_ids");selected=[]
-    elif any(by_id[x]["category"]=="uncertainty" or by_id[x].get("verbatim") for x in selected):
+    elif any(by_id[x]["category"]=="uncertainty" or (by_id[x].get("verbatim") and not concise) for x in selected):
         errors.append("uncertain_or_verbatim_claim_cannot_be_highlight")
     title = str(manifest.get("metadata", {}).get("title") or "")
     numbered = re.search(r"(\d+)(?:个|条|种)(?:设计|方法|建议|技巧|要点|避坑)", title)
-    if numbered:
+    if numbered and not concise:
         expected = int(numbered[1])
         actual = [t for t, _, rows in sections if any(x["category"] != "uncertainty" for x in rows)]
         note_id = draft.get("numbering_uncertainty")
@@ -92,6 +95,20 @@ def render(manifest, draft, packet, anchor_text):
     if selected and sum(len(by_id[k]["text"])+len(by_id[k]["label"]) for k in selected if k in by_id)>360:
         errors.append("highlights_too_long_move_explanation_to_detail")
     if errors:raise ValueError("\n".join(errors))
+    if concise:
+        lines = []
+        for key in selected:
+            row = by_id[key]
+            point = f'- **{row["label"]}**：{row["text"]}'
+            if row.get("detail"):
+                point += " " + row["detail"]
+            if re.search(r"待核验|待复核|已读采样|来源状态", point):
+                raise ValueError("keep_review_notes_out_of_concise_summary:" + key)
+            lines.append(point)
+        url = manifest.get("canonical_url") or manifest["original_url"]
+        lines += ["", "## 附件", "", f"[原始来源]({url})"]
+        shown = set(selected) | {key + "-detail" for key in selected if by_id[key].get("detail")}
+        return "\n".join(lines) + "\n", [unit for unit in units if unit["id"] in shown]
     lines=["## 摘要概述","",str(manifest.get("metadata",{}).get("title") or "来源内容"),"",
            "> **阅读说明**：以下为来源作者的观点与做法；采样画面仅说明对应时间点。未确认的信息就近标注，不作为已确定方案。","","### 先看重点",""]
     for key in selected:
