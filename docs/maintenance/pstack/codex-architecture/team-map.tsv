@@ -1,0 +1,30 @@
+path	upstream_contract	kit_landing	layer	priority_minimum	verification_condition
+.cursor-plugin/plugin.json	Cursor 1.2.0 插件发现与包内标识	Kit skills/registry.yaml、agents/openai.yaml、workbench install skills	正式另有安装机制；上游仅来源	P3 来源登记，不移植 Cursor 清单	逐精确 ID 对照正式 registry、宿主加载与项目级排除
+LICENSE	MIT 许可和原作者声明	THIRD-PARTY-NOTICES；4497fe4 差异清理来源；第六批两 Skill 的安装许可	正式和暂存按各自来源路径	P0 保留许可出处，不重复添插件	比对固定 Git blob 与有效声明；校验获批安装包包含声明
+README.md	团队工作流功能索引与安装说明	docs/maintenance/pstack/reference-pack/host-capabilities.md	正式宿主映射，暂存更新精确 ID	P3 只保留映射和来源	文档区分 Kit、待审、外部宿主三类，不把示例当入口
+agents/ci-watcher.md	当前分支绑定 PR，观察 PR attached checks，失败回报链接及证据	feitato-mode/playbooks/babysit.md → references/pr-state.md → scripts/watch-pr/watch-pr	正式首查；第五和第七批 head/base、恢复修订待审	P0 收口既有实现，不迁 Cursor Task 角色	已合并公开 PR 首查有据；开放 PR 真实 CI 变化和授权唤醒、当前 head 严格对照才算联测
+agents/thermo-nuclear-code-quality-review.md	专席读取同版 diff、文件和质量 rubric	feitato-challenge-design-changes、feitato-coordinate-parallel-work、Feitato Worker	正式有角色协议，同义热核席缺	P2 仅按明确需要接可选只读 rubric	同一 head 下独立席读同一简报，保留关键发现与误报反例
+assets/avatar.png	Cursor 插件展示图	Kit 新 Feitato 无此图分发	无运行依赖	P3 不迁	确认安装仰赖文字身份而非插件图
+rules/no-inline-imports.mdc	Cursor repo 特定的顶层 import 写法	项目 lint/AGENTS；feitato-apply-typescript-practices 只涵盖相关 TS 契约	部分覆盖，无 Kit 全局同规则	P3 按目标项目现有 lint，不加全局义务	真实项目多入口用例与 lint 确认动态 import、延迟加载例外可用
+rules/typescript-exhaustive-switch.mdc	Cursor repo exhaustive switch 规则	feitato-apply-typescript-practices；各项目 TypeScript/lint gate	正式有 TS 做法，语言规则由项目决定	P3 按实际 union 职责复用，不复制 .mdc	增加 union 变体实跑类型校验，应覆盖缺分支且不影响浏览器/Node 边界
+skills/check-compiler-errors/SKILL.md	运行项目构建和类型校验，保留实错	Feitato 正式验证门禁；项目构建/类型检查；Workbench 只验 Kit	正式可组合	P3 保留项目默认命令，不拆专 Skill	同一根、配置与产物运行真编译；区分既有错误、此次回归与宿主缺项
+skills/control-cli/SKILL.md	真实交互终端绑定、操作与取证，缺项停点	skills/feitato/feitato-control-cli；Mode、Bug Fix、Runtime、Shipping	第六批已发布，项目可直接安装；Feitato 调用方仍待审	P0 接续现有调用，按目标 PTY 取证	tmux 真 PTY 已验；管道不得替代交互，获准实际 TUI 复跑输入、缩放和输出
+skills/control-ui/SKILL.md	绑定实际浏览器、IDE 或 Electron 实例，操作后核结果	skills/feitato/feitato-control-ui；Mode、Prototype、Visual Parity、Shipping	第六批已发布，项目可直接安装；Feitato 调用方仍待审	P0 接续现有调用，按目标操作面取证	Chromium 点击与无障碍状态已验；目标项目 IDE/Electron 驱动、实例身份和授权另核
+skills/deslop/SKILL.md	最小清理本次差异，保留所需防护与既有行为	feitato-mode/references/clean-code-diff.md；Mode、Opening a PR、Autopilot Full	4497fe4 已发布并绑定来源	P0 直接用已发布内部 Reference，不复制为 Skill	既有实测覆盖父 PR base、仅备稿跳过、改动类型和暂存隔离、非授权停点
+skills/fix-ci/SKILL.md	定位失败的 PR 检查、回读日志并按授权修根因	Babysit check/drive、PR State、Bug Fix、watch-pr	正式有诊断读路；第五批补当前 head 和陈旧 base	P0 由已存在 route 承接，不新增独立写入口	对同一 head 检查和外部链接查真实错误；只读与修复权限分开
+skills/fix-merge-conflicts/SKILL.md	在可控范围确认与解冲突，验证构建和测试	Shipping、Autopilot Full 的 stale base/rebase 门禁与项目 Git 规范	正式有放行和冲突停点，非交互配方未独立	P2 只在有重复真实用例时提小配方	夹具验证保存双方行为、有效项目测试、受限写入；怀疑需人裁决时停
+skills/get-pr-comments/SKILL.md	查询既定 PR 评论并总结，回指来源	PR State；references/bugbot-triage.md；当前 GitHub 工具的 review 列表、threads	正式路由＋当前工具能力，不承诺所有 forge	P0 复用现有只读入口，不另造统一查询	同一 PR 分页，区分人工、Bugbot 与其他来源；仅查时零状态变化
+skills/loop-on-ci/SKILL.md	PR checks 持续回读同次改动，诊断与修复交替	watch-pr + Babysit/Autopilot；正式宿主事件	正式可首查，待审 Watcher 与恢复规则强化，Kit 真实唤醒条件未齐	P0 收口现有 watcher/宿主事件，拒绝另起盲循环	验证等待确实醒回同 PR，换 head 停住旧证据，timeout 有恢复回执，未授合入时不合入
+skills/make-pr-easy-to-review/SKILL.md	只整理差异阅读与历史，改写前先获准，前后树可核	Opening a PR + feitato-review-technical-docs + 略过清理的备稿分支	正式部分覆盖；history tree 证明是可选动作	P2 重复出现时只补前后树摘要配方	实际先后 tree 一致、核心/机械差异清晰、未获准时不改写或推送
+skills/new-branch-and-pr/SKILL.md	新分支工作后开 PR，区分范围与授权	工作区绑定 + Feature/Bug Fix → Opening a PR	正式路径覆盖	P3 复用正式路由	隔离 worktree、目标 base、命名、项目门禁及创建授权实际可辨
+skills/pr-review-canvas/SKILL.md	读 GH PR 及差异生成按重要性分组的交互走查	Feitato review evidence/中文交付；通用本地 HTML 或获准可视呈现	正式无交互式 PR Canvas 同等入口	P2 有真实大 diff 需求才实现展示层；同类 top-level Canvas 不合并成两套	只读 PR 与长 diff/rename/删行/保密分支，核渲染转义和文件范围
+skills/pr-review-canvas/renderer.js	模板交互与 diff 呈现	无现成同 JS 实现；可以通用离线渲染	未迁	P3 仅当通用展示缺必要交互时选最小逻辑	本机 HTML fixture 的键盘阅读、移动代码和恶意 diff 仅当数据测试
+skills/pr-review-canvas/styles.css	Canvas 布局样式	通用 HTML 样式，无需另做 Skill	未迁	P3 默认不迁	若另做展示层，核键盘/缩放/差异可读性
+skills/pr-review-canvas/template.html	可注入的 HTML 壳	本地报告 artifact 可直接交付	未迁	P3 默认不迁	若实现，验不把 PR 内容当 HTML 或可执行脚本
+skills/review-and-ship/SKILL.md	评审、测试、选择性提交、推送和 PR	Opening a PR、独立 verifier、Babysit 分流和 Shipping	正式有路由；待审规则补证据和状态条件	P0 沿现有职责接，勿把评审授权解释成合入授权	测试先于收口；实际写入获准；Shipping 逐条校验目标 trunk、head/CI 和合入回读
+skills/run-smoke-tests/SKILL.md	按真实项目 Playwright/应用烟测定位失败	feitato-create-verification-skill、项目验证命令；已发布的 feitato-control-ui	正式可创建维护 harness；真实 UI 验收仍需目标项目	P2 只保留真实启动、操作及清理的项目配方	用目标应用、正确实例、种子数据；错误窗口反例；确定清理无残留
+skills/thermo-nuclear-code-quality-review/SKILL.md	高强度可维护性审核与发现清单	feitato-challenge-design-changes 及非作者 verifier；Thermos 同路径 rubric 同 blob	正式有机制，未接专属 rubric	P2 从实际失败提最小附加 rubric，不造重复 Agent 角色	同一候选独立阅 diff，使用已授权来源；删冗言/行数背离等不硬判真实问题
+skills/verify-this/SKILL.md	可证伪声称；同环境基线与 treatment；原工件对比和三态 verdict	principle-prove-it-works；feitato-create-verification-skill；feitato-verify-benchmarks；控制面 staged	正式有原则、harness 与性能边界，未见通用三态同条件对照入口	P1 优先验证薄通用对照 Reference 是否补缺；仅多消费者需独立入口才注册	同样数据/命令/环境、预测阈值、实际副作用，证据受污染或缺基线须 INCONCLUSIVE
+skills/weekly-review/SKILL.md	按作者汇总一周提交、按研发主题整理	Recall 授权历史只覆盖部分；项目 Git、Feitato Recap	正式有相关能力，非等价专门入口	P2 有重复周报需求才做只读配方	按时区、作者/仓库范围复核实际提交，去掉无授权历史和归因歧义
+skills/what-did-i-get-done/SKILL.md	按用户指定时段汇总自己完成的提交	项目 Git、feitato-recall-work-context 与 recap 按各自语境	部分覆盖	P2 与 weekly 共用只读归集，勿注入聊天全史	实查时间窗和作者，核 PR 与回滚、未发布处理
+skills/workflow-from-chats/SKILL.md	从已授权聊天提炼跨场景习惯，建议可执行规则	feitato-capture-working-style + feitato-reflect-session + Governance	正式有显式提案和精确授权后的写入	P3 复用守权限版本，不移植自动读文件或写用户配置	同一工作区多段证据、单次偏好反例，先展示拟议版本与落点，实际批准后才写
