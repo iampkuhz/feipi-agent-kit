@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -92,6 +93,7 @@ class FeitatoInstallTests(unittest.TestCase):
         kit = self.base/'kit'
         for relative in (
             'workbench', 'scripts/workbench/main.py', 'scripts/workbench/agent_config.py',
+            'scripts/workbench/local_gate.py',
             'scripts/workbench/feitato.py', 'scripts/workbench/rollback.py',
             'templates/agent/roles/feitato_worker.toml', 'templates/agent/roles/feitato_comment_reviewer.toml',
             'scripts/package_skill.py', 'scripts/harness/validate_registry.py',
@@ -189,12 +191,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         notices = destination.parent/'feitato-notices.txt'
         receipt_path = destination.parent/'feitato-install.json'
         receipt = json.loads(receipt_path.read_text())
-        receipt.update(format=1)
+        receipt.update(format=1, native_project_roles=True)
         receipt.pop('skills')
         receipt.pop('notices_sha256')
         receipt_path.write_text(json.dumps(receipt))
         notices.unlink()
         removed_files = ('LICENSE', 'THIRD-PARTY-NOTICES', 'NOTICE', 'LICENSE-UPSTREAM', '.feipi-agent-kit-source')
+        previous_source = self.base/'previous-kit'/'skills/feitato'
         for name in names:
             installed = destination/name
             for filename in removed_files[:4]:
@@ -204,14 +207,33 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                 if path.exists():
                     shutil.copy2(path, installed/filename)
             marker = installed/'.feipi-agent-kit-source'
-            marker.write_text(f'{source/name}\n')
+            marker.write_text(f'{previous_source/name}\n')
             marker.chmod(0o600)
+        retired = destination/'principle-retired'
+        retired.mkdir()
+        (retired/'.feipi-agent-kit-source').write_text(f'{previous_source/retired.name}\n')
         (source/'feitato-mode/SKILL.md').write_text(
             (source/'feitato-mode/SKILL.md').read_text().replace('old', 'new')
         )
         local = destination/'project-local'
         local.mkdir()
         (local/'LICENSE').write_text('Local project permission.\n')
+
+        collision = destination/'feitato-mode'
+        marker = collision/'.feipi-agent-kit-source'
+        original_marker = marker.read_bytes()
+        marker.unlink()
+        rejected = subprocess.run(command, env=self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(rejected.returncode, 1)
+        self.assertIn('同名入口归属冲突', rejected.stderr)
+        self.assertTrue(retired.is_dir())
+        marker.write_bytes(original_marker)
+
+        plan = subprocess.run([kit/'workbench', 'doctor', 'feitato', self.project],
+                              env=self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(plan.returncode, 1)
+        self.assertTrue(plan.stdout.startswith('[待处理]'))
+        self.assertIn(f'[已退役] {retired}', plan.stdout)
 
         runner = """
 import os
@@ -237,6 +259,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         )
         self.assertEqual(interrupted.returncode, 97, interrupted.stderr)
         self.assertFalse((destination/'feitato-mode/.feipi-agent-kit-source').exists())
+        self.assertEqual(json.loads(receipt_path.read_text())['format'], 1)
 
         subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
         self.assertTrue((destination/'feitato-mode/SKILL.md').read_text().endswith('new\n'))
@@ -244,11 +267,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
             for filename in removed_files:
                 self.assertFalse((destination/name/filename).exists())
         self.assertEqual((local/'LICENSE').read_text(), 'Local project permission.\n')
+        self.assertFalse(retired.exists())
         legal_text = notices.read_bytes()
         for path in (kit/'LICENSE', kit/'THIRD-PARTY-NOTICES', source/'feitato-mode/NOTICE',
                      source/'feitato-review-instructions/LICENSE-UPSTREAM'):
             self.assertEqual(legal_text.count(path.read_bytes().rstrip()), 1)
         receipt = json.loads(receipt_path.read_text())
+        self.assertEqual(receipt['format'], 2)
         self.assertEqual(receipt['skills'], sorted(names))
         self.assertNotIn('pending_notices_sha256', receipt)
         self.assertNotIn(str(kit), receipt_path.read_text())
@@ -283,6 +308,41 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertEqual(result.returncode, 1)
         self.assertIn('归属冲突', result.stderr)
         self.assertEqual(worker.read_text(), edited)
+
+    def test_append_dispatch_flag_preserving_valid_toml(self):
+        kit, _ = self.fixture_kit()
+        cases = (
+            (b'rate = nan\r\n["features"] # project flags\r\naudit = true\r\n',
+             b'rate = nan\r\n["features"] # project flags\r\nmulti_agent_v2 = true\r\naudit = true\r\n'),
+            (b"'features' = { audit = true } # keep\n",
+             b"'features' = {multi_agent_v2 = true, audit = true } # keep\n"),
+            (b'notes = """\n[features]\n"""\n["featur\\u0065s"]\naudit = true\n',
+             b'notes = """\n[features]\n"""\n["featur\\u0065s"]\nmulti_agent_v2 = true\naudit = true\n'),
+        )
+        for index, (before, after) in enumerate(cases):
+            with self.subTest(config=before):
+                project = self.base/f'config-{index}'
+                subprocess.run(['git', 'init', '-q', str(project)], env=self.env, check=True)
+                path = project/'.codex/config.toml'
+                path.parent.mkdir()
+                path.write_bytes(before)
+                command = [kit/'workbench', 'install', 'feitato', project]
+                subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+                self.assertEqual(path.read_bytes(), after)
+                self.assertEqual(tomllib.loads(after.decode())['features'], {'audit': True, 'multi_agent_v2': True})
+                subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+                self.assertEqual(path.read_bytes(), after)
+
+        disabled = b'["features"]\nmulti_agent_v2 = false\n'
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        config = self.project/'.codex/config.toml'
+        config.parent.mkdir()
+        config.write_bytes(disabled)
+        result = subprocess.run([kit/'workbench', 'install', 'feitato', self.project],
+                                env=self.env, capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('显式禁用', result.stderr)
+        self.assertEqual(config.read_bytes(), disabled)
 
     def test_upgrade_reconciles_current_sources_and_removes_only_managed_retirements(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)

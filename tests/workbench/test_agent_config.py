@@ -105,6 +105,30 @@ class AgentConfig(unittest.TestCase):
         self.assertFalse((repository/BINDING).exists())
         self.assertIn(str(linked), self.cli('session', 'review', linked).stdout)
 
+    def test_review_brief_pins_commits_even_with_dirty_files(self):
+        repository = self.fixture('feipi-session-browser')
+
+        def git(*args):
+            return subprocess.run(['git', '-C', str(repository), *args], env=self.env,
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        git('add', '.')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'base')
+        base = git('rev-parse', 'HEAD')
+        git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '--allow-empty', '-m', 'head')
+        head = git('rev-parse', 'HEAD')
+        (repository/'AGENTS.md').write_text('未提交的工作区内容\n')
+        self.cli('project', 'init', repository)
+
+        brief = self.cli('session', 'review', repository, '--base', 'HEAD^', '--head', 'HEAD').stdout
+        self.assertIn(f'git --no-replace-objects diff {base} {head} --', brief)
+        self.assertIn(f'git --no-replace-objects show {head}:<路径>', brief)
+        self.assertIn('--sandbox read-only --ask-for-approval never', brief)
+        self.assertEqual((repository/'AGENTS.md').read_text(), '未提交的工作区内容\n')
+        rejected = self.cli('session', 'review', repository, '--base', 'missing', '--head', 'HEAD', success=False)
+        self.assertIn('无法从本机 Git 仓库解析提交', rejected.stderr)
+        self.assertEqual(rejected.stdout, '')
+
     def test_project_bundle_upgrade_requires_reinitialization(self):
         source = self.scratch/'source'
         shutil.copytree(ROOT/'templates/agent', source/'templates/agent')
