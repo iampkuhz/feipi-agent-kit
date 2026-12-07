@@ -2,7 +2,7 @@
 
 ## 2026-12-08
 
-- feitato-mode v7：主动排查进入现有复杂工作流
+- feitato-mode v7：接通主动排查，核对派工可写工作区
 - feitato-run-complex-workflow v3：按根因接续专项修复与验证
 
 ## 2026-12-07

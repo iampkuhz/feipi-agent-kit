@@ -193,4 +193,5 @@ def session_brief(source, path, mode, *, base=None, head=None):
         print(f'- 候选文件：用 `git --no-replace-objects show {head_sha}:<路径>` 读取提交中的版本。')
     print(f'\n{instructions}\n')
     print('从本轮用户输入获取任务、候选与权限。本简报不代替项目规则或验收身份。')
+    print('新会话按下列命令从目标 checkout 启动。复用对话时，先核对宿主绑定的工作区和实际权限。')
     print(f'\nCodex CLI 启动建议\n\n```bash\n{command}\n```')
