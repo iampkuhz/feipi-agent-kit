@@ -23,6 +23,7 @@ from package_skill import (
 
 ROLE_NAMES = ('feitato_worker', 'feitato_comment_reviewer')
 BUNDLE_FORMAT = 2
+SKILL_IGNORE_PATTERNS = (b'.agents/skills/feitato-*', b'.agents/skills/principle-*')
 INSTALL_STYLES = {
     '缺失': ('新增', '1;32'),
     '待更新': ('更新', '1;34'),
@@ -268,6 +269,21 @@ def project_role_config(project):
     raise ValueError(f'无法保留现有 Codex 配置并追加派工能力：{path}')
 
 
+def project_skill_ignores(project):
+    path = project/'.gitignore'
+    original = read_regular(path)
+    content = original or b''
+    existing = {line.rstrip(b' ').removeprefix(b'/').removesuffix(b'/')
+                for line in content.removeprefix(b'\xef\xbb\xbf').splitlines()}
+    missing = [b'/' + pattern + b'/' for pattern in SKILL_IGNORE_PATTERNS if pattern not in existing]
+    if not missing:
+        return path, original, original
+    newline = b'\r\n' if b'\r\n' in content else b'\n'
+    if content and not content.endswith(b'\n'):
+        content += newline
+    return path, original, content + newline.join(missing) + newline
+
+
 def verify_source_files(root):
     for name in ROLE_RESOURCES:
         path = root/'skills/feitato'/name
@@ -294,6 +310,7 @@ def doctor_feitato(root, path):
     plan = installation_plan(root, destination, set(receipt['skills']), legacy_install)
     notice_path, _, _, notice_status, _ = notices_plan(root, project, receipt, plan)
     config_path, config_before, config_after = project_role_config(project)
+    ignore_path, ignore_before, ignore_after = project_skill_ignores(project)
     issues = [(target, status) for target, (_, status) in plan.items() if status != '已同步']
     role_issues = [(target, status) for target, (_, _, status, _) in roles.items() if status != '已同步']
     pending = issues + role_issues
@@ -301,6 +318,8 @@ def doctor_feitato(root, path):
         pending.append((notice_path, notice_status))
     if config_before != config_after:
         pending.append((config_path, '待接通派工'))
+    if ignore_before != ignore_after:
+        pending.append((ignore_path, '待补充 Skill 忽略规则'))
 
     if any(status == '归属冲突' for _, status in pending):
         print(styled('1;31', '[归属冲突] Feitato 套件有同名入口需要处理。'))
@@ -339,6 +358,7 @@ def install_feitato(root, path):
         if conflicts:
             raise ValueError('Feitato 同名入口归属冲突，已停止安装：\n  ' + '\n  '.join(conflicts))
         config_path, config_before, config_after = project_role_config(project)
+        ignore_path, ignore_before, ignore_after = project_skill_ignores(project)
         skill_changes = {target: (source, status) for target, (source, status) in plan.items()
                          if status != '已同步'}
         role_changes = {target: (old, data, status) for target, (old, data, status, _) in roles.items()
@@ -364,6 +384,8 @@ def install_feitato(root, path):
             changes.append(notice_path)
         if config_before != config_after:
             changes.append(config_path)
+        if ignore_before != ignore_after:
+            changes.append(ignore_path)
         if receipt_before != receipt_after or receipt_claimed is not None:
             changes.append(receipt_path)
         print(f'Feitato 项目安装目录：{destination}', flush=True)
@@ -380,6 +402,7 @@ def install_feitato(root, path):
                 expected_files = {target: data for target, (_, data, _) in role_changes.items()}
                 expected_files.update({receipt_path: receipt_after, config_path: config_after})
                 expected_files[notice_path] = notice_after
+                expected_files[ignore_path] = ignore_after
 
                 def should_restore(target):
                     if target not in published:
@@ -396,6 +419,14 @@ def install_feitato(root, path):
 
                 with rollback_on_failure(changes, restore=should_restore):
                     destination.mkdir(exist_ok=True)
+                    if ignore_before != ignore_after:
+                        if read_regular(ignore_path) != ignore_before:
+                            raise ValueError(f'项目 .gitignore 在安装期间发生变化：{ignore_path}')
+                        ignore_mode = ignore_path.stat().st_mode & 0o777 if ignore_before is not None else 0o644
+                        published.add(ignore_path)
+                        write_atomic(ignore_path, ignore_after)
+                        ignore_path.chmod(ignore_mode)
+                        print(f'  {ignore_path.name}', flush=True)
                     receipt_current = receipt_before
                     if receipt_claimed is not None:
                         if read_regular(receipt_path) != receipt_current:
@@ -441,6 +472,8 @@ def install_feitato(root, path):
                         write_atomic(config_path, config_after)
                         config_path.chmod(config_mode)
                     verify_bundle_files(project, roles)
+                    if read_regular(ignore_path) != ignore_after:
+                        raise ValueError(f'Feitato Skill 忽略规则写入后内容不一致：{ignore_path}')
                     if read_regular(notice_path) != notice_after:
                         raise ValueError(f'Feitato 套件许可文件安装字节不一致：{notice_path}')
                     for target, (source, _) in skill_changes.items():

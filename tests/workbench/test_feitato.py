@@ -470,12 +470,52 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         prompt, = result.stdout.split('\n---\n')[1:-1]
         self.assertEqual(prompt, '用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。')
         self.assertFalse((self.project/'AGENTS.md').exists())
+        self.assertEqual((self.project/'.gitignore').read_bytes(),
+                         b'/.agents/skills/feitato-*/\n/.agents/skills/principle-*/\n')
         for overrides in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}):
             terminal_output = self.run_in_terminal([kit/'workbench', 'install', 'feitato', self.project], **overrides)
             self.assertNotIn('\x1b[', terminal_output)
             self.assertEqual(terminal_output.split('\n---\n')[1:-1], [prompt])
         subprocess.run([kit/'workbench', 'doctor', 'feitato', self.project],
                        env=self.env, check=True, capture_output=True, timeout=20)
+
+    def test_install_appends_missing_ignore_rule_and_git_ignores_only_suite_skills(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        kit, names = self.fixture_kit()
+        ignore = self.project/'.gitignore'
+        original = b'/build/\r\n.agents/skills/feitato-*'
+        expected = original + b'\r\n/.agents/skills/principle-*/\r\n'
+        ignore.write_bytes(original)
+        ignore.chmod(0o640)
+        subdir = self.project/'src'
+        subdir.mkdir()
+        command = [kit/'workbench', 'install', 'feitato', subdir]
+        for _ in range(2):
+            subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+            self.assertEqual(ignore.read_bytes(), expected)
+            self.assertEqual(ignore.stat().st_mode & 0o777, 0o640)
+        self.assertFalse((subdir/'.gitignore').exists())
+
+        git = ['git', '-C', str(self.project)]
+        suite_skills = [f'.agents/skills/{name}/SKILL.md' for name in names]
+        ignored = subprocess.run([*git, 'check-ignore', '--', *suite_skills], env=self.env,
+                                 check=True, text=True, capture_output=True, timeout=20)
+        self.assertEqual(ignored.stdout.splitlines(), suite_skills)
+        local = self.project/'.agents/skills/project-local/SKILL.md'
+        local.parent.mkdir()
+        local.write_text('Project skill\n')
+        visible = subprocess.run([*git, 'ls-files', '--others', '--exclude-standard', '--', '.agents/skills'],
+                                 env=self.env, check=True, text=True, capture_output=True, timeout=20)
+        self.assertEqual(visible.stdout.splitlines(), ['.agents/skills/project-local/SKILL.md'])
+
+        ignore.write_bytes(original)
+        pending = subprocess.run([kit/'workbench', 'doctor', 'feitato', subdir],
+                                 env=self.env, text=True, capture_output=True, timeout=20)
+        self.assertEqual(pending.returncode, 1, pending.stdout + pending.stderr)
+        self.assertIn(f'[待补充 Skill 忽略规则] {ignore}', pending.stdout)
+        self.assertEqual(ignore.read_bytes(), original)
+        subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
+        self.assertEqual(ignore.read_bytes(), expected)
 
     def test_doctor_reports_installation_status_with_or_without_color(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
@@ -510,6 +550,9 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         agents = self.project/'AGENTS.md'
         original = b'# Project\n\n- Keep the release gate.\n- Keep the release gate.\n'
         agents.write_bytes(original)
+        ignore = self.project/'.gitignore'
+        ignore_original = b'/build/'
+        ignore.write_bytes(ignore_original)
         runner = """
 from pathlib import Path
 import runpy
@@ -524,6 +567,7 @@ verify = feitato.verify_bundle_files
 def fail_after_readback(project, roles):
     verify(project, roles)
     assert (project/'.codex/config.toml').is_file()
+    assert b'/.agents/skills/principle-*/' in (project/'.gitignore').read_bytes()
     raise ValueError('injected suite readback failure')
 
 feitato.verify_bundle_files = fail_after_readback
@@ -536,6 +580,7 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertIn('injected suite readback failure', result.stderr)
         self.assertIn('正在还原受管文件', result.stderr)
         self.assertEqual(agents.read_bytes(), original)
+        self.assertEqual(ignore.read_bytes(), ignore_original)
         self.assertFalse((self.project/'.agents/skills/feitato-mode').exists())
         self.assertFalse((self.project/'.codex/agents/feitato_worker.toml').exists())
         self.assertFalse((self.project/'.codex/config.toml').exists())
