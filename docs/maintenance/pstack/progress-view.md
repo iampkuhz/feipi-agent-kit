@@ -13,7 +13,7 @@
 ## 现状判断与下一步
 
 - Codex 项目走 Kit registry 和 Workbench。图形交互用 control-ui，真实终端用 control-cli，两份入口及 Playwright MCP 已单独随 `f40ae60` 入库。
-- 剩余暂存差异集中看 PR 当前提交放行、Feitato 调用接线和跨轮恢复。按统一审阅说明核实际 diff，批准后提交、推送并回读项目安装。
+- 原统一审阅的 watcher 和 Playbook 已随 Feitato v5 入库。历史架构候选的行为核验与会话接续也已合入。以[分组台账](pstack-group-review-register.md)核对正式落点，按目标项目复验实际加载版本。
 - 固定上游的路径处置表示已有正式落点、有据排除或尚待定位。发布与否以 Git 为准。Grok 专用入口已从工作区撤下，单列其 Git 状态。
 - 真实 GitHub CI 唤醒、真实产品实例和跨宿主多席按各自使用场景补验。先复用已有实测证据。
 

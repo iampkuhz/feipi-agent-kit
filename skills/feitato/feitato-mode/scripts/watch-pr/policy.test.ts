@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { WatcherQueryError } from "./github.ts";
+import { ChecksUnavailable, WatcherQueryError } from "./github.ts";
 import {
   applyQueueSnapshot,
   assessGitHubMerge,
@@ -117,6 +117,29 @@ describe("readiness truth table", () => {
         failure: { kind: "checks-unavailable", retryable: true },
       });
     }
+  });
+
+  it("retries a snapshot when the head changes during fallback pagination", async () => {
+    const reader = fakeReader({
+      facts: { headRefOid: "initial-head" },
+      fastPath: { kind: "unusable", exitCode: 1, stderr: "" },
+      commitRollups: [{ oid: "initial-head", state: "SUCCESS" }],
+    });
+    const requestedHeads: Array<string | undefined> = [];
+    reader.checkRollupPage = async (_context, after, expectedHead) => {
+      requestedHeads.push(expectedHead);
+      const head = after === null ? "initial-head" : "later-head";
+      if (expectedHead !== undefined && head !== expectedHead)
+        throw new ChecksUnavailable("head changed during checks lookup");
+      return { checks: [passingCheck()], endCursor: after === null ? "next" : null };
+    };
+    await expect(readSnapshot({
+      reader,
+      context: context(1),
+      pendingHistory: "omit",
+      allowDraft: false,
+    })).rejects.toThrow("head changed during checks lookup");
+    expect(requestedHeads).toEqual(["initial-head", "initial-head"]);
   });
 
   it("checks the current head and reports the remaining owner gate", async () => {

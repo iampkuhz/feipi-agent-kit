@@ -118,7 +118,11 @@ export async function readSnapshot(args: {
   if (facts.state === "CLOSED")
     return { kind: "closed", context: args.context, facts };
   const threads = await resolveReviewThreads(args.reader, args.context);
-  let checks = await resolveChecks(args.reader, args.context);
+  let checks = await resolveChecks(
+    args.reader,
+    args.context,
+    facts.headRefOid ?? undefined
+  );
   let { failed, pending } = checkOutcomes(checks.checks);
   let ci: T.CiState;
   if (failed === null && pending !== null && args.pendingHistory === "omit")

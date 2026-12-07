@@ -12,7 +12,7 @@
 | 宿主身份和多席分工 | 本机 Claude CLI 用已有登录在空项目完成无工具应答。OpenAI 和百炼两席独立运行同一任务，经 Claude Code 的百炼只读评委正确识别匿名反例。Codex 中断当前轮会同时停止探针。 | 启用跨宿主角色或无人值守编排时，在实际宿主用一个代表性任务检查角色、停止、唤醒和交接。 |
 | 视频回顾 | macOS AVKit 和 VS Code Electron WebView 已实际播放 H.264 MP4。同一 WebView 的 VP9 WebM 夹具未通过。 | 明确要求在其他客户端内嵌播放时，用该客户端验收。 |
 | Statechart macOS 与 Linux | 启动与清理统一走 POSIX 后，macOS 与 Linux arm64 各通过 229 项离线测试，各跳过 10 项需 TLC 的测试。两端另用真实 TLC 复验通过及反例退出码、报告和图，Linux 容器另测被中断后的进程组清理。缺 `ps` 的精简镜像会提前明确报缺。 | 维护 macOS 与 Linux 的本地验收入口和原生 TLC 对照。 |
-| 发布与临时迁移 Skill 退场 | 第五至七批已在正式工作区暂存。撤下 Grok 专用 Skill 后，通过 70 个 Skill 的结构和隔离安装校验，由正式安装脚本复验旧 ID 被拒绝。真实 Workbench 的 skills 检查发现本机安装仍有旧版差异。 | 同版批准后由维护者提交、推送和刷新项目安装，回读加载版本后撤下临时迁移入口。 |
+| 发布与临时迁移 Skill 退场 | Feitato v5 已在 `9f1ccae` 入库，包括原第五至七批的 watcher 和 Playbook 改动。历史架构候选的行为核验及接续改动已随 `a2093dc` 入库，隔离安装及仓库级校验通过。 | 各目标项目需要时通过 Workbench 刷新安装并回读实际加载版本。历史审阅、复验与原工作树仍供核对来源。 |
 
 [本轮实测证据索引](../../../tmp/pstack-grouped-20261205.11ij4iz0/followups.q4gmY8RQ/evidence-index.md)
 

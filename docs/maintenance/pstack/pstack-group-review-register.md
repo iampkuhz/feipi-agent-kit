@@ -2,7 +2,9 @@
 
 固定上游 `41e400932eca14f289e7db717a70455256b6d388`，Git 跟踪路径 **554**，无 `.sql` 文件。全路径按 Git 对象盘点，处置结论随各组证据回填。 [固定上游](upstream.md) · [路径台账](pstack-path-inventory.tsv) · [批次输入](../../../tmp/pstack-grouped-20261205.11ij4iz0/batch.json)
 
-**已发布四批，第五至七批的 Git 暂存差异统一待审。** [看每批的核心改动、审阅点和实测结果](pstack-unified-review.md)。 首批 Feitato Mode、Statechart 与 Benny 参考包在 `668b3d9` 入库。第二批 55 个项目级 Skill 与配套改动在 `ce3861f` 入库。第三批 7 个文件按同版批准在 `158bc45` 入库。第四批提交前差异清理在 `4497fe4` 入库。四批均已同步到 `origin/main`。 [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+前四批分别在 `668b3d9`、`ce3861f`、`158bc45` 和 `4497fe4` 入库。第六批控制入口及 Playwright MCP 在 `f40ae60` 入库。原统一审阅中第五至七批的 watcher 和 Playbook 改动随后随 Feitato v5 在 `9f1ccae` 入库。 [原统一审阅](pstack-unified-review.md) · [Feitato 入口](../../../skills/feitato/feitato-mode/SKILL.md) · [Statechart 入口](../../../skills/feitato/feitato-statechart/SKILL.md) · [注册表](../../../skills/registry.yaml)
+
+历史架构工作树按多个基线保留了重复候选，并与后来发布的 Feitato v5 重叠。回收时沿现行主干合入有独立价值的差异。审阅台账锁及第三方声明发布修复见 `f307b41`，行为核验、会话接续与架构审阅记录见 `a2093dc`。Watcher 的 GraphQL 回退补齐分页期间对初始 PR head 的绑定。 [架构审阅记录](codex-architecture/README.md) · [剩余场景验收](skill-migration-followups.md)
 
 Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为 554 条，当前 541 条有正式落点，13 条有据排除。
 
