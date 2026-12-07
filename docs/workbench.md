@@ -51,6 +51,14 @@
 
 新增项目时，在 `templates/agent/projects.json` 登记相对于目标项目根目录的四个入口。每个 checkout 或 worktree 都要初始化，且绑定路径必须被 Git 忽略。`project init` 保留内容相同的绑定及其时间戳。`project doctor` 报告过期绑定，重新初始化即可刷新。Profile 更新用 `install codex` 发布。命令会报告同名个人配置、本机漂移、路径越界或未知项目。项目要随仓分发 Skill 时，见 [单项项目安装](agent-handbook.md#安装或更新-skill)。
 
+### 从需求推进到合入 Kit 主干
+
+在本项目 checkout 先运行 `./workbench project init .`、`./workbench install feitato .`，再用对应的 `project doctor` 和 `doctor feitato` 核对绑定、套件和角色。Kit 的两个项目角色与套件模板使用同一份内容，修改模板时同步项目角色。
+
+在任务简报里写清目标是合入 `origin/main`、获准的 PR 范围和用户验收条件。已有 PR 按 Feitato 的 `Shipping` 推进，从开发到合入的一批独立 PR 走 `Autopilot-full`。由同一负责人维护 PR 和已核验的 head，进入下一轮前在现有任务记录留下 PR、head、验证结果和待办。接手时沿 `Session pickup` 继续。
+
+合入前核对当前 PR head 的 `Kit verification` 检查及独立验证。合入后回读 PR 的状态、目标分支和合入提交，并确认该提交已进入远端 `main`。缺审批、CI 或独立验证时，在同一 PR 或任务记录留下阻断及恢复条件。
+
 ## 项目 MCP
 
 Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来源、版本、暴露工具和更新后的验证方法。Playwright 默认关闭，网页验收时在 Codex CLI 按需启用。个人连接和凭据在本机管理。安装、检查和升级见 [Playwright MCP](../tools/browser/playwright-mcp/README.md)。
