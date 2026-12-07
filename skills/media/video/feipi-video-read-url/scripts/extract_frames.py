@@ -46,13 +46,18 @@ def browser_media(root, manifest):
     source = next((a for a in manifest["artifacts"] if a["id"] == "video-source" and a["kind"] == "source"), None)
     if source is None:
         return None
-    info = json.loads(safe_path(root, source["path"]).read_text(encoding="utf-8"))
-    if info.get("provenance") != "browser_page_asset" or info.get("id") != manifest["content_id"]:
+    try:
+        info = json.loads(safe_path(root, source["path"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(info, dict) or info.get("provenance") != "browser_page_asset"
+            or info.get("id") != manifest["content_id"] or not isinstance(info.get("formats"), list)):
         return None
     formats = []
-    for entry in info.get("formats", []):
-        url = entry.get("url", "")
-        if re.fullmatch(r"https://sns-video(?:-[a-z0-9]+)?\.xhscdn\.com/stream/[^?#]+\.(mp4|m4s)(?:\?[^#\r\n]*)?", url, re.I):
+    for entry in info["formats"]:
+        url = entry.get("url") if isinstance(entry, dict) else None
+        if isinstance(url, str) and re.fullmatch(
+                r"https://sns-video(?:-[a-z0-9]+)?\.xhscdn\.com/stream/[^?#\s]+\.(mp4|m4s)(?:\?[^#\s]*)?", url, re.I):
             formats.append({"url": url, "ext": "mp4", "protocol": "https", "vcodec": "unknown"})
     if formats:
         return {"formats": formats, "duration": info.get("duration"),

@@ -97,6 +97,9 @@ class FramePlanTests(unittest.TestCase):
         info["id"] = "unrelated"
         source.write_text(json.dumps(info))
         self.assertIsNone(frames.browser_media(self.root, self.m))
+        info.update(id=self.m["content_id"], formats=[{"url": 1}])
+        source.write_text(json.dumps(info))
+        self.assertIsNone(frames.browser_media(self.root, self.m))
 
 
 if __name__ == "__main__": unittest.main()

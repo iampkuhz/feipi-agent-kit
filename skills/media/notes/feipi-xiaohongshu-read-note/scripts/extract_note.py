@@ -74,7 +74,12 @@ def fetch(url, limit, image=False, audio=False):
 
 
 def audio_stream_url(url):
-    target = public_url(url, image=True)
+    if not isinstance(url, str):
+        raise FetchError("independent_audio_stream_not_allowed")
+    try:
+        target = public_url(url, image=True)
+    except (TypeError, ValueError):
+        raise FetchError("independent_audio_stream_not_allowed") from None
     parts = urlsplit(target)
     if (not re.fullmatch(r"sns-video(?:-[a-z0-9]+)?\.xhscdn\.com", parts.hostname or "")
             or not re.fullmatch(r"/stream/[^?#]+\.m4a", parts.path, re.I)):
@@ -242,24 +247,26 @@ def extract(url, root, times=None, rendered=None):
         if m["content_type"] == "video_note":
             audio_path = None
             if audio_url:
+                candidate = root / "rendered-audio.m4a"
                 try:
                     audio_data, _, _ = fetch(audio_url, 64 * 1024 * 1024, audio=True)
                     if audio_data[4:8] != b"ftyp":
                         raise FetchError("audio_response_invalid")
-                    candidate = root / "rendered-audio.m4a"
                     candidate.write_bytes(audio_data)
                     probe = subprocess.run(
                         ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(candidate)],
                         capture_output=True, text=True, timeout=15,
                     )
                     if probe.returncode or probe.stdout.splitlines() != ["audio"]:
-                        candidate.unlink()
                         raise FetchError("independent_audio_stream_invalid")
                     audio_path = candidate
                 except (FetchError, ValueError) as error:
                     channel(m, "asr", "unavailable", str(error))
                 except (OSError, subprocess.TimeoutExpired):
                     channel(m, "asr", "unavailable", "independent_audio_probe_failed")
+                finally:
+                    if audio_path is None:
+                        candidate.unlink(missing_ok=True)
             collect_video(access_url, root, m, times, media_info=media_info, audio_path=audio_path)
         elif m["content_type"] == "unknown":
             channel(m, "source", "partial", "unsupported_note_type")
