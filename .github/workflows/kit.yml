@@ -1,0 +1,33 @@
+name: Kit
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Kit verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
+        with:
+          python-version: '3.12'
+      - name: 检查仓库和 Skill
+        run: bash scripts/harness/doctor.sh
+      - name: 验证 Feitato 安装回归
+        run: python3 -m unittest discover -s tests/workbench -p test_feitato.py
+      - name: 验证 Kit 项目初始化和 Feitato 装配
+        run: |
+          ./workbench project init .
+          ./workbench project doctor .
+          ./workbench install feitato .
+          ./workbench doctor feitato .
+          ./workbench session review . > /dev/null
+          git diff --exit-code -- .codex
