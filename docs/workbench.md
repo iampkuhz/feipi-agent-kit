@@ -47,7 +47,7 @@
 ./workbench session review ../lexiflow
 ```
 
-运行会话简报给出的 Codex CLI 命令开启新会话，或将简报粘贴到现有对话并沿用其权限。正式验收按项目角色、候选和 Gate 执行。[Codex 配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic)
+运行会话简报给出的 Codex CLI 命令，从目标 checkout 开启新会话。复用现有对话前，核对其实际工作区和权限，再传任务简报。跨独立会话或子 Agent 的写入交接见 [Feitato 派工前核对](../skills/feitato/feitato-mode/references/project-tool-boundary.md#派工前核对)。正式验收按项目角色、候选和 Gate 执行。[Codex 配置优先级](https://learn.chatgpt.com/docs/config-file/config-basic)
 
 新增项目时，在 `templates/agent/projects.json` 登记相对于目标项目根目录的四个入口。每个 checkout 或 worktree 都要初始化，且绑定路径必须被 Git 忽略。`project init` 保留内容相同的绑定及其时间戳。`project doctor` 报告过期绑定，重新初始化即可刷新。Profile 更新用 `install codex` 发布。命令会报告同名个人配置、本机漂移、路径越界或未知项目。项目要随仓分发 Skill 时，见 [单项项目安装](agent-handbook.md#安装或更新-skill)。
 

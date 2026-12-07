@@ -104,6 +104,9 @@ class AgentConfig(unittest.TestCase):
         self.assertTrue((linked/BINDING).is_file())
         self.assertFalse((repository/BINDING).exists())
         self.assertIn(str(linked), self.cli('session', 'review', linked).stdout)
+        brief = self.cli('session', 'develop', linked).stdout
+        self.assertIn(f"-C '{linked}' --sandbox workspace-write", brief)
+        self.assertIn('复用对话时，先核对宿主绑定的工作区和实际权限', brief)
 
     def test_review_brief_pins_commits_even_with_dirty_files(self):
         repository = self.fixture('feipi-session-browser')
