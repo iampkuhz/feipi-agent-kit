@@ -1,14 +1,19 @@
 # 变更记录
 
+## 2026-12-08
+
+- feitato-mode v7：主动排查进入现有复杂工作流
+- feitato-run-complex-workflow v3：按根因接续专项修复与验证
+
 ## 2026-12-07
 
 - feitato-compare-candidates v2：改用模式内按需参考
 - feitato-navigate-feitato v2：改用模式内按需参考
 - feitato-review-code-comments v2：改用模式内按需参考
 - feitato-review-instructions v2：改用模式内按需参考
-- feitato-run-complex-workflow v2：按需读参考，复现实查缺陷后接续修复
+- feitato-run-complex-workflow v2：改用模式内按需参考
 - feipi-skill-govern v20：校验用户调用字段并说明宿主差异
-- feitato-mode v6：收拢原则及类型实践，明确治理与主动排查入口
+- feitato-mode v6：收拢工程原则和类型实践，明确治理入口
 - workbench feitato：修复旧套件迁移与项目 TOML 兼容性
 - workbench：按提交固定本机审阅与隔离验收
 - feipi-video-read-url v25：新增按重点输出的简要摘要，共用来源指纹、引用和语义检查。
