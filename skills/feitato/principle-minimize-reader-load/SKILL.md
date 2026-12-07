@@ -1,7 +1,8 @@
 ---
 name: principle-minimize-reader-load
 description: 代码难追时分别检查要穿过多少层，以及读者需要记住多少隐藏或可变状态。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

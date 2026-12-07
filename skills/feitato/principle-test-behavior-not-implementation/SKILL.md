@@ -1,7 +1,8 @@
 ---
 name: principle-test-behavior-not-implementation
 description: 编写、修改或保留测试时，从实际接口断言调用方能观察到的结果，使测试在行为变坏时失败、内部实现改变时仍可通过。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

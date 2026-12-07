@@ -1,7 +1,8 @@
 ---
 name: principle-guard-the-context-window
 description: 处理大输出、长文件、反复读取或多路派工时，限阶段预算，按授权分工，主会话保留摘要和证据。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 icon: layers
 color: purple
 install-scope: project

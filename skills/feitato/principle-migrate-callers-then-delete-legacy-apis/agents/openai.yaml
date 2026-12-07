@@ -1,7 +1,7 @@
-version: 1
+version: 2
 interface:
   display_name: "迁完调用方就删除旧接口"
   short_description: "简化或重构内部 API 时，若没有外部兼容依赖且项目能承受协同变更，在同一轮迁完调用方并删除旧接口。"
   default_prompt: "请用 $principle-migrate-callers-then-delete-legacy-apis 核对此项工作。"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

@@ -1,7 +1,8 @@
 ---
 name: principle-type-system-discipline
 description: 设计类型、审查函数签名或写静态类型代码时，让编译器排除非法状态、混用的值和未处理的分支。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

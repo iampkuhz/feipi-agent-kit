@@ -1,7 +1,8 @@
 ---
 name: principle-attack-the-premise
 description: 两种或更多修法依赖同一前提，却都过不了同一门禁时，先写下并直接检验那个前提，再继续修复。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

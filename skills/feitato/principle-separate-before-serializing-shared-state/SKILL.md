@@ -1,7 +1,8 @@
 ---
 name: principle-separate-before-serializing-shared-state
 description: 多个执行者可能写同一文件、分支、键或对象时，先核实是否确需共享写目标。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

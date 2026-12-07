@@ -1,7 +1,8 @@
 ---
 name: principle-redesign-from-first-principles
 description: 把新要求纳入既有设计时，先想清楚如果它从第一天就成立，整体应如何设计。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

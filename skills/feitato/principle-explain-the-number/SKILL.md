@@ -1,7 +1,8 @@
 ---
 name: principle-explain-the-number
 description: 在测量前，以及采信、报告或依据实测数字行动前，确定什么结果会改变决定，查实际完成量与限制因素，核对性能数字或 Eval 证据是否支持结论。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 icon: gauge
 color: cyan
 install-scope: project

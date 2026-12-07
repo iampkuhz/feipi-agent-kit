@@ -1,7 +1,8 @@
 ---
 name: principle-make-operations-idempotent
 description: 设计可能被中断、重试或重启的命令、生命周期步骤和循环时，让它们从任意部分完成状态收敛到同一正确结果。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

@@ -2,7 +2,8 @@
 name: feitato-apply-typescript-practices
 description: 读或改 .ts、.tsx 时应用 TypeScript 的类型建模、数据边界、控制流、测试和日志规则。
 paths: ["**/*.ts", "**/*.tsx"]
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: code
 color: blue

@@ -1,7 +1,8 @@
 ---
 name: principle-sequence-verifiable-units
 description: 批量处理、迁移或排列 commit 和 PR 时，每个小单元都在可核状态结束，验过再继续。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

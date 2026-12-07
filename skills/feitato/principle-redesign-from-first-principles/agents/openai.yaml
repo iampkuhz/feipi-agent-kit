@@ -1,7 +1,7 @@
-version: 1
+version: 2
 interface:
   display_name: "从新要求重新推导设计"
   short_description: "把新要求纳入既有设计时，先想清楚如果它从第一天就成立，整体应如何设计。"
   default_prompt: "请用 $principle-redesign-from-first-principles 核对此项工作。"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

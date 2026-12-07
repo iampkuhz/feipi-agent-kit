@@ -1,7 +1,8 @@
 ---
 name: principle-laziness-protocol
 description: 重构、评估 diff 或想加抽象、分层和信号传递时，先删减，用最小改动解决问题。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

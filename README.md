@@ -29,7 +29,7 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 
 ## Skills
 
-仓库 Skill 明确声明自动匹配或仅显式调用，并随包提供 Cursor Custom Mode 徽章和 Codex 图标。宿主字段见[治理规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)。Codex 母版与选图方法见[图标素材库](assets/skill-icons/README.md)。
+仓库 Skill 声明是否允许自动匹配。Feitato 的 `principle-*` 和 `feitato-apply-typescript-practices` 由 Agent 按任务选用，Claude Code、VS Code（Copilot）和 OpenClaw 关闭它们的手动入口。Codex 仍可用 `$skill-name` 调用。字段与图标见[宿主配置规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)和[图标素材库](assets/skill-icons/README.md)。
 
 | Skill | 用途 |
 |-------|------|

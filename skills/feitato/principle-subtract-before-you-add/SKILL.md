@@ -1,7 +1,8 @@
 ---
 name: principle-subtract-before-you-add
 description: 给系统加功能、重构或重写时，先移除无用代码、重复校验和占位引用，再在更简单的底座上做。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

@@ -1,7 +1,8 @@
 ---
 name: principle-model-the-domain
 description: 写有状态的逻辑、遇到很多分支或跨文件重复假定同一数据形状时，用合适的结构表达领域，排除无效状态。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

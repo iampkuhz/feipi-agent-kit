@@ -1,7 +1,7 @@
-version: 1
+version: 2
 interface:
   display_name: "并发写入先隔离再串行"
   short_description: "多个执行者可能写同一文件、分支、键或对象时，先核实是否确需共享写目标。"
   default_prompt: "请用 $principle-separate-before-serializing-shared-state 核对此项工作。"
 policy:
-  allow_implicit_invocation: false
+  allow_implicit_invocation: true

@@ -1,7 +1,8 @@
 ---
 name: principle-prove-it-works
 description: 在宣布工作完成前，直接核对真实产物、功能或状态，给可复查的运行证据。可复跑的检查用确定性脚本保存。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 icon: check-circle
 color: green
 install-scope: project

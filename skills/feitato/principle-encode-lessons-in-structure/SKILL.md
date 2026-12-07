@@ -1,7 +1,8 @@
 ---
 name: principle-encode-lessons-in-structure
 description: 第二次写同一条指令，或发现同一问题反复纠偏时，用 lint、元数据、运行校验或脚本落实规则。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

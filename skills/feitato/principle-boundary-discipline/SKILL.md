@@ -1,7 +1,8 @@
 ---
 name: principle-boundary-discipline
 description: 接入校验、错误处理或框架适配器时，在系统边界校验并收窄类型，内部信任领域类型，保持业务函数纯净。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

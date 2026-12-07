@@ -1,7 +1,8 @@
 ---
 name: principle-never-block-on-the-human
 description: 遇到可逆、可审阅的执行选择时，作合理决定继续推进，把结果和理由交给用户异步监督。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

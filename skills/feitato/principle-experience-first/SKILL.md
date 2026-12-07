@@ -1,7 +1,8 @@
 ---
 name: principle-experience-first
 description: 产品、UX 或功能范围要取舍时，优先选择让用户用起来更好的做法。宁可少交几项，也要打磨到位。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

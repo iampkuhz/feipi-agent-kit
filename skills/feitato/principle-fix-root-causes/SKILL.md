@@ -1,7 +1,8 @@
 ---
 name: principle-fix-root-causes
 description: 调试时从症状追到系统首次误判或漏处理合法状态的位置再修。只为确实允许出现的状态补保护。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

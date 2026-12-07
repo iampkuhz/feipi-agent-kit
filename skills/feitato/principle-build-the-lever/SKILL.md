@@ -1,7 +1,8 @@
 ---
 name: principle-build-the-lever
 description: 处理非琐碎的编辑、迁移、分析或验证时，用脚本、批量改写工具、生成器或给受派者的 Skill 执行或证明结果，交出可复跑实物。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

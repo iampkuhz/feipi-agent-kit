@@ -1,7 +1,8 @@
 ---
 name: principle-outcome-oriented-execution
 description: 有明确阶段界线的重写或迁移，以目标结构和可验证结果为准，避免为平稳过渡留下临时兼容层。
-disable-model-invocation: true
+disable-model-invocation: false
+user-invocable: false
 install-scope: project
 icon: shield
 color: purple

@@ -2,6 +2,32 @@
 
 ## 2026-12-07
 
+- feipi-skill-govern v20：校验用户调用字段并说明宿主差异
+- feitato-apply-typescript-practices v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-attack-the-premise v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-boundary-discipline v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-build-the-lever v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-encode-lessons-in-structure v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-exhaust-the-design-space v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-experience-first v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-explain-the-number v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-fix-root-causes v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-foundational-thinking v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-guard-the-context-window v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-laziness-protocol v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-make-operations-idempotent v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-migrate-callers-then-delete-legacy-apis v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-minimize-reader-load v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-model-the-domain v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-never-block-on-the-human v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-outcome-oriented-execution v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-prove-it-works v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-redesign-from-first-principles v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-separate-before-serializing-shared-state v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-sequence-verifiable-units v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-subtract-before-you-add v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-test-behavior-not-implementation v2：允许自动选用并关闭受支持宿主的手动入口
+- principle-type-system-discipline v2：允许自动选用并关闭受支持宿主的手动入口
 - feitato-mode v6：明确治理 Skill 由本机全局提供
 - workbench feitato：修复旧套件迁移与项目 TOML 兼容性
 - workbench：按提交固定本机审阅与隔离验收
