@@ -74,9 +74,10 @@ def same_repository(root, other):
         return False
 
 
-def managed(root, target, owned_skills):
+def managed(root, target, owned_skills, legacy_install):
     try:
-        if target.is_symlink():
+        linked = target.is_symlink()
+        if linked:
             source = Path(os.path.abspath(target.parent / target.readlink()))
         else:
             marker = target / MARKER
@@ -87,9 +88,13 @@ def managed(root, target, owned_skills):
             if not marker.is_file():
                 return False
             source = Path(marker.read_text(encoding='utf-8').strip())
-        return (source.is_absolute()
-                and source.parts[-3:] == ('skills', 'feitato', target.name)
-                and same_repository(root, source.parents[2].resolve()))
+        if not source.is_absolute() or source.parts[-3:] != ('skills', 'feitato', target.name):
+            return False
+        checkout = source.parents[2].resolve()
+        # V1 回执没有 Skill 清单，受管副本在目录中记录绝对来源。
+        if legacy_install and not linked and not checkout.exists():
+            return True
+        return same_repository(root, checkout)
     except (OSError, UnicodeError, ValueError, RuntimeError):
         return False
 
@@ -103,7 +108,7 @@ def package(root, operation, source, destination):
     return True
 
 
-def installation_plan(root, destination, owned_skills):
+def installation_plan(root, destination, owned_skills, legacy_install):
     sources = {entry['name']: root / entry['path'] for entry in parse_registry(root)
                if entry['domain'] == 'feitato'}
     if not sources:
@@ -113,7 +118,7 @@ def installation_plan(root, destination, owned_skills):
         target = destination / name
         if not os.path.lexists(target):
             status = '缺失'
-        elif not managed(root, target, owned_skills):
+        elif not managed(root, target, owned_skills, legacy_install):
             status = '归属冲突'
         elif package(root, 'compare', source, target):
             status = '已同步'
@@ -122,7 +127,7 @@ def installation_plan(root, destination, owned_skills):
         plan[target] = (source, status)
     if destination.is_dir():
         for target in sorted(destination.iterdir()):
-            if target not in plan and managed(root, target, owned_skills):
+            if target not in plan and managed(root, target, owned_skills, legacy_install):
                 plan[target] = (None, '已退役')
     return plan
 
@@ -140,7 +145,7 @@ def project_roles(root, project):
             or receipt.get('mcp') != {}):
         raise ValueError(f'Feitato 项目安装回执格式或 MCP 承接记录异常：{receipt_path}')
     if receipt['format'] == 1:
-        receipt['skills'] = []
+        receipt.setdefault('skills', [])
     skills = receipt.get('skills')
     if (not isinstance(skills, list)
             or any(not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9-]*', name) for name in skills)):
@@ -156,7 +161,7 @@ def project_roles(root, project):
         existing = read_regular(target)
         prior = receipt['roles'].get(name, {})
         old_digest = sha256(existing).hexdigest() if existing is not None else None
-        owned = prior.get('managed') is True and prior.get('sha256') == old_digest
+        owned = prior.get('managed') is True and (prior.get('sha256') == old_digest or existing == data)
         if existing is None:
             status = '缺失'
         elif existing == data:
@@ -212,38 +217,55 @@ def notices_plan(root, project, receipt, skills):
     return target, before, wanted, status, managed_digest
 
 
+def feature_config_updates(source):
+    newline = '\r\n' if '\r\n' in source else '\n'
+    setting = 'multi_agent_v2 = true'
+    yield 'features.' + setting + newline + source
+
+    declarations = r'(?m)^[ \t]*(?:\[(?!\[)[^\r\n]*(?:\r?\n|$)|[^#=\r\n]+=[ \t]*\{)'
+    for match in re.finditer(declarations, source):
+        text = match.group()
+        header = text.lstrip().startswith('[')
+        try:
+            if tomllib.loads(text if header else text + '}') != {'features': {}}:
+                continue
+        except tomllib.TOMLDecodeError:
+            continue
+        offset = match.end()
+        if header:
+            prefix = '' if text.endswith('\n') else newline
+            yield source[:offset] + prefix + setting + newline + source[offset:]
+        else:
+            yield source[:offset] + setting + source[offset:]
+            separator = ',' if source[offset:offset + 1].isspace() else ', '
+            yield source[:offset] + setting + separator + source[offset:]
+
+
 def project_role_config(project):
     path = project/'.codex/config.toml'
     original = read_regular(path)
     source = original.decode('utf-8') if original is not None else ''
-    current = tomllib.loads(source)
+    # NaN 不等于自身，比较两份配置时保留浮点数字面量。
+    current = tomllib.loads(source, parse_float=str)
     features = current.get('features', {})
+    if not isinstance(features, dict):
+        raise ValueError(f'Codex 配置的 features 须为 TOML 表：{path}')
     enabled = features.get('multi_agent_v2')
     if enabled is False:
         line = next((i for i, row in enumerate(source.splitlines(), 1) if 'multi_agent_v2' in row), 1)
         raise ValueError(f'{path}:{line} 显式禁用 Codex 项目派工，保留该设置并停止安装')
     if enabled is True:
         return path, original, original
-    newline = '\r\n' if '\r\n' in source else '\n'
-    header = re.search(r'^\s*\[features\][ \t]*(?:#[^\r\n]*)?\r?$', source, re.M)
-    inline = re.search(r'^[ \t]*features[ \t]*=[ \t]*\{[ \t]*', source, re.M)
-    if header:
-        offset = header.end()
-        if source[offset:offset + 1] == '\n':
-            offset += 1
-            updated = source[:offset] + 'multi_agent_v2 = true' + newline + source[offset:]
-        else:
-            updated = source + newline + 'multi_agent_v2 = true' + newline
-    elif inline:
-        offset = inline.end()
-        value = 'multi_agent_v2 = true' + (' ' if source[offset:].startswith('}') else ', ')
-        updated = source[:offset] + value + source[offset:]
-    else:
-        updated = 'features.multi_agent_v2 = true' + newline + source
+    if enabled is not None:
+        raise ValueError(f'Codex 配置的 features.multi_agent_v2 须为布尔值：{path}')
     expected = {**current, 'features': {**features, 'multi_agent_v2': True}}
-    if tomllib.loads(updated) != expected:
-        raise ValueError(f'无法保留现有 Codex 配置并追加派工能力：{path}')
-    return path, original, updated.encode('utf-8')
+    for updated in feature_config_updates(source):
+        try:
+            if tomllib.loads(updated, parse_float=str) == expected:
+                return path, original, updated.encode('utf-8')
+        except tomllib.TOMLDecodeError:
+            continue
+    raise ValueError(f'无法保留现有 Codex 配置并追加派工能力：{path}')
 
 
 def verify_source_files(root):
@@ -268,7 +290,8 @@ def doctor_feitato(root, path):
     verify_source_files(root)
     project = destination.parent.parent
     _, _, receipt, roles = project_roles(root, project)
-    plan = installation_plan(root, destination, set(receipt.get('skills', [])))
+    legacy_install = receipt['format'] == 1 and receipt.get('native_project_roles') is True
+    plan = installation_plan(root, destination, set(receipt['skills']), legacy_install)
     notice_path, _, _, notice_status, _ = notices_plan(root, project, receipt, plan)
     config_path, config_before, config_after = project_role_config(project)
     issues = [(target, status) for target, (_, status) in plan.items() if status != '已同步']
@@ -306,7 +329,8 @@ def install_feitato(root, path):
             raise ValueError(f'项目安装目录在预检期间发生变化：{destination}')
         receipt_path, receipt_before, receipt, roles = project_roles(root, project)
         owned_skills = set(receipt['skills'])
-        plan = installation_plan(root, destination, owned_skills)
+        legacy_install = receipt['format'] == 1 and receipt.get('native_project_roles') is True
+        plan = installation_plan(root, destination, owned_skills, legacy_install)
         notice_path, notice_before, notice_after, notice_status, notice_digest = notices_plan(root, project, receipt, plan)
         conflicts = [str(target) for target, (_, status) in plan.items() if status == '归属冲突']
         conflicts.extend(str(target) for target, (_, _, status, _) in roles.items() if status == '归属冲突')
@@ -320,10 +344,10 @@ def install_feitato(root, path):
         role_changes = {target: (old, data, status) for target, (old, data, status, _) in roles.items()
                         if status != '已同步'}
         active_skills = sorted(target.name for target, (source, _) in plan.items() if source is not None)
-        claims = {**receipt, 'format': BUNDLE_FORMAT, 'skills': sorted(set(receipt['skills']).union(active_skills))}
+        claims = {**receipt, 'skills': sorted(owned_skills.union(active_skills))}
         if notice_before != notice_after:
             claims['pending_notices_sha256'] = notice_digest
-        # Claim new markerless directories before publishing them so retries can recover after a process exit.
+        # 保留 V1 回执格式，安装中断后才能认领尚未替换的旧副本。
         receipt_claimed = (json.dumps(claims, ensure_ascii=False, indent=2) + '\n').encode('utf-8') if claims != receipt else None
         receipt['roles'] = {target.stem: role[3] for target, role in roles.items() if role[3] is not None}
         receipt['format'] = BUNDLE_FORMAT
@@ -386,7 +410,7 @@ def install_feitato(root, path):
                         write_atomic(notice_path, notice_after)
                         print(f'  {notice_path.name}', flush=True)
                     for target, (source, status) in skill_changes.items():
-                        if os.path.lexists(target) and not managed(root, target, owned_skills):
+                        if os.path.lexists(target) and not managed(root, target, owned_skills, legacy_install):
                             raise ValueError(f'Skill 在安装期间出现归属冲突：{target}')
                         published.add(target)
                         if target.is_symlink():

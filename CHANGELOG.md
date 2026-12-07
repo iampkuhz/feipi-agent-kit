@@ -2,6 +2,8 @@
 
 ## 2026-12-07
 
+- feitato-mode v6：明确治理 Skill 由本机全局提供
+- workbench feitato：修复旧套件迁移与项目 TOML 兼容性
 - feipi-video-read-url v25：新增按重点输出的简要摘要，共用来源指纹、引用和语义检查。
 
 ## 2026-12-06

@@ -31,6 +31,8 @@
 
 安装会将 Feitato Skills 整套写入目标项目的 `.agents/skills/`，并在 `.codex/agents/` 自动生成 `feitato_worker.toml` 和 `feitato_comment_reviewer.toml`。检查输出首行显示 `[通过] Feitato 套件已同步。` 时，表示 Skill、角色和派工配置已同步。
 
+使用 Feitato 创建、重构或审计 Skill 时，需要本机已全局安装 `feipi-skill-govern`。
+
 首次安装后，在目标项目新开 Codex 会话，按安装输出的提示词初始化项目规约，再按目标项目的流程运行验收门禁。初始化步骤见 [工作台手册](workbench.md#命令与参数)。角色使用同一项目内的安装副本，沿用父会话的权限和项目的验收规则。
 
 | 角色 | 随 Skill 发布的指令 | 派工时提供 |

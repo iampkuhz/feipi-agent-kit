@@ -13,6 +13,9 @@ import subprocess
 import sys
 import urllib.request
 
+if sys.version_info < (3, 11):
+    sys.exit(f'工作台需要 Python 3.11 或更新版本（当前 {sys.version.split()[0]}）。请将新版 python3 放在 PATH 前面。')
+
 ROOT = Path(__file__).resolve().parents[2]
 # 工作台与脱离源码运行的自启脚本共用同一就绪合同。
 sys.path.insert(0, str(ROOT/'tools/runtime'))
