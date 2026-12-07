@@ -2,7 +2,7 @@
 
 `SKILL.md` 负责选路、项目绑定、权限、派工和验证交付。各 `playbooks/` 文件维护本路线的触发、角色、步骤和停点。
 
-[总入口](../SKILL.md) 维护共用执行规则和[原则索引](../SKILL.md#原则索引)。[worker 规约](../worker.md) 供实际受派角色首读。[PR 状态](../references/pr-state.md) 由 Babysit、Shipping 和 Autopilot 复用。[代码审查](../references/code-review.md) 由 Babysit 调用。
+[总入口](../SKILL.md) 维护共用执行规则和[原则索引](../SKILL.md#原则索引)。[原则与 TypeScript 实践](principles.md) 记录参考资料的来源、调用方和复验范围。[worker 规约](../worker.md) 供实际受派角色首读。[PR 状态](../references/pr-state.md) 由 Babysit、Shipping 和 Autopilot 复用。[代码审查](../references/code-review.md) 由 Babysit 调用。
 
 Feiteto Mode 按项目级安装。已迁入的 Investigation 从 `playbooks/investigation.md` 接手。改动应复验实际影响到的路线、运行路径、退出条件和证据消费者。
 
@@ -11,7 +11,7 @@ Feiteto Mode 按项目级安装。已迁入的 Investigation 从 `playbooks/inve
 固定版本见[Pstack 上游](../../../../docs/maintenance/pstack/upstream.md)。重跑入口时沿用 `SKILL.md` 已批准的 `description`，字段 SHA-256 为 `c5206d0248d8c30a8dc8cf77b225decc7016fcdbf77bdf481e696aeb1d1acd8e`。
 
 - 核对 22 条路线与实际文件一一对应。对照 PR 跟进、已授权合入和只读调查，分别核验 Babysit、Shipping 和 Investigation 的终点。
-- 核对固定原件的 24 条原则、派工和模型适配。用普通任务与独立 Skill 调用对照，核实际入口、缺失条件和回执。已写入候选的依赖沿实际调用和单文件 `skill_calls` 证据核对。
+- 核对 24 条原则及 TypeScript 实践随包安装且可按路径读取。升级旧安装时检查入口退役、已安装引用和宿主列表。用命中和未命中的任务核对读链、缺失条件及回执。
 - 复跑入口到 Prototype、普通 worker 和 Eval 盲评的分流，核对首读边界与回执。用能实际运行的 CLI Bug fix 检查最终报告是否带验证证据。
 
 ## 包内引用核查

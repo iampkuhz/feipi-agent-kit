@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "审阅 Agent 指令"
   short_description: "逐条核指令及现有门禁，给保留、可替代与待验证的精简提案。"

@@ -1,7 +1,0 @@
-version: 2
-interface:
-  display_name: "把反复纠偏写进结构"
-  short_description: "第二次写同一条指令，或发现同一问题反复纠偏时，用 lint、元数据、运行校验或脚本落实规则。"
-  default_prompt: "请用 $principle-encode-lessons-in-structure 核对此项工作。"
-policy:
-  allow_implicit_invocation: true

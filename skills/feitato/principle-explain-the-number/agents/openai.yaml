@@ -1,7 +1,0 @@
-version: 2
-interface:
-  display_name: "解释实测数字"
-  short_description: "在测量前，以及采信、报告或依据实测数字行动前，确定什么结果会改变决定，查实际完成量与限制因素，核对性能数字或 Eval 证据是否支持结论。"
-  default_prompt: "用 $principle-explain-the-number 核对这项测量或已有数字，解释实际测到的工作、限制因素和结果是否足以支持决定。"
-policy:
-  allow_implicit_invocation: true

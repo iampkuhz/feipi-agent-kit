@@ -1,7 +1,0 @@
-version: 2
-interface:
-  display_name: "用真实产物验证结果"
-  short_description: "在宣布工作完成前，直接核对真实产物、功能或状态，给可复查的运行证据。可复跑的检查用确定性脚本保存。"
-  default_prompt: "用 $principle-prove-it-works 从实际产物或功能入口验证本次结果，留下可复查的证据，标明尚未核实的部分。"
-policy:
-  allow_implicit_invocation: true

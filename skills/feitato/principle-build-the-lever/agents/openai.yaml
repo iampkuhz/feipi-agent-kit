@@ -1,7 +1,0 @@
-version: 2
-interface:
-  display_name: "做成可复跑的工具"
-  short_description: "处理非琐碎的编辑、迁移、分析或验证时，用脚本、批量改写工具、生成器或给受派者的 Skill 执行或证明结果，交出可复跑实物。"
-  default_prompt: "请用 $principle-build-the-lever 核对此项工作。"
-policy:
-  allow_implicit_invocation: true

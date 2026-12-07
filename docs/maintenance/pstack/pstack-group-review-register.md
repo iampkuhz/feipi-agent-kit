@@ -30,7 +30,7 @@ Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为
 
 ## 第二批已确认的交付
 
-本批新增 55 个项目级 Skill，保留 24 个既有原则精确 ID。登记后共 69 个入口。用户已确认下列交付及四处 Feitato 调用联动。表中列出的真实启用、外发与网络权限仍按实际任务确认。
+本批当时新增 55 个项目级 Skill，保留 24 个既有原则 ID。登记后共 69 个入口。原则与 TypeScript 实践现由 Feitato Mode 的[原则索引](../../../skills/feitato/feitato-mode/SKILL.md#原则索引)承载。用户已确认下列交付及四处 Feitato 调用联动。表中列出的真实启用、外发与网络权限仍按实际任务确认。
 
 先读[逐文件翻译对照](feitato-translation-review.md)，看英文原件、旧译与本次版本的篇幅变化、移出内容和核心问题。
 
@@ -47,36 +47,36 @@ Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为
 | 正式落点 | 处理 | 特殊要求与后续条件 | 用户决定 |
 | --- | --- | --- | --- |
 | [feitato-verify-benchmarks](../../../skills/feitato/feitato-verify-benchmarks/SKILL.md) | 测前核目标、实际负载和 harness。报告前核瓶颈、错误、完成量与公平性。 | 可比性不足时停在采信前。 | 只有用户明确要粗估才用单次例外。真实目标需访问许可。 |
-| [principle-attack-the-premise](../../../skills/feitato/principle-attack-the-premise/SKILL.md) | 写下多次失败共用的一个前提，并实跑可区分的观察。 | 两种或更多修法过不了同一门禁才命中。 | 无单独选择。 |
-| [principle-boundary-discipline](../../../skills/feitato/principle-boundary-discipline/SKILL.md) | 在跨入系统时解析为领域类型，内部用已验证的类型。 | 公共接口不泄露框架类型。 | 无单独选择。 |
-| [principle-build-the-lever](../../../skills/feitato/principle-build-the-lever/SKILL.md) | 先手做首项，在同一项重跑最小工具并核结果。 | 批跑前确认安全可重跑。两处显然小改可手做。 | 并行或跨会话提交按实际授权。 |
-| [principle-encode-lessons-in-structure](../../../skills/feitato/principle-encode-lessons-in-structure/SKILL.md) | 重复错误优先在结构、脚本或校验中拦住。 | 只能靠判断的说明需放在读者会经过的位置并举失败例。 | 无单独选择。 |
-| [principle-exhaust-the-design-space](../../../skills/feitato/principle-exhaust-the-design-space/SKILL.md) | 无仓内先例时，制作两至三个原型，同题并列比较。 | 以当前仓先例区分何时要竞案。 | 实际方案选择沿任务授权。 |
-| [principle-experience-first](../../../skills/feitato/principle-experience-first/SKILL.md) | 先做可弃原型，验核心流程、反馈、错误态和调用体验。 | 终端用户、调用者和维护者都是使用者。 | 涉及产品取舍时按原需求约束。 |
-| [principle-explain-the-number](../../../skills/feitato/principle-explain-the-number/SKILL.md) | 先定会改变决策的数字，再经 Benchmark 核性能证据。 | 纯文字 Eval 只核完成、复现及相关性。 | 含性能数字时按实际目标权限办理。 |
-| [principle-fix-root-causes](../../../skills/feitato/principle-fix-root-causes/SKILL.md) | 复现并追到第一个错误决定，核共同模式。 | 合法状态修首次误处理。非法状态追其生产者。 | 无单独选择。 |
-| [principle-foundational-thinking](../../../skills/feitato/principle-foundational-thinking/SKILL.md) | 列全访问路径，以主要路径定结构，先搭共用验证。 | 共享写入先检查实际并发影响。 | 无单独选择。 |
-| [principle-guard-the-context-window](../../../skills/feitato/principle-guard-the-context-window/SKILL.md) | 分派或缩小大型取证，保护当前会话的上下文。 | 小型、局部材料按需读。 | 分派按真实能力和授权。 |
-| [principle-laziness-protocol](../../../skills/feitato/principle-laziness-protocol/SKILL.md) | 先删重复和额外抽象，再用最小 diff 解决现有约束。 | 抽象、层级或信号须承担当前职责。 | 无单独选择。 |
-| [principle-make-operations-idempotent](../../../skills/feitato/principle-make-operations-idempotent/SKILL.md) | 按实物对账，只补差异，测试重复执行和中断接续。 | 只有有证据的失效残留可清。 | 操作权限沿实际任务。 |
-| [principle-migrate-callers-then-delete-legacy-apis](../../../skills/feitato/principle-migrate-callers-then-delete-legacy-apis/SKILL.md) | 在内部分支同批迁全已知调用者并删旧 API。 | 外部消费者或不能协调变更时保留所需兼容。 | 是否允许协同变更沿项目约束。 |
-| [principle-minimize-reader-load](../../../skills/feitato/principle-minimize-reader-load/SKILL.md) | 内联纯转发，收紧可变状态并显式命名不变量。 | 真实语义转换边界保留。 | 无单独选择。 |
-| [principle-model-the-domain](../../../skills/feitato/principle-model-the-domain/SKILL.md) | 用数据形状表达状态、分支与跨文件假设。 | 两份同字节样例证实纯局部可跳过。 | Feitato 总入口的第 91 行另随工程侧同版覆盖审阅。 |
-| [principle-never-block-on-the-human](../../../skills/feitato/principle-never-block-on-the-human/SKILL.md) | 获准的可逆小决定直接做，留证供异步回看。 | 权限边界不因可逆工作而扩大。 | 产品方向和未获准的不可逆动作仍由用户决定。 |
-| [principle-outcome-oriented-execution](../../../skills/feitato/principle-outcome-oriented-execution/SKILL.md) | 按阶段可验收终态计划，保留逐段检查并最终全验。 | 临时失效需事先明确边界与回退。 | 只有任务允许时使用临时失效窗口。 |
-| [principle-prove-it-works](../../../skills/feitato/principle-prove-it-works/SKILL.md) | 用真实产物、合适操作面和可重跑证据验完成。 | 观察点不对或证据无定论时保留停点。 | 真实宿主测试沿相应授权。 |
-| [principle-redesign-from-first-principles](../../../skills/feitato/principle-redesign-from-first-principles/SKILL.md) | 从实际新约束重推受影响设计，并同步类型与文档。 | 整体设计核清后分段交付。 | 架构取舍沿任务授权。 |
-| [principle-separate-before-serializing-shared-state](../../../skills/feitato/principle-separate-before-serializing-shared-state/SKILL.md) | 独立事实拆写目标，读取时汇总。 | 只有确有共享不变量时才加锁或单写入者。 | 无单独选择。 |
-| [principle-sequence-verifiable-units](../../../skills/feitato/principle-sequence-verifiable-units/SKILL.md) | 从已知状态逐项改变和验证，再到下一项。 | 批量工具也不能跳过逐项验证。 | Git 操作沿实际授权。 |
-| [principle-subtract-before-you-add](../../../skills/feitato/principle-subtract-before-you-add/SKILL.md) | 清理重复结构、规则和文档，按真实消费保留必要功能。 | 仍保留规约要求的边界校验。 | 无单独选择。 |
-| [principle-test-behavior-not-implementation](../../../skills/feitato/principle-test-behavior-not-implementation/SKILL.md) | 用公开接口验证行为，并用缺失/重复效果检查断言。 | 只变内部实现时不用私有调用次序作门禁。 | 无单独选择。 |
-| [principle-type-system-discipline](../../../skills/feitato/principle-type-system-discipline/SKILL.md) | 用类型排除无效形状，TypeScript 走精确 provider。 | 直接调用 `$feitato-apply-typescript-practices`，沿用已读原则。 | TS provider 由工程组同版纳入。 |
+| [principle-attack-the-premise](../../../skills/feitato/feitato-mode/references/principles/attack-the-premise.md) | 写下多次失败共用的一个前提，并实跑可区分的观察。 | 两种或更多修法过不了同一门禁才命中。 | 无单独选择。 |
+| [principle-boundary-discipline](../../../skills/feitato/feitato-mode/references/principles/boundary-discipline.md) | 在跨入系统时解析为领域类型，内部用已验证的类型。 | 公共接口不泄露框架类型。 | 无单独选择。 |
+| [principle-build-the-lever](../../../skills/feitato/feitato-mode/references/principles/build-the-lever.md) | 先手做首项，在同一项重跑最小工具并核结果。 | 批跑前确认安全可重跑。两处显然小改可手做。 | 并行或跨会话提交按实际授权。 |
+| [principle-encode-lessons-in-structure](../../../skills/feitato/feitato-mode/references/principles/encode-lessons-in-structure.md) | 重复错误优先在结构、脚本或校验中拦住。 | 只能靠判断的说明需放在读者会经过的位置并举失败例。 | 无单独选择。 |
+| [principle-exhaust-the-design-space](../../../skills/feitato/feitato-mode/references/principles/exhaust-the-design-space.md) | 无仓内先例时，制作两至三个原型，同题并列比较。 | 以当前仓先例区分何时要竞案。 | 实际方案选择沿任务授权。 |
+| [principle-experience-first](../../../skills/feitato/feitato-mode/references/principles/experience-first.md) | 先做可弃原型，验核心流程、反馈、错误态和调用体验。 | 终端用户、调用者和维护者都是使用者。 | 涉及产品取舍时按原需求约束。 |
+| [principle-explain-the-number](../../../skills/feitato/feitato-mode/references/principles/explain-the-number.md) | 先定会改变决策的数字，再经 Benchmark 核性能证据。 | 纯文字 Eval 只核完成、复现及相关性。 | 含性能数字时按实际目标权限办理。 |
+| [principle-fix-root-causes](../../../skills/feitato/feitato-mode/references/principles/fix-root-causes.md) | 复现并追到第一个错误决定，核共同模式。 | 合法状态修首次误处理。非法状态追其生产者。 | 无单独选择。 |
+| [principle-foundational-thinking](../../../skills/feitato/feitato-mode/references/principles/foundational-thinking.md) | 列全访问路径，以主要路径定结构，先搭共用验证。 | 共享写入先检查实际并发影响。 | 无单独选择。 |
+| [principle-guard-the-context-window](../../../skills/feitato/feitato-mode/references/principles/guard-the-context-window.md) | 分派或缩小大型取证，保护当前会话的上下文。 | 小型、局部材料按需读。 | 分派按真实能力和授权。 |
+| [principle-laziness-protocol](../../../skills/feitato/feitato-mode/references/principles/laziness-protocol.md) | 先删重复和额外抽象，再用最小 diff 解决现有约束。 | 抽象、层级或信号须承担当前职责。 | 无单独选择。 |
+| [principle-make-operations-idempotent](../../../skills/feitato/feitato-mode/references/principles/make-operations-idempotent.md) | 按实物对账，只补差异，测试重复执行和中断接续。 | 只有有证据的失效残留可清。 | 操作权限沿实际任务。 |
+| [principle-migrate-callers-then-delete-legacy-apis](../../../skills/feitato/feitato-mode/references/principles/migrate-callers-then-delete-legacy-apis.md) | 在内部分支同批迁全已知调用者并删旧 API。 | 外部消费者或不能协调变更时保留所需兼容。 | 是否允许协同变更沿项目约束。 |
+| [principle-minimize-reader-load](../../../skills/feitato/feitato-mode/references/principles/minimize-reader-load.md) | 内联纯转发，收紧可变状态并显式命名不变量。 | 真实语义转换边界保留。 | 无单独选择。 |
+| [principle-model-the-domain](../../../skills/feitato/feitato-mode/references/principles/model-the-domain.md) | 用数据形状表达状态、分支与跨文件假设。 | 两份同字节样例证实纯局部可跳过。 | Feitato 总入口的第 91 行另随工程侧同版覆盖审阅。 |
+| [principle-never-block-on-the-human](../../../skills/feitato/feitato-mode/references/principles/never-block-on-the-human.md) | 获准的可逆小决定直接做，留证供异步回看。 | 权限边界不因可逆工作而扩大。 | 产品方向和未获准的不可逆动作仍由用户决定。 |
+| [principle-outcome-oriented-execution](../../../skills/feitato/feitato-mode/references/principles/outcome-oriented-execution.md) | 按阶段可验收终态计划，保留逐段检查并最终全验。 | 临时失效需事先明确边界与回退。 | 只有任务允许时使用临时失效窗口。 |
+| [principle-prove-it-works](../../../skills/feitato/feitato-mode/references/principles/prove-it-works.md) | 用真实产物、合适操作面和可重跑证据验完成。 | 观察点不对或证据无定论时保留停点。 | 真实宿主测试沿相应授权。 |
+| [principle-redesign-from-first-principles](../../../skills/feitato/feitato-mode/references/principles/redesign-from-first-principles.md) | 从实际新约束重推受影响设计，并同步类型与文档。 | 整体设计核清后分段交付。 | 架构取舍沿任务授权。 |
+| [principle-separate-before-serializing-shared-state](../../../skills/feitato/feitato-mode/references/principles/separate-before-serializing-shared-state.md) | 独立事实拆写目标，读取时汇总。 | 只有确有共享不变量时才加锁或单写入者。 | 无单独选择。 |
+| [principle-sequence-verifiable-units](../../../skills/feitato/feitato-mode/references/principles/sequence-verifiable-units.md) | 从已知状态逐项改变和验证，再到下一项。 | 批量工具也不能跳过逐项验证。 | Git 操作沿实际授权。 |
+| [principle-subtract-before-you-add](../../../skills/feitato/feitato-mode/references/principles/subtract-before-you-add.md) | 清理重复结构、规则和文档，按真实消费保留必要功能。 | 仍保留规约要求的边界校验。 | 无单独选择。 |
+| [principle-test-behavior-not-implementation](../../../skills/feitato/feitato-mode/references/principles/test-behavior-not-implementation.md) | 用公开接口验证行为，并用缺失/重复效果检查断言。 | 只变内部实现时不用私有调用次序作门禁。 | 无单独选择。 |
+| [principle-type-system-discipline](../../../skills/feitato/feitato-mode/references/principles/type-system-discipline.md) | 用类型排除无效形状，TypeScript 走精确 provider。 | 按现行原则索引读 [TypeScript 实践](../../../skills/feitato/feitato-mode/references/typescript-practices.md)，沿用已读原则。 | TS provider 由工程组同版纳入。 |
 
 ### 工程与验证
 
 | 正式落点 | 处理 | 特殊要求与后续条件 | 用户决定 |
 | --- | --- | --- | --- |
-| [feitato-apply-typescript-practices](../../../skills/feitato/feitato-apply-typescript-practices/SKILL.md) | 读或改 .ts、.tsx 时应用 TypeScript 的类型建模、数据边界、控制流、测试和日志规则。 | 构建器、边界解析和类型收窄沿实际编译证据。 | 接受与 Type System Discipline 同批接通。 |
+| [feitato-apply-typescript-practices](../../../skills/feitato/feitato-mode/references/typescript-practices.md) | 读或改 .ts、.tsx 时应用 TypeScript 的类型建模、数据边界、控制流、测试和日志规则。 | 构建器、边界解析和类型收窄沿实际编译证据。 | 接受与 Type System Discipline 同批接通。 |
 | [feitato-assess-blast-radius](../../../skills/feitato/feitato-assess-blast-radius/SKILL.md) | 发版前从源码和调用关系查改动会波及哪些间接消费者，并实跑证明放行所依赖的一两条事实。 | 沿源码及实际调用证明范围，只读为默认。 | 用户决定发版与风险接受。 |
 | [feitato-challenge-design-changes](../../../skills/feitato/feitato-challenge-design-changes/SKILL.md) | 质疑代码改动或设计，独立寻找能在真实代码或原型上复跑的反证。交证据和取舍，停在报告。 | 只保留可复跑反证，缺证项不得当作结论。 | 用户决定有实质取舍的设计。 |
 | [feitato-compare-candidates](../../../skills/feitato/feitato-compare-candidates/SKILL.md) | 适用于单次尝试容易固化错误形态的复杂任务。让独立候选完成同一任务，经独立交叉评审择基、合成与验证。用 $feitato-compare-candidates 显式启用。 | 独立工作区和评审均需实际宿主支持。 | 用户可限定并发、预算和是否接受合成。 |
@@ -126,7 +126,7 @@ Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为
 | [Feitato 总入口](../../../skills/feitato/feitato-mode/SKILL.md#L65) | L65 换成写作提供方的精确短 ID，并限定 Bugbot 只能在已确认来源及规范路径时读取。原生实测技术稿读两入口，普通答复只读去冗，路径误指近名时停止，人工评审不读专项。 | 确认采用精确选路和错路径停点。实测走本地证据和建议，真实 forge 裁决依宿主与授权。 |
 | [Investigation](../../../skills/feitato/feitato-mode/playbooks/investigation.md#L9) | L9 改用正式去冗入口。实际从调查分支读到该入口，遵守只读范围。 | 确认 Investigation 随总入口同批切换。 |
 | [Recall](../../../skills/feitato/feitato-recall-work-context/SKILL.md#L12) 与[评估用例](../../../skills/feitato/feitato-recall-work-context/evals/cases.json) | 明确完整简报可跳过深挖历史，仍要核获准的当前来源。相同过期输入下正式版与候选均回查 Git 和工单，未复现早退。候选保留授权历史回放并补一条反例。 | 确认保留更明确的核查边界。真实私密历史和 forge 仍需目标环境及授权。 |
-| [Guard](../../../skills/feitato/principle-guard-the-context-window/SKILL.md) | 正式 173 与旧案 167 Token 仅相差项目级安装字段，正文含标题均为 101 Token。官方注册器接受现版、拒绝短案。同宿主实派只读角色时均只回查两行，缺角色、授权或 Worker 首读权限时均在相应依赖动作前停住。 | 保留现版字节，确认同输入复验证据即可。 |
+| [Guard](../../../skills/feitato/feitato-mode/references/principles/guard-the-context-window.md) | 正式 173 与旧案 167 Token 仅相差项目级安装字段，正文含标题均为 101 Token。官方注册器接受现版、拒绝短案。同宿主实派只读角色时均只回查两行，缺角色、授权或 Worker 首读权限时均在相应依赖动作前停住。 | 保留现版字节，确认同输入复验证据即可。 |
 | [发布后收尾待办](skill-migration-followups.md) | 已核 17 份 Playbook、两份 Reference、watcher、Guard/Proof 的实际项目分发。第三批合成版通过 69 项布局及分发校验，Feitato 包内入口和 Recall 现有测试通过。 | 仍按目标宿主能力核真实控制、PR 唤醒、队列与其余分支。已验证的分发结论可复用。 |
 
 ### 受影响的提交路线

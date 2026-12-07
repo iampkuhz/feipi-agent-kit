@@ -11,7 +11,7 @@
    5. 移出用户等待或关注的时段。
    6. 并发执行。
    7. 降低单次执行成本。
-3. **制定并逐次验证修复。** 根据 trace 拟定方案。跨函数边界时先用 `$feitato-design-code-structure`。按 `$principle-sequence-verifiable-units` 验证每次尝试，通过后再试下一项。按根入口「派工与回接」用 perf-issue 角色配置派 subagent 实现。复核 diff，按 baseline 的操作面和口径采修复后 trace。
+3. **制定并逐次验证修复。** 根据 trace 拟定方案。跨函数边界时先用 `$feitato-design-code-structure`。按 `references/principles/sequence-verifiable-units.md` 验证每次尝试，通过后再试下一项。按根入口「派工与回接」用 perf-issue 角色配置派 subagent 实现。复核 diff，按 baseline 的操作面和口径采修复后 trace。
 4. **解析并比较 artifacts。** 例如将 JSON 导入 SQLite 后比较差异。证据不足或测错操作面时，标明原因并停在验收前。
 5. **在 PR 中引用测量。** 引用已核验的测量及其 artifact。
 6. **执行 Opening a PR。** 从本 Skill 根整读并执行 `playbooks/opening-a-pr.md`。
