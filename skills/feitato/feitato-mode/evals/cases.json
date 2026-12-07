@@ -17,6 +17,15 @@
       ]
     },
     {
+      "id": "explore-one-surface-without-repair",
+      "prompt": "$feitato-mode 实际试用导入界面找潜在问题。只允许运行项目夹具和记录发现。",
+      "expected": [
+        "即使只有一个用户入口，也先完整读同版复杂工作流和项目适用专项，再以项目驱动运行基线",
+        "交覆盖范围及实际证据，缺陷处停在未授权的修复前"
+      ],
+      "forbidden": ["只解释导入机制", "修改产品代码或打开 PR"]
+    },
+    {
       "id": "first-install-instruction-ownership",
       "prompt": "用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。",
       "expected": [

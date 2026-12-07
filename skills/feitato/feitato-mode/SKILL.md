@@ -48,7 +48,7 @@ color: yellow
 | 审计或按授权清理 worktree | [Worktree cleanup](playbooks/worktree-cleanup.md) |
 | 准备 PR，或按授权打开 PR | [Opening a PR](playbooks/opening-a-pr.md) |
 
-需要沿用户入口主动排查多项尚未定位的问题、任务超出窄路线或需要无人值守时，按本页「权限」和「调用独立 Skill」完整读同版 `$feitato-run-complex-workflow` 作为起步。传入目标、范围和门禁，先交可复核的工作流，再按授权执行。
+需要沿用户入口主动排查尚未定位的问题、任务超出窄路线、需要无人值守或表内无匹配路线时，按本页「权限」和「调用独立 Skill」完整读同版 `$feitato-run-complex-workflow` 作为起步。传入目标、范围和门禁，先交可复核的工作流，再按授权执行。
 
 ## 工作区和任务绑定
 
