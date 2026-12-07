@@ -41,3 +41,12 @@ test('uses the visible player stream or an unambiguous observed resource', () =>
   assert.equal(capture({ player: blob, resources: [stream], playerCount: 2 }).video, undefined);
   assert.equal(capture({ player: blob, resources: ['https://example.com/stream/other.mp4'] }).video, undefined);
 });
+
+test('captures split video and independent audio without choosing ambiguous streams', () => {
+  const player = { currentSrc: 'blob:https://www.xiaohongshu.com/a', duration: 45 };
+  const url = stream.replace('.mp4', '.m4s') + '?sign=sample';
+  const audio_url = stream.replace('.mp4', '.m4a') + '?sign=sample';
+  assert.deepEqual(capture({ player, resources: [url, audio_url, audio_url] }).video, { url, audio_url, duration: 45 });
+  assert.deepEqual(capture({ player, resources: [url, audio_url, audio_url.replace('observed', 'other')] }).video,
+    { url, duration: 45 });
+});

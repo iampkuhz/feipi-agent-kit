@@ -82,5 +82,24 @@ class FramePlanTests(unittest.TestCase):
             frames.extract_frames("url", self.root, self.m, SCRIPTS, plan=self.plan([11]))
         self.assertEqual(len([a for a in self.m["artifacts"] if a["kind"] == "frame"]), 2)
 
+    def test_xiaohongshu_browser_frame_source_is_bound_to_the_saved_note(self):
+        self.m["platform"] = "xiaohongshu"
+        self.m["content_id"] = "0123456789abcdef01234567"
+        source = self.root / "video-source.json"
+        url = "https://sns-video-v6.xhscdn.com/stream/1/observed.m4s?sign=sample"
+        info = {"id": self.m["content_id"], "provenance": "browser_page_asset", "duration": 80,
+                "formats": [{"url": url}], "http_headers": {"Cookie": "must-not-copy"}}
+        source.write_text(json.dumps(info))
+        cm.artifact(self.m, self.root, "video-source", "source", source, {"type": "metadata"})
+        saved = frames.browser_media(self.root, self.m)
+        self.assertEqual(frames.media_candidate(saved)["url"], url)
+        self.assertEqual(saved["http_headers"], {"Referer": "https://www.xiaohongshu.com/"})
+        info["id"] = "unrelated"
+        source.write_text(json.dumps(info))
+        self.assertIsNone(frames.browser_media(self.root, self.m))
+        info.update(id=self.m["content_id"], formats=[{"url": 1}])
+        source.write_text(json.dumps(info))
+        self.assertIsNone(frames.browser_media(self.root, self.m))
+
 
 if __name__ == "__main__": unittest.main()

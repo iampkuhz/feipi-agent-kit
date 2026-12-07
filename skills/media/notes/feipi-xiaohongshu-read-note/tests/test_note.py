@@ -120,5 +120,23 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("rendered_note_identity_mismatch", m["reasons"])
 
+    def test_rendered_split_streams_pass_only_verified_audio_to_transcription(self):
+        self.base["type"] = "video"
+        audio_url = "https://sns-video-v6.xhscdn.com/stream/1/clip.m4a"
+        frame_url = "https://sns-video-v6.xhscdn.com/stream/1/clip.m4s"
+        rendered = {"schema": "feipi-xiaohongshu-rendered-note-v1", "source_url": URL, "note": self.base,
+                    "video": {"url": frame_url, "audio_url": audio_url, "duration": 45}}
+        with patch.object(note, "fetch", return_value=(b"\x00\x00\x00\x20ftypiso5", audio_url, "audio/mp4")) as fetch, \
+             patch.object(note.subprocess, "run") as probe, patch.object(extract_content, "collect_video") as collect:
+            probe.return_value.returncode = 0
+            probe.return_value.stdout = "audio\n"
+            note.extract(URL, self.root, rendered=rendered)
+        fetch.assert_called_once_with(audio_url, 64 * 1024 * 1024, audio=True)
+        self.assertEqual(collect.call_args.kwargs["audio_path"], self.root / "rendered-audio.m4a")
+        self.assertEqual(collect.call_args.kwargs["media_info"]["formats"][0]["url"], frame_url)
+        for invalid in (frame_url, "https://example.com/stream/1/clip.m4a"):
+            with self.assertRaises(note.FetchError):
+                note.audio_stream_url(invalid)
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,20 +7,26 @@
   }
   const text = selector => container.querySelector(selector)?.innerText;
   const desc = text('#detail-desc');
-  const author = text('.author .username') || text('.author-container .username');
+  const author = text('.author .username') || text('.author-container .username') || text('.author-wrapper .username');
   const date = text('.date');
   const images = Array.from(container.querySelectorAll(
     '.swiper-slide:not(.swiper-slide-duplicate) .note-slider-img img'
   )).map(img => ({ url: img.currentSrc || img.src }));
   const player = container.querySelector('video');
-  const isVideoStream = url => /^https:\/\/sns-video(?:-[a-z0-9]+)?\.xhscdn\.com\/stream\/[^?#]+\.mp4(?:[?#]|$)/i.test(url);
+  const streamUrl = /^https:\/\/sns-video(?:-[a-z0-9]+)?\.xhscdn\.com\/stream\/[^?#]+\.(mp4|m4s|m4a)(?:[?#]|$)/i;
+  const isVideoStream = url => ['mp4', 'm4s'].includes(streamUrl.exec(url)?.[1].toLowerCase());
   let videoUrl = player?.currentSrc;
+  let audioUrl;
   if (videoUrl?.startsWith('blob:') && document.querySelectorAll('video').length === 1) {
-    const urls = new Set(performance.getEntriesByType('resource').map(entry => entry.name).filter(isVideoStream));
-    if (urls.size === 1) [videoUrl] = urls;
+    const urls = [...new Set(performance.getEntriesByType('resource').map(entry => entry.name))];
+    const pictures = urls.filter(isVideoStream);
+    const sounds = urls.filter(url => streamUrl.exec(url)?.[1].toLowerCase() === 'm4a');
+    if (pictures.length === 1) [videoUrl] = pictures;
+    if (sounds.length === 1) [audioUrl] = sounds;
   }
-  const video = isVideoStream(videoUrl) && Number.isFinite(player.duration) && player.duration > 0
-    ? { url: videoUrl, duration: player.duration }
+  const video = (isVideoStream(videoUrl) || audioUrl) && Number.isFinite(player.duration) && player.duration > 0
+    ? { duration: player.duration, ...(isVideoStream(videoUrl) ? { url: videoUrl } : {}),
+        ...(audioUrl ? { audio_url: audioUrl } : {}) }
     : undefined;
   return {
     schema: 'feipi-xiaohongshu-rendered-note-v1',

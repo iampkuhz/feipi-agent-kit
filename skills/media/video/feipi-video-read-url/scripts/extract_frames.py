@@ -39,6 +39,32 @@ def media_candidate(info):
     return min(valid, key=lambda f: (abs((f.get("height") or 720) - 720), f.get("tbr") or 0))
 
 
+def browser_media(root, manifest):
+    """从本批已保存的页面读取同一笔记的媒体来源。"""
+    if manifest["platform"] != "xiaohongshu":
+        return None
+    source = next((a for a in manifest["artifacts"] if a["id"] == "video-source" and a["kind"] == "source"), None)
+    if source is None:
+        return None
+    try:
+        info = json.loads(safe_path(root, source["path"]).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if (not isinstance(info, dict) or info.get("provenance") != "browser_page_asset"
+            or info.get("id") != manifest["content_id"] or not isinstance(info.get("formats"), list)):
+        return None
+    formats = []
+    for entry in info["formats"]:
+        url = entry.get("url") if isinstance(entry, dict) else None
+        if isinstance(url, str) and re.fullmatch(
+                r"https://sns-video(?:-[a-z0-9]+)?\.xhscdn\.com/stream/[^?#\s]+\.(mp4|m4s)(?:\?[^#\s]*)?", url, re.I):
+            formats.append({"url": url, "ext": "mp4", "protocol": "https", "vcodec": "unknown"})
+    if formats:
+        return {"formats": formats, "duration": info.get("duration"),
+                "http_headers": {"Referer": "https://www.xiaohongshu.com/"}}
+    return None
+
+
 def request_headers(info, media):
     headers = {**info.get("http_headers", {}), **media.get("http_headers", {})}
     allowed = ("user-agent", "referer", "origin", "accept")
@@ -166,7 +192,8 @@ def main():
             shutil.copyfile(safe_path(base, item["path"]), dest)
     # 补帧直接读取已验证清单中的原始访问 URL，避免宿主复制日志脱敏后的签名参数。
     source_url = m["original_url"] if args.base_dir else args.url
-    extract_frames(source_url, root, m, Path(__file__).resolve().parent,
+    info = browser_media(root, m) if args.base_dir else None
+    extract_frames(source_url, root, m, Path(__file__).resolve().parent, info=info,
                    times=args.times.split(",") if args.times else None, plan=plan)
     if not args.base_dir:
         channel(m, "source", "complete")
