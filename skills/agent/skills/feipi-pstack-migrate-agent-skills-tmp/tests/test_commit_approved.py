@@ -192,6 +192,22 @@ class PublishApprovalTest(unittest.TestCase):
         self.assertFalse((self.repo / valid).exists())
         self.assertFalse(self.receipt.exists())
 
+    def test_kit_approval_accepts_only_exact_third_party_notices_path(self):
+        notice = "THIRD-PARTY-NOTICES"
+        unrelated = "THIRD-PARTY-NOTICES.backup"
+        self.write_kit_approval({notice: self.candidate, unrelated: self.candidate}, [])
+        refused = self.publish()
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"不在 Kit 发布范围：{unrelated}", refused.stderr)
+        self.assertFalse((self.repo / notice).exists())
+
+        self.write_kit_approval({notice: self.candidate}, [])
+        accepted = self.publish()
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(self.git("diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD"), notice)
+        self.assertEqual((self.repo / notice).read_bytes(), self.candidate.read_bytes())
+        self.assertEqual(json.loads(self.receipt.read_text())["status"], "synced")
+
     def test_new_kit_skill_must_be_project_only_before_approval(self):
         name = "skills/engineering/principle-example/SKILL.md"
         for scope in ("", "user"):

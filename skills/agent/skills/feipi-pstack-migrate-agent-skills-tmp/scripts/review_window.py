@@ -119,7 +119,11 @@ def main():
     args = parser.parse_args()
     try:
         register = args.register.resolve(strict=True)
-        locks = Path.cwd() / "tmp" / "pstack-review-window"
+        checkout = next(
+            (directory for directory in register.parents if (directory / ".git").exists()),
+            register.parent,
+        )
+        locks = checkout / "tmp" / "pstack-review-window"
         locks.mkdir(parents=True, exist_ok=True)
         with (locks / (sha256(os.fsencode(register)).hexdigest() + ".lock")).open("a") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)

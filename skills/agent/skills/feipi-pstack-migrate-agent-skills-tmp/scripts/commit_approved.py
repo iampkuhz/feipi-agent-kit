@@ -15,8 +15,9 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 PACKAGE = Path("skills/feitato/feitato-mode")
 KIT_PATHS = {"skills", "tools", "rules", "runtimes", "components", "docs"}
-REGISTRY_SUPPORT = {
+KIT_EXACT_PUBLICATION_PATHS = {
     ".gitignore",
+    "THIRD-PARTY-NOTICES",
     "scripts/harness/validate_registry.py",
     "harness/schemas/skill-registry.schema.json",
     "scripts/workbench/main.py",
@@ -76,7 +77,7 @@ def approved_paths(proof, files, field):
 
 
 def kit_publication_path(path):
-    if path.as_posix() in REGISTRY_SUPPORT:
+    if path.as_posix() in KIT_EXACT_PUBLICATION_PATHS:
         return True
     if len(path.parts) < 2 or any(part in LOCAL_ONLY for part in path.parts):
         return False

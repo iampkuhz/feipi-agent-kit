@@ -1,4 +1,6 @@
 import json
+from hashlib import sha256
+import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import subprocess
@@ -33,10 +35,10 @@ class ReviewWindowTests(unittest.TestCase):
             + "\n```\n", encoding="utf-8",
         )
 
-    def call(self, *arguments):
+    def call(self, *arguments, cwd=None):
         return subprocess.run(
             [sys.executable, str(SCRIPT), str(self.register), *map(str, arguments)],
-            cwd=self.root, text=True, capture_output=True, check=False,
+            cwd=cwd if cwd is not None else self.root, text=True, capture_output=True, check=False,
         )
 
     def receipt(self, file, status, version=VERSION):
@@ -78,6 +80,32 @@ class ReviewWindowTests(unittest.TestCase):
                 status = json.loads(self.call("status").stdout)
                 self.assertEqual(status["limit"], expected)
                 self.assertEqual(status["occupied"], expected)
+
+    def test_linked_worktree_call_uses_register_checkout_lock(self):
+        def git(*arguments):
+            subprocess.run(
+                ["git", *arguments], cwd=self.root, check=True, capture_output=True,
+            )
+
+        git("init", "-q")
+        git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "Fixture")
+        owner = self.root / "owner"
+        peer = self.root / "peer"
+        git("worktree", "add", "-q", "--detach", str(owner))
+        git("worktree", "add", "-q", "--detach", str(peer))
+        self.register = owner / "docs" / "register.md"
+        self.register.parent.mkdir()
+        self.ledger()
+        lock_file = sha256(os.fsencode(self.register.resolve())).hexdigest() + ".lock"
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            results = list(executor.map(
+                lambda cwd: self.call("reserve", "same.md", cwd=cwd), [owner, peer],
+            ))
+        self.assertEqual(sorted(result.returncode for result in results), [0, 1])
+        self.assertTrue((owner / "tmp/pstack-review-window" / lock_file).is_file())
+        self.assertFalse((peer / "tmp/pstack-review-window" / lock_file).exists())
 
     def test_invalid_configured_limit_fails_closed(self):
         for limit in (0, -1, True, "10"):
