@@ -280,6 +280,30 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertIn('请选择runtime', self.command(None, automatic=True, expected=1).stderr)
         self.assertEqual(self.state()['writes'], [])
 
+    def test_public_server_default_port_reuses_legacy_receipt(self):
+        self.command('install')
+        self.env['MULTICA_SERVER_URL'] = 'https://api.multica.ai:443'
+        self.assertIn('已同步', self.command(None, '--preview', automatic=True).stdout)
+        self.assertEqual(self.state()['writes'], ['create'])
+
+    def test_ipv6_server_preserves_brackets_and_non_default_port(self):
+        for server, override in (
+                ('http://[2001:db8::1]', 'http://[2001:db8::1]:80'),
+                ('https://[2001:db8::1]:8443', 'https://[2001:db8::1]:8443')):
+            with self.subTest(server=server):
+                state = self.state()
+                state['server_url'] = state['daemon']['server_url'] = server
+                self.save_state(state)
+                self.env['MULTICA_SERVER_URL'] = override
+                self.assertIn(server, self.command(None, '--preview', automatic=True).stdout)
+
+    def test_invalid_server_port_reports_error_without_installing(self):
+        for port in ('', 'abc', '65536'):
+            with self.subTest(port=port):
+                self.env['MULTICA_SERVER_URL'] = 'https://api.multica.ai:' + port
+                self.assertIn('CLI 服务地址端口无效', self.command(None, expected=1).stderr)
+        self.assertEqual(self.state()['writes'], [])
+
     def test_collision_and_explicit_binding_check_runtime(self):
         existing = str(uuid4())
         state = self.state()

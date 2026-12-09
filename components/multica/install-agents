@@ -65,10 +65,22 @@ def publish_command():
 def normalize_server_url(url):
     server = urlsplit(url.strip())
     scheme = {'ws': 'http', 'wss': 'https'}.get(server.scheme, server.scheme)
-    if scheme not in ('http', 'https') or not server.hostname or server.username is not None:
+    host = server.hostname
+    if scheme not in ('http', 'https') or not host or server.username is not None:
         raise AdaptError('CLI 服务地址须为有效的 HTTP(S) 或 WS(S) URL。')
+    try:
+        port = server.port
+    except ValueError as exc:
+        raise AdaptError('CLI 服务地址端口无效。') from exc
+    if server.netloc.endswith(':'):
+        raise AdaptError('CLI 服务地址端口无效。')
+    if server.netloc.startswith('['):
+        host = f'[{host}]'
+    default_port = 443 if scheme == 'https' else 80
+    if port is not None and port != default_port:
+        host = f'{host}:{port}'
     path = '' if server.path == '/ws' else server.path.rstrip('/')
-    return f'{scheme}://{server.netloc.lower()}{path}'
+    return f'{scheme}://{host}{path}'
 
 
 class Multica:
