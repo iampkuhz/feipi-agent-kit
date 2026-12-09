@@ -24,7 +24,8 @@ def runtime_roles():
     if not catalog or catalog.get('schema') != 1 or not catalog.get('agents'):
         raise AdaptError('缺少有效的通用 Agent 声明 config/runtime-agents.json。')
     # 通用声明按 provider 选执行工具，旧指令渲染器用 runtime 键读取机器绑定。
-    return [{**role, 'runtime': role['provider']} for role in catalog['agents']]
+    return [{'model': None, 'thinking_level': None, **role, 'runtime': role['provider']}
+            for role in catalog['agents']]
 
 
 def uuid_arg(value):
@@ -226,6 +227,9 @@ def get_plan(cli, args, roles, bindings, requested):
                 raise AdaptError(f'{name} 已存在于其他 runtime。请选择该 Agent 当前绑定的 runtime。')
             raise AdaptError(f'{name} 已存在。可用 --bind {shlex.quote(name)} 纳入同步。')
         desired = desired_agent(item, target)
+        for field in ('model', 'thinking_level'):
+            if desired[field] is None:
+                del desired[field]
         current = {}
         if agent_id:
             current = cli('agent', 'get', agent_id)

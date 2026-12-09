@@ -124,6 +124,7 @@ class InstallAgentsTest(unittest.TestCase):
         self.catalog.write_text(json.dumps(data))
 
     def test_common_roles_install_once_and_migrate_builder_in_place(self):
+        self.change_declaration(model='existing-model', thinking_level='xhigh')
         self.command(None)
         builder = next(iter(self.state()['agents']))
         shutil.copyfile(SOURCE / 'config/runtime-agents.json', self.catalog)
@@ -139,6 +140,9 @@ class InstallAgentsTest(unittest.TestCase):
             'Feitato Coordinator', 'Feitato Analyst', 'Feitato Implementer', 'Feitato Verifier',
         })
         self.assertEqual(installed[builder]['name'], 'Feitato Implementer')
+        self.assertEqual((installed[builder]['model'], installed[builder]['thinking_level']), ('existing-model', 'xhigh'))
+        self.assertTrue(all('model' not in row and 'thinking_level' not in row
+                            for aid, row in installed.items() if aid != builder))
         self.assertEqual({row['runtime_id'] for row in installed.values()}, {self.runtime})
         self.assertEqual(len({row['instructions'] for row in installed.values()}), 4)
         self.assertCountEqual(self.state()['writes'], ['create', 'create', 'create', 'update', 'create'])

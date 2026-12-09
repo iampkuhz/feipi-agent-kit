@@ -23,7 +23,7 @@ multica-agents
 multica-agents --workspace "我的工作区" --runtime "Poolab"
 ```
 
-命令从 [通用 Agent 声明](config/runtime-agents.json) 安装下列角色。同一 workspace 中的 Session Browser、LexiFlow 等工程项目可以选择同一组 Agent。`provider` 指执行工具类型，当前为 Codex。每个角色默认使用绑定 runtime 的模型和推理档位。
+命令从 [通用 Agent 声明](config/runtime-agents.json) 安装下列角色。同一 workspace 中的 Session Browser、LexiFlow 等工程项目可以选择同一组 Agent。`provider` 指执行工具类型，当前为 Codex。新角色使用绑定 runtime 的默认模型和推理档位。已有角色的模型和推理档位在声明省略对应字段时原样保留。
 
 | Agent | 职责 | 对应 Feitato 路线 |
 | --- | --- | --- |
