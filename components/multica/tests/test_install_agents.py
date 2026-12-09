@@ -81,6 +81,10 @@ class InstallAgentsTest(unittest.TestCase):
         self.root = Path(scratch.name)
         self.component = self.root / 'component'
         shutil.copytree(SOURCE, self.component, ignore=shutil.ignore_patterns('tests', '__pycache__'))
+        legacy = json.loads((SOURCE / 'config/agents.json').read_text())['agents'][0]
+        legacy['provider'] = legacy.pop('runtime')
+        self.catalog = self.component / 'config/runtime-agents.json'
+        self.catalog.write_text(json.dumps({'schema': 1, 'agents': [legacy]}))
         self.entry = self.root / 'multica-agents'
         self.entry.symlink_to('component/install-agents')
         self.workspace, self.runtime, self.skill, daemon_id = (str(uuid4()) for _ in range(4))
@@ -115,10 +119,33 @@ class InstallAgentsTest(unittest.TestCase):
         return result
 
     def change_declaration(self, **values):
-        path = self.component / 'config/agents.json'
-        data = json.loads(path.read_text())
+        data = json.loads(self.catalog.read_text())
         data['agents'][0].update(values)
-        path.write_text(json.dumps(data))
+        self.catalog.write_text(json.dumps(data))
+
+    def test_common_roles_install_once_and_migrate_builder_in_place(self):
+        self.change_declaration(model='existing-model', thinking_level='xhigh')
+        self.command(None)
+        builder = next(iter(self.state()['agents']))
+        shutil.copyfile(SOURCE / 'config/runtime-agents.json', self.catalog)
+
+        preview = self.command(None, '--preview')
+        self.assertIn('Feitato Implementer: 更新', preview.stdout)
+        self.assertEqual(self.state()['writes'], ['create'])
+        self.command(None)
+        self.command(None)
+
+        installed = self.state()['agents']
+        self.assertEqual(set(row['name'] for row in installed.values()), {
+            'Feitato Coordinator', 'Feitato Analyst', 'Feitato Implementer', 'Feitato Verifier',
+        })
+        self.assertEqual(installed[builder]['name'], 'Feitato Implementer')
+        self.assertEqual((installed[builder]['model'], installed[builder]['thinking_level']), ('existing-model', 'xhigh'))
+        self.assertTrue(all('model' not in row and 'thinking_level' not in row
+                            for aid, row in installed.items() if aid != builder))
+        self.assertEqual({row['runtime_id'] for row in installed.values()}, {self.runtime})
+        self.assertEqual(len({row['instructions'] for row in installed.values()}), 4)
+        self.assertCountEqual(self.state()['writes'], ['create', 'create', 'create', 'update', 'create'])
 
     def test_automatic_target_requires_a_local_registered_runtime(self):
         state = self.state()

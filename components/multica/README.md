@@ -23,7 +23,18 @@ multica-agents
 multica-agents --workspace "我的工作区" --runtime "Poolab"
 ```
 
-命令创建缺失的 Agent，并按已有 Agent 的 UUID 原地更新名称、指令、模型、推理档位和并发。当前 Codex runtime 会安装 `Codex Builder`。如果平台已有同名 Agent，可在同一条命令加 `--bind "Codex Builder"` 纳入同步。以后 `git pull` 后直接重跑。希望只看变更时，可加 `--preview`。使用命名登录 profile 时，加 `--profile PROFILE`。
+命令从 [通用 Agent 声明](config/runtime-agents.json) 安装下列角色。同一 workspace 中的 Session Browser、LexiFlow 等工程项目可以选择同一组 Agent。`provider` 指执行工具类型，当前为 Codex。新角色使用绑定 runtime 的默认模型和推理档位。已有角色的模型和推理档位在声明省略对应字段时原样保留。
+
+| Agent | 职责 | 对应 Feitato 路线 |
+| --- | --- | --- |
+| `Feitato Coordinator` | 登记目标，选路，协调派工、交接和获准后的放行 | Multi-phase plan、Autopilot、Shipping |
+| `Feitato Analyst` | 澄清需求、补验收标准、搜集资料和核实事实 | Investigation、需求澄清、取证 |
+| `Feitato Implementer` | 在任务指定的 checkout 实现、修复和自测，提交可复核证据 | Feature、Bug fix、Refactoring |
+| `Feitato Verifier` | 独立审查需求、设计或代码，按指定操作面和候选复跑验收 | 独立审查、Verify claim、Shipping 核验 |
+
+Playbook 按任务选用，跨阶段的 Playbook 可调用不同角色。同一候选的独立验证交给未参与实现的 Agent 会话。每张 Issue 的交接简报传入目标项目、仓库、起点或候选、可改范围、验收命令和证据位置。项目资源登记仓库及起始 ref，项目自己的 `AGENTS.md` 和 Gate 决定如何执行。简报可沿用 [任务和交接模板](TASK_TEMPLATE.md)。
+
+`git pull` 后重跑即可按 Agent UUID 更新。原先由本命令安装的 `Codex Builder` 会沿用本机记录的 UUID，显示为 `Feitato Implementer`。需要将已有的旧实例明确纳入这套配置时，使用 `--bind "codex-builder=Codex Builder"`。希望只看变更时可加 `--preview`，使用命名登录 profile 时加 `--profile PROFILE`。
 
 需要由 Git 管理某个 Agent 的 Workspace Skill 绑定时，在对应声明添加 `"workspace_skills": ["feipi-multica-manage-tasks"]`，其中列出的 Skill 须已存在于目标 workspace。列表会同步整套绑定，`[]` 会清空。省略该字段时沿用平台配置。Skill 正文及 runtime Skill 继承设置沿用各自的管理入口。
 
@@ -31,7 +42,8 @@ multica-agents --workspace "我的工作区" --runtime "Poolab"
 
 ## 仓库维护的配置
 
-- `config/agents.json` 和 `config/instructions/` 维护 Agent 声明、模型、推理档位、并发和角色指令。当前默认声明 Codex Builder。
+- `config/runtime-agents.json` 和 `config/instructions/engineering/` 维护 `multica-agents` 同步的通用角色及指令。
+- `config/agents.json` 维护旧 `multica-ops` 的受管部署声明及项目资源。
 - 可选的 `config/machine.example.json` 提供 Cloud 机器绑定示例。使用 `~/.config/feipi-multica/machine.json` 保存准确的 Cloud 工作区、daemon、runtime 和项目 UUID。本机登录态由官方 CLI 管理。
 - 任务操作走官方 `multica` 或 Web。需要本机操作回执时可选用 `multica-work`。配置差异和运行验收见 [操作手册](docs/adaptation-runbook.md)，任务协作见 [Skill 操作参考](../../skills/collaboration/feipi-multica-manage-tasks/references/operations.md)。
 - 可选的本机工具通过 `python3 scripts/install-runtime.py` 发布到 `~/.local/share/multica/ops`。只用官方 CLI 的机器可以直接通过 Cloud 管理任务。
