@@ -11,12 +11,16 @@ import shlex
 import shutil
 import subprocess
 import sys
+from urllib.parse import urlsplit
 from uuid import UUID
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'scripts'))
 from adapt import desired_agent, normalize
-from adaptation import ROOT, AdaptError, private_write, read_json
+from adaptation import ROOT, AdaptError, digest, private_write, read_json
+
+
+PUBLIC_SERVER = 'https://api.multica.ai'
 
 
 def runtime_roles():
@@ -58,21 +62,53 @@ def publish_command():
         print('请先在终端运行 export PATH="$HOME/.local/bin:$PATH"，再运行 multica-agents。')
 
 
+def normalize_server_url(url):
+    server = urlsplit(url.strip())
+    scheme = {'ws': 'http', 'wss': 'https'}.get(server.scheme, server.scheme)
+    host = server.hostname
+    if scheme not in ('http', 'https') or not host or server.username is not None:
+        raise AdaptError('CLI 服务地址须为有效的 HTTP(S) 或 WS(S) URL。')
+    try:
+        port = server.port
+    except ValueError as exc:
+        raise AdaptError('CLI 服务地址端口无效。') from exc
+    if server.netloc.endswith(':'):
+        raise AdaptError('CLI 服务地址端口无效。')
+    if server.netloc.startswith('['):
+        host = f'[{host}]'
+    default_port = 443 if scheme == 'https' else 80
+    if port is not None and port != default_port:
+        host = f'{host}:{port}'
+    path = '' if server.path == '/ws' else server.path.rstrip('/')
+    return f'{scheme}://{host}{path}'
+
+
 class Multica:
     def __init__(self, args):
-        command = shutil.which('multica')
+        binary = os.environ.get('MULTICA_CLI_BIN') or 'multica'
+        command = shutil.which(binary)
         if not command:
-            raise AdaptError('PATH 中找不到 multica；请先安装官方 CLI。')
+            raise AdaptError(f'找不到可执行的 CLI：{binary}。请核对 PATH 或 MULTICA_CLI_BIN。')
         self.command = [command]
-        self.workspace_id = args.workspace_id
+        self.workspace_id = None
         if args.profile:
             self.command += ['--profile', args.profile]
+        server = os.environ.get('MULTICA_SERVER_URL')
+        if not server:
+            config = self('config', 'show', expect=str)
+            match = re.search(r'^server_url:[ \t]*(\S+)[ \t]*$', config, re.MULTILINE)
+            if not match:
+                raise AdaptError('无法从 CLI 配置读取服务地址。请核对登录 profile 或设置 MULTICA_SERVER_URL。')
+            server = match[1]
+        self.server_url = normalize_server_url(server)
+        self.command += ['--server-url', self.server_url]
 
     def __call__(self, *args, expect=dict):
         label = 'multica ' + ' '.join(args[:2])
         scope = ['--workspace-id', self.workspace_id] if self.workspace_id else []
+        output = [] if expect is str else ['--output', 'json']
         try:
-            result = subprocess.run([*self.command, *scope, *args, '--output', 'json'],
+            result = subprocess.run([*self.command, *scope, *args, *output],
                                     capture_output=True, encoding='utf-8', timeout=90)
         except subprocess.TimeoutExpired as exc:
             raise AdaptError(f'{label} 超时；请核对平台状态后再重跑。') from exc
@@ -80,6 +116,8 @@ class Multica:
             raise AdaptError(f'{label} 失败（退出码 {result.returncode}）；请用官方 CLI 核对登录、权限和目标。')
         if expect is None:
             return
+        if expect is str:
+            return result.stdout
         try:
             value = json.loads(result.stdout)
         except ValueError as exc:
@@ -160,6 +198,9 @@ def resolve_workspace(cli, args):
 def local_runtimes(cli, args, runtimes):
     try:
         health = cli('daemon', 'status')
+        server = health.get('server_url')
+        if server and normalize_server_url(server) != cli.server_url:
+            return []
     except AdaptError:
         return []
 
@@ -307,7 +348,7 @@ def run(cli, args, roles, receipt):
         raise AdaptError('已有安装记录与指定的 Agent 绑定冲突。')
     bindings = {**saved, **requested}
     workspace, runtime_label, plan = get_plan(cli, args, roles, bindings, requested)
-    print(f'{workspace_label(workspace)} · {runtime_label}', flush=True)
+    print(f'{workspace_label(workspace)} · {runtime_label} · {cli.server_url}', flush=True)
     names = {role['key']: role['name'] for role in roles}
     for key, agent_id, changes, skill_ids in plan:
         fields = sorted(changes)
@@ -337,7 +378,7 @@ def main():
     runtime = parser.add_mutually_exclusive_group()
     runtime.add_argument('--runtime', metavar='名称', help='网页上的机器名或 runtime 名，默认优先使用本机')
     runtime.add_argument('--runtime-id', type=uuid_arg, help=argparse.SUPPRESS)
-    parser.add_argument('--profile', help='已登录的官方 CLI profile，省略时沿用当前 profile')
+    parser.add_argument('--profile', help='已登录的 CLI profile，省略时沿用当前 profile')
     parser.add_argument('--bind', type=binding_arg, action='append', default=[], metavar='Agent 名称',
                         help='将目标 runtime 上的已有 Agent 纳入同步，可重复使用')
     args = parser.parse_args()
@@ -351,7 +392,10 @@ def main():
         cli = Multica(args)
         roles = runtime_roles()
         resolve_target(cli, args, roles)
-        directory = Path.home() / '.local/state/multica/agent-install' / args.workspace_id
+        state = Path.home() / '.local/state/multica/agent-install'
+        if cli.server_url != PUBLIC_SERVER:
+            state = state / 'servers' / digest(cli.server_url)
+        directory = state / args.workspace_id
         receipt = directory / (args.runtime_id + '.json')
         if not args.preview:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
