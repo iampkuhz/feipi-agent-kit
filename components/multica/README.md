@@ -9,6 +9,21 @@ multica daemon status --profile cloud
 
 Multica Cloud 提供平台服务。Mac 上的 daemon 执行绑定到本机的任务，登录自启按需使用 `multica daemon autostart enable --profile cloud`。用 `type -a multica` 可以核对终端实际调用的版本。 [官方运行时说明](https://multica.ai/docs/daemon-runtimes)
 
+## 在 runtime 上安装 Agent
+
+在 Poolab 或其他 runtime 主机的登录终端拉取本仓库。用 `multica workspace list --full-id` 和 `multica runtime list --workspace-id WORKSPACE_UUID --output json` 找到目标 UUID。使用命名 profile 时，给查询和安装命令都加 `--profile PROFILE`。
+
+```bash
+./components/multica/install-agents plan --workspace-id WORKSPACE_UUID --runtime-id RUNTIME_UUID
+./components/multica/install-agents install --workspace-id WORKSPACE_UUID --runtime-id RUNTIME_UUID
+```
+
+`plan` 只读，`install` 创建缺失的 Agent，保存返回的 UUID 并读回确认。以后 `git pull` 后重跑 `install`，同一台主机上的同一目标会按 UUID 原地同步名称、指令、模型、推理档位和并发。当前 Codex runtime 会安装 `Codex Builder`。绑定保存在 `~/.local/state/multica/agent-install/`。如果已有同名 Agent，或换机后需要恢复绑定，先核实它在目标 runtime 上，再附加 `--bind codex-builder=AGENT_UUID`。在同一 workspace 部署多个实例时，Agent 名称须各自唯一。
+
+需要由 Git 管理某个 Agent 的 Workspace Skill 绑定时，在对应声明添加 `"workspace_skills": ["feipi-multica-manage-tasks"]`，其中列出的 Skill 须已存在于目标 workspace。列表会同步整套绑定，`[]` 会清空。省略该字段时沿用平台配置。Skill 正文及 runtime Skill 继承设置沿用各自的管理入口。
+
+安装命令直接从 checkout 运行，与 `workbench install` 和旧 `multica-ops` 发布入口独立。已经用旧入口管理的同一个 Agent，后续选定一个入口维护。
+
 ## 仓库维护的配置
 
 - `config/agents.json` 和 `config/instructions/` 维护 Agent 声明、模型、推理档位、并发和角色指令。当前默认声明 Codex Builder。
