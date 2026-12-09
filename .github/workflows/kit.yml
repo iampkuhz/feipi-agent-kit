@@ -23,6 +23,8 @@ jobs:
         run: bash scripts/harness/doctor.sh
       - name: 验证 Feitato 安装回归
         run: python3 -m unittest discover -s tests/workbench -p test_feitato.py
+      - name: 验证 Multica Agent 安装入口
+        run: python3 -m unittest discover -s components/multica/tests -p test_install_agents.py
       - name: 验证只读审阅简报和本机 Gate 入口
         run: |
           python3 -m unittest discover -s tests/workbench -p test_agent_config.py
