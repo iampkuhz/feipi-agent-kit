@@ -121,7 +121,7 @@ Feitato 安装和检查从目标目录定位 Git 仓库根。可传绝对路径�
 `feitato_worker` 和 `feitato_comment_reviewer` 到 `.codex/agents/`。安装回执在
 `.agents/feitato-install.json`，集中记录套件成员和角色归属。许可证和第三方声明汇成一份
 `.agents/feitato-notices.txt`。两份文件由安装器生成，无需逐项维护。
-安装器会在项目根 `.gitignore` 补齐 `/.agents/skills/feitato-*/` 和 `/.agents/skills/principle-*/`，避免新安装的 Skill 副本进入 Git。已有规则保留，已跟踪的文件仍由项目管理。
+安装器会在项目根 `.gitignore` 补齐 Feitato Skill 副本、`.agents/.install.lock`、安装回执、许可声明和受管角色的忽略规则。`.codex/config.toml` 只有内容与安装器生成的单行派工开关完全一致时才会添加忽略规则。项目如果后来要共享这份配置，可以移除对应规则后提交。重新安装会为旧安装补齐缺少的规则，已有规则和 Git 暂存区保持原样。已跟踪的文件仍由项目管理。
 需要创建、重构或审计 Skill 时，Feitato 使用本机全局安装的 `feipi-skill-govern`。该依赖由机器配置提供。
 现有连接器、个人配置和其他角色原样保留。
 同名非托管角色仅在字节相同的情况下沿用。目标项目的 `.codex/config.toml` 缺少 Codex 派工开关时，安装器在保留现有配置的前提下加入 `features.multi_agent_v2 = true`，兼容 `[features]`、`["features"]` 和内联表等写法。显式禁用或角色归属冲突时报告路径并停止。

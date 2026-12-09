@@ -29,7 +29,7 @@
 ./workbench doctor feitato /path/to/project
 ```
 
-安装会将 Feitato Skills 整套写入目标项目的 `.agents/skills/`，在项目根 `.gitignore` 补齐套件目录的忽略规则，并在 `.codex/agents/` 自动生成 `feitato_worker.toml` 和 `feitato_comment_reviewer.toml`。检查输出首行显示 `[通过] Feitato 套件已同步。` 时，表示 Skill、角色、派工配置和忽略规则已同步。
+安装会将 Feitato Skills 整套写入目标项目的 `.agents/skills/`，并在 `.codex/agents/` 自动生成 `feitato_worker.toml` 和 `feitato_comment_reviewer.toml`。项目根 `.gitignore` 自动补齐套件生成文件的忽略规则。检查输出首行显示 `[通过] Feitato 套件已同步。` 时，表示 Skill、角色、派工配置和忽略规则已同步。
 
 使用 Feitato 创建、重构或审计 Skill 时，需要本机已全局安装 `feipi-skill-govern`。
 
