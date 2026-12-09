@@ -15,8 +15,16 @@ from uuid import UUID
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'scripts'))
-from adapt import catalog, desired_agent, normalize
-from adaptation import AdaptError, private_write, read_json
+from adapt import desired_agent, normalize
+from adaptation import ROOT, AdaptError, private_write, read_json
+
+
+def runtime_roles():
+    catalog = read_json(ROOT / 'config/runtime-agents.json')
+    if not catalog or catalog.get('schema') != 1 or not catalog.get('agents'):
+        raise AdaptError('缺少有效的通用 Agent 声明 config/runtime-agents.json。')
+    # 通用声明按 provider 选执行工具，旧指令渲染器用 runtime 键读取机器绑定。
+    return [{**role, 'runtime': role['provider']} for role in catalog['agents']]
 
 
 def uuid_arg(value):
@@ -162,11 +170,11 @@ def local_runtimes(cli, args, runtimes):
     return [row for row in runtimes if row['id'] in registered and row.get('daemon_id') == health['daemon_id']]
 
 
-def resolve_target(cli, args):
+def resolve_target(cli, args, roles):
     args.workspace_id = cli.workspace_id = str(UUID(resolve_workspace(cli, args)))
     if args.runtime_id:
         return
-    providers = {item['runtime'] for item in catalog()['agents']}
+    providers = {role['provider'] for role in roles}
     rows = [row for row in cli('runtime', 'list', expect=list) if row.get('workspace_id') in (None, args.workspace_id)]
     machine_names = shared_machine_names(rows)
     runtimes = [row for row in rows if row.get('status') == 'online' and row.get('provider') in providers]
@@ -186,7 +194,7 @@ def resolve_target(cli, args):
     args.runtime_id = str(UUID(selected['id']))
 
 
-def get_plan(cli, args, bindings, requested):
+def get_plan(cli, args, roles, bindings, requested):
     workspace = cli('workspace', 'get', args.workspace_id)
     if workspace.get('id') != args.workspace_id:
         raise AdaptError('CLI 返回的 workspace 与指定 UUID 不一致。')
@@ -194,7 +202,7 @@ def get_plan(cli, args, bindings, requested):
     runtime = next((row for row in runtimes if row.get('id') == args.runtime_id), None)
     if not runtime or runtime.get('status') != 'online':
         raise AdaptError('指定 runtime 不在该 workspace 中，或当前离线。')
-    items = [item for item in catalog()['agents'] if item['runtime'] == runtime.get('provider')]
+    items = [role for role in roles if role['provider'] == runtime.get('provider')]
     keys = {item['key'] for item in items}
     if not items:
         raise AdaptError(f'仓库没有为 {runtime.get("provider")} 声明 Agent。')
@@ -264,12 +272,12 @@ def install(cli, plan, bindings, receipt):
             cli('agent', 'skills', 'set', agent_id, '--skill-ids', ','.join(skill_ids), expect=None)
 
 
-def resolve_bindings(cli, requested):
+def resolve_bindings(cli, requested, roles):
     bindings = {}
     agents = None
     for key, reference in requested:
         if not key:
-            keys = [item['key'] for item in catalog()['agents'] if match_name(reference, item['name'])]
+            keys = [role['key'] for role in roles if match_name(reference, role['name'])]
             if len(keys) != 1:
                 raise AdaptError(f'找不到唯一的同名 Agent 声明：{reference}。可用 KEY=名称 显式绑定。')
             key = keys[0]
@@ -288,26 +296,27 @@ def resolve_bindings(cli, requested):
     return bindings
 
 
-def run(cli, args, receipt):
+def run(cli, args, roles, receipt):
     saved = read_json(receipt, {})
-    requested = resolve_bindings(cli, args.bind)
+    requested = resolve_bindings(cli, args.bind, roles)
     if any(key in saved and saved[key] != value for key, value in requested.items()):
         raise AdaptError('已有安装记录与指定的 Agent 绑定冲突。')
     bindings = {**saved, **requested}
-    workspace, runtime_label, plan = get_plan(cli, args, bindings, requested)
+    workspace, runtime_label, plan = get_plan(cli, args, roles, bindings, requested)
     print(f'{workspace_label(workspace)} · {runtime_label}', flush=True)
+    names = {role['key']: role['name'] for role in roles}
     for key, agent_id, changes, skill_ids in plan:
         fields = sorted(changes)
         if skill_ids is not None:
             fields.append('workspace_skills')
         action = '创建' if not agent_id else '更新' if fields else '已同步'
-        print(f'{key}: {action} {agent_id or ""} {", ".join(fields)}'.rstrip(), flush=True)
+        print(f'{names[key]}: {action} {agent_id or ""} {", ".join(fields)}'.rstrip(), flush=True)
     if args.preview:
         return
     if bindings != saved:
         private_write(receipt, bindings)
     install(cli, plan, bindings, receipt)
-    _, _, after = get_plan(cli, args, bindings, requested)
+    _, _, after = get_plan(cli, args, roles, bindings, requested)
     if any(not agent_id or changes or skills is not None for _, agent_id, changes, skills in after):
         raise AdaptError('安装后读回仍有差异；请用 --preview 核对。')
     print('安装完成，已读回核对 Agent 配置。')
@@ -336,7 +345,8 @@ def main():
             publish_command()
             return 0
         cli = Multica(args)
-        resolve_target(cli, args)
+        roles = runtime_roles()
+        resolve_target(cli, args, roles)
         directory = Path.home() / '.local/state/multica/agent-install' / args.workspace_id
         receipt = directory / (args.runtime_id + '.json')
         if not args.preview:
@@ -344,7 +354,7 @@ def main():
         with (nullcontext() if args.preview else (directory / '.lock').open('a')) as lock:
             if lock is not None:
                 fcntl.flock(lock, fcntl.LOCK_EX)
-            run(cli, args, receipt)
+            run(cli, args, roles, receipt)
     except (AdaptError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f'安装 Agent 失败：{exc}', file=sys.stderr)
         return 1

@@ -1,6 +1,6 @@
 # Multica 与本机 Agent 的操作流程
 
-当前默认声明 Codex Builder，绑定 Cloud 工作区中的 Codex runtime。其他执行器按需启用。`acceptance.py` 只验收当前声明中的代表角色；已声明但没有机器绑定会停止，不用历史结果补齐。
+本手册覆盖 `multica-ops` 管理的部署。其默认声明为 Codex Builder，绑定 Cloud 工作区中的 Codex runtime。跨项目共用的角色由独立的 [`multica-agents` 入口](../README.md#在-runtime-上安装-agent) 维护。`acceptance.py` 只验收 `multica-ops` 声明中的代表角色，已声明但没有机器绑定时会停止。
 
 配置仓库维护期望配置；Multica 保存任务、评论、附件与运行记录。当前主力为 MacBook，未来由 Mac mini 接替。需要本机执行时，由连接 Cloud 的官方 daemon 负责。
 
