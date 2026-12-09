@@ -6,6 +6,8 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -25,10 +27,26 @@ def uuid_arg(value):
 
 
 def binding_arg(value):
-    key, separator, agent_id = value.partition('=')
-    if not key or not separator:
-        raise argparse.ArgumentTypeError('绑定格式为 KEY=AGENT_UUID')
-    return key, uuid_arg(agent_id)
+    key, separator, name = value.partition('=')
+    if separator and key.strip() and name.strip():
+        return key.strip(), name.strip()
+    if not separator and key.strip():
+        return None, key.strip()
+    raise argparse.ArgumentTypeError('请输入 Agent 显示名称，或使用 KEY=名称')
+
+
+def publish_command():
+    target = Path(__file__).resolve()
+    link = Path.home() / '.local/bin/multica-agents'
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(target)
+    except FileExistsError:
+        if not link.is_symlink() or link.resolve() != target:
+            raise AdaptError(f'{link} 已被其他命令占用。')
+    print(f'已安装 {link}')
+    if str(link.parent) not in os.get_exec_path():
+        print('请先在终端运行 export PATH="$HOME/.local/bin:$PATH"，再运行 multica-agents。')
 
 
 class Multica:
@@ -62,34 +80,117 @@ class Multica:
         return value
 
 
-def resolve_target(cli, args):
-    if not args.workspace_id:
-        workspace = cli('workspace', 'get')
-        args.workspace_id = cli.workspace_id = str(UUID(workspace['id']))
-    if args.runtime_id:
-        return
+def match_name(value, *names):
+    return any(isinstance(name, str) and name.strip().casefold() == value.strip().casefold() for name in names)
 
-    health = cli('daemon', 'status')
+
+def machine_key(runtime):
+    return runtime.get('runtime_mode'), runtime.get('daemon_id')
+
+
+def shared_machine_names(runtimes):
+    """网页用同一台机器的统一改名作为机器标题。"""
+    names = {}
+    for row in runtimes:
+        if row.get('daemon_id'):
+            names.setdefault(machine_key(row), set()).add((row.get('custom_name') or '').strip())
+    return {key: next(iter(values)) for key, values in names.items() if len(values) == 1}
+
+
+def runtime_names(runtime, machine_names):
+    raw = runtime.get('name') or ''
+    match = re.fullmatch(r'(.+?)\s+\(([^)]+)\)', raw)
+    base, host = match.groups() if match else (raw, '')
+    device = (runtime.get('device_info') or '').split(' · ', 1)[0].strip()
+    machine = machine_names.get(machine_key(runtime)) or host or device
+    custom = (runtime.get('custom_name') or '').strip()
+    row_name = custom if custom and custom != machine else base
+    label = ' / '.join(dict.fromkeys(part for part in (machine, row_name) if part))
+    return label or runtime.get('provider', ''), custom, raw, base, machine, host, device, runtime.get('provider')
+
+
+def choose(rows, title, describe, *, require_choice=False):
+    if len(rows) == 1 and not require_choice:
+        return rows[0]
+    if not rows:
+        raise AdaptError(f'没有可选的{title}。')
+    listing = '\n'.join(f'  {number}. {describe(row)}' for number, row in enumerate(rows, 1))
+    if not sys.stdin.isatty():
+        raise AdaptError(f'请选择{title}，可在终端输入序号，或通过名称参数指定。\n{listing}')
+    print(f'选择{title}\n{listing}', file=sys.stderr)
+    try:
+        number = int(input('输入序号（回车取消） '))
+    except (ValueError, EOFError) as exc:
+        raise AdaptError('已取消，未同步 Agent。') from exc
+    if not 1 <= number <= len(rows):
+        raise AdaptError('序号超出范围，未同步 Agent。')
+    return rows[number - 1]
+
+
+def workspace_label(row):
+    return f'{row["name"]} ({row["slug"]})' if row.get('slug') else row['name']
+
+
+def resolve_workspace(cli, args):
+    if args.workspace_id:
+        return args.workspace_id
+    if not args.workspace:
+        try:
+            return cli('workspace', 'get')['id']
+        except AdaptError:
+            pass
+    rows = cli('workspace', 'list', expect=list)
+    if args.workspace:
+        matches = [row for row in rows if match_name(args.workspace, row.get('name'), row.get('slug'))]
+        if not matches:
+            raise AdaptError('找不到该工作区。可用工作区：' + '、'.join(map(workspace_label, rows)))
+        rows = matches
+    return choose(rows, '工作区', workspace_label)['id']
+
+
+def local_runtimes(cli, args, runtimes):
+    try:
+        health = cli('daemon', 'status')
+    except AdaptError:
+        return []
+
     if (health.get('status') != 'running' or health.get('profile') != (args.profile or '')
             or health.get('port_conflict') or not health.get('daemon_id')):
-        raise AdaptError('无法确认当前 profile 的本机 daemon；请启动对应 daemon，或明确指定 --runtime-id。')
+        return []
     workspace = next((row for row in health.get('workspaces') or [] if row['id'] == args.workspace_id), None)
     registered = (workspace.get('runtimes') or []) if workspace else []
+    return [row for row in runtimes if row['id'] in registered and row.get('daemon_id') == health['daemon_id']]
+
+
+def resolve_target(cli, args):
+    args.workspace_id = cli.workspace_id = str(UUID(resolve_workspace(cli, args)))
+    if args.runtime_id:
+        return
     providers = {item['runtime'] for item in catalog()['agents']}
-    runtimes = [row['id'] for row in cli('runtime', 'list', expect=list)
-                if row['id'] in registered and row.get('daemon_id') == health['daemon_id']
-                and row.get('workspace_id') == args.workspace_id
-                and row.get('status') == 'online' and row.get('provider') in providers]
-    if len(runtimes) != 1:
-        raise AdaptError(f'当前 workspace 有 {len(runtimes)} 个匹配的本机在线 runtime；请核对后明确指定 --runtime-id。')
-    args.runtime_id = str(UUID(runtimes[0]))
+    rows = [row for row in cli('runtime', 'list', expect=list) if row.get('workspace_id') in (None, args.workspace_id)]
+    machine_names = shared_machine_names(rows)
+    runtimes = [row for row in rows if row.get('status') == 'online' and row.get('provider') in providers]
+    names = {row['id']: runtime_names(row, machine_names) for row in runtimes}
+
+    def label(row):
+        return names[row['id']][0]
+
+    if args.runtime:
+        matches = [row for row in runtimes if match_name(args.runtime, *names[row['id']])]
+        if not matches:
+            raise AdaptError('找不到该在线 runtime。可用 runtime：' + '、'.join(map(label, runtimes)))
+        selected = choose(matches, 'runtime', label)
+    else:
+        local = local_runtimes(cli, args, [row for row in runtimes if row.get('workspace_id') == args.workspace_id])
+        selected = choose(local or runtimes, 'runtime', label, require_choice=not local)
+    args.runtime_id = str(UUID(selected['id']))
 
 
-def get_plan(cli, args, bindings):
+def get_plan(cli, args, bindings, requested):
     workspace = cli('workspace', 'get', args.workspace_id)
     if workspace.get('id') != args.workspace_id:
         raise AdaptError('CLI 返回的 workspace 与指定 UUID 不一致。')
-    runtimes = cli('runtime', 'list', expect=list)
+    runtimes = [row for row in cli('runtime', 'list', expect=list) if row.get('workspace_id') in (None, args.workspace_id)]
     runtime = next((row for row in runtimes if row.get('id') == args.runtime_id), None)
     if not runtime or runtime.get('status') != 'online':
         raise AdaptError('指定 runtime 不在该 workspace 中，或当前离线。')
@@ -99,8 +200,8 @@ def get_plan(cli, args, bindings):
         raise AdaptError(f'仓库没有为 {runtime.get("provider")} 声明 Agent。')
     if len(keys) != len(items) or len({item['name'].casefold() for item in items}) != len(items):
         raise AdaptError('Agent 声明的 key 和名称必须唯一。')
-    if dict(args.bind).keys() - keys or len(set(bindings.values())) != len(bindings):
-        raise AdaptError('绑定须对应当前 runtime 的 Agent 声明，且每个 Agent UUID 只能使用一次。')
+    if requested.keys() - keys or len(set(bindings.values())) != len(bindings):
+        raise AdaptError('绑定须对应当前 runtime 的 Agent 声明，且每个已有 Agent 只能绑定一次。')
 
     agents = cli('agent', 'list', '--include-archived', expect=list)
     skills = cli('skill', 'list', expect=list) if any('workspace_skills' in item for item in items) else []
@@ -109,8 +210,13 @@ def get_plan(cli, args, bindings):
     for item in items:
         key, name = item['key'], item['name']
         agent_id = bindings.get(key)
-        if any(a.get('id') != agent_id and a['name'].casefold() == name.casefold() for a in agents):
-            raise AdaptError(f'{name} 已存在；若它在目标 runtime 上，请用 --bind {key}=AGENT_UUID 指定。')
+        conflict = next((row for row in agents if row['id'] != agent_id and match_name(name, row['name'])), None)
+        if conflict:
+            if conflict.get('archived_at'):
+                raise AdaptError(f'{name} 已归档。请在 Multica 恢复它后再同步，或修改仓库声明中的名称。')
+            if conflict.get('runtime_id') != args.runtime_id:
+                raise AdaptError(f'{name} 已存在于其他 runtime。请选择该 Agent 当前绑定的 runtime。')
+            raise AdaptError(f'{name} 已存在。可用 --bind {shlex.quote(name)} 纳入同步。')
         desired = desired_agent(item, target)
         current = {}
         if agent_id:
@@ -128,7 +234,7 @@ def get_plan(cli, args, bindings):
                 if skill_ids == sorted(s['id'] for s in assigned) and all(s.get('enabled', True) for s in assigned):
                     skill_ids = None
         plan.append((key, agent_id, changes, skill_ids))
-    return plan
+    return workspace, runtime_names(runtime, shared_machine_names(runtimes))[0], plan
 
 
 def resolve_skills(names, skills):
@@ -158,55 +264,93 @@ def install(cli, plan, bindings, receipt):
             cli('agent', 'skills', 'set', agent_id, '--skill-ids', ','.join(skill_ids), expect=None)
 
 
+def resolve_bindings(cli, requested):
+    bindings = {}
+    agents = None
+    for key, reference in requested:
+        if not key:
+            keys = [item['key'] for item in catalog()['agents'] if match_name(reference, item['name'])]
+            if len(keys) != 1:
+                raise AdaptError(f'找不到唯一的同名 Agent 声明：{reference}。可用 KEY=名称 显式绑定。')
+            key = keys[0]
+        if key in bindings:
+            raise AdaptError(f'重复绑定：{key}')
+        try:
+            agent_id = str(UUID(reference))
+        except ValueError:
+            if agents is None:
+                agents = cli('agent', 'list', expect=list)
+            matches = [row['id'] for row in agents if match_name(reference, row.get('name'))]
+            if len(matches) != 1:
+                raise AdaptError(f'找不到唯一的已有 Agent：{reference}。')
+            agent_id = str(UUID(matches[0]))
+        bindings[key] = agent_id
+    return bindings
+
+
 def run(cli, args, receipt):
     saved = read_json(receipt, {})
-    requested = dict(args.bind)
-    if len(requested) != len(args.bind) or any(key in saved and saved[key] != value for key, value in args.bind):
-        raise AdaptError('发现重复或冲突的 Agent 绑定。')
+    requested = resolve_bindings(cli, args.bind)
+    if any(key in saved and saved[key] != value for key, value in requested.items()):
+        raise AdaptError('已有安装记录与指定的 Agent 绑定冲突。')
     bindings = {**saved, **requested}
-    plan = get_plan(cli, args, bindings)
-    print(f'Workspace {args.workspace_id} · runtime {args.runtime_id}', flush=True)
+    workspace, runtime_label, plan = get_plan(cli, args, bindings, requested)
+    print(f'{workspace_label(workspace)} · {runtime_label}', flush=True)
     for key, agent_id, changes, skill_ids in plan:
         fields = sorted(changes)
         if skill_ids is not None:
             fields.append('workspace_skills')
         action = '创建' if not agent_id else '更新' if fields else '已同步'
         print(f'{key}: {action} {agent_id or ""} {", ".join(fields)}'.rstrip(), flush=True)
-    if args.action == 'plan':
+    if args.preview:
         return
     if bindings != saved:
         private_write(receipt, bindings)
     install(cli, plan, bindings, receipt)
-    if any(not agent_id or changes or skills is not None for _, agent_id, changes, skills in get_plan(cli, args, bindings)):
-        raise AdaptError('安装后读回仍有差异；请运行 plan 核对。')
+    _, _, after = get_plan(cli, args, bindings, requested)
+    if any(not agent_id or changes or skills is not None for _, agent_id, changes, skills in after):
+        raise AdaptError('安装后读回仍有差异；请用 --preview 核对。')
     print('安装完成，已读回核对 Agent 配置。')
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=['plan', 'install'], help='只读预览或应用配置并读回')
-    parser.add_argument('--workspace-id', type=uuid_arg, help='目标 workspace UUID，默认使用 CLI 当前 workspace')
-    parser.add_argument('--runtime-id', type=uuid_arg, help='目标在线 runtime UUID，默认匹配当前 workspace 的本机 runtime')
+    parser = argparse.ArgumentParser(prog='multica-agents', description=__doc__)
+    parser.add_argument('action', nargs='?', choices=['plan', 'install'], help=argparse.SUPPRESS)
+    parser.add_argument('--setup', action='store_true', help='首次安装全局命令')
+    parser.add_argument('--preview', action='store_true', help='仅预览本次同步')
+    workspace = parser.add_mutually_exclusive_group()
+    workspace.add_argument('--workspace', metavar='名称', help='网页上的工作区名或 slug，默认使用当前工作区')
+    workspace.add_argument('--workspace-id', type=uuid_arg, help=argparse.SUPPRESS)
+    runtime = parser.add_mutually_exclusive_group()
+    runtime.add_argument('--runtime', metavar='名称', help='网页上的机器名或 runtime 名，默认优先使用本机')
+    runtime.add_argument('--runtime-id', type=uuid_arg, help=argparse.SUPPRESS)
     parser.add_argument('--profile', help='已登录的官方 CLI profile，省略时沿用当前 profile')
-    parser.add_argument('--bind', type=binding_arg, action='append', default=[], metavar='KEY=AGENT_UUID',
-                        help='显式绑定目标 runtime 上的已有 Agent，可重复使用')
+    parser.add_argument('--bind', type=binding_arg, action='append', default=[], metavar='Agent 名称',
+                        help='将目标 runtime 上的已有 Agent 纳入同步，可重复使用')
     args = parser.parse_args()
+    args.preview = args.preview or args.action == 'plan'
     try:
         if any(os.environ.get(key) for key in ('MULTICA_TASK_ID', 'MULTICA_AGENT_ID', 'MULTICA_TASK_CONFIG_ROOT')) or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'):
             raise AdaptError('请在 runtime 主机的登录终端运行安装命令。')
+        if args.setup:
+            publish_command()
+            return 0
         cli = Multica(args)
         resolve_target(cli, args)
         directory = Path.home() / '.local/state/multica/agent-install' / args.workspace_id
         receipt = directory / (args.runtime_id + '.json')
-        if args.action == 'install':
+        if not args.preview:
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with ((directory / '.lock').open('a') if args.action == 'install' else nullcontext()) as lock:
+        with (nullcontext() if args.preview else (directory / '.lock').open('a')) as lock:
             if lock is not None:
                 fcntl.flock(lock, fcntl.LOCK_EX)
             run(cli, args, receipt)
     except (AdaptError, OSError, ValueError, KeyError, TypeError) as exc:
         print(f'安装 Agent 失败：{exc}', file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print('已中断，可重新运行 multica-agents 核对同步结果。', file=sys.stderr)
+        return 130
     return 0
 
 

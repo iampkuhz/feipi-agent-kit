@@ -11,20 +11,23 @@ Multica Cloud 提供平台服务。Mac 上的 daemon 执行绑定到本机的任
 
 ## 在 runtime 上安装 Agent
 
-在 runtime 主机的登录终端拉取本仓库，确认当前 Multica workspace 正确、daemon 已启动，再从仓库根目录运行：
+每台机器在 Kit 根目录运行一次 `./multica-agents --setup`。它会把命令链接到 `~/.local/bin/`，后续可在任意目录直接运行。登录 Multica 后，用下方命令同步。
 
 ```bash
-./components/multica/install-agents plan
-./components/multica/install-agents install
+multica-agents
 ```
 
-命令以官方 CLI 的当前 workspace 为目标，并交叉核对本机 daemon 的注册记录和服务器上的在线 runtime。自动选择要求恰好有一个匹配项。用 `--profile PROFILE` 选择命名 profile，或用 `--workspace-id WORKSPACE_UUID` 指定工作区。多 runtime、远程配置或旧版 daemon 时，可以用 `multica runtime list --workspace-id WORKSPACE_UUID --output json` 查 UUID，再给两个命令加 `--runtime-id RUNTIME_UUID`。查工作区 UUID 用 `multica workspace list --full-id`。
+默认使用 CLI 当前的工作区，优先选本机注册的匹配 runtime。需要选择时，终端会列出候选及序号。也可像下方示例一样，输入网页工作区切换菜单里的名称，以及「Runtimes」页面上的机器名或 runtime 名。
 
-`plan` 只读，`install` 创建缺失的 Agent，保存返回的 UUID 并读回确认。以后 `git pull` 后重跑 `install`，同一台主机上的同一目标会按 UUID 原地同步名称、指令、模型、推理档位和并发。当前 Codex runtime 会安装 `Codex Builder`。绑定保存在 `~/.local/state/multica/agent-install/`。如果已有同名 Agent，或换机后需要恢复绑定，先核实它在目标 runtime 上，再附加 `--bind codex-builder=AGENT_UUID`。在同一 workspace 部署多个实例时，Agent 名称须各自唯一。
+```bash
+multica-agents --workspace "我的工作区" --runtime "Poolab"
+```
+
+命令创建缺失的 Agent，并按已有 Agent 的 UUID 原地更新名称、指令、模型、推理档位和并发。当前 Codex runtime 会安装 `Codex Builder`。如果平台已有同名 Agent，可在同一条命令加 `--bind "Codex Builder"` 纳入同步。以后 `git pull` 后直接重跑。希望只看变更时，可加 `--preview`。使用命名登录 profile 时，加 `--profile PROFILE`。
 
 需要由 Git 管理某个 Agent 的 Workspace Skill 绑定时，在对应声明添加 `"workspace_skills": ["feipi-multica-manage-tasks"]`，其中列出的 Skill 须已存在于目标 workspace。列表会同步整套绑定，`[]` 会清空。省略该字段时沿用平台配置。Skill 正文及 runtime Skill 继承设置沿用各自的管理入口。
 
-安装命令直接从 checkout 运行，与 `workbench install` 和旧 `multica-ops` 发布入口独立。已经用旧入口管理的同一个 Agent，后续选定一个入口维护。
+全局命令链接到当前 checkout，与 `workbench install` 和旧 `multica-ops` 发布入口独立。Agent 绑定保存在 `~/.local/state/multica/agent-install/`。已经用旧入口管理的同一个 Agent，后续选定一个入口维护。
 
 ## 仓库维护的配置
 
