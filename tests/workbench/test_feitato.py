@@ -470,8 +470,6 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         prompt, = result.stdout.split('\n---\n')[1:-1]
         self.assertEqual(prompt, '用 $feitato-mode 初始化项目规约。授权修订仓库规约及其引用的说明文档。')
         self.assertFalse((self.project/'AGENTS.md').exists())
-        self.assertEqual((self.project/'.gitignore').read_bytes(),
-                         b'/.agents/skills/feitato-*/\n/.agents/skills/principle-*/\n')
         for overrides in ({'NO_COLOR': '1'}, {'TERM': 'dumb'}):
             terminal_output = self.run_in_terminal([kit/'workbench', 'install', 'feitato', self.project], **overrides)
             self.assertNotIn('\x1b[', terminal_output)
@@ -479,12 +477,17 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         subprocess.run([kit/'workbench', 'doctor', 'feitato', self.project],
                        env=self.env, check=True, capture_output=True, timeout=20)
 
-    def test_install_appends_missing_ignore_rule_and_git_ignores_only_suite_skills(self):
+    def test_install_ignores_generated_suite_files_and_repairs_old_rules(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
         kit, names = self.fixture_kit()
         ignore = self.project/'.gitignore'
         original = b'/build/\r\n.agents/skills/feitato-*'
-        expected = original + b'\r\n/.agents/skills/principle-*/\r\n'
+        generated_files = [
+            '.agents/.install.lock', '.agents/feitato-install.json', '.agents/feitato-notices.txt',
+            '.codex/agents/feitato_worker.toml', '.codex/agents/feitato_comment_reviewer.toml', '.codex/config.toml',
+        ]
+        new_rules = b''.join(f'/{path}\r\n'.encode() for path in generated_files)
+        expected = original + b'\r\n/.agents/skills/principle-*/\r\n' + new_rules
         ignore.write_bytes(original)
         ignore.chmod(0o640)
         subdir = self.project/'src'
@@ -498,24 +501,49 @@ runpy.run_path(sys.argv[0], run_name='__main__')
 
         git = ['git', '-C', str(self.project)]
         suite_skills = [f'.agents/skills/{name}/SKILL.md' for name in names]
-        ignored = subprocess.run([*git, 'check-ignore', '--', *suite_skills], env=self.env,
+        generated = suite_skills + generated_files
+        ignored = subprocess.run([*git, 'check-ignore', '--', *generated], env=self.env,
                                  check=True, text=True, capture_output=True, timeout=20)
-        self.assertEqual(ignored.stdout.splitlines(), suite_skills)
-        local = self.project/'.agents/skills/project-local/SKILL.md'
-        local.parent.mkdir()
-        local.write_text('Project skill\n')
-        visible = subprocess.run([*git, 'ls-files', '--others', '--exclude-standard', '--', '.agents/skills'],
+        self.assertEqual(ignored.stdout.splitlines(), generated)
+        unrelated = ['.agents/skills/project-local/SKILL.md', '.codex/agents/project-local.toml',
+                     'skills/integration/feipi-antding-assist-office/SKILL.md']
+        for name in unrelated:
+            path = self.project/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('项目自有文件\n')
+        visible = subprocess.run([*git, 'ls-files', '--others', '--exclude-standard'],
                                  env=self.env, check=True, text=True, capture_output=True, timeout=20)
-        self.assertEqual(visible.stdout.splitlines(), ['.agents/skills/project-local/SKILL.md'])
+        self.assertEqual(visible.stdout.splitlines(), sorted(['.gitignore', *unrelated]))
+        tracked = subprocess.run([*git, 'ls-files'], env=self.env, check=True, text=True,
+                                 capture_output=True, timeout=20)
+        self.assertEqual(tracked.stdout, '')
 
-        ignore.write_bytes(original)
+        legacy = original + b'\r\n/.agents/skills/principle-*/\r\n'
+        ignore.write_bytes(legacy)
         pending = subprocess.run([kit/'workbench', 'doctor', 'feitato', subdir],
                                  env=self.env, text=True, capture_output=True, timeout=20)
         self.assertEqual(pending.returncode, 1, pending.stdout + pending.stderr)
-        self.assertIn(f'[待补充 Skill 忽略规则] {ignore}', pending.stdout)
-        self.assertEqual(ignore.read_bytes(), original)
+        self.assertIn(f'[待补充 Feitato 忽略规则] {ignore}', pending.stdout)
+        self.assertEqual(ignore.read_bytes(), legacy)
         subprocess.run(command, env=self.env, check=True, capture_output=True, timeout=20)
         self.assertEqual(ignore.read_bytes(), expected)
+
+    def test_install_keeps_existing_project_config_and_roles_visible(self):
+        subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
+        kit, _ = self.fixture_kit()
+        config = self.project/'.codex/config.toml'
+        config.parent.mkdir()
+        config.write_bytes(b'model = "project-model"\n')
+        role = self.project/'.codex/agents/feitato_worker.toml'
+        role.parent.mkdir()
+        shutil.copyfile(kit/'templates/agent/roles'/role.name, role)
+        subprocess.run([kit/'workbench', 'install', 'feitato', self.project],
+                       env=self.env, check=True, capture_output=True, timeout=20)
+        visible = subprocess.run(['git', '-C', self.project, 'ls-files', '--others', '--exclude-standard', '--', '.codex'],
+                                 env=self.env, check=True, text=True, capture_output=True, timeout=20)
+        self.assertEqual(visible.stdout.splitlines(), ['.codex/agents/feitato_worker.toml', '.codex/config.toml'])
+        self.assertEqual(tomllib.loads(config.read_text()),
+                         {'model': 'project-model', 'features': {'multi_agent_v2': True}})
 
     def test_doctor_reports_installation_status_with_or_without_color(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
