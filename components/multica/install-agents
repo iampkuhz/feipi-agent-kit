@@ -84,15 +84,29 @@ def match_name(value, *names):
     return any(isinstance(name, str) and name.strip().casefold() == value.strip().casefold() for name in names)
 
 
-def runtime_names(runtime):
+def machine_key(runtime):
+    return runtime.get('runtime_mode'), runtime.get('daemon_id')
+
+
+def shared_machine_names(runtimes):
+    """网页用同一台机器的统一改名作为机器标题。"""
+    names = {}
+    for row in runtimes:
+        if row.get('daemon_id'):
+            names.setdefault(machine_key(row), set()).add((row.get('custom_name') or '').strip())
+    return {key: next(iter(values)) for key, values in names.items() if len(values) == 1}
+
+
+def runtime_names(runtime, machine_names):
     raw = runtime.get('name') or ''
     match = re.fullmatch(r'(.+?)\s+\(([^)]+)\)', raw)
     base, host = match.groups() if match else (raw, '')
-    machine = host or (runtime.get('device_info') or '').split(' · ', 1)[0].strip()
+    device = (runtime.get('device_info') or '').split(' · ', 1)[0].strip()
+    machine = machine_names.get(machine_key(runtime)) or host or device
     custom = (runtime.get('custom_name') or '').strip()
-    label = ' / '.join(dict.fromkeys(part for part in (machine, custom or base) if part))
-    custom_path = f'{custom} / {base}' if custom and base else ''
-    return label or runtime.get('provider', ''), custom, raw, base, machine, custom_path, runtime.get('provider')
+    row_name = custom if custom and custom != machine else base
+    label = ' / '.join(dict.fromkeys(part for part in (machine, row_name) if part))
+    return label or runtime.get('provider', ''), custom, raw, base, machine, host, device, runtime.get('provider')
 
 
 def choose(rows, title, describe, *, require_choice=False):
@@ -153,17 +167,22 @@ def resolve_target(cli, args):
     if args.runtime_id:
         return
     providers = {item['runtime'] for item in catalog()['agents']}
-    runtimes = [row for row in cli('runtime', 'list', expect=list)
-                if row.get('workspace_id') in (None, args.workspace_id)
-                and row.get('status') == 'online' and row.get('provider') in providers]
+    rows = [row for row in cli('runtime', 'list', expect=list) if row.get('workspace_id') in (None, args.workspace_id)]
+    machine_names = shared_machine_names(rows)
+    runtimes = [row for row in rows if row.get('status') == 'online' and row.get('provider') in providers]
+    names = {row['id']: runtime_names(row, machine_names) for row in runtimes}
+
+    def label(row):
+        return names[row['id']][0]
+
     if args.runtime:
-        matches = [row for row in runtimes if match_name(args.runtime, *runtime_names(row))]
+        matches = [row for row in runtimes if match_name(args.runtime, *names[row['id']])]
         if not matches:
-            raise AdaptError('找不到该在线 runtime。可用 runtime：' + '、'.join(runtime_names(row)[0] for row in runtimes))
-        selected = choose(matches, 'runtime', lambda row: runtime_names(row)[0])
+            raise AdaptError('找不到该在线 runtime。可用 runtime：' + '、'.join(map(label, runtimes)))
+        selected = choose(matches, 'runtime', label)
     else:
         local = local_runtimes(cli, args, [row for row in runtimes if row.get('workspace_id') == args.workspace_id])
-        selected = choose(local or runtimes, 'runtime', lambda row: runtime_names(row)[0], require_choice=not local)
+        selected = choose(local or runtimes, 'runtime', label, require_choice=not local)
     args.runtime_id = str(UUID(selected['id']))
 
 
@@ -171,9 +190,9 @@ def get_plan(cli, args, bindings, requested):
     workspace = cli('workspace', 'get', args.workspace_id)
     if workspace.get('id') != args.workspace_id:
         raise AdaptError('CLI 返回的 workspace 与指定 UUID 不一致。')
-    runtimes = cli('runtime', 'list', expect=list)
+    runtimes = [row for row in cli('runtime', 'list', expect=list) if row.get('workspace_id') in (None, args.workspace_id)]
     runtime = next((row for row in runtimes if row.get('id') == args.runtime_id), None)
-    if not runtime or runtime.get('workspace_id') not in (None, args.workspace_id) or runtime.get('status') != 'online':
+    if not runtime or runtime.get('status') != 'online':
         raise AdaptError('指定 runtime 不在该 workspace 中，或当前离线。')
     items = [item for item in catalog()['agents'] if item['runtime'] == runtime.get('provider')]
     keys = {item['key'] for item in items}
@@ -215,7 +234,7 @@ def get_plan(cli, args, bindings, requested):
                 if skill_ids == sorted(s['id'] for s in assigned) and all(s.get('enabled', True) for s in assigned):
                     skill_ids = None
         plan.append((key, agent_id, changes, skill_ids))
-    return workspace, runtime, plan
+    return workspace, runtime_names(runtime, shared_machine_names(runtimes))[0], plan
 
 
 def resolve_skills(names, skills):
@@ -275,8 +294,8 @@ def run(cli, args, receipt):
     if any(key in saved and saved[key] != value for key, value in requested.items()):
         raise AdaptError('已有安装记录与指定的 Agent 绑定冲突。')
     bindings = {**saved, **requested}
-    workspace, runtime, plan = get_plan(cli, args, bindings, requested)
-    print(f'{workspace_label(workspace)} · {runtime_names(runtime)[0]}', flush=True)
+    workspace, runtime_label, plan = get_plan(cli, args, bindings, requested)
+    print(f'{workspace_label(workspace)} · {runtime_label}', flush=True)
     for key, agent_id, changes, skill_ids in plan:
         fields = sorted(changes)
         if skill_ids is not None:

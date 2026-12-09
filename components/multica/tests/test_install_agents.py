@@ -130,7 +130,7 @@ class InstallAgentsTest(unittest.TestCase):
         registered = state['daemon']['workspaces'][0]['runtimes']
         registered.extend([other_host['id'], other_workspace['id']])
         self.save_state(state)
-        self.assertIn('dev-host / Poolab', self.command('plan', automatic=True).stdout)
+        self.assertIn('Poolab / Codex', self.command('plan', automatic=True).stdout)
         self.assertEqual(self.state()['writes'], [])
         self.command('install', automatic=True)
         self.assertEqual(next(iter(self.state()['agents'].values()))['runtime_id'], self.runtime)
@@ -169,10 +169,12 @@ class InstallAgentsTest(unittest.TestCase):
 
     def test_interactive_choice_of_runtime(self):
         state = self.state()
-        other = {**state['runtimes'][0], 'id': str(uuid4()), 'custom_name': '第二套 Codex'}
+        other = {**state['runtimes'][0], 'id': str(uuid4()), 'name': 'Codex Pro (dev-host)'}
         state['runtimes'].append(other)
         state['daemon']['workspaces'][0]['runtimes'].append(other['id'])
         self.save_state(state)
+        self.assertIn('Poolab / Codex Pro', self.command(None, '--preview', '--runtime', 'Poolab / Codex Pro',
+                                                        automatic=True).stdout)
         master, slave = pty.openpty()
         try:
             os.write(master, b'2\n')
@@ -182,7 +184,8 @@ class InstallAgentsTest(unittest.TestCase):
             os.close(master)
             os.close(slave)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('2. dev-host / 第二套 Codex', result.stderr)
+        self.assertIn('1. Poolab / Codex\n', result.stderr)
+        self.assertIn('2. Poolab / Codex Pro', result.stderr)
         self.assertEqual(next(iter(self.state()['agents'].values()))['runtime_id'], other['id'])
 
     def test_create_preview_repeat_and_update_existing_id(self):
