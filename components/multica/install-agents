@@ -36,14 +36,16 @@ class Multica:
         command = shutil.which('multica')
         if not command:
             raise AdaptError('PATH 中找不到 multica；请先安装官方 CLI。')
-        self.command = [command, '--workspace-id', args.workspace_id]
+        self.command = [command]
+        self.workspace_id = args.workspace_id
         if args.profile:
             self.command += ['--profile', args.profile]
 
     def __call__(self, *args, expect=dict):
         label = 'multica ' + ' '.join(args[:2])
+        scope = ['--workspace-id', self.workspace_id] if self.workspace_id else []
         try:
-            result = subprocess.run([*self.command, *args, '--output', 'json'],
+            result = subprocess.run([*self.command, *scope, *args, '--output', 'json'],
                                     capture_output=True, encoding='utf-8', timeout=90)
         except subprocess.TimeoutExpired as exc:
             raise AdaptError(f'{label} 超时；请核对平台状态后再重跑。') from exc
@@ -58,6 +60,29 @@ class Multica:
         if not isinstance(value, expect) or (expect is list and not all(isinstance(row, dict) for row in value)):
             raise AdaptError(f'{label} 返回了非预期的 JSON 结构。')
         return value
+
+
+def resolve_target(cli, args):
+    if not args.workspace_id:
+        workspace = cli('workspace', 'get')
+        args.workspace_id = cli.workspace_id = str(UUID(workspace['id']))
+    if args.runtime_id:
+        return
+
+    health = cli('daemon', 'status')
+    if (health.get('status') != 'running' or health.get('profile') != (args.profile or '')
+            or health.get('port_conflict') or not health.get('daemon_id')):
+        raise AdaptError('无法确认当前 profile 的本机 daemon；请启动对应 daemon，或明确指定 --runtime-id。')
+    workspace = next((row for row in health.get('workspaces') or [] if row['id'] == args.workspace_id), None)
+    registered = (workspace.get('runtimes') or []) if workspace else []
+    providers = {item['runtime'] for item in catalog()['agents']}
+    runtimes = [row['id'] for row in cli('runtime', 'list', expect=list)
+                if row['id'] in registered and row.get('daemon_id') == health['daemon_id']
+                and row.get('workspace_id') == args.workspace_id
+                and row.get('status') == 'online' and row.get('provider') in providers]
+    if len(runtimes) != 1:
+        raise AdaptError(f'当前 workspace 有 {len(runtimes)} 个匹配的本机在线 runtime；请核对后明确指定 --runtime-id。')
+    args.runtime_id = str(UUID(runtimes[0]))
 
 
 def get_plan(cli, args, bindings):
@@ -160,8 +185,8 @@ def run(cli, args, receipt):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=['plan', 'install'], help='只读预览或应用配置并读回')
-    parser.add_argument('--workspace-id', type=uuid_arg, required=True, help='目标 workspace UUID')
-    parser.add_argument('--runtime-id', type=uuid_arg, required=True, help='目标在线 runtime UUID')
+    parser.add_argument('--workspace-id', type=uuid_arg, help='目标 workspace UUID，默认使用 CLI 当前 workspace')
+    parser.add_argument('--runtime-id', type=uuid_arg, help='目标在线 runtime UUID，默认匹配当前 workspace 的本机 runtime')
     parser.add_argument('--profile', help='已登录的官方 CLI profile，省略时沿用当前 profile')
     parser.add_argument('--bind', type=binding_arg, action='append', default=[], metavar='KEY=AGENT_UUID',
                         help='显式绑定目标 runtime 上的已有 Agent，可重复使用')
@@ -170,6 +195,7 @@ def main():
         if any(os.environ.get(key) for key in ('MULTICA_TASK_ID', 'MULTICA_AGENT_ID', 'MULTICA_TASK_CONFIG_ROOT')) or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'):
             raise AdaptError('请在 runtime 主机的登录终端运行安装命令。')
         cli = Multica(args)
+        resolve_target(cli, args)
         directory = Path.home() / '.local/state/multica/agent-install' / args.workspace_id
         receipt = directory / (args.runtime_id + '.json')
         if args.action == 'install':

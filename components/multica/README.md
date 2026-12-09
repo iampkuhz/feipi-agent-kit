@@ -11,12 +11,14 @@ Multica Cloud 提供平台服务。Mac 上的 daemon 执行绑定到本机的任
 
 ## 在 runtime 上安装 Agent
 
-在 Poolab 或其他 runtime 主机的登录终端拉取本仓库。用 `multica workspace list --full-id` 和 `multica runtime list --workspace-id WORKSPACE_UUID --output json` 找到目标 UUID。使用命名 profile 时，给查询和安装命令都加 `--profile PROFILE`。
+在 runtime 主机的登录终端拉取本仓库，确认当前 Multica workspace 正确、daemon 已启动，再从仓库根目录运行：
 
 ```bash
-./components/multica/install-agents plan --workspace-id WORKSPACE_UUID --runtime-id RUNTIME_UUID
-./components/multica/install-agents install --workspace-id WORKSPACE_UUID --runtime-id RUNTIME_UUID
+./components/multica/install-agents plan
+./components/multica/install-agents install
 ```
+
+命令以官方 CLI 的当前 workspace 为目标，并交叉核对本机 daemon 的注册记录和服务器上的在线 runtime。自动选择要求恰好有一个匹配项。用 `--profile PROFILE` 选择命名 profile，或用 `--workspace-id WORKSPACE_UUID` 指定工作区。多 runtime、远程配置或旧版 daemon 时，可以用 `multica runtime list --workspace-id WORKSPACE_UUID --output json` 查 UUID，再给两个命令加 `--runtime-id RUNTIME_UUID`。查工作区 UUID 用 `multica workspace list --full-id`。
 
 `plan` 只读，`install` 创建缺失的 Agent，保存返回的 UUID 并读回确认。以后 `git pull` 后重跑 `install`，同一台主机上的同一目标会按 UUID 原地同步名称、指令、模型、推理档位和并发。当前 Codex runtime 会安装 `Codex Builder`。绑定保存在 `~/.local/state/multica/agent-install/`。如果已有同名 Agent，或换机后需要恢复绑定，先核实它在目标 runtime 上，再附加 `--bind codex-builder=AGENT_UUID`。在同一 workspace 部署多个实例时，Agent 名称须各自唯一。
 
