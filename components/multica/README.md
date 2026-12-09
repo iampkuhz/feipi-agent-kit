@@ -23,6 +23,12 @@ multica-agents
 multica-agents --workspace "我的工作区" --runtime "Poolab"
 ```
 
+已登录的 AntMultica CLI 若提供相同的配置、工作区、runtime、Agent 和 Skill 命令，可共用这套安装入口和角色声明。用 `MULTICA_CLI_BIN` 选择兼容 CLI，用 `--profile` 选择它已登录的配置。命令从该 profile 读取服务地址。已有 CLI 环境指定了 `MULTICA_SERVER_URL` 时，沿用该地址。
+
+```bash
+MULTICA_CLI_BIN=/path/to/ant-multica multica-agents --profile ant --preview
+```
+
 命令从 [通用 Agent 声明](config/runtime-agents.json) 安装下列角色。同一 workspace 中的 Session Browser、LexiFlow 等工程项目可以选择同一组 Agent。`provider` 指执行工具类型，当前为 Codex。新角色使用绑定 runtime 的默认模型和推理档位。已有角色的模型和推理档位在声明省略对应字段时原样保留。
 
 | Agent | 职责 | 对应 Feitato 路线 |
@@ -34,11 +40,11 @@ multica-agents --workspace "我的工作区" --runtime "Poolab"
 
 Playbook 按任务选用，跨阶段的 Playbook 可调用不同角色。同一候选的独立验证交给未参与实现的 Agent 会话。每张 Issue 的交接简报传入目标项目、仓库、起点或候选、可改范围、验收命令和证据位置。项目资源登记仓库及起始 ref，项目自己的 `AGENTS.md` 和 Gate 决定如何执行。简报可沿用 [任务和交接模板](TASK_TEMPLATE.md)。
 
-`git pull` 后重跑即可按 Agent UUID 更新。原先由本命令安装的 `Codex Builder` 会沿用本机记录的 UUID，显示为 `Feitato Implementer`。需要将已有的旧实例明确纳入这套配置时，使用 `--bind "codex-builder=Codex Builder"`。希望只看变更时可加 `--preview`，使用命名登录 profile 时加 `--profile PROFILE`。
+`git pull` 后重跑即可按 Agent UUID 更新。既有 Multica 公有云安装记录原位沿用，原先安装的 `Codex Builder` 会按原 UUID 更新为 `Feitato Implementer`。跨版本接入其他服务的既有 Agent 时，可按其网页名称绑定，例如 `--bind "codex-builder=Codex Builder"`。希望只看变更时可加 `--preview`，使用命名登录 profile 时加 `--profile PROFILE`。
 
 需要由 Git 管理某个 Agent 的 Workspace Skill 绑定时，在对应声明添加 `"workspace_skills": ["feipi-multica-manage-tasks"]`，其中列出的 Skill 须已存在于目标 workspace。列表会同步整套绑定，`[]` 会清空。省略该字段时沿用平台配置。Skill 正文及 runtime Skill 继承设置沿用各自的管理入口。
 
-全局命令链接到当前 checkout，与 `workbench install` 和旧 `multica-ops` 发布入口独立。Agent 绑定保存在 `~/.local/state/multica/agent-install/`。已经用旧入口管理的同一个 Agent，后续选定一个入口维护。
+全局命令链接到当前 checkout，与 `workbench install` 和旧 `multica-ops` 发布入口独立。Agent 绑定按服务地址、工作区和 runtime 保存在 `~/.local/state/multica/agent-install/`。已经用旧入口管理的同一个 Agent，后续选定一个入口维护。
 
 ## 仓库维护的配置
 

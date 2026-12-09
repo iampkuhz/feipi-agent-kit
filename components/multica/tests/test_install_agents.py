@@ -18,11 +18,18 @@ from uuid import uuid4
 
 path = Path(os.environ['TEST_MULTICA_STATE'])
 state = json.loads(path.read_text())
-*args, output, output_format = sys.argv[1:]
-assert (output, output_format) == ('--output', 'json')
+assert Path(__file__).name == state.get('cli_name', 'multica')
+args = sys.argv[1:]
 if args[0] == '--profile':
-    assert args[1] == 'poolab'
+    assert args[1] == state.get('profile', 'poolab')
     args = args[2:]
+server = state.get('server_url', 'https://api.multica.ai')
+if args == ['config', 'show']:
+    print(f'server_url: {server}')
+    sys.exit(0)
+assert args[:2] == ['--server-url', server]
+*args, output, output_format = args[2:]
+assert (output, output_format) == ('--output', 'json')
 workspace = state['workspace']
 if args[0] == '--workspace-id':
     assert args[1] == workspace
@@ -92,6 +99,7 @@ class InstallAgentsTest(unittest.TestCase):
         self.save_state({'workspace': self.workspace,
             'workspaces': [{'id': self.workspace, 'name': '我的工作区', 'slug': 'test-space'}],
             'daemon': {'status': 'running', 'profile': 'poolab', 'daemon_id': daemon_id,
+                       'server_url': 'https://api.multica.ai',
                        'workspaces': [{'id': self.workspace, 'runtimes': [self.runtime]}]},
             'runtimes': [{'id': self.runtime, 'name': 'Codex (dev-host)', 'custom_name': 'Poolab',
                           'provider': 'codex', 'status': 'online',
@@ -110,10 +118,10 @@ class InstallAgentsTest(unittest.TestCase):
     def state(self):
         return json.loads(self.state_file.read_text())
 
-    def command(self, action, *args, expected=0, automatic=False):
+    def command(self, action, *args, expected=0, automatic=False, profile='poolab'):
         scope = [] if automatic else ['--workspace-id', self.workspace, '--runtime-id', self.runtime]
         result = subprocess.run([str(self.entry), *([action] if action else []),
-                                 *scope, '--profile', 'poolab', *args], env=self.env, cwd=self.root,
+                                 *scope, '--profile', profile, *args], env=self.env, cwd=self.root,
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result
@@ -232,6 +240,45 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertEqual((agent['name'], agent['model'], agent['max_concurrent_tasks']),
                          ('Updated Builder', 'new-model', 2))
         self.assertIn('更新后的角色指令。', agent['instructions'])
+
+    def test_compatible_cli_and_named_profile_isolate_install_receipts(self):
+        alternate = self.root / 'alternate-cli'
+        shutil.copy2(self.root / 'multica', alternate)
+        initial = self.state()
+        self.command('install')
+        public_agent = next(iter(self.state()['agents']))
+        receipts = self.root / '.local/state/multica/agent-install'
+        public_receipt = receipts / self.workspace / (self.runtime + '.json')
+        self.assertEqual(json.loads(public_receipt.read_text()), {'codex-builder': public_agent})
+
+        alternate_server = 'https://ant.example.test'
+        alternate_state = self.root / 'alternate.json'
+        initial.update(server_url=alternate_server, profile='ant', cli_name=alternate.name)
+        initial['daemon'].update(server_url=alternate_server, profile='ant')
+        alternate_state.write_text(json.dumps(initial))
+        public_env = self.env
+        self.env = {**public_env, 'MULTICA_CLI_BIN': str(alternate), 'TEST_MULTICA_STATE': str(alternate_state)}
+        self.assertIn(alternate_server, self.command(None, automatic=True, profile='ant').stdout)
+        alternate_install = json.loads(alternate_state.read_text())
+        alternate_agent = next(iter(alternate_install['agents']))
+        alternate_receipt, = (receipts / 'servers').glob(f'*/{self.workspace}/{self.runtime}.json')
+        self.assertEqual(json.loads(alternate_receipt.read_text()), {'codex-builder': alternate_agent})
+        self.assertEqual(alternate_install['writes'], ['create'])
+        self.assertNotEqual(alternate_agent, public_agent)
+
+        self.env['MULTICA_SERVER_URL'] = 'wss://ant.example.test/ws'
+        self.assertIn('已同步', self.command(None, automatic=True, profile='ant').stdout)
+        self.assertEqual(json.loads(alternate_state.read_text())['writes'], ['create'])
+        self.env = public_env
+        self.assertIn('已同步', self.command(None).stdout)
+        self.assertEqual(self.state()['writes'], ['create'])
+
+    def test_automatic_target_does_not_use_daemon_on_another_server(self):
+        state = self.state()
+        state['daemon']['server_url'] = 'https://other.example.test'
+        self.save_state(state)
+        self.assertIn('请选择runtime', self.command(None, automatic=True, expected=1).stderr)
+        self.assertEqual(self.state()['writes'], [])
 
     def test_collision_and_explicit_binding_check_runtime(self):
         existing = str(uuid4())
