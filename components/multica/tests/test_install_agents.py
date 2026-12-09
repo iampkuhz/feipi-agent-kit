@@ -2,9 +2,9 @@
 import json
 import os
 from pathlib import Path
+import pty
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from uuid import uuid4
@@ -28,16 +28,20 @@ if args[0] == '--workspace-id':
     assert args[1] == workspace
     args = args[2:]
 else:
-    assert args == ['workspace', 'get']
+    assert args in (['workspace', 'get'], ['workspace', 'list'])
 command = tuple(args[:2])
 agents = state['agents']
 if command == ('workspace', 'get') and args[2:] in ([], [workspace]):
-    result = {'id': workspace}
+    if not args[2:] and state.get('no_current_workspace'):
+        sys.exit(1)
+    result = state['workspaces'][0]
+elif command == ('workspace', 'list'):
+    result = state['workspaces']
 elif command == ('daemon', 'status'):
     result = state['daemon']
 elif command == ('runtime', 'list'):
     result = state['runtimes']
-elif command == ('agent', 'list') and args[2] == '--include-archived':
+elif command == ('agent', 'list'):
     result = list(agents.values())
 elif command == ('agent', 'get'):
     result = agents[args[2]]
@@ -77,12 +81,16 @@ class InstallAgentsTest(unittest.TestCase):
         self.root = Path(scratch.name)
         self.component = self.root / 'component'
         shutil.copytree(SOURCE, self.component, ignore=shutil.ignore_patterns('tests', '__pycache__'))
+        self.entry = self.root / 'multica-agents'
+        self.entry.symlink_to('component/install-agents')
         self.workspace, self.runtime, self.skill, daemon_id = (str(uuid4()) for _ in range(4))
         self.state_file = self.root / 'platform.json'
         self.save_state({'workspace': self.workspace,
+            'workspaces': [{'id': self.workspace, 'name': '我的工作区', 'slug': 'test-space'}],
             'daemon': {'status': 'running', 'profile': 'poolab', 'daemon_id': daemon_id,
                        'workspaces': [{'id': self.workspace, 'runtimes': [self.runtime]}]},
-            'runtimes': [{'id': self.runtime, 'provider': 'codex', 'status': 'online',
+            'runtimes': [{'id': self.runtime, 'name': 'Codex (dev-host)', 'custom_name': 'Poolab',
+                          'provider': 'codex', 'status': 'online',
                           'workspace_id': self.workspace, 'daemon_id': daemon_id}],
             'agents': {}, 'skills': [{'id': self.skill, 'name': 'test-skill'}], 'writes': []})
         cli = self.root / 'multica'
@@ -100,7 +108,7 @@ class InstallAgentsTest(unittest.TestCase):
 
     def command(self, action, *args, expected=0, automatic=False):
         scope = [] if automatic else ['--workspace-id', self.workspace, '--runtime-id', self.runtime]
-        result = subprocess.run([sys.executable, str(self.component / 'install-agents'), action,
+        result = subprocess.run([str(self.entry), *([action] if action else []),
                                  *scope, '--profile', 'poolab', *args], env=self.env, cwd=self.root,
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, expected, result.stderr)
@@ -122,21 +130,60 @@ class InstallAgentsTest(unittest.TestCase):
         registered = state['daemon']['workspaces'][0]['runtimes']
         registered.extend([other_host['id'], other_workspace['id']])
         self.save_state(state)
-        self.assertIn(self.runtime, self.command('plan', automatic=True).stdout)
+        self.assertIn('dev-host / Poolab', self.command('plan', automatic=True).stdout)
         self.assertEqual(self.state()['writes'], [])
         self.command('install', automatic=True)
         self.assertEqual(next(iter(self.state()['agents'].values()))['runtime_id'], self.runtime)
 
     def test_automatic_target_rejects_ambiguity_until_explicit(self):
         state = self.state()
-        other = {**state['runtimes'][0], 'id': str(uuid4())}
+        other = {**state['runtimes'][0], 'id': str(uuid4()), 'custom_name': '第二套 Codex'}
         state['runtimes'].append(other)
         state['daemon']['workspaces'][0]['runtimes'].append(other['id'])
         self.save_state(state)
-        self.assertIn('2 个匹配', self.command('install', automatic=True, expected=1).stderr)
+        failed = self.command(None, automatic=True, expected=1)
+        self.assertIn('Poolab', failed.stderr)
+        self.assertIn('第二套 Codex', failed.stderr)
         self.assertEqual(self.state()['writes'], [])
         self.command('install')
         self.assertEqual(next(iter(self.state()['agents'].values()))['runtime_id'], self.runtime)
+
+    def test_global_command_setup_and_names_without_default_workspace(self):
+        state = self.state()
+        self.save_state({**state, 'no_current_workspace': True, 'daemon': {'status': 'stopped'}})
+        self.assertIn('Poolab', self.command(None, automatic=True, expected=1).stderr)
+        self.command(None, '--setup', automatic=True)
+        self.command(None, '--setup', automatic=True)
+        self.assertEqual(self.state()['writes'], [])
+        command = self.root / '.local/bin/multica-agents'
+        self.assertEqual(command.resolve(), (self.component / 'install-agents').resolve())
+        outside = self.root / 'outside'
+        outside.mkdir()
+        env = {**self.env, 'PATH': str(command.parent) + os.pathsep + self.env['PATH']}
+        for reference in ('我的工作区', 'test-space'):
+            result = subprocess.run(['multica-agents', '--workspace', reference, '--runtime', 'Poolab'],
+                                    cwd=outside, env=env, capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('我的工作区', result.stdout)
+        self.assertEqual(self.state()['writes'], ['create'])
+
+    def test_interactive_choice_of_runtime(self):
+        state = self.state()
+        other = {**state['runtimes'][0], 'id': str(uuid4()), 'custom_name': '第二套 Codex'}
+        state['runtimes'].append(other)
+        state['daemon']['workspaces'][0]['runtimes'].append(other['id'])
+        self.save_state(state)
+        master, slave = pty.openpty()
+        try:
+            os.write(master, b'2\n')
+            result = subprocess.run([str(self.entry), '--profile', 'poolab'], stdin=slave,
+                                    env=self.env, cwd=self.root, capture_output=True, text=True, timeout=20)
+        finally:
+            os.close(master)
+            os.close(slave)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('2. dev-host / 第二套 Codex', result.stderr)
+        self.assertEqual(next(iter(self.state()['agents'].values()))['runtime_id'], other['id'])
 
     def test_create_preview_repeat_and_update_existing_id(self):
         self.assertIn('创建', self.command('plan').stdout)
@@ -169,7 +216,7 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertEqual(self.state()['writes'], [])
         agent['runtime_id'] = self.runtime
         self.save_state(state)
-        self.command('install', *binding)
+        self.command(None, '--bind', 'Codex Builder')
         self.command('install')
         self.assertEqual(self.state()['writes'], ['update'])
         self.assertEqual(list(self.state()['agents']), [existing])
