@@ -85,4 +85,4 @@ multica-ops verify
 
 ## 实机验收记录
 
-实机验收记录保存在本机 `VALIDATION.md`，由 Git 忽略。可重复执行的验收步骤见 [操作手册](docs/adaptation-runbook.md#可重复验收)。
+实机验收记录保存在本机 `VALIDATION.md`，由 Git 忽略。退役自建服务的数据库卷和附件卷属于私有数据。可重复执行的验收步骤见 [操作手册](docs/adaptation-runbook.md#可重复验收)。
