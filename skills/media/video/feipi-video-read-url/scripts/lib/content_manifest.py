@@ -105,7 +105,8 @@ def finish(m, root):
     elif evidence:
         status = "partial"
     else:
-        status = "blocked" if channels["source"]["status"] == "blocked" else "failed"
+        blocked = channels["source"]["status"] == "blocked" or "continuation" in m
+        status = "blocked" if blocked else "failed"
         if not reasons:
             reasons = channels["source"]["reasons"] or ["content_unavailable"]
     m["status"], m["reasons"] = status, list(dict.fromkeys(reasons))
@@ -127,11 +128,11 @@ def public_env():
     return env
 
 
-def run_logged(args, log, timeout=90):
+def run_logged(args, log, timeout=90, env=None):
     with Path(log).open("wb") as f:
         try:
             process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=f,
-                                       env=public_env(), start_new_session=True)
+                                       env=public_env() if env is None else env, start_new_session=True)
             try:
                 stdout, _ = process.communicate(timeout=timeout)
                 return process.returncode, stdout

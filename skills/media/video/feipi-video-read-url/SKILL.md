@@ -262,7 +262,7 @@ python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 - `gvs_po_token_observed=1` 只表示某客户端出现提示，不证明整条链路必须提供 Token；下载已恢复后出现的转写或文本转换失败，不再按历史 403 归因为下载受阻。
 - 保留失败尝试的原始错误文本（输出副本脱敏 URL）；不能只输出“下载失败”。HTTP 403、格式不可用、PO Token 缺失和明确登录要求应分别解释，不能把所有 403 当作 Cookie 问题。PO Token 不由 skill 生成或注入，只有更新后的日志仍明确要求时才由用户自行处理。
 - Bilibili 日志若出现 `bilibili_network_preflight_failed`，先按“网络权限复验 -> 代理监听状态”的顺序诊断；不得直接猜测代理端口或要求用户启动代理。
-- 如需配置 YouTube 登录态，优先引导用户运行 `scripts/setup_youtube_cookies.sh`，按向导导出 Netscape `cookies.txt` 并设置 `AGENT_YOUTUBE_COOKIE_FILE`；`AGENT_CHROME_PROFILE` 仅作为备用方式。
+- YouTube 返回 `youtube_auth_required` 或 manifest 中出现 `continuation.action=authorize_youtube` 时，从本 Skill 根读 `references/youtube-authorization.md`，按当前宿主请求授权并续跑原视频。已明确授权且同一执行机凭据可用时直接续跑。
 
 2. Plan
 - 直接读取模式：确定 `dryrun / video / audio / subtitle / whisper`。

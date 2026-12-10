@@ -9,7 +9,7 @@
 ## 视频与字幕
 
 1. 已提供可靠英文 SRT、VTT 或字幕稿时直接复用。遇可处理的视频 URL 或本地文件时，先定位并读取独立的 `feipi-video-read-url`。以下命令中的视频 Skill 根按宿主实际安装路径解析，独立提取目录放在任务目录。英文阅读设置现有的 `AGENT_VIDEO_LANGUAGE=en`，隔离本次产物，避免混入旧的其他语言轨。
-2. YouTube、Bilibili 和小红书视频使用视频 Skill 的 `scripts/extract_content.py`。它先提取字幕或转写，再获取首帧。用实际 manifest 定位时标文本，确认来源及英语真实性。需要精确起止时间时，从 `text-entrypoint.txt` 的 `text_path` 定位同名 SRT 或 VTT；TXT 通常只保留起点。按视频 Skill 的 `references/frame-selection.md`，完整读字幕后才选择 0–5 个能解释结论的具体时间点，复用其选帧计划和抽帧入口。以实际帧校对，保留有用的首帧或后续画面。登录或播放器限制按视频来源的既有路线处理。
+2. YouTube、Bilibili 和小红书视频使用视频 Skill 的 `scripts/extract_content.py`。它先提取字幕或转写，再获取首帧。若 manifest 返回 `continuation.action=authorize_youtube`，沿视频 Skill 根的 `references/youtube-authorization.md` 请求授权并续跑，取得新的提取清单后继续阅读任务。用实际 manifest 定位时标文本，确认来源及英语真实性。需要精确起止时间时，从 `text-entrypoint.txt` 的 `text_path` 定位同名 SRT 或 VTT；TXT 通常只保留起点。按视频 Skill 的 `references/frame-selection.md`，完整读字幕后才选择 0–5 个能解释结论的具体时间点，复用其选帧计划和抽帧入口。以实际帧校对，保留有用的首帧或后续画面。
 3. 本地视频、音频及其他已支持入口用视频 Skill 的 `scripts/extract_video_text.sh` 的 `auto` 模式。已有本地视频时，先从字幕定位时间，再用 ffmpeg 取帧，例如 `ffmpeg -nostdin -v error -ss 15.2 -i <本地视频> -map 0:v:0 -frames:v 1 <任务目录>/frame-01.png`。只截确有信号的帧。纯音频跳过取帧。远程抽帧失败时交已核对的文字并披露需要补的画面。
 4. 记录人工字幕、自动字幕、用户字幕或语音转写的实际来源。原工具未区分人工与平台自动字幕时写「平台字幕」。转写按音频块标时间时写明实际精度、识别风险和模型。双语字幕保留英文来源，中文可参考已有译文并校对。拿到的英文如果是从其他语言自动翻译的轨，在来源说明标记其身份。发现非英语或仅拿到中文时，不回译并充当英文原文。提取失败时说明失败阶段，已有部分字幕可以生成标明缺口的页面。
 5. 时间锚点使用实际起止时间。只有起点时保留起点；用户仅提供无时标的稿件时按段落对照，并注明无时标。仅当播放服务支持对应时间链接且已核实语法时才提供跳转。本地文件仍显示时间，便于回查。图中出现的结论和画面对应的字幕分别核实。

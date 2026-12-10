@@ -315,7 +315,8 @@ rm -f "$NETWORK_CACHE_FILE"
 LONG_VIDEO_FLAG="0"
 DURATION_SEC=""
 ESTIMATED_RISK="low"
-if [[ "$SOURCE" != drvoice && "$SOURCE" != xiaohongshu && ( "$MODE" == "whisper" || "$MODE" == "auto" ) ]]; then
+if [[ "$SOURCE" != drvoice && "$SOURCE" != xiaohongshu && ( "$MODE" == "whisper" || "$MODE" == "auto" ) \
+      && ( "$SOURCE" != youtube || "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" != 1 || -z "${AGENT_YOUTUBE_COOKIE_FILE:-}" ) ]]; then
   DURATION_CONFIG_ARGS=()
   if [[ "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" == 1 ]]; then
     DURATION_CONFIG_ARGS+=(--ignore-config)
@@ -409,7 +410,7 @@ run_mode_with_fallback() {
 
   # 仅在日志中存在明确认证/风控信号时才尝试无 Cookie 重试，
   # 避免无字幕、语言不匹配等非认证错误触发双跑。
-  if [[ "$SOURCE" == "youtube" && "$AUTH_PRESENT" -eq 1 ]]; then
+  if [[ "$SOURCE" == "youtube" && "$AUTH_PRESENT" -eq 1 && "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" != 1 ]]; then
     if log_indicates_auth_issue "$auth_log_file"; then
       echo "检测到认证或风控相关失败，尝试无 Cookie 重试: mode=$mode" >&2
       if run_mode "$mode" "no_auth"; then
@@ -477,6 +478,10 @@ if [[ "$MODE" == "auto" ]]; then
   STRATEGY="subtitle_first"
   if run_mode_with_fallback subtitle; then
     USED_MODE="subtitle"
+  elif [[ "$SOURCE" == "youtube" && "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" == 1 \
+            && -n "$(yt_common_youtube_access_error "$LAST_MODE_LOG")" ]]; then
+    # 两个模式共用网站访问权限，宿主需先处理当前的登录要求或限流。
+    :
   elif run_mode_with_fallback whisper; then
     USED_MODE="whisper"
   fi

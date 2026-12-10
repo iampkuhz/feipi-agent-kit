@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """运行真实公共函数；外部程序用隔离替身，不访问站点。"""
 
+import json
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -108,6 +110,108 @@ class ReliabilityTests(unittest.TestCase):
         self.assertEqual(result.stdout, "")
         result = self.shell(command, self.root, marker, env=dict(self.env, AGENT_VIDEO_LANGUAGE=""))
         self.assertEqual(result.stdout.strip(), str(chinese))
+
+    def test_youtube_login_handoff_resumes_same_video_with_local_cookie(self):
+        self.program(self.bin / "curl", "echo 204")
+        self.program(self.bin / "yt-dlp", r'''if [[ "$1" == --version ]]; then echo 2026.10.26; exit 0; fi
+cookie=""
+output=""
+languages=""
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --cookies) cookie="$2"; shift ;;
+    --output) output="$2"; shift ;;
+    --sub-langs) languages="$2"; shift ;;
+    --cookies-from-browser) exit 6 ;;
+  esac
+  shift
+done
+if [[ -z "$cookie" ]]; then
+  echo 'ERROR: [youtube] Sign in to confirm you are not a bot' >&2
+  exit 1
+fi
+printf '%s\n' "$cookie" >> "$AUTH_CALLS"
+[[ "$languages" == 'en.*' ]] || exit 7
+if ! grep -q 'fixture-private-value' "$cookie"; then
+  echo 'ERROR: [youtube] Login required' >&2; exit 1
+fi
+cat > "${output%/*}/demo.en.vtt" <<'EOF'
+WEBVTT
+
+00:01.000 --> 00:02.000
+A recovered English line.
+EOF
+printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
+''')
+        cookie = self.root / "input-cookie.txt"
+        original = "# Netscape HTTP Cookie File\nfixture-private-value\n"
+        cookie.write_text(original)
+        trace = self.root / "auth-calls"
+        options = dict(self.env, AUTH_CALLS=str(trace), AGENT_YOUTUBE_COOKIE_FILE=str(cookie),
+                       AGENT_CHROME_PROFILE="unused-profile", AGENT_VIDEO_PROXY_PORT="", AGENT_VIDEO_LANGUAGE="en")
+        url = "https://www.youtube.com/watch?v=example001"
+        base = self.root / "blocked"
+
+        def invoke(source, output, *args, **overrides):
+            return subprocess.run([sys.executable, str(SCRIPTS / "extract_content.py"), source, str(output), *args],
+                                  env=dict(options, **overrides), capture_output=True, text=True, timeout=30)
+
+        def manifest(root):
+            return json.loads((root / "extraction_manifest.json").read_text())
+
+        blocked = invoke(url, base)
+        self.assertEqual(blocked.returncode, 1, blocked.stderr)
+        self.assertIn("status=blocked", blocked.stdout)
+        self.assertEqual(manifest(base)["continuation"], {"action": "authorize_youtube", "language": "en"})
+        self.assertIn("youtube_auth_required", manifest(base)["reasons"])
+        self.assertFalse(trace.exists())
+
+        recovered = self.root / "recovered"
+        wrong = invoke(url + "2", recovered, "--resume-from", str(base))
+        self.assertIn("youtube_resume_source_or_state_mismatch", wrong.stderr)
+        missing = invoke(url, recovered, "--resume-from", str(base), AGENT_YOUTUBE_COOKIE_FILE="")
+        self.assertIn("youtube_cookie_file_not_configured", missing.stderr)
+        self.assertFalse(recovered.exists())
+
+        result = invoke(url, recovered, "--resume-from", str(base), AGENT_VIDEO_LANGUAGE="zh")
+        self.assertEqual(result.returncode, 2, result.stderr)
+        data = manifest(recovered)
+        self.assertNotIn("continuation", data)
+        self.assertEqual(data["channels"]["subtitles"]["status"], "complete")
+        self.assertEqual(data["channels"]["frames"]["reasons"], ["youtube_public_frames_unavailable"])
+        self.assertIn("[00:01] A recovered English line.", (recovered / "subtitles.txt").read_text())
+        self.assertEqual(cookie.read_text(), original)
+        calls = trace.read_text().splitlines()
+        self.assertEqual(len(calls), 1)
+        self.assertNotEqual(Path(calls[0]), cookie)
+        self.assertFalse(Path(calls[0]).exists())
+        self.assertTrue(all("fixture-private-value" not in item.read_text(errors="replace")
+                            for item in recovered.rglob("*") if item.is_file()))
+        self.assertEqual(manifest(base)["status"], "blocked")
+
+        expired = self.root / "expired"
+        cookie.write_text("# Netscape HTTP Cookie File\n")
+        result = invoke(url, expired, "--resume-from", str(base))
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("status=blocked", result.stdout)
+        self.assertEqual(manifest(expired)["continuation"], manifest(base)["continuation"])
+        self.assertEqual(cookie.read_text(), "# Netscape HTTP Cookie File\n")
+
+    def test_youtube_terminal_error_separates_login_rate_limit_and_historical_warning(self):
+        log = self.root / "yt-dlp.log"
+        command = 'yt_common_report_youtube_failure "$1"'
+        cases = (
+            ("subtitle_download", "ERROR: [youtube] Sign in to confirm your age", "youtube_auth_required"),
+            ("media_download", "ERROR: HTTP Error 429: Too Many Requests", "youtube_rate_limited"),
+            ("media_download", "ERROR: HTTP Error 403: Forbidden", "youtube_media_download_blocked"),
+            ("transcription", "ERROR: [youtube] Sign in to confirm your age", "youtube_text_extraction_failed"),
+        )
+        for stage, terminal, expected in cases:
+            with self.subTest(stage=stage, expected=expected):
+                log.write_text(f"pipeline_stage={stage}\nWARNING: HTTP Error 429\n{terminal}\n")
+                result = self.shell(command, log)
+                self.assertEqual(result.returncode, 0)
+                self.assertIn(f"diagnostic_code={expected}\n", result.stderr)
 
     def test_bad_utf8_keeps_last_cue(self):
         result, target = self.convert(

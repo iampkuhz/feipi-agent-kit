@@ -469,14 +469,41 @@ yt_common_last_stage() {
   LC_ALL=C sed -n 's/^pipeline_stage=//p' "$1" | tail -n1
 }
 
+yt_common_youtube_access_error() {
+  local terminal_error
+  terminal_error="$(grep -E '^ERROR:' "$1" 2>/dev/null | tail -n1 || true)"
+  if [[ "$terminal_error" =~ (HTTP[[:space:]]Error[[:space:]]429|429[[:space:]]Too[[:space:]]Many[[:space:]]Requests) ]]; then
+    echo youtube_rate_limited
+  elif printf '%s\n' "$terminal_error" | grep -Eqi 'sign in to confirm|sign in if you.ve been granted access|sign in to (view|watch)|login required'; then
+    echo youtube_auth_required
+  fi
+}
+
 # 只接收本轮最后一次失败的日志；已恢复阶段的 warning 只作为历史保留。
 yt_common_report_youtube_failure() {
-  local log_file="$1" stage stale po_token=0
+  local log_file="$1" stage stale access_error po_token=0
   [[ -f "$log_file" ]] || return 1
   stage="$(yt_common_last_stage "$log_file")"
   stage="${stage:-unknown}"
   echo "failure_log=$log_file" >&2
   echo "failure_stage=$stage" >&2
+  case "$stage" in
+    source_resolution|subtitle_download|media_download|unknown)
+      access_error="$(yt_common_youtube_access_error "$log_file")"
+      case "$access_error" in
+        youtube_auth_required)
+          echo "diagnostic_code=$access_error" >&2
+          echo "retry_action=authorize_youtube_then_resume" >&2
+          return 0
+          ;;
+        youtube_rate_limited)
+          echo "diagnostic_code=$access_error" >&2
+          echo "retry_action=wait_then_retry" >&2
+          return 0
+          ;;
+      esac
+      ;;
+  esac
   if [[ "$stage" != "media_download" ]] || ! grep -Eqi 'HTTP Error 403|403 Forbidden|Requested format is not available|Only images are available' "$log_file"; then
     echo "diagnostic_code=youtube_text_extraction_failed" >&2
     echo "retry_action=inspect_current_youtube_log" >&2
