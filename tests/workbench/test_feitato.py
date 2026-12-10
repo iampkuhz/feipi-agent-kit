@@ -330,6 +330,70 @@ runpy.run_path(sys.argv[0], run_name='__main__')
                                    check=True, capture_output=True, timeout=20)
                     self.assertEqual(json.loads(receipt.read_text())['format'], 2)
 
+    def test_legacy_link_rollback_preserves_competing_project_skill(self):
+        git = shutil.which('git')
+        subprocess.run([git, 'init', '-q', self.project], env=self.env, check=True)
+        kit, _ = self.fixture_kit()
+        destination = self.project/'.agents/skills'
+        destination.mkdir(parents=True)
+        target = destination/'feitato-mode'
+        other = destination/'feitato-review-code-comments'
+        for link in (target, other):
+            link.symlink_to(kit/'skills/feitato'/link.name)
+        old_link, other_link = target.readlink(), other.readlink()
+        ignore = self.project/'.gitignore'
+        relative = target.relative_to(self.project)
+        ignore_bytes = f'/{relative}\r\n!/{relative}/\r\n'.encode()
+        ignore.write_bytes(ignore_bytes)
+        ignore.chmod(0o640)
+        receipt = destination.parent/'feitato-install.json'
+        receipt_bytes = b'{"format":1,"native_project_roles":true,"roles":{},"mcp":{}}\n'
+        receipt.write_bytes(receipt_bytes)
+        receipt.chmod(0o600)
+        stamp = self.base/'project-write'
+        wrapper = self.base/'bin/git'
+        wrapper.write_text("""#!/bin/sh
+set -eu
+if [ "${1:-}" = -C ] && [ "${2:-}" = "$FEITATO_TEST_PROJECT" ] && [ "${3:-}" = check-ignore ] &&
+    [ ! -e "$FEITATO_TEST_TARGET" ] && [ ! -L "$FEITATO_TEST_TARGET" ]; then
+    "$FEITATO_TEST_PYTHON" -c '
+import json
+from pathlib import Path
+import sys
+target, stamp = map(Path, sys.argv[1:])
+target.mkdir()
+skill = target / "SKILL.md"
+skill.write_bytes(b"project-owned bytes\\r\\n")
+skill.chmod(0o640)
+stamp.write_text(json.dumps([[p.stat().st_dev, p.stat().st_ino] for p in (target, skill)]))
+' "$FEITATO_TEST_TARGET" "$FEITATO_TEST_STAMP"
+fi
+exec "$FEITATO_TEST_GIT" "$@"
+""")
+        wrapper.chmod(0o755)
+        env = dict(self.env, TMPDIR=str(self.base), FEITATO_TEST_GIT=git, FEITATO_TEST_PYTHON=sys.executable,
+                   FEITATO_TEST_PROJECT=str(self.project), FEITATO_TEST_TARGET=str(target),
+                   FEITATO_TEST_STAMP=str(stamp))
+        result = subprocess.run([kit/'workbench', 'install', 'feitato', self.project], env=env,
+                                capture_output=True, text=True, timeout=20)
+
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(f'Skill 在安装期间出现归属冲突：{target}', result.stderr)
+        self.assertFalse(target.is_symlink())
+        skill = target/'SKILL.md'
+        self.assertEqual(skill.read_bytes(), b'project-owned bytes\r\n')
+        self.assertEqual(skill.stat().st_mode & 0o777, 0o640)
+        self.assertEqual([[p.stat().st_dev, p.stat().st_ino] for p in (target, skill)], json.loads(stamp.read_text()))
+        self.assertEqual(other.readlink(), other_link)
+        self.assertEqual((ignore.read_bytes(), ignore.stat().st_mode & 0o777), (ignore_bytes, 0o640))
+        self.assertEqual((receipt.read_bytes(), receipt.stat().st_mode & 0o777), (receipt_bytes, 0o600))
+        self.assertFalse((destination.parent/'feitato-notices.txt').exists())
+        backups = list(self.base.glob('feipi-install-*'))
+        self.assertEqual(len(backups), 1)
+        self.assertIn(str(backups[0]), result.stderr)
+        recovery = json.loads((backups[0]/'paths.json').read_text())
+        self.assertEqual((backups[0]/recovery[str(target)]).readlink(), old_link)
+
     def test_existing_rules_and_nonmanaged_configuration_remain_intact(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
         kit, _ = self.fixture_kit()

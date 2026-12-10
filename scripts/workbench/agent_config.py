@@ -46,12 +46,14 @@ def read_regular(path):
     return None
 
 
-def write_atomic(path, content):
+def write_atomic(path, content, *, before_replace=None):
     fd, name = tempfile.mkstemp(dir=path.parent, prefix=f'.{path.name}.')
     temporary = Path(name)
     try:
         with os.fdopen(fd, 'wb') as staged:
             staged.write(content)
+        if before_replace is not None:
+            before_replace(temporary)
         temporary.replace(path)
     finally:
         temporary.unlink(missing_ok=True)
