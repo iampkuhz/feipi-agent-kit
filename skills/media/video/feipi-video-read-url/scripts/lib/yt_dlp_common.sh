@@ -177,7 +177,7 @@ yt_common_require_tools() {
 
 # 仅清理输出副本；错误判断仍读取原始 stderr，避免脱敏影响重试策略。
 yt_common_print_diagnostic() {
-  LC_ALL=C sed -E 's#https?://[^[:space:]]+#<url-redacted>#g' "$1"
+  LC_ALL=C sed -E 's#^((WARNING|ERROR):).*[Cc]ookie file entry.*#\1 youtube_cookie_file_invalid_format#; s#https?://[^[:space:]]+#<url-redacted>#g' "$1"
 }
 
 yt_common_init() {

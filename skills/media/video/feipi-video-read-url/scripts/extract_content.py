@@ -16,6 +16,7 @@ from content_manifest import (artifact, channel, diagnostic, finish, new_manifes
                               prepare_output, public_env, resolve_media, run_logged, safe_path, write_json)
 from extract_frames import extract_frames
 from validate_extraction import validate
+from youtube_credentials import cookie_file_text
 
 
 def collect_text(text_source, root, manifest, mode="auto", env=None):
@@ -97,25 +98,12 @@ def resume_youtube(url, base_dir, output_dir):
             or manifest["platform"] != "youtube" or manifest["original_url"] != url
             or continuation.get("action") != "authorize_youtube"):
         raise ValueError("youtube_resume_source_or_state_mismatch")
-    cookie = os.environ.get("AGENT_YOUTUBE_COOKIE_FILE")
-    if not cookie:
-        raise ValueError("youtube_cookie_file_not_configured")
-    cookie_path = Path(cookie).expanduser()
-    if not cookie_path.is_file():
-        raise ValueError("youtube_cookie_file_unavailable")
+    cookie = cookie_file_text(os.environ.get("AGENT_YOUTUBE_COOKIE_FILE"))
     # yt-dlp 会写回 Cookie 文件。只把本轮副本交给它，公开元数据和抽帧继续使用匿名环境。
     with tempfile.TemporaryDirectory(prefix="feipi-youtube-cookie-") as private_dir:
         temporary_cookie = Path(private_dir) / "cookies.txt"
-        try:
-            with cookie_path.open("rb") as source:
-                if source.readline(80).rstrip(b"\r\n") not in (b"# Netscape HTTP Cookie File", b"# HTTP Cookie File"):
-                    raise ValueError("youtube_cookie_file_invalid_format")
-                source.seek(0)
-                temporary_cookie.touch(mode=0o600)
-                with temporary_cookie.open("wb") as target:
-                    shutil.copyfileobj(source, target)
-        except OSError:
-            raise ValueError("youtube_cookie_file_unavailable") from None
+        temporary_cookie.touch(mode=0o600)
+        temporary_cookie.write_text(cookie, encoding="utf-8")
         root = prepare_output(output_dir)
         for item in manifest["artifacts"]:
             dest = safe_path(root, item["path"])

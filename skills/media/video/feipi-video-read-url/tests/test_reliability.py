@@ -144,7 +144,7 @@ EOF
 printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
 ''')
         cookie = self.root / "input-cookie.txt"
-        original = "# Netscape HTTP Cookie File\nfixture-private-value\n"
+        original = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2147483647\tSID\tfixture-private-value\n"
         cookie.write_text(original)
         trace = self.root / "auth-calls"
         options = dict(self.env, AUTH_CALLS=str(trace), AGENT_YOUTUBE_COOKIE_FILE=str(cookie),
@@ -173,6 +173,19 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         self.assertIn("youtube_cookie_file_not_configured", missing.stderr)
         self.assertFalse(recovered.exists())
 
+        bad_cookie = self.root / "bad-cookie.txt"
+        bad_cookie.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\tSID\tprivate-malformed-value\n")
+        malformed = invoke(url, recovered, "--resume-from", str(base), AGENT_YOUTUBE_COOKIE_FILE=str(bad_cookie))
+        self.assertIn("youtube_cookie_file_invalid_format", malformed.stderr)
+        self.assertNotIn("private-malformed-value", malformed.stdout + malformed.stderr)
+        self.assertFalse(trace.exists())
+        self.assertFalse(recovered.exists())
+        check = subprocess.run(["bash", str(SCRIPTS / "setup_youtube_cookies.sh"), "--check"],
+                               env=dict(options, AGENT_YOUTUBE_COOKIE_FILE=str(bad_cookie)),
+                               capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(check.returncode, 0)
+        self.assertEqual(check.stderr.strip(), "youtube_cookie_file_invalid_format")
+
         result = invoke(url, recovered, "--resume-from", str(base), AGENT_VIDEO_LANGUAGE="zh")
         self.assertEqual(result.returncode, 2, result.stderr)
         data = manifest(recovered)
@@ -196,6 +209,16 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         self.assertIn("status=blocked", result.stdout)
         self.assertEqual(manifest(expired)["continuation"], manifest(base)["continuation"])
         self.assertEqual(cookie.read_text(), "# Netscape HTTP Cookie File\n")
+
+    def test_youtube_cookie_warnings_hide_rejected_record(self):
+        log = self.root / "auth.log"
+        log.write_text("WARNING: skipping cookie file entry due to invalid length 6: 'private-cookie-value'\n"
+                       "ERROR: [youtube] Sign in to confirm your age\n")
+        result = self.shell('yt_common_print_diagnostic "$1"', log)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("youtube_cookie_file_invalid_format", result.stdout)
+        self.assertIn("Sign in to confirm your age", result.stdout)
+        self.assertNotIn("private-cookie-value", result.stdout)
 
     def test_youtube_terminal_error_separates_login_rate_limit_and_historical_warning(self):
         log = self.root / "yt-dlp.log"

@@ -14,21 +14,12 @@ case "${1:-}" in
 GUIDE
     ;;
   --check)
-    file="${AGENT_YOUTUBE_COOKIE_FILE:-}"
-    if [[ -z "$file" ]]; then
-      echo "youtube_cookie_file_not_configured" >&2
+    if ! command -v python3 >/dev/null 2>&1; then
+      echo "缺少 python3，请先安装视频 Skill 的依赖。" >&2
       exit 1
     fi
-    if [[ "$file" == "~/"* ]]; then file="$HOME/${file:2}"; fi
-    if [[ ! -f "$file" || ! -r "$file" ]]; then
-      echo "youtube_cookie_file_unavailable" >&2
-      exit 1
-    fi
-    IFS= read -r header < "$file" || true
-    case "${header%$'\r'}" in
-      '# Netscape HTTP Cookie File'|'# HTTP Cookie File') echo "youtube_cookie_file_ready=1" ;;
-      *) echo "youtube_cookie_file_invalid_format" >&2; exit 1 ;;
-    esac
+    SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    exec python3 "$SCRIPT_DIR/lib/youtube_credentials.py"
     ;;
   -h|--help)
     printf '%s\n' '用法：bash scripts/setup_youtube_cookies.sh [--check]'
