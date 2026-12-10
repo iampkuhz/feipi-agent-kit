@@ -98,6 +98,6 @@ prepare 按当前声明创建专用项目及代表角色的未分派 Issue，私
 
 探针验证五项任务环境、真实执行与计算，以及当前 Agent、runtime、工作区、目录和探针 SHA-256。Agent 仅发一条最终交付评论，以本次 task ID 加 `-deliver` 重复相同命令验证回执；author/source_task_id/parent 必须匹配当前执行。附件重新下载后须与本次报告一致，按本验收任务明确要求进入 in_review。旧附件、错误身份、错误线程、额外过程评论或过期探针均不能证明通过，check 失败返回非零。启用隔离 OpenClaw 时还核对任务配置。
 
-MCP 实际调用明确为 not-tested；要依赖某 MCP，应另加其真实任务调用验收。`--save` 保存环境摘要与逐角色结果，配置、机器、技能或 Multica 执行代码变化后 doctor 标记证据待更新。doctor 退出码零只表示静态检查没有阻塞，仍须检查 runtime-capabilities 是否 evidence-required。历史测试记录在 [VALIDATION.md](../VALIDATION.md)，本轮集成见 [工作台验收](../../../docs/workbench-validation.md)。
+MCP 实际调用明确为 not-tested；要依赖某 MCP，应另加其真实任务调用验收。`--save` 保存环境摘要与逐角色结果，配置、机器、技能或 Multica 执行代码变化后 doctor 标记证据待更新。doctor 退出码零只表示静态检查没有阻塞，仍须检查 runtime-capabilities 是否 evidence-required。工作台集成记录见 [工作台验收](../../../docs/workbench-validation.md)。
 
 依据： [Multica runtime 与任务环境契约](https://multica.ai/docs/daemon-runtimes)、[评论触发与 /note](https://multica.ai/docs/mentioning-agents)。借鉴 [multica-agent-team](https://github.com/stone16/multica-agent-team) 的职责/实例/部署拆分、[Mops](https://github.com/jamillazarev/multica-ops/blob/main/REFERENCE.md) 的恢复方法和 [stometa-skills](https://github.com/stone16/stometa-skills/blob/main/docs/multica.md) 的能力验证边界；具体行为以当前 Cloud 工作区和官方 CLI 实测为准。
