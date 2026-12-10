@@ -286,32 +286,23 @@ def install_ignore_paths(project, plan, roles, config_after):
 
 
 def unignored_install_paths(project, paths):
-    probes = {}
-    for path in paths:
-        # Git 拒绝检查穿过符号链接的路径。旧版链接按当前入口检查，换成目录后复核。
-        if path.endswith(b'/') and (project/os.fsdecode(path)).is_symlink():
-            probes[path] = path[:-1]
-        else:
-            probes[path] = path
     result = subprocess.run(['git', '-C', project, 'check-ignore', '--no-index', '-z', '--stdin'],
-                            input=b'\0'.join(probes.values()) + b'\0', capture_output=True)
+                            input=b'\0'.join(paths) + b'\0', capture_output=True)
     if result.returncode not in (0, 1):
         raise ValueError(f'无法检查项目 Git 忽略规则：{os.fsdecode(result.stderr).strip()}')
     ignored = set(result.stdout.split(b'\0'))
-    return [path for path, probe in probes.items() if probe not in ignored]
+    return [path for path in paths if path not in ignored]
 
 
-def project_install_ignores(project, paths):
-    path = project/'.gitignore'
-    original = read_regular(path)
+def project_install_ignores(project, paths, original):
     missing = unignored_install_paths(project, paths)
     if not missing:
-        return path, original, original
+        return original
     content = original or b''
     newline = b'\r\n' if b'\r\n' in content else b'\n'
     if content and not content.endswith(b'\n'):
         content += newline
-    return path, original, content + b''.join(b'/' + target + newline for target in missing)
+    return content + b''.join(b'/' + target + newline for target in missing)
 
 
 def verify_source_files(root):
@@ -340,8 +331,12 @@ def doctor_feitato(root, path):
     plan = installation_plan(root, destination, set(receipt['skills']), legacy_install)
     notice_path, _, _, notice_status, _ = notices_plan(root, project, receipt, plan)
     config_path, config_before, config_after = project_role_config(project)
-    ignore_paths = install_ignore_paths(project, plan, roles, config_after)
-    ignore_path, ignore_before, ignore_after = project_install_ignores(project, ignore_paths)
+    # 链接由 Skill 状态报告待更新或归属冲突。安装器移开旧链接后才能检查最终目录。
+    directory_plan = {target: entry for target, entry in plan.items() if not target.is_symlink()}
+    ignore_paths = install_ignore_paths(project, directory_plan, roles, config_after)
+    ignore_path = project/'.gitignore'
+    ignore_before = read_regular(ignore_path)
+    ignore_after = project_install_ignores(project, ignore_paths, ignore_before)
     issues = [(target, status) for target, (_, status) in plan.items() if status != '已同步']
     role_issues = [(target, status) for target, (_, _, status, _) in roles.items() if status != '已同步']
     pending = issues + role_issues
@@ -390,9 +385,15 @@ def install_feitato(root, path):
             raise ValueError('Feitato 同名入口归属冲突，已停止安装：\n  ' + '\n  '.join(conflicts))
         config_path, config_before, config_after = project_role_config(project)
         ignore_paths = install_ignore_paths(project, plan, roles, config_after)
-        ignore_path, ignore_before, ignore_after = project_install_ignores(project, ignore_paths)
         skill_changes = {target: (source, status) for target, (source, status) in plan.items()
                          if status != '已同步'}
+        linked_skills = [target for target, (source, _) in skill_changes.items()
+                         if source is not None and target.is_symlink()]
+        ignore_path = project/'.gitignore'
+        ignore_before = read_regular(ignore_path)
+        ignore_after = ignore_before
+        if not linked_skills:
+            ignore_after = project_install_ignores(project, ignore_paths, ignore_before)
         role_changes = {target: (old, data, status) for target, (old, data, status, _) in roles.items()
                         if status != '已同步'}
         active_skills = sorted(target.name for target, (source, _) in plan.items() if source is not None)
@@ -416,7 +417,7 @@ def install_feitato(root, path):
             changes.append(notice_path)
         if config_before != config_after:
             changes.append(config_path)
-        if ignore_before != ignore_after:
+        if linked_skills or ignore_before != ignore_after:
             changes.append(ignore_path)
         if receipt_before != receipt_after or receipt_claimed is not None:
             changes.append(receipt_path)
@@ -434,7 +435,6 @@ def install_feitato(root, path):
                 expected_files = {target: data for target, (_, data, _) in role_changes.items()}
                 expected_files.update({receipt_path: receipt_after, config_path: config_after})
                 expected_files[notice_path] = notice_after
-                expected_files[ignore_path] = ignore_after
 
                 def should_restore(target):
                     if target not in published:
@@ -451,6 +451,15 @@ def install_feitato(root, path):
 
                 with rollback_on_failure(changes, restore=should_restore):
                     destination.mkdir(exist_ok=True)
+                    # 移开已备份的旧链接，Git 才能按目录路径判定。补规则后再发布 Skill。
+                    for target in linked_skills:
+                        if not target.is_symlink() or not managed(root, target, owned_skills, legacy_install):
+                            raise ValueError(f'Skill 在安装期间出现归属冲突：{target}')
+                        published.add(target)
+                        target.unlink()
+                    if linked_skills:
+                        ignore_after = project_install_ignores(project, ignore_paths, ignore_before)
+                    expected_files[ignore_path] = ignore_after
                     if ignore_before != ignore_after:
                         if read_regular(ignore_path) != ignore_before:
                             raise ValueError(f'项目 .gitignore 在安装期间发生变化：{ignore_path}')

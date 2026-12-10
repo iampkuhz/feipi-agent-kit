@@ -282,6 +282,54 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         repeat = subprocess.run(command, env=self.env, text=True, capture_output=True, check=True, timeout=20)
         self.assertIn('新增 0 · 更新 0 · 移除退役 0 · 跳过 4', repeat.stdout)
 
+    def test_legacy_skill_link_uses_final_directory_ignore_rules(self):
+        kit, _ = self.fixture_kit()
+        relative = '.agents/skills/feitato-mode'
+        original = (
+            b'/.agents/skills/feitato-*/\n/.agents/skills/principle-*/\n'
+            b'/.agents/.install.lock\n/.agents/feitato-install.json\n/.agents/feitato-notices.txt\n'
+            b'/.codex/agents/feitato_worker.toml\n/.codex/agents/feitato_comment_reviewer.toml\n'
+            b'/.codex/config.toml\n'
+        )
+        exact_rule = f'/{relative}/\n'.encode()
+        for negate_directory in (False, True):
+            with self.subTest(negate_directory=negate_directory):
+                project = self.base/('negated' if negate_directory else 'covered')
+                subprocess.run(['git', 'init', '-q', project], env=self.env, check=True)
+                target = project/relative
+                target.parent.mkdir(parents=True)
+                source = kit/'skills/feitato'/target.name
+                target.symlink_to(source)
+                receipt = project/'.agents/feitato-install.json'
+                receipt.write_text(json.dumps({'format': 1, 'native_project_roles': True,
+                                               'roles': {}, 'mcp': {}}))
+                ignore = project/'.gitignore'
+                before = original
+                if negate_directory:
+                    before += f'/{relative}\n!/{relative}/\n'.encode()
+                ignore.write_bytes(before)
+                git = ['git', '-C', project, 'check-ignore', '--no-index', '--']
+                probe = subprocess.run([*git, relative], env=self.env, capture_output=True, timeout=20)
+                self.assertEqual(probe.returncode, 0 if negate_directory else 1, probe.stderr)
+                pending = subprocess.run([kit/'workbench', 'doctor', 'feitato', project], env=self.env,
+                                         capture_output=True, text=True, timeout=20)
+                self.assertEqual(pending.returncode, 1, pending.stdout + pending.stderr)
+                self.assertIn(f'[待更新] {target}', pending.stdout)
+                self.assertEqual(target.readlink(), source)
+                self.assertEqual(ignore.read_bytes(), before)
+
+                expected = before + exact_rule if negate_directory else before
+                for action in ('install', 'doctor', 'install', 'doctor'):
+                    result = subprocess.run([kit/'workbench', action, 'feitato', project], env=self.env,
+                                            capture_output=True, text=True, timeout=20)
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertTrue(target.is_dir())
+                    self.assertFalse(target.is_symlink())
+                    self.assertEqual(ignore.read_bytes(), expected)
+                    subprocess.run([*git, relative + '/SKILL.md'], env=self.env,
+                                   check=True, capture_output=True, timeout=20)
+                    self.assertEqual(json.loads(receipt.read_text())['format'], 2)
+
     def test_existing_rules_and_nonmanaged_configuration_remain_intact(self):
         subprocess.run(['git', 'init', '-q', str(self.project)], env=self.env, check=True)
         kit, _ = self.fixture_kit()
@@ -657,6 +705,13 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         ignore = self.project/'.gitignore'
         ignore_original = b'/build/'
         ignore.write_bytes(ignore_original)
+        target = self.project/'.agents/skills/feitato-mode'
+        source = kit/'skills/feitato'/target.name
+        target.parent.mkdir(parents=True)
+        target.symlink_to(source)
+        receipt = target.parent.parent/'feitato-install.json'
+        receipt_original = json.dumps({'format': 1, 'native_project_roles': True, 'roles': {}, 'mcp': {}}).encode()
+        receipt.write_bytes(receipt_original)
         runner = """
 from pathlib import Path
 import runpy
@@ -685,7 +740,8 @@ runpy.run_path(sys.argv[0], run_name='__main__')
         self.assertIn('正在还原受管文件', result.stderr)
         self.assertEqual(agents.read_bytes(), original)
         self.assertEqual(ignore.read_bytes(), ignore_original)
-        self.assertFalse((self.project/'.agents/skills/feitato-mode').exists())
+        self.assertEqual(target.readlink(), source)
+        self.assertFalse((target.parent/'principle-example').exists())
         self.assertFalse((self.project/'.codex/agents/feitato_worker.toml').exists())
         self.assertFalse((self.project/'.codex/config.toml').exists())
-        self.assertFalse((self.project/'.agents/feitato-install.json').exists())
+        self.assertEqual(receipt.read_bytes(), receipt_original)
