@@ -44,7 +44,7 @@ color_enabled() {
 }
 
 styled() {
-  if color_enabled; then
+  if [[ -n "$1" ]] && color_enabled; then
     printf '\033[%sm%s\033[0m' "$1" "$2"
   else
     printf '%s' "$2"
@@ -57,7 +57,7 @@ status_line() {
   case "$status" in
     installed) label=新增; style='1;32' ;;
     updated) label=更新; style='1;34' ;;
-    skipped) label=跳过; style=2 ;;
+    skipped) label=跳过; style='' ;;
     warning) label=警告; style='1;33' ;;
     failed) label=失败; style='1;31' ;;
     passed) label=通过; style=32 ;;
@@ -75,7 +75,7 @@ heading() {
 }
 
 print_counts() {
-  local installed_style=2 updated_style=2 deleted_style=2 warning_style=2
+  local installed_style='' updated_style='' deleted_style='' warning_style=''
   if [[ "$2" -gt 0 ]]; then installed_style='1;32'; fi
   if [[ "$3" -gt 0 ]]; then updated_style='1;34'; fi
   if [[ "$4" -gt 0 ]]; then deleted_style='1;33'; fi
@@ -86,11 +86,7 @@ print_counts() {
   styled "$updated_style" "更新 $3"
   printf ' · '
   styled "$deleted_style" "删除 $4"
-  printf ' · '
-  styled 2 "保留 $5"
-  printf ' · '
-  styled 2 "跳过 $6"
-  printf ' · '
+  printf ' · 保留 %s · 跳过 %s · ' "$5" "$6"
   styled "$warning_style" "警告 $7"
   printf '\n'
 }
@@ -577,9 +573,9 @@ def belongs_to_repository(entry):
 progress = os.fdopen(3, "w", encoding=sys.stdout.encoding, errors=sys.stdout.errors)
 
 
-def report(label, text, style):
+def report(label, text, style=None):
     badge = f"[{label}]"
-    if os.environ["FEIPI_INSTALL_COLOR"] == "true":
+    if style and os.environ["FEIPI_INSTALL_COLOR"] == "true":
         badge = f"\033[{style}m{badge}\033[0m"
     print(f"  {badge} {text}", file=progress, flush=True)
 
@@ -592,7 +588,7 @@ for entry in sorted(destination.iterdir()):
         continue
     if not belongs_to_repository(entry):
         if entry.name in historical_names:
-            report("保留", f"{entry}（与仓库历史 Skill 同名，无法确认归属）", "2")
+            report("保留", f"{entry}（与仓库历史 Skill 同名，无法确认归属）")
             preserved += 1
         continue
     if entry.is_symlink():

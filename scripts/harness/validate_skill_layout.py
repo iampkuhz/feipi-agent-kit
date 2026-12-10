@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import tempfile
@@ -25,6 +27,37 @@ DEVELOPMENT_REF = re.compile(r"(^|[\s'\"`(])(tests|evals)/|scripts/test\.sh", re
 
 def fail(message: str) -> None:
     raise AssertionError(message)
+
+
+def run_in_terminal(command: list[str], cwd: Path, env: dict[str, str]) -> str:
+    reader, terminal = os.openpty()
+    try:
+        with subprocess.Popen(command, cwd=cwd, env=env, stdout=terminal, stderr=terminal) as installer:
+            os.close(terminal)
+            terminal = None
+            try:
+                output = bytearray()
+                while select.select([reader], [], [], 20)[0]:
+                    try:
+                        chunk = os.read(reader, 8192)
+                    except OSError as error:
+                        if error.errno != errno.EIO:
+                            raise
+                        chunk = b""
+                    if not chunk:
+                        text = output.decode("utf-8").replace("\r\n", "\n")
+                        if installer.wait(timeout=5) != 0:
+                            fail(f"终端安装失败：{text[-1200:]}")
+                        return text
+                    output.extend(chunk)
+                fail("等待终端安装输出超时")
+            finally:
+                if installer.poll() is None:
+                    installer.kill()
+    finally:
+        os.close(reader)
+        if terminal is not None:
+            os.close(terminal)
 
 
 def registry_paths() -> list[Path]:
@@ -212,6 +245,8 @@ def validate_retired_entries(root: Path, link_root: Path, project: Path, env: di
                                     cwd=repo, env=env, text=True, capture_output=True, timeout=60)
             if (result.returncode == 0) != expect_success:
                 fail(f"同步清理验证失败：{command}\n{result.stdout[-1200:]}\n{result.stderr[-1200:]}")
+            if "\x1b[" in result.stdout or "\x1b[" in result.stderr:
+                fail(f"重定向的安装日志含有终端配色：{command}")
             if expect_success:
                 for message in ("目标：", "小计：新增", "总计：新增"):
                     if message not in result.stdout:
@@ -466,6 +501,26 @@ def validate_retired_entries(root: Path, link_root: Path, project: Path, env: di
                 fail(f"当前入口未更新：{destination / moved.name}")
         if not (source_root / "integration/feipi-live-retired/keep.txt").is_file():
             fail("清理旧入口误删了链接指向的源码")
+
+    command, destination, _ = commands[-1]
+    terminal_env = dict(env, TERM="xterm-256color")
+    terminal_env.pop("NO_COLOR", None)
+    renamed_entry.write_text(renamed_entry.read_text(encoding="utf-8") + "\nterminal update\n", encoding="utf-8")
+    output = run_in_terminal(command, repo, terminal_env)
+    expected_lines = (
+        f"  [保留] {destination / unmarked_copy_name}（与仓库历史 Skill 同名，无法确认归属）",
+        f"  [跳过] {moved.name}（内容未变）",
+    )
+    if any(line not in output.splitlines() for line in expected_lines):
+        fail(f"终端中的保留或跳过明细应统一使用默认颜色：\n{output[-1200:]}")
+    if f"\x1b[1;34m[更新]\x1b[0m {renamed.name}" not in output:
+        fail("终端未高亮更新状态")
+    counts = "新增 0 · \x1b[1;34m更新 1\x1b[0m · 删除 0 · 保留 1 · 跳过 2 · 警告 0"
+    for title in ("  小计：", "总计："):
+        if f"\x1b[1m{title}\x1b[0m{counts}" not in output:
+            fail(f"终端汇总配色与状态不一致：{title}\n{output[-1200:]}")
+    if "\x1b[" in run_in_terminal(command, repo, dict(terminal_env, NO_COLOR="1")):
+        fail("NO_COLOR 未关闭终端安装配色")
 
     # 写入失败不能变成成功的“跳过”，也不能损坏现有安装。
     fakebin = root / "failing-copy-bin"

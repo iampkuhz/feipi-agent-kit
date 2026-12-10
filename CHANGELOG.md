@@ -3,6 +3,7 @@
 ## 2026-12-10
 
 - feipi-writing-refine-text v7：周会提纲支持扫读，默认直接交付成稿
+- workbench skills：统一安装明细与汇总的状态配色
 
 ## 2026-12-08
 
