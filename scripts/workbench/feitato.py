@@ -6,14 +6,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tomllib
 from tempfile import TemporaryDirectory
 
 from agent_config import git, installation_lock, project_identity, read_regular, write_atomic
-from rollback import rollback_on_failure
+from rollback import RestoreAction, rollback_on_failure
 from validate_registry import parse_registry
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -23,8 +22,7 @@ from package_skill import (
 
 ROLE_NAMES = ('feitato_worker', 'feitato_comment_reviewer')
 BUNDLE_FORMAT = 2
-INSTALL_IGNORE_PATTERNS = (
-    b'.agents/skills/feitato-*/', b'.agents/skills/principle-*/',
+INSTALL_IGNORE_FILES = (
     b'.agents/.install.lock', b'.agents/feitato-install.json', b'.agents/feitato-notices.txt',
 )
 DEFAULT_ROLE_CONFIG = b'features.multi_agent_v2 = true\n'
@@ -275,25 +273,35 @@ def project_role_config(project):
     raise ValueError(f'无法保留现有 Codex 配置并追加派工能力：{path}')
 
 
-def project_install_ignores(project, roles, config_after):
-    path = project/'.gitignore'
-    original = read_regular(path)
-    content = original or b''
-    existing = {line.rstrip(b' ').removeprefix(b'/')
-                for line in content.removeprefix(b'\xef\xbb\xbf').splitlines()}
-    patterns = list(INSTALL_IGNORE_PATTERNS)
-    patterns.extend(os.fsencode(target.relative_to(project)) for target, (_, _, _, record) in roles.items()
-                    if record and record['managed'])
+def install_ignore_paths(project, plan, roles, config_after):
+    paths = [os.fsencode(target.relative_to(project)) + b'/'
+             for target, (source, _) in plan.items() if source is not None]
+    paths.extend(INSTALL_IGNORE_FILES)
+    paths.extend(os.fsencode(target.relative_to(project)) for target, (_, _, _, record) in roles.items()
+                 if record and record['managed'])
     if config_after == DEFAULT_ROLE_CONFIG:
-        patterns.append(b'.codex/config.toml')
-    missing = [b'/' + pattern for pattern in patterns if pattern.removesuffix(b'/') not in existing
-               and pattern not in existing]
+        paths.append(b'.codex/config.toml')
+    return paths
+
+
+def unignored_install_paths(project, paths):
+    result = subprocess.run(['git', '-C', project, 'check-ignore', '--no-index', '-z', '--stdin'],
+                            input=b'\0'.join(paths) + b'\0', capture_output=True)
+    if result.returncode not in (0, 1):
+        raise ValueError(f'无法检查项目 Git 忽略规则：{os.fsdecode(result.stderr).strip()}')
+    ignored = set(result.stdout.split(b'\0'))
+    return [path for path in paths if path not in ignored]
+
+
+def project_install_ignores(project, paths, original):
+    missing = unignored_install_paths(project, paths)
     if not missing:
-        return path, original, original
+        return original
+    content = original or b''
     newline = b'\r\n' if b'\r\n' in content else b'\n'
     if content and not content.endswith(b'\n'):
         content += newline
-    return path, original, content + newline.join(missing) + newline
+    return content + b''.join(b'/' + target + newline for target in missing)
 
 
 def verify_source_files(root):
@@ -322,7 +330,12 @@ def doctor_feitato(root, path):
     plan = installation_plan(root, destination, set(receipt['skills']), legacy_install)
     notice_path, _, _, notice_status, _ = notices_plan(root, project, receipt, plan)
     config_path, config_before, config_after = project_role_config(project)
-    ignore_path, ignore_before, ignore_after = project_install_ignores(project, roles, config_after)
+    # 链接由 Skill 状态报告待更新或归属冲突。安装器移开旧链接后才能检查最终目录。
+    directory_plan = {target: entry for target, entry in plan.items() if not target.is_symlink()}
+    ignore_paths = install_ignore_paths(project, directory_plan, roles, config_after)
+    ignore_path = project/'.gitignore'
+    ignore_before = read_regular(ignore_path)
+    ignore_after = project_install_ignores(project, ignore_paths, ignore_before)
     issues = [(target, status) for target, (_, status) in plan.items() if status != '已同步']
     role_issues = [(target, status) for target, (_, _, status, _) in roles.items() if status != '已同步']
     pending = issues + role_issues
@@ -351,6 +364,23 @@ def doctor_feitato(root, path):
     return int(bool(pending))
 
 
+def entry_identity(path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return info.st_dev, info.st_ino, info.st_mode
+
+
+def skill_contents(path):
+    # 发布时只移动根目录，子项的身份及修改时间保持不变。
+    contents = {}
+    for item in path.rglob('*'):
+        info = item.lstat()
+        contents[item.relative_to(path)] = (info.st_dev, info.st_ino, info.st_ctime_ns)
+    return contents
+
+
 def install_feitato(root, path):
     destination = project_destination(path)
     project = destination.parent.parent
@@ -370,9 +400,18 @@ def install_feitato(root, path):
         if conflicts:
             raise ValueError('Feitato 同名入口归属冲突，已停止安装：\n  ' + '\n  '.join(conflicts))
         config_path, config_before, config_after = project_role_config(project)
-        ignore_path, ignore_before, ignore_after = project_install_ignores(project, roles, config_after)
+        ignore_paths = install_ignore_paths(project, plan, roles, config_after)
         skill_changes = {target: (source, status) for target, (source, status) in plan.items()
                          if status != '已同步'}
+        original_skills = {target: None if status == '缺失' else entry_identity(target)
+                           for target, (_, status) in skill_changes.items()}
+        linked_skills = [target for target, (source, _) in skill_changes.items()
+                         if source is not None and target.is_symlink()]
+        ignore_path = project/'.gitignore'
+        ignore_before = read_regular(ignore_path)
+        ignore_after = ignore_before
+        if not linked_skills:
+            ignore_after = project_install_ignores(project, ignore_paths, ignore_before)
         role_changes = {target: (old, data, status) for target, (old, data, status, _) in roles.items()
                         if status != '已同步'}
         active_skills = sorted(target.name for target, (source, _) in plan.items() if source is not None)
@@ -396,7 +435,7 @@ def install_feitato(root, path):
             changes.append(notice_path)
         if config_before != config_after:
             changes.append(config_path)
-        if ignore_before != ignore_after:
+        if linked_skills or ignore_before != ignore_after:
             changes.append(ignore_path)
         if receipt_before != receipt_after or receipt_claimed is not None:
             changes.append(receipt_path)
@@ -404,62 +443,90 @@ def install_feitato(root, path):
         if changes:
             with TemporaryDirectory(prefix='.feitato-', dir=destination.parent) as temp:
                 staging = Path(temp)
+                previous = staging/'.previous'
+                previous.mkdir()
+                staged_skills = {}
                 for target, (source, _) in skill_changes.items():
                     if source is None:
                         continue
                     staged = staging/target.name
                     staged.mkdir(mode=0o700)
                     package(root, 'stage', source, staged)
-                published = set()
-                expected_files = {target: data for target, (_, data, _) in role_changes.items()}
-                expected_files.update({receipt_path: receipt_after, config_path: config_after})
-                expected_files[notice_path] = notice_after
-                expected_files[ignore_path] = ignore_after
+                    staged_skills[target] = entry_identity(staged), skill_contents(staged)
+                published_files = {}
 
-                def should_restore(target):
-                    if target not in published:
-                        return False
-                    if target not in expected_files:
-                        return True
+                def publish_file(target, data, mode=None):
+                    def record(temporary):
+                        if mode is not None:
+                            temporary.chmod(mode)
+                        # 在原子替换前记下身份，回执的两次发布都可能是最后一次成功写入。
+                        published_files.setdefault(target, {})[entry_identity(temporary)] = data
+
+                    write_atomic(target, data, before_replace=record)
+
+                def vacate_skill(target):
+                    prior = previous/target.name
+                    expected = None if os.path.lexists(prior) else original_skills[target]
+                    current = entry_identity(target)
+                    if current != expected or (
+                        current is not None and not managed(root, target, owned_skills, legacy_install)
+                    ):
+                        raise ValueError(f'Skill 在安装期间出现归属冲突：{target}')
+                    if current is not None:
+                        target.rename(prior)
+
+                def restore_action(target):
+                    if target in skill_changes:
+                        if target in staged_skills and not (staging/target.name).exists():
+                            try:
+                                identity, contents = staged_skills[target]
+                                if entry_identity(target) == identity and skill_contents(target) == contents:
+                                    return RestoreAction.REPLACE
+                            except OSError:
+                                pass
+                            return RestoreAction.KEEP_BACKUP
+                        if os.path.lexists(previous/target.name):
+                            return RestoreAction.IF_ABSENT
+                        return RestoreAction.SKIP
+                    if target not in published_files:
+                        return RestoreAction.SKIP
+                    publication = published_files[target]
+                    if publication is None:
+                        return RestoreAction.IF_ABSENT
                     try:
-                        content = read_regular(target)
-                        return content == expected_files[target] or (
-                            target == receipt_path and receipt_claimed is not None and content == receipt_claimed
-                        )
-                    except ValueError:
-                        return False
+                        identity = entry_identity(target)
+                        if identity in publication and read_regular(target) == publication[identity]:
+                            return RestoreAction.REPLACE
+                    except (OSError, ValueError):
+                        pass
+                    return RestoreAction.KEEP_BACKUP
 
-                with rollback_on_failure(changes, restore=should_restore):
+                with rollback_on_failure(changes, restore=restore_action):
                     destination.mkdir(exist_ok=True)
+                    # 移开已备份的旧链接，Git 才能按目录路径判定。补规则后再发布 Skill。
+                    for target in linked_skills:
+                        vacate_skill(target)
+                    if linked_skills:
+                        ignore_after = project_install_ignores(project, ignore_paths, ignore_before)
                     if ignore_before != ignore_after:
                         if read_regular(ignore_path) != ignore_before:
                             raise ValueError(f'项目 .gitignore 在安装期间发生变化：{ignore_path}')
                         ignore_mode = ignore_path.stat().st_mode & 0o777 if ignore_before is not None else 0o644
-                        published.add(ignore_path)
-                        write_atomic(ignore_path, ignore_after)
-                        ignore_path.chmod(ignore_mode)
+                        publish_file(ignore_path, ignore_after, ignore_mode)
                         print(f'  {ignore_path.name}', flush=True)
                     receipt_current = receipt_before
                     if receipt_claimed is not None:
                         if read_regular(receipt_path) != receipt_current:
                             raise ValueError(f'安装回执在安装期间发生变化：{receipt_path}')
-                        published.add(receipt_path)
-                        write_atomic(receipt_path, receipt_claimed)
+                        publish_file(receipt_path, receipt_claimed)
                         receipt_current = receipt_claimed
                     if notice_before != notice_after:
                         if read_regular(notice_path) != notice_before:
                             raise ValueError(f'套件许可文件在安装期间发生变化：{notice_path}')
-                        published.add(notice_path)
-                        write_atomic(notice_path, notice_after)
+                        publish_file(notice_path, notice_after)
                         print(f'  {notice_path.name}', flush=True)
                     for target, (source, status) in skill_changes.items():
-                        if os.path.lexists(target) and not managed(root, target, owned_skills, legacy_install):
-                            raise ValueError(f'Skill 在安装期间出现归属冲突：{target}')
-                        published.add(target)
-                        if target.is_symlink():
-                            target.unlink()
-                        elif target.is_dir():
-                            shutil.rmtree(target)
+                        vacate_skill(target)
                         if source is not None:
                             (staging/target.name).replace(target)
                         action, color = INSTALL_STYLES[status]
@@ -467,12 +534,12 @@ def install_feitato(root, path):
                     for target, (old, data, status) in role_changes.items():
                         if read_regular(target) != old:
                             raise ValueError(f'角色在安装期间发生变化：{target}')
-                        published.add(target)
                         if data is None:
+                            published_files[target] = None
                             target.unlink()
                         else:
                             target.parent.mkdir(parents=True, exist_ok=True)
-                            write_atomic(target, data)
+                            publish_file(target, data)
                         action, color = INSTALL_STYLES[status]
                         print(f'  {styled(color, f"[{action}角色]")} {target.stem}', flush=True)
                     if config_before != config_after:
@@ -480,12 +547,14 @@ def install_feitato(root, path):
                             raise ValueError(f'项目 Codex 配置在安装期间发生变化：{config_path}')
                         config_path.parent.mkdir(parents=True, exist_ok=True)
                         config_mode = config_path.stat().st_mode & 0o777 if config_before is not None else 0o600
-                        published.add(config_path)
-                        write_atomic(config_path, config_after)
-                        config_path.chmod(config_mode)
+                        publish_file(config_path, config_after, config_mode)
                     verify_bundle_files(project, roles)
                     if read_regular(ignore_path) != ignore_after:
                         raise ValueError(f'Feitato 忽略规则写入后内容不一致：{ignore_path}')
+                    unignored = unignored_install_paths(project, ignore_paths)
+                    if unignored:
+                        paths = '、'.join(os.fsdecode(target) for target in unignored)
+                        raise ValueError(f'项目 Git 忽略规则未生效：{paths}')
                     if read_regular(notice_path) != notice_after:
                         raise ValueError(f'Feitato 套件许可文件安装字节不一致：{notice_path}')
                     for target, (source, _) in skill_changes.items():
@@ -494,8 +563,7 @@ def install_feitato(root, path):
                     if receipt_current != receipt_after:
                         if read_regular(receipt_path) != receipt_current:
                             raise ValueError(f'安装回执在安装期间发生变化：{receipt_path}')
-                        published.add(receipt_path)
-                        write_atomic(receipt_path, receipt_after)
+                        publish_file(receipt_path, receipt_after)
         totals = []
         for status, (action, color) in INSTALL_STYLES.items():
             count = sum(value == status for _, value in plan.values())
