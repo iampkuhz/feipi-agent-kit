@@ -94,7 +94,7 @@ class ManifestTests(unittest.TestCase):
         text_dir = self.root / "text"; text_dir.mkdir()
         text = text_dir / "voice.txt"; text.write_text("[00:00:01.000 --> 00:00:02.000] 转写证据")
         observed_args = []
-        def run(args, log, timeout):
+        def run(args, log, timeout, env=None):
             observed_args.extend(args)
             return 0, f"mode=whisper\ntext_path={text}\nasr_model=Qwen3-ASR-1.7B-8bit\n".encode()
         m = cm.new_manifest("https://www.bilibili.com/video/BVexample", "bilibili", "video")

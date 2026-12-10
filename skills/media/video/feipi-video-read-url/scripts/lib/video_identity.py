@@ -60,6 +60,23 @@ def url_identity(url):
     return platform, video_id
 
 
+def youtube_single_video_id(url):
+    address = urlsplit(url)
+    if address.scheme not in ("http", "https") or address.username is not None:
+        return ""
+    platform, video_id = url_identity(url)
+    if platform != "YouTube" or not re.fullmatch(r"[A-Za-z0-9_-]{11}", video_id):
+        return ""
+    parts = address.path.strip("/").split("/")
+    if address.hostname == "youtu.be":
+        return video_id if len(parts) == 1 else ""
+    if parts == ["watch"] and len(parse_qs(address.query).get("v", [])) == 1:
+        return video_id
+    if len(parts) == 2 and parts[0] in ("shorts", "embed", "live"):
+        return video_id
+    return ""
+
+
 def read_json(path):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))

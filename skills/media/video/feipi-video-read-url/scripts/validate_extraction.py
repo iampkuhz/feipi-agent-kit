@@ -9,6 +9,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from content_manifest import CHANNELS, MANIFEST, safe_path
+from video_identity import youtube_single_video_id
 
 
 def validate(root):
@@ -23,6 +24,16 @@ def validate(root):
         raise ValueError("invalid_completion_status")
     if m["content_type"] not in ("video", "video_note", "image_note", "unknown"):
         raise ValueError("invalid_content_type")
+    if "continuation" in m:
+        continuation = m["continuation"]
+        video_id = youtube_single_video_id(m["original_url"])
+        if (m["platform"] != "youtube" or m["content_type"] != "video" or m["status"] not in ("blocked", "partial")
+                or not video_id or m["content_id"] != video_id
+                or "youtube_auth_required" not in m["reasons"] or not isinstance(continuation, dict)
+                or set(continuation) != {"action", "language"} or continuation["action"] != "authorize_youtube"
+                or not isinstance(continuation["language"], str)
+                or not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]{0,31}", continuation["language"])):
+            raise ValueError("invalid_youtube_continuation")
     statuses = ("complete", "partial", "blocked", "failed", "pending", "not_applicable", "unavailable")
     for k in CHANNELS:
         if m["channels"].get(k, {}).get("status") not in statuses:

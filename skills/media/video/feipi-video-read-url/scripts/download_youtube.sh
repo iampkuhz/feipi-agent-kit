@@ -66,6 +66,7 @@ YT_CLIENT_TRIED=()
 YT_BOT_HIT=0
 YT_AUTH_RETRY_NOAUTH=0
 YT_AUTH_RETRY_WITH_AUTH=0
+YT_ACCESS_FAILURE=""
 YT_CONNECT_TEST_URL="https://www.youtube.com/generate_204"
 YT_CONNECT_TIMEOUT_SEC=8
 YT_PROXY_SCHEME_DEFAULT="http"
@@ -200,8 +201,11 @@ run_with_client_fallbacks() {
   return 1
 }
 
-# 公开视频优先无认证尝试；遇到需要登录的场景再按需切换到 cookie/profile。
-apply_youtube_auth_mode none
+if [[ "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" == 1 && -n "$AGENT_YOUTUBE_COOKIE_FILE" ]]; then
+  apply_youtube_auth_mode cookie_file
+else
+  apply_youtube_auth_mode none
+fi
 
 build_proxy_url() {
   local port
@@ -344,13 +348,7 @@ fi
 
 print_bot_guidance() {
   echo "检测到可能的 YouTube bot/风控拦截。" >&2
-  echo "处理建议:" >&2
-  echo "1) 临时方式（推荐先试其一）:" >&2
-  echo "   export AGENT_CHROME_PROFILE='chrome:Profile 1'" >&2
-  echo "   export AGENT_YOUTUBE_COOKIE_FILE='/path/to/cookies.txt'" >&2
-  echo "   # cookies.txt 需为 Netscape Cookie File 格式" >&2
-  echo "2) 若同时配置 profile 与 cookie 文件，默认优先 cookie 文件" >&2
-  echo "3) 配置后先执行 dryrun，再重试下载" >&2
+  echo "请按本 Skill 的 YouTube 授权指引查看终态诊断并继续原视频。" >&2
   if [[ ${#YT_CLIENT_TRIED[@]} -gt 1 ]]; then
     printf "client_tried=%s\n" "${YT_CLIENT_TRIED[*]}" >&2
   fi
@@ -360,6 +358,11 @@ print_bot_guidance() {
 yt_common_on_error() {
   local err_file="$1"
   shift
+
+  if [[ "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" == 1 ]]; then
+    YT_ACCESS_FAILURE="$(yt_common_youtube_access_error "$err_file")"
+    if [[ -n "$YT_ACCESS_FAILURE" ]]; then return 1; fi
+  fi
 
   if [[ "$AUTH_SOURCE" != "none" ]] && [[ "$YT_AUTH_RETRY_NOAUTH" -eq 0 ]]; then
     if grep -Eqi "Requested format is not available|Only images are available|n challenge solving failed|Sign in to confirm|confirm you're not a bot|HTTP Error 429|403 Forbidden" "$err_file"; then
@@ -411,6 +414,10 @@ yt_common_on_error() {
     YT_BOT_HIT=1
     print_bot_guidance
   fi
+  YT_ACCESS_FAILURE="$(yt_common_youtube_access_error "$err_file")"
+  if [[ -n "$YT_ACCESS_FAILURE" ]]; then
+    echo "diagnostic_code=$YT_ACCESS_FAILURE" >&2
+  fi
 
   return 1
 }
@@ -433,7 +440,7 @@ run_subtitle_mode() {
     "$URL" || true
 
   subtitle_file="$(yt_common_find_new_subtitle_file "$OUT_DIR" "$marker")"
-  if [[ -z "$subtitle_file" ]]; then
+  if [[ -z "$subtitle_file" && -z "$YT_ACCESS_FAILURE" ]]; then
     # 兜底：拉取全部语言，防止站点语言标签不规范。
     yt_common_try \
       --skip-download \
@@ -447,6 +454,7 @@ run_subtitle_mode() {
   fi
   rm -f "$marker"
 
+  if [[ -n "$YT_ACCESS_FAILURE" && -z "$subtitle_file" ]]; then return 1; fi
   if [[ -z "$subtitle_file" ]]; then
     if [[ "$YT_BOT_HIT" -eq 1 ]]; then
       print_bot_guidance
@@ -469,6 +477,7 @@ run_whisper_mode() {
   if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" "$language" >"$whisper_log" 2>&1; then
     # 标准路径失败，检查是否是格式/下载错误
     if [[ "$(yt_common_last_stage "$whisper_log")" == "media_download" ]] \
+      && [[ "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" != 1 || -z "$(yt_common_youtube_access_error "$whisper_log")" ]] \
       && grep -Eqi "403|HTTP Error|Requested format is not available|Only images" "$whisper_log"; then
       echo "whisper 标准音频下载失败，尝试 format fallback..." >&2
       yt_common_print_diagnostic "$whisper_log" >&2
