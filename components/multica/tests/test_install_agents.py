@@ -20,13 +20,20 @@ path = Path(os.environ['TEST_MULTICA_STATE'])
 state = json.loads(path.read_text())
 assert Path(__file__).name == state.get('cli_name', 'multica')
 args = sys.argv[1:]
+profile = None
 if args[0] == '--profile':
-    assert args[1] == state.get('profile', 'poolab')
+    profile = args[1]
+    assert profile == state.get('profile', 'poolab')
     args = args[2:]
+if 'expected_profile' in state:
+    assert profile == state['expected_profile']
 server = state.get('server_url', 'https://api.multica.ai')
 if args == ['config', 'show']:
     print(f'server_url: {server}')
+    print('token: synthetic-private-config')
     sys.exit(0)
+if state.get('expired'):
+    sys.exit('CLI 模拟敏感错误正文')
 assert args[:2] == ['--server-url', server]
 *args, output, output_format = args[2:]
 assert (output, output_format) == ('--output', 'json')
@@ -94,6 +101,8 @@ class InstallAgentsTest(unittest.TestCase):
         self.catalog.write_text(json.dumps({'schema': 1, 'agents': [legacy]}))
         self.entry = self.root / 'multica-agents'
         self.entry.symlink_to('component/install-agents')
+        self.link = self.root / '.local/bin/multica-agents'
+        self.selection = self.root / '.local/state/multica/agent-install/cli-selection.json'
         self.workspace, self.runtime, self.skill, daemon_id = (str(uuid4()) for _ in range(4))
         self.state_file = self.root / 'platform.json'
         self.save_state({'workspace': self.workspace,
@@ -120,8 +129,11 @@ class InstallAgentsTest(unittest.TestCase):
 
     def command(self, action, *args, expected=0, automatic=False, profile='poolab'):
         scope = [] if automatic else ['--workspace-id', self.workspace, '--runtime-id', self.runtime]
-        result = subprocess.run([str(self.entry), *([action] if action else []),
-                                 *scope, '--profile', profile, *args], env=self.env, cwd=self.root,
+        login = ['--profile', profile] if profile else []
+        return self.invoke(str(self.entry), *([action] if action else []), *scope, *login, *args, expected=expected)
+
+    def invoke(self, command, *args, expected=0, cwd=None, env=None):
+        result = subprocess.run([command, *args], env=env if env is not None else self.env, cwd=cwd or self.root,
                                 capture_output=True, text=True, timeout=20)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result
@@ -187,20 +199,105 @@ class InstallAgentsTest(unittest.TestCase):
         state = self.state()
         self.save_state({**state, 'no_current_workspace': True, 'daemon': {'status': 'stopped'}})
         self.assertIn('Poolab', self.command(None, automatic=True, expected=1).stderr)
-        self.command(None, '--setup', automatic=True)
-        self.command(None, '--setup', automatic=True)
+        self.invoke('./multica-agents', '--setup')
+        self.invoke('./multica-agents', '--setup')
         self.assertEqual(self.state()['writes'], [])
-        command = self.root / '.local/bin/multica-agents'
-        self.assertEqual(command.resolve(), (self.component / 'install-agents').resolve())
+        self.assertFalse(self.selection.parent.exists())
+        self.assertEqual(self.link.resolve(), (self.component / 'install-agents').resolve())
         outside = self.root / 'outside'
         outside.mkdir()
-        env = {**self.env, 'PATH': str(command.parent) + os.pathsep + self.env['PATH']}
+        env = {**self.env, 'PATH': str(self.link.parent) + os.pathsep + self.env['PATH']}
         for reference in ('我的工作区', 'test-space'):
-            result = subprocess.run(['multica-agents', '--workspace', reference, '--runtime', 'Poolab'],
-                                    cwd=outside, env=env, capture_output=True, text=True, timeout=20)
-            self.assertEqual(result.returncode, 0, result.stderr)
+            result = self.invoke('multica-agents', '--workspace', reference, '--runtime', 'Poolab', cwd=outside, env=env)
             self.assertIn('我的工作区', result.stdout)
         self.assertEqual(self.state()['writes'], ['create'])
+
+    def test_setup_remembers_cli_and_profile_from_two_other_directories(self):
+        desktop = self.root / 'Desktop CLI' / 'multica'
+        desktop.parent.mkdir()
+        cli = self.root / 'multica'
+        shutil.copy2(cli, desktop)
+        cli.write_text('#!/bin/sh\nprintf "server_url: \\n"\n')
+        state = {**self.state(), 'expected_profile': 'poolab'}
+        self.save_state(state)
+        first, second = self.root / 'outside first', self.root / 'outside second'
+        first.mkdir()
+        second.mkdir()
+        env = {**self.env, 'PATH': str(self.link.parent) + os.pathsep + self.env['PATH']}
+        selected = {**env, 'MULTICA_CLI_BIN': str(desktop.relative_to(self.root))}
+        self.invoke('./multica-agents', '--setup', env=env)
+        failed = self.invoke('multica-agents', '--preview', cwd=first, env=env, expected=1)
+        self.assertIn('无法从 CLI 配置读取服务地址', failed.stderr)
+        self.assertFalse(self.selection.exists())
+
+        self.invoke('./multica-agents', '--setup', '--profile', 'poolab', env=selected)
+        saved = self.selection.read_bytes()
+        self.assertNotIn(b'synthetic-private-config', saved)
+        value = json.loads(saved)
+        self.assertEqual(set(value), {'cli', 'profile', 'server_digest'})
+        self.assertEqual((value['cli'], value['profile']), (str(desktop.resolve()), 'poolab'))
+        self.assertRegex(value['server_digest'], r'^[0-9a-f]{64}$')
+        self.assertEqual(self.selection.stat().st_mode & 0o777, 0o600)
+        self.assertIn('创建', self.invoke('multica-agents', '--preview', cwd=first, env=env).stdout)
+        self.assertEqual(list(self.selection.parent.iterdir()), [self.selection])
+        self.assertEqual(self.state(), state)
+        self.invoke('multica-agents', cwd=first, env=env)
+        self.assertIn('已同步', self.invoke('multica-agents', cwd=second, env=env).stdout)
+        self.assertEqual(self.state()['writes'], ['create'])
+        self.invoke('multica-agents', '--setup', cwd=second, env=env)
+        self.assertEqual(self.selection.read_bytes(), saved)
+
+        installed = self.state()
+        self.save_state({**installed, 'expired': True})
+        failure = self.invoke('multica-agents', '--preview', cwd=second, env=env, expected=1)
+        self.assertIn('--setup --profile', failure.stderr)
+        self.assertNotIn('CLI 模拟敏感错误正文', failure.stderr)
+        self.save_state({**installed, 'server_url': 'https://other.example.test'})
+        failure = self.invoke('multica-agents', '--preview', cwd=second, env=env, expected=1)
+        self.assertIn('服务地址发生变化', failure.stderr)
+        removed = desktop.resolve()
+        desktop.unlink()
+        failure = self.invoke('multica-agents', '--preview', cwd=second, env=env, expected=1)
+        self.assertIn(str(removed), failure.stderr)
+        self.assertIn('MULTICA_CLI_BIN', failure.stderr)
+        self.assertEqual(self.selection.read_bytes(), saved)
+
+    def test_setup_keeps_working_selection_when_reselected_profile_is_expired(self):
+        healthy = self.state()
+        self.save_state({**healthy, 'no_current_workspace': True, 'workspaces': []})
+        self.invoke('./multica-agents', '--setup', '--profile', 'poolab')
+        saved = self.selection.read_bytes()
+        self.save_state(healthy)
+
+        alternate = self.root / 'other-cli'
+        shutil.copy2(self.root / 'multica', alternate)
+        expired_state = self.root / 'expired.json'
+        expired_state.write_text(json.dumps({
+            **healthy, 'cli_name': alternate.name, 'profile': 'stale', 'expected_profile': 'stale', 'expired': True,
+        }))
+        failed = self.invoke('./multica-agents', '--setup', '--profile', 'stale', expected=1,
+                             env={**self.env, 'MULTICA_CLI_BIN': str(alternate),
+                                  'TEST_MULTICA_STATE': str(expired_state)})
+        self.assertIn('workspace list 失败', failed.stderr)
+        self.assertNotIn('CLI 模拟敏感错误正文', failed.stderr)
+        self.assertEqual(self.selection.read_bytes(), saved)
+
+        outside = self.root / 'outside after selection'
+        outside.mkdir()
+        env = {**self.env, 'PATH': str(self.link.parent) + os.pathsep + self.env['PATH']}
+        result = self.invoke('multica-agents', '--preview', cwd=outside, env=env)
+        self.assertIn('创建', result.stdout)
+        self.assertEqual(self.state(), healthy)
+
+    def test_setup_writes_nothing_in_preview_or_task_context(self):
+        self.invoke('./multica-agents', '--setup', '--profile', 'poolab', '--preview', expected=1)
+        for scope in ({'MULTICA_AGENT_ID': str(uuid4())}, {'MULTICA_TASK_ENV_FILE': str(self.root / 'task.env')},
+                      {'MULTICA_TOKEN': 'mat_synthetic'}):
+            result = self.invoke('./multica-agents', '--setup', '--profile', 'poolab',
+                                 env={**self.env, **scope}, expected=1)
+            self.assertIn('登录终端', result.stderr)
+        self.assertFalse(self.link.exists())
+        self.assertFalse(self.selection.parent.exists())
 
     def test_interactive_choice_of_runtime(self):
         state = self.state()
@@ -242,10 +339,16 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertIn('更新后的角色指令。', agent['instructions'])
 
     def test_compatible_cli_and_named_profile_isolate_install_receipts(self):
+        public = self.root / 'cloud-cli'
         alternate = self.root / 'alternate-cli'
+        shutil.copy2(self.root / 'multica', public)
         shutil.copy2(self.root / 'multica', alternate)
         initial = self.state()
-        self.command('install')
+        self.save_state({**initial, 'cli_name': public.name, 'expected_profile': 'poolab'})
+        self.invoke('./multica-agents', '--setup', '--profile', 'poolab',
+                    env={**self.env, 'MULTICA_CLI_BIN': str(public)})
+        saved = self.selection.read_bytes()
+        self.command('install', profile=None)
         public_agent = next(iter(self.state()['agents']))
         receipts = self.root / '.local/state/multica/agent-install'
         public_receipt = receipts / self.workspace / (self.runtime + '.json')
@@ -253,7 +356,7 @@ class InstallAgentsTest(unittest.TestCase):
 
         alternate_server = 'https://ant.example.test'
         alternate_state = self.root / 'alternate.json'
-        initial.update(server_url=alternate_server, profile='ant', cli_name=alternate.name)
+        initial.update(server_url=alternate_server, profile='ant', cli_name=alternate.name, expected_profile='ant')
         initial['daemon'].update(server_url=alternate_server, profile='ant')
         alternate_state.write_text(json.dumps(initial))
         public_env = self.env
@@ -269,7 +372,34 @@ class InstallAgentsTest(unittest.TestCase):
         self.env['MULTICA_SERVER_URL'] = 'wss://ant.example.test/ws'
         self.assertIn('已同步', self.command(None, automatic=True, profile='ant').stdout)
         self.assertEqual(json.loads(alternate_state.read_text())['writes'], ['create'])
-        self.env = public_env
+        self.assertEqual(self.selection.read_bytes(), saved)
+
+        installed = json.loads(alternate_state.read_text())
+        alternate_state.write_text(json.dumps({**installed, 'expected_profile': None}))
+        self.env.pop('MULTICA_SERVER_URL')
+        self.assertIn('已同步', self.command('plan', profile=None).stdout)
+        alternate_state.write_text(json.dumps({**installed, 'cli_name': 'multica'}))
+        del self.env['MULTICA_CLI_BIN']
+        self.assertIn('已同步', self.command('plan', profile='ant').stdout)
+        alternate_state.write_text(json.dumps({**installed, 'cli_name': 'multica', 'expected_profile': None}))
+        self.env['MULTICA_SERVER_URL'] = alternate_server
+        self.assertIn('已同步', self.command('plan', profile=None).stdout)
+        self.assertEqual(self.selection.read_bytes(), saved)
+        self.assertEqual(json.loads(alternate_state.read_text())['writes'], ['create'])
+
+        alternate_state.write_text(json.dumps(installed))
+        self.env.update(MULTICA_CLI_BIN=str(alternate), MULTICA_SERVER_URL='https://api.multica.ai')
+        self.invoke('./multica-agents', '--setup', '--profile', 'ant', expected=1)
+        self.assertEqual(self.selection.read_bytes(), saved)
+        self.env.pop('MULTICA_SERVER_URL')
+        self.invoke('./multica-agents', '--setup', '--profile', 'ant')
+        self.assertEqual(json.loads(self.selection.read_text())['profile'], 'ant')
+        self.assertEqual(json.loads(self.selection.read_text())['cli'], str(alternate))
+        del self.env['MULTICA_CLI_BIN']
+        self.assertIn('已同步', self.command('plan', automatic=True, profile=None).stdout)
+        self.assertEqual(json.loads(alternate_state.read_text())['writes'], ['create'])
+        self.assertEqual(json.loads(public_receipt.read_text()), {'codex-builder': public_agent})
+        self.env = {**public_env, 'MULTICA_CLI_BIN': str(public)}
         self.assertIn('已同步', self.command(None).stdout)
         self.assertEqual(self.state()['writes'], ['create'])
 

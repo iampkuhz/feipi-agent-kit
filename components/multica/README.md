@@ -17,13 +17,22 @@ Multica Cloud 提供平台服务。Mac 上的 daemon 执行绑定到本机的任
 multica-agents
 ```
 
+要让全局命令记住已登录的原生 CLI 和命名 profile，在 Kit 根目录显式选择一次。CLI 路径含空格时保留引号。
+
+```bash
+MULTICA_CLI_BIN="/path/to/native/multica" ./multica-agents --setup --profile cloud
+multica-agents --preview
+```
+
+默认安装只建立命令链接。显式选择时，安装器先用所选 CLI 和 profile 读取工作区列表。读取成功后，在 `~/.local/state/multica/agent-install/` 保存 CLI 的绝对路径、选中的 profile 和服务地址的校验值。读取失败时保留已保存的选择。登录与凭据由原生 CLI 管理。CLI 消失、登录失效或服务地址改变时，先用原生 CLI 核对配置，再按上面的命令重新选择。
+
 默认使用 CLI 当前的工作区，优先选本机注册的匹配 runtime。需要选择时，终端会列出候选及序号。也可像下方示例一样，输入网页工作区切换菜单里的名称，以及「Runtimes」页面上的机器名或 runtime 名。
 
 ```bash
 multica-agents --workspace "我的工作区" --runtime "Poolab"
 ```
 
-已登录的 AntMultica CLI 若提供相同的配置、工作区、runtime、Agent 和 Skill 命令，可共用这套安装入口和角色声明。用 `MULTICA_CLI_BIN` 选择兼容 CLI，用 `--profile` 选择它已登录的配置。命令从该 profile 读取服务地址。已有 CLI 环境指定了 `MULTICA_SERVER_URL` 时，沿用该地址。
+已登录的 AntMultica CLI 若提供相同的配置、工作区、runtime、Agent 和 Skill 命令，可共用这套安装入口和角色声明。单次调用显式指定 `MULTICA_CLI_BIN`、`--profile` 或 `MULTICA_SERVER_URL` 中任一项时，本次从显式参数和原生 CLI 默认值解析连接。切换平台时可像下方示例一样同时提供 CLI 和 profile。已有环境指定了 `MULTICA_SERVER_URL` 时，它优先于 CLI 配置中的服务地址。
 
 ```bash
 MULTICA_CLI_BIN=/path/to/ant-multica multica-agents --profile ant --preview
