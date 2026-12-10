@@ -78,8 +78,76 @@ class ReadingPageTests(unittest.TestCase):
         self.assertIn("只取得前两分钟。", page)
         self.assertIn('<dt lang="en">Input</dt><dd>输入</dd>', page)
         self.assertIn("底部小字无法确认。", page)
-        self.assertEqual(page.count(f'src="data:image/png;base64,{PIXEL}"'), 2)
-        self.assertNotIn("frame.png", page)
+        self.assertEqual(page.count(f'src="data:image/png;base64,{PIXEL}"'), 1)
+        self.assertIn(f'href="data:image/png;base64,{PIXEL}" download="frame.png"', page)
+        self.assertNotIn('<div class="timed-illustration">', page)
+
+    def test_figure_renders_one_original_with_chinese_explanation(self):
+        (self.root / 'diagram & notes.png').write_bytes(base64.b64decode(PIXEL))
+        self.document["blocks"].append({
+            "type": "figure", "original": "diagram & notes.png", "alt": {"en": "Chart", "zh": "统计图"},
+            "caption": {"en": "The source caption", "zh": "来源图注"},
+            "explanation": ["先看 ", {"kind": "strong", "text": "<右边>"}],
+            "labels": [{"en": "Rate", "zh": "速率"}],
+        })
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.output.read_text(encoding="utf-8")
+        self.assertEqual(page.count("<img "), 1)
+        self.assertIn('<img src="data:image/png;base64,', page)
+        self.assertIn(f'href="data:image/png;base64,{PIXEL}" download="diagram &amp; notes.png"', page)
+        self.assertIn('<p class="figure-explanation">先看 <strong>&lt;右边&gt;</strong></p>', page)
+        self.assertIn('<figcaption><p lang="en">The source caption</p><p>来源图注</p>', page)
+        self.assertIn('<dt lang="en">Rate</dt><dd>速率</dd>', page)
+        self.assertIn('<details class="figure-controls">', page)
+
+    def test_existing_explicit_translation_keeps_both_images(self):
+        for name in ("original.png", "translated.png"):
+            (self.root / name).write_bytes(base64.b64decode(PIXEL))
+        self.document["blocks"].append({
+            "type": "figure", "original": "original.png", "translated": "translated.png",
+            "alt": {"en": "Chart", "zh": "统计图"},
+        })
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.output.read_text(encoding="utf-8")
+        self.assertEqual(page.count("<img "), 2)
+        self.assertIn('lang="en" alt="Chart"', page)
+        self.assertIn('alt="统计图"', page)
+        self.assertIn("英文原图", page)
+        self.assertIn("中文译图", page)
+
+    def test_frame_within_adjacent_transcript_can_share_a_reading_group(self):
+        (self.root / "frame.png").write_bytes(base64.b64decode(PIXEL))
+        self.document["source"] = {
+            "kind": "video", "scope": "full", "label": "测试视频", "text_origin": "字幕",
+        }
+        transcript = {"type": "transcript", "en": "An example.", "zh": "示例。", "start_ms": 10_000, "end_ms": 20_000}
+        keyframe = {"type": "figure", "original": "frame.png", "alt": {"en": "Chart", "zh": "统计图"},
+                    "url": "https://example.org/watch?t=15"}
+        for at_ms, end, grouped in ((10_000, 20_000, True), (15_000, 20_000, True),
+                                    (20_000, 20_000, False), (15_000, None, False)):
+            with self.subTest(at_ms=at_ms, end=end):
+                text = dict(transcript, end_ms=end) if end is not None else {
+                    key: value for key, value in transcript.items() if key != "end_ms"
+                }
+                self.document["blocks"] = [text, dict(keyframe, at_ms=at_ms)]
+                result = self.render()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                page = self.output.read_text(encoding="utf-8")
+                self.assertEqual('<div class="timed-illustration">' in page, grouped)
+                self.assertIn('href="https://example.org/watch?t=15"', page)
+                self.assertLess(page.index("An example."), page.index("<img "))
+
+    def test_explanation_does_not_replace_bilingual_body(self):
+        (self.root / "diagram.png").write_bytes(base64.b64decode(PIXEL))
+        self.document["blocks"] = [{
+            "type": "figure", "original": "diagram.png", "alt": {"en": "Chart", "zh": "统计图"}, "explanation": "对照两条曲线。",
+        }]
+        result = self.render()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("需要含有英文与中文的正文块", result.stderr)
+        self.assertFalse(self.output.exists())
 
     def test_bad_image_invalid_links_and_missing_fields_preserve_existing_html(self):
         self.output.write_text("既有阅读页", encoding="utf-8")

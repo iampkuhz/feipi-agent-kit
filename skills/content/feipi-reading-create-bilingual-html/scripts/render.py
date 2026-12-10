@@ -134,30 +134,52 @@ def image_uri(root, name):
     return f"data:image/{media};base64,{encoded}"
 
 
-def figure(block, root):
-    fields(block, "type original alt", "translated caption labels note at_ms url")
+def figure(block, root, time):
+    fields(block, "type original alt", "translated caption explanation labels note at_ms url")
     original = image_uri(root, block["original"])
-    translated = image_uri(root, block["translated"]) if "translated" in block else original
-    alts = pair(block["alt"], plain)
-    captions = pair(block["caption"]) if "caption" in block else ("", "")
-    localized = []
+    alt_en, alt_zh = pair(block["alt"], plain)
+    images = [f'<img src="{original}" alt="{alt_zh}" loading="lazy" decoding="async">']
+    if "translated" in block:
+        translated = image_uri(root, block["translated"])
+        images = [
+            f'<div><img src="{original}" lang="en" alt="{alt_en}" loading="lazy" decoding="async"><span>英文原图</span></div>',
+            f'<div><img src="{translated}" alt="{alt_zh}" loading="lazy" decoding="async"><span>中文译图</span></div>',
+        ]
+    filename = plain(Path(block["original"]).name)
+    controls = (
+        '<details class="figure-controls"><summary>'
+        '<span class="figure-closed">放大图示</span><span class="figure-open">收起图示</span>'
+        '</summary>'
+        f'<a href="{original}" download="{filename}">下载原图</a></details>'
+    )
+    annotations = []
+    if "caption" in block:
+        en, zh = pair(block["caption"])
+        annotations.extend((f'<p lang="en">{en}</p>', f"<p>{zh}</p>"))
+    if "explanation" in block:
+        annotations.append(f'<p class="figure-explanation">{inline(block["explanation"])}</p>')
     if "labels" in block:
-        for value in array(block["labels"]):
-            en, zh = pair(value)
-            localized.append(f'<div><dt lang="en">{en}</dt><dd>{zh}</dd></div>')
-    labels = '<dl class="labels">' + "".join(localized) + "</dl>" if localized else ""
-    note = f'<p class="note">{plain(block["note"])}</p>' if "note" in block else ""
-    results = []
-    for side, source in enumerate((original, translated)):
-        caption = captions[side]
-        if side == 1:
-            caption += labels + note
-        reuse = ' class="reused-image"' if side == 1 and "translated" not in block else ""
-        body = f'<img{reuse} src="{source}" alt="{alts[side]}" loading="lazy" decoding="async">'
-        if caption:
-            body += f"<figcaption>{caption}</figcaption>"
-        results.append(f"<figure>{body}</figure>")
-    return results
+        labels = [pair(value) for value in array(block["labels"])]
+        if labels:
+            entries = "".join(f'<div><dt lang="en">{en}</dt><dd>{zh}</dd></div>' for en, zh in labels)
+            annotations.append(f'<dl class="labels">{entries}</dl>')
+    if "note" in block:
+        annotations.append(f'<p class="note">{plain(block["note"])}</p>')
+    caption = "<figcaption>" + "".join(annotations) + "</figcaption>" if annotations else ""
+    comparison = " comparison" if len(images) == 2 else ""
+    return (f'<figure class="reading-figure"><div class="figure-media">{time}'
+            f'<div class="figure-images{comparison}" role="region" aria-label="图示" tabindex="0">{"".join(images)}</div>'
+            f'{controls}</div>{caption}</figure>')
+
+
+def accompanies_transcript(block, timestamp, previous):
+    return (
+        block["type"] == "figure"
+        and timestamp is not None
+        and previous["type"] == "transcript"
+        and previous["start_ms"] <= timestamp < previous.get("end_ms", previous["start_ms"])
+        and not {"translated", "caption", "explanation", "labels", "note"}.intersection(block)
+    )
 
 
 def table(block):
@@ -226,7 +248,7 @@ def render_block(block, root, index):
         if "url" in block and start is None:
             raise ValueError("关键帧跳转链接需要 at_ms")
         prefix = time_label(start, block.get("url")) if start is not None else ""
-        return row(*figure(block, root), prefix=prefix), "", start
+        return figure(block, root, prefix), "", start
     raise ValueError(f"不支持的块类型 {kind}")
 
 
@@ -265,11 +287,15 @@ def render(document, root):
                 last_time = start
             if link:
                 links.append(link)
-            content.append(fragment)
+            if index > 1 and accompanies_transcript(block, start, blocks[index - 2]):
+                content[-1] = f'<div class="timed-illustration">{content[-1]}{fragment}</div>'
+            else:
+                content.append(fragment)
         except (OSError, TypeError, ValueError) as error:
             raise ValueError(f"blocks[{index - 1}]：{error}") from error
     text_types = ("paragraph", "quote", "list", "table", "transcript")
-    if not any(block["type"] in text_types or "explanation" in block for block in blocks):
+    if not any(block["type"] in text_types or
+               (block["type"] == "code" and "explanation" in block) for block in blocks):
         raise ValueError("需要含有英文与中文的正文块")
     nav = '<nav aria-label="章节"><ul>' + "".join(f"<li>{link}</li>" for link in links) + "</ul></nav>" if len(links) > 1 else ""
     template = Template((ASSETS / "reading.html").read_text(encoding="utf-8"))

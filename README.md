@@ -39,7 +39,7 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 | [feitato-control-ui](skills/feitato/feitato-control-ui/SKILL.md) / [feitato-control-cli](skills/feitato/feitato-control-cli/SKILL.md) | 在获准的实际界面或交互终端验证行为，仅项目级显式启用 |
 | [feipi-multica-manage-tasks](skills/collaboration/feipi-multica-manage-tasks/SKILL.md) | 本机 CLI 管理项目与资源；任务记录、派发、交接与验收。[设计依据](docs/multica-project-skill.md) |
 | `feipi-video-read-url` | 视频 URL 取证、本地音视频提取与总结、覆盖复核；领域流程由调用方维护 |
-| [feipi-reading-create-bilingual-html](skills/content/feipi-reading-create-bilingual-html/SKILL.md) | 将英文文章和视频做成离线中英对照 HTML，保留配图、关键帧和时间锚点 |
+| [feipi-reading-create-bilingual-html](skills/content/feipi-reading-create-bilingual-html/SKILL.md) | 将英文文章和视频做成离线中英对照 HTML，保留原图、图解、关键帧和时间锚点 |
 | [feipi-image-localize-text](skills/media/feipi-image-localize-text/SKILL.md) | 局部汉化图表、截图或视频帧，保留原图、数据与图形结构 |
 | `feipi-xiaohongshu-read-note` | 小红书图文/视频笔记、顺序原图与独立来源证据提取（依赖同级视频 skill） |
 | `feipi-mermaid-generate-diagram` | Mermaid 六类图、通用语法与本地渲染验收 |
