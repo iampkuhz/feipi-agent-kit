@@ -8,7 +8,6 @@ from pathlib import Path
 import shutil
 import sys
 import tempfile
-from urllib.parse import urlsplit
 
 SCRIPTS = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS / "lib"))
@@ -16,6 +15,7 @@ from content_manifest import (artifact, channel, diagnostic, finish, new_manifes
                               prepare_output, public_env, resolve_media, run_logged, safe_path, write_json)
 from extract_frames import extract_frames
 from validate_extraction import validate
+from video_identity import youtube_single_video_id
 from youtube_credentials import cookie_file_text
 
 
@@ -48,8 +48,11 @@ def collect_text(text_source, root, manifest, mode="auto", env=None):
             channel(manifest, "subtitles", "unavailable", reason)
             channel(manifest, "asr", "unavailable", reason)
             if reason == "youtube_auth_required":
-                language = (os.environ if env is None else env).get("AGENT_VIDEO_LANGUAGE") or "zh"
-                manifest["continuation"] = {"action": "authorize_youtube", "language": language}
+                video_id = youtube_single_video_id(manifest["original_url"])
+                if video_id and manifest["content_id"] in (None, video_id):
+                    manifest["content_id"] = video_id
+                    language = (os.environ if env is None else env).get("AGENT_VIDEO_LANGUAGE") or "zh"
+                    manifest["continuation"] = {"action": "authorize_youtube", "language": language}
             return reason
         subtitle_logs = list((root / "text").glob("*/logs/*subtitle*.log"))
         whisper_logs = list((root / "text").glob("*/logs/*whisper*.log"))
@@ -93,10 +96,9 @@ def resume_youtube(url, base_dir, output_dir):
     base = Path(base_dir).expanduser().resolve()
     manifest = validate(base)
     continuation = manifest.get("continuation", {})
-    address = urlsplit(url)
-    if (platform(url) != "youtube" or address.scheme not in ("http", "https") or address.username is not None
-            or manifest["platform"] != "youtube" or manifest["original_url"] != url
-            or continuation.get("action") != "authorize_youtube"):
+    video_id = youtube_single_video_id(url)
+    if (not video_id or manifest["platform"] != "youtube" or manifest["original_url"] != url
+            or manifest["content_id"] != video_id or continuation.get("action") != "authorize_youtube"):
         raise ValueError("youtube_resume_source_or_state_mismatch")
     cookie = cookie_file_text(os.environ.get("AGENT_YOUTUBE_COOKIE_FILE"))
     # yt-dlp 会写回 Cookie 文件。只把本轮副本交给它，公开元数据和抽帧继续使用匿名环境。
@@ -117,7 +119,7 @@ def resume_youtube(url, base_dir, output_dir):
         env = public_env()
         env["AGENT_YOUTUBE_COOKIE_FILE"] = str(temporary_cookie)
         env["AGENT_VIDEO_LANGUAGE"] = continuation["language"]
-        collect_text(address._replace(scheme="https").geturl(), root, manifest, env=env)
+        collect_text(f"https://www.youtube.com/watch?v={video_id}", root, manifest, env=env)
     return root, manifest
 
 

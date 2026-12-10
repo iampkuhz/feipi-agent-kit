@@ -117,12 +117,14 @@ class ReliabilityTests(unittest.TestCase):
 cookie=""
 output=""
 languages=""
+request=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --cookies) cookie="$2"; shift ;;
     --output) output="$2"; shift ;;
     --sub-langs) languages="$2"; shift ;;
     --cookies-from-browser) exit 6 ;;
+    https://*) request="$1" ;;
   esac
   shift
 done
@@ -132,6 +134,7 @@ if [[ -z "$cookie" ]]; then
 fi
 printf '%s\n' "$cookie" >> "$AUTH_CALLS"
 [[ "$languages" == 'en.*' ]] || exit 7
+[[ "$request" == 'https://www.youtube.com/watch?v=example0001' ]] || exit 8
 if ! grep -q 'fixture-private-value' "$cookie"; then
   echo 'ERROR: [youtube] Login required' >&2; exit 1
 fi
@@ -149,7 +152,7 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         trace = self.root / "auth-calls"
         options = dict(self.env, AUTH_CALLS=str(trace), AGENT_YOUTUBE_COOKIE_FILE=str(cookie),
                        AGENT_CHROME_PROFILE="unused-profile", AGENT_VIDEO_PROXY_PORT="", AGENT_VIDEO_LANGUAGE="en")
-        url = "https://www.youtube.com/watch?v=example001"
+        url = "https://www.youtube.com/watch?v=example0001&list=fixture"
         base = self.root / "blocked"
 
         def invoke(source, output, *args, **overrides):
@@ -162,11 +165,20 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         blocked = invoke(url, base)
         self.assertEqual(blocked.returncode, 1, blocked.stderr)
         self.assertIn("status=blocked", blocked.stdout)
+        self.assertEqual(manifest(base)["content_id"], "example0001")
         self.assertEqual(manifest(base)["continuation"], {"action": "authorize_youtube", "language": "en"})
         self.assertIn("youtube_auth_required", manifest(base)["reasons"])
         self.assertFalse(trace.exists())
 
         recovered = self.root / "recovered"
+        playlist_url = "https://www.youtube.com/playlist?list=fixture&v=example0001"
+        playlist = self.root / "playlist"
+        result = invoke(playlist_url, playlist)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertNotIn("continuation", manifest(playlist))
+        rejected = invoke(playlist_url, recovered, "--resume-from", str(playlist))
+        self.assertIn("youtube_resume_source_or_state_mismatch", rejected.stderr)
+        self.assertFalse(trace.exists())
         wrong = invoke(url + "2", recovered, "--resume-from", str(base))
         self.assertIn("youtube_resume_source_or_state_mismatch", wrong.stderr)
         missing = invoke(url, recovered, "--resume-from", str(base), AGENT_YOUTUBE_COOKIE_FILE="")
