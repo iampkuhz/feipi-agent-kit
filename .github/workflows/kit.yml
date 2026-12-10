@@ -21,6 +21,10 @@ jobs:
           python-version: '3.12'
       - name: 检查仓库和 Skill
         run: bash scripts/harness/doctor.sh
+      - name: 验证双语阅读页和英文字幕选轨
+        run: |
+          bash skills/content/feipi-reading-create-bilingual-html/tests/run.sh
+          python3 -m unittest discover -s skills/media/video/feipi-video-read-url/tests -p test_reliability.py
       - name: 验证 Feitato 安装回归
         run: python3 -m unittest discover -s tests/workbench -p test_feitato.py
       - name: 验证 Multica Agent 安装入口

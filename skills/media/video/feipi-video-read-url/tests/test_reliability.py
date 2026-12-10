@@ -86,6 +86,29 @@ class ReliabilityTests(unittest.TestCase):
         result = self.shell('yt_common_subtitle_to_text "$1" "$2"', source, target)
         return result, target
 
+    def test_english_subtitles_prefer_original_and_do_not_fall_back_to_chinese(self):
+        marker = self.root / "marker"
+        marker.touch()
+        os.utime(marker, (1, 1))
+        chinese = self.root / "video.zh.vtt"
+        automatic = self.root / "video.ai-en.vtt"
+        english = self.root / "video.en.vtt"
+        original = self.root / "video.en-orig.vtt"
+        command = 'yt_common_find_new_subtitle_file "$1" "$2"'
+        for path in (chinese, automatic, english, original):
+            path.touch()
+        options = dict(self.env, AGENT_VIDEO_LANGUAGE="en")
+        for expected in (original, english, automatic):
+            result = self.shell(command, self.root, marker, env=options)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout.strip(), str(expected))
+            expected.unlink()
+        result = self.shell(command, self.root, marker, env=options)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        result = self.shell(command, self.root, marker, env=dict(self.env, AGENT_VIDEO_LANGUAGE=""))
+        self.assertEqual(result.stdout.strip(), str(chinese))
+
     def test_bad_utf8_keeps_last_cue(self):
         result, target = self.convert(
             b"1\n00:00:00,000 --> 00:00:01,000\nfirst\n\n"

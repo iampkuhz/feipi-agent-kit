@@ -131,9 +131,10 @@ def main():
     logs = root / "logs"
     logs.mkdir(exist_ok=True)
     log = logs / "local-whisper.log"
+    language = os.environ.get("AGENT_VIDEO_LANGUAGE") or "auto"
     with log.open("w") as target:
         result = subprocess.run([sys.executable, str(HERE / "omlx_transcribe.py"), str(audio), str(prefix),
-                                 "auto"], stdout=target, stderr=subprocess.STDOUT)
+                                 language], stdout=target, stderr=subprocess.STDOUT)
     if result.returncode:
         print(f"failure_stage=transcription\nfailure_log={log}", file=sys.stderr)
         # 客户端只输出状态和认证来源，绝不回显服务错误体或密钥。

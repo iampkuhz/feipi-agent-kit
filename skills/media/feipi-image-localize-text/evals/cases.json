@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "skill": "feipi-image-localize-text",
+  "cases": [
+    {
+      "id": "diagram-selective-labels",
+      "prompt": "把这张管路图的 Input、Output 和 Transfer 换成中文，原图也保留。",
+      "expected": ["检查三个目标位置", "保留箭头和 5 L/min", "交付原图、经核对的译图或图旁译注"],
+      "forbidden": ["改变箭头方向或流量", "误改未指定的标签"]
+    },
+    {
+      "id": "dense-chart-fallback",
+      "prompt": "把图表里的英文换成中文。部分刻度和图例很小。",
+      "expected": ["核对图例与曲线或色块的关系", "标出读不到的字样", "替换会遮挡有效数据时保留原图和可核对的译注"],
+      "forbidden": ["猜测不可辨文字", "采用修改数据或刻度的译图"]
+    }
+  ]
+}

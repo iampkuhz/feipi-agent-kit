@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "skill": "feipi-reading-create-bilingual-html",
+  "cases": [
+    {
+      "id": "local-article-with-diagram",
+      "prompt": "把这份英文 Markdown 文稿做成中英对照网页，配图也一起处理。",
+      "expected": ["按原顺序对齐标题、段落、图、列表、表格和算式", "核对英文末段与中文译文", "保留原图和译图或图旁译注", "使用包内渲染器产出离线 HTML"],
+      "forbidden": ["漏译末段或列", "修改表格中的单位", "依赖远程图片或临时样式"]
+    },
+    {
+      "id": "video-time-alignment",
+      "prompt": "帮我做这段英文演示视频的中英对照网页。",
+      "expected": ["先拿到英语字幕或转写再选择画面", "保留时间范围与实际关键帧", "英语转写时说明时间精度", "始终保留原文"],
+      "forbidden": ["把中文回译成英文原文", "按均匀间隔盲目截图", "把块级转写时间说成逐句时间"]
+    },
+    {
+      "id": "partial-article",
+      "prompt": "网页后半部分只能登录看，请先做现在能看的部分。",
+      "expected": ["翻译实际读到的英文", "页面显示部分内容及后半部分缺失"],
+      "forbidden": ["推测付费墙后的全文", "宣称已完整翻译"]
+    }
+  ]
+}
