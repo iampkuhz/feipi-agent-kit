@@ -44,5 +44,5 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 | `feipi-plantuml-generate-diagram` | PlantUML 架构图、时序图、思维导图及通用作图唯一入口 |
 | `feipi-drawio-generate-diagram` | draw.io 可编辑图表、Podman 本地渲染与图包校验 |
 | `feipi-techreport-ppt-skill` | 技术报告 PPT 单页 |
-| [feipi-writing-refine-text](skills/content/writing/feipi-writing-refine-text/SKILL.md) | 精炼汇报等文稿并交付问题清单，也从对话和要点提炼自然回复 |
+| [feipi-writing-refine-text](skills/content/writing/feipi-writing-refine-text/SKILL.md) | 精炼汇报和周会提纲，从对话拟自然回复，按需提供诊断 |
 | [feipi-interaction-review-output](skills/content/delivery/feipi-interaction-review-output/SKILL.md) | 审查手机与聊天渠道的展示、产物访问和用户操作；与文字精炼同级独立 |

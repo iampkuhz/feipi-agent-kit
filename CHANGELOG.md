@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-10
+
+- feipi-writing-refine-text v7：周会提纲支持扫读，默认直接交付成稿
+
 ## 2026-12-08
 
 - feipi-xiaohongshu-read-note v9：读取网页播放器的独立音频与画面流
