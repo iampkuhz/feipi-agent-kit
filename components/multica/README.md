@@ -38,7 +38,7 @@ MULTICA_CLI_BIN=/path/to/ant-multica multica-agents --profile ant --preview
 | `Feitato Implementer` | 在任务指定的 checkout 实现、修复和自测，提交可复核证据 | Feature、Bug fix、Refactoring |
 | `Feitato Verifier` | 独立审查需求、设计或代码，按指定操作面和候选复跑验收 | 独立审查、Verify claim、Shipping 核验 |
 
-Playbook 按任务选用，跨阶段的 Playbook 可调用不同角色。同一候选的独立验证交给未参与实现的 Agent 会话。每张 Issue 的交接简报传入目标项目、仓库、起点或候选、可改范围、验收命令和证据位置。项目资源登记仓库及起始 ref，项目自己的 `AGENTS.md` 和 Gate 决定如何执行。简报可沿用 [任务和交接模板](TASK_TEMPLATE.md)。
+Playbook 按任务选用，跨阶段的 Playbook 可调用不同角色。同一候选的独立验证交给未参与实现的 Agent 会话。每张 Issue 的交接简报传入目标项目、仓库、起点或候选、可改范围、验证入口和证据位置。项目资源登记仓库及起始 ref，项目规约决定验证方式、获准的 Git 远端和工单结束条件。简报可沿用 [任务和交接模板](TASK_TEMPLATE.md)。
 
 `git pull` 后重跑即可按 Agent UUID 更新。既有 Multica 公有云安装记录原位沿用，原先安装的 `Codex Builder` 会按原 UUID 更新为 `Feitato Implementer`。跨版本接入其他服务的既有 Agent 时，可按其网页名称绑定，例如 `--bind "codex-builder=Codex Builder"`。希望只看变更时可加 `--preview`，使用命名登录 profile 时加 `--profile PROFILE`。
 
