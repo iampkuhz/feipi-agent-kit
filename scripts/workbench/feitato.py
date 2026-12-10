@@ -23,8 +23,7 @@ from package_skill import (
 
 ROLE_NAMES = ('feitato_worker', 'feitato_comment_reviewer')
 BUNDLE_FORMAT = 2
-INSTALL_IGNORE_PATTERNS = (
-    b'.agents/skills/feitato-*/', b'.agents/skills/principle-*/',
+INSTALL_IGNORE_FILES = (
     b'.agents/.install.lock', b'.agents/feitato-install.json', b'.agents/feitato-notices.txt',
 )
 DEFAULT_ROLE_CONFIG = b'features.multi_agent_v2 = true\n'
@@ -275,25 +274,44 @@ def project_role_config(project):
     raise ValueError(f'无法保留现有 Codex 配置并追加派工能力：{path}')
 
 
-def project_install_ignores(project, roles, config_after):
+def install_ignore_paths(project, plan, roles, config_after):
+    paths = [os.fsencode(target.relative_to(project)) + b'/'
+             for target, (source, _) in plan.items() if source is not None]
+    paths.extend(INSTALL_IGNORE_FILES)
+    paths.extend(os.fsencode(target.relative_to(project)) for target, (_, _, _, record) in roles.items()
+                 if record and record['managed'])
+    if config_after == DEFAULT_ROLE_CONFIG:
+        paths.append(b'.codex/config.toml')
+    return paths
+
+
+def unignored_install_paths(project, paths):
+    probes = {}
+    for path in paths:
+        # Git 拒绝检查穿过符号链接的路径。旧版链接按当前入口检查，换成目录后复核。
+        if path.endswith(b'/') and (project/os.fsdecode(path)).is_symlink():
+            probes[path] = path[:-1]
+        else:
+            probes[path] = path
+    result = subprocess.run(['git', '-C', project, 'check-ignore', '--no-index', '-z', '--stdin'],
+                            input=b'\0'.join(probes.values()) + b'\0', capture_output=True)
+    if result.returncode not in (0, 1):
+        raise ValueError(f'无法检查项目 Git 忽略规则：{os.fsdecode(result.stderr).strip()}')
+    ignored = set(result.stdout.split(b'\0'))
+    return [path for path, probe in probes.items() if probe not in ignored]
+
+
+def project_install_ignores(project, paths):
     path = project/'.gitignore'
     original = read_regular(path)
-    content = original or b''
-    existing = {line.rstrip(b' ').removeprefix(b'/')
-                for line in content.removeprefix(b'\xef\xbb\xbf').splitlines()}
-    patterns = list(INSTALL_IGNORE_PATTERNS)
-    patterns.extend(os.fsencode(target.relative_to(project)) for target, (_, _, _, record) in roles.items()
-                    if record and record['managed'])
-    if config_after == DEFAULT_ROLE_CONFIG:
-        patterns.append(b'.codex/config.toml')
-    missing = [b'/' + pattern for pattern in patterns if pattern.removesuffix(b'/') not in existing
-               and pattern not in existing]
+    missing = unignored_install_paths(project, paths)
     if not missing:
         return path, original, original
+    content = original or b''
     newline = b'\r\n' if b'\r\n' in content else b'\n'
     if content and not content.endswith(b'\n'):
         content += newline
-    return path, original, content + newline.join(missing) + newline
+    return path, original, content + b''.join(b'/' + target + newline for target in missing)
 
 
 def verify_source_files(root):
@@ -322,7 +340,8 @@ def doctor_feitato(root, path):
     plan = installation_plan(root, destination, set(receipt['skills']), legacy_install)
     notice_path, _, _, notice_status, _ = notices_plan(root, project, receipt, plan)
     config_path, config_before, config_after = project_role_config(project)
-    ignore_path, ignore_before, ignore_after = project_install_ignores(project, roles, config_after)
+    ignore_paths = install_ignore_paths(project, plan, roles, config_after)
+    ignore_path, ignore_before, ignore_after = project_install_ignores(project, ignore_paths)
     issues = [(target, status) for target, (_, status) in plan.items() if status != '已同步']
     role_issues = [(target, status) for target, (_, _, status, _) in roles.items() if status != '已同步']
     pending = issues + role_issues
@@ -370,7 +389,8 @@ def install_feitato(root, path):
         if conflicts:
             raise ValueError('Feitato 同名入口归属冲突，已停止安装：\n  ' + '\n  '.join(conflicts))
         config_path, config_before, config_after = project_role_config(project)
-        ignore_path, ignore_before, ignore_after = project_install_ignores(project, roles, config_after)
+        ignore_paths = install_ignore_paths(project, plan, roles, config_after)
+        ignore_path, ignore_before, ignore_after = project_install_ignores(project, ignore_paths)
         skill_changes = {target: (source, status) for target, (source, status) in plan.items()
                          if status != '已同步'}
         role_changes = {target: (old, data, status) for target, (old, data, status, _) in roles.items()
@@ -486,6 +506,10 @@ def install_feitato(root, path):
                     verify_bundle_files(project, roles)
                     if read_regular(ignore_path) != ignore_after:
                         raise ValueError(f'Feitato 忽略规则写入后内容不一致：{ignore_path}')
+                    unignored = unignored_install_paths(project, ignore_paths)
+                    if unignored:
+                        paths = '、'.join(os.fsdecode(target) for target in unignored)
+                        raise ValueError(f'项目 Git 忽略规则未生效：{paths}')
                     if read_regular(notice_path) != notice_after:
                         raise ValueError(f'Feitato 套件许可文件安装字节不一致：{notice_path}')
                     for target, (source, _) in skill_changes.items():

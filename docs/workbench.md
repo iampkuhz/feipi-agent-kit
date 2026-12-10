@@ -117,13 +117,13 @@ Feitato 安装和检查从目标目录定位 Git 仓库根。可传绝对路径�
 ```
 
 `doctor feitato` 首行用绿、黄、红标出套件通过、待处理或归属冲突，无颜色时保留状态文字。
-通过表示 Skill、角色、派工配置和 `.gitignore` 规则已同步。项目规约初始化和项目自身的 Gate 按目标仓库的流程验收。
+通过表示 Skill、角色和派工配置已同步，Git 已忽略本轮受管路径。项目规约初始化和项目自身的 Gate 按目标仓库的流程验收。
 
 同一事务安装 registry 中全部 Feitato Skill 到目标项目 `.agents/skills/`，安装
 `feitato_worker` 和 `feitato_comment_reviewer` 到 `.codex/agents/`。安装回执在
 `.agents/feitato-install.json`，集中记录套件成员和角色归属。许可证和第三方声明汇成一份
 `.agents/feitato-notices.txt`。两份文件由安装器生成，无需逐项维护。
-安装器会在项目根 `.gitignore` 补齐 Feitato Skill 副本、`.agents/.install.lock`、安装回执、许可声明和受管角色的忽略规则。`.codex/config.toml` 只有内容与安装器生成的单行派工开关完全一致时才会添加忽略规则。项目如果后来要共享这份配置，可以移除对应规则后提交。重新安装会为旧安装补齐缺少的规则，已有规则和 Git 暂存区保持原样。已跟踪的文件仍由项目管理。
+安装器和 Doctor 让 Git 检查本轮受管的 Skill 目录、`.agents/.install.lock`、安装回执、许可声明和角色。逐项规则、通配规则和项目本机 exclude 已覆盖这些路径时，项目根 `.gitignore` 保持原样。安装器只为 Git 尚未忽略的受管路径在根 `.gitignore` 末尾追加逐项规则。`.codex/config.toml` 仅在内容与安装器生成的单行派工开关完全一致时纳入检查。项目如果后来要共享这份配置，可以移除对应规则后提交。已跟踪的文件仍由项目管理，安装不改 Git 暂存区。
 需要创建、重构或审计 Skill 时，Feitato 使用本机全局安装的 `feipi-skill-govern`。该依赖由机器配置提供。
 现有连接器、个人配置和其他角色原样保留。
 同名非托管角色仅在字节相同的情况下沿用。目标项目的 `.codex/config.toml` 缺少 Codex 派工开关时，安装器在保留现有配置的前提下加入 `features.multi_agent_v2 = true`，兼容 `[features]`、`["features"]` 和内联表等写法。显式禁用或角色归属冲突时报告路径并停止。
