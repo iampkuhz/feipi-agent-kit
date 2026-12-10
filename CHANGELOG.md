@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-11
+
+- feipi-reading-create-bilingual-html v2：原图配中文图解，支持放大及下载
+
 ## 2026-12-10
 
 - feipi-reading-create-bilingual-html v1：生成离线中英对照页，支持授权续跑
