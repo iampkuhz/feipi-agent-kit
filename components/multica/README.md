@@ -83,6 +83,6 @@ multica-ops verify
 
 多 Agent 采用显式 ownership；Multica 的 OpenClaw “model” 字段实际是注册 Agent ID，不能直接填 LiteLLM 别名。原 `OpenClaw Assistant` 已显式选择 `main`。生成器会为有变化的私有配置保存回退副本；新配置工具只维护机器绑定中的准确 UUID；旧同步脚本已停用，避免双重配置真源。私有投影和回退副本都不进入 Git。
 
-## 历史记录
+## 实机验收记录
 
-自建部署及退出前的实机证据见 [历史验收](VALIDATION.md)。本机退役后遗留的数据库卷和附件卷属于私有数据。
+实机验收记录保存在本机 `VALIDATION.md`，由 Git 忽略。退役自建服务的数据库卷和附件卷属于私有数据。可重复执行的验收步骤见 [操作手册](docs/adaptation-runbook.md#可重复验收)。

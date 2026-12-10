@@ -1,6 +1,6 @@
 # 适配清单与责任边界
 
-当前工作台只声明 Codex Builder。其他通用执行器实现保留。机器身份在私有 machine.json 中；这里只记录逻辑职责。具体实测见 VALIDATION.md。
+本清单对应 `multica-ops` 的受管部署，默认声明 Codex Builder。机器身份保存在私有 `machine.json`。跨项目通用角色由 [独立安装入口](../README.md#在-runtime-上安装-agent) 管理。
 
 | 适配 | 当前落地 | 检查/维护入口 |
 |---|---|---|
