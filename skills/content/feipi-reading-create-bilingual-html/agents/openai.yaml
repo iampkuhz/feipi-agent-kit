@@ -1,0 +1,9 @@
+version: 1
+interface:
+  display_name: "英文文章与视频对照阅读"
+  short_description: "逐块对照英文原文和简体中文，配图、关键帧与时标，生成离线 HTML。"
+  icon_small: "./assets/writing-refine-text.png"
+  icon_large: "./assets/writing-refine-text.png"
+  default_prompt: "用 $feipi-reading-create-bilingual-html 把这篇英文文章或视频做成中英对照 HTML。逐块校对原文和译文，视频先提取英文字幕再选关键帧，必要时汉化图片，交付可直接打开的网页。"
+policy:
+  allow_implicit_invocation: true

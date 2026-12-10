@@ -301,7 +301,8 @@ precheck_subtitle_auth() {
 
 run_subtitle_mode() {
   echo "pipeline_stage=subtitle_download" >&2
-  local marker subtitle_file text_file danmaku_file
+  local marker subtitle_file text_file danmaku_file subtitle_languages="zh-TW,zh-Hant,zh-HK,zh-Hans,zh-CN,zh,ai-zh,ai-en,en"
+  if [[ "${AGENT_VIDEO_LANGUAGE:-}" == en ]]; then subtitle_languages="en.*,ai-en.*"; fi
 
   marker="$(mktemp "$OUT_DIR/.subtitle-marker.XXXXXX")"
 
@@ -316,7 +317,7 @@ run_subtitle_mode() {
     --write-subs \
     --write-auto-subs \
     --convert-subs vtt \
-    --sub-langs "zh-TW,zh-Hant,zh-HK,zh-Hans,zh-CN,zh,ai-zh,ai-en,en" \
+    --sub-langs "$subtitle_languages" \
     --sub-format "vtt/srt" \
     "$URL" || true
   subtitle_file="$(yt_common_find_new_subtitle_file "$OUT_DIR" "$marker")"
@@ -360,7 +361,7 @@ run_whisper_mode() {
   local whisper_log used_device used_model audio_file text_file
 
   whisper_log="$(mktemp "$OUT_DIR/.whisper-mode.XXXXXX")"
-  if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" zh >"$whisper_log" 2>&1; then
+  if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" "${AGENT_VIDEO_LANGUAGE:-zh}" >"$whisper_log" 2>&1; then
     cat "$whisper_log"
     rm -f "$whisper_log"
     return 1

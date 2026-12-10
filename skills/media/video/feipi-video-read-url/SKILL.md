@@ -243,6 +243,7 @@ python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 ## 文本提取策略
 
 - 网站 `auto` 优先获取平台字幕，无可用字幕时调用语音转写。显式 `subtitle` 只获取字幕，显式 `whisper` 直接转写。支持的本地文件使用首条音轨。
+- 原音为英语且调用方需要英文原文时，对提取命令设置 `AGENT_VIDEO_LANGUAGE=en`。有语言标记的平台字幕只选英文轨，优先选 `en-orig`；`auto` 找不到英文轨时请求英语转写。后续仍须核对其实际语言、来源及覆盖，用新的任务输出目录避免其他语言的旧产物混入。
 - `scripts/install_deps.sh --check` 检查下载工具、本地服务及固定模型。
 - 转写成功时输出 `asr_backend=omlx`、`asr_model` 和 `asr_timestamps=audio_chunk`。取证 manifest 与 `.asr.json` 保留实际模型和块级时间范围。
 

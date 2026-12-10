@@ -417,7 +417,8 @@ yt_common_on_error() {
 
 run_subtitle_mode() {
   echo "pipeline_stage=subtitle_download" >&2
-  local marker subtitle_file text_file
+  local marker subtitle_file text_file subtitle_languages="zh.*,en.*"
+  if [[ "${AGENT_VIDEO_LANGUAGE:-}" == en ]]; then subtitle_languages="en.*"; fi
 
   marker="$(mktemp "$OUT_DIR/.subtitle-marker.XXXXXX")"
 
@@ -427,7 +428,7 @@ run_subtitle_mode() {
     --write-subs \
     --write-auto-subs \
     --convert-subs vtt \
-    --sub-langs "zh.*,en.*" \
+    --sub-langs "$subtitle_languages" \
     --sub-format "vtt/srt" \
     "$URL" || true
 
@@ -451,7 +452,7 @@ run_subtitle_mode() {
       print_bot_guidance
       echo "subtitle 模式失败：网络或认证问题（非无字幕）。" >&2
     else
-      echo "subtitle 模式失败：该视频无可用字幕（已尝试 zh.*、en.* 及 all 语言）。" >&2
+      echo "subtitle 模式失败：该视频无匹配字幕（已尝试 $subtitle_languages 和全量语言列表）。" >&2
     fi
     return 1
   fi
@@ -462,10 +463,10 @@ run_subtitle_mode() {
 }
 
 run_whisper_mode() {
-  local whisper_log used_device used_model audio_file text_file
+  local whisper_log used_device used_model audio_file text_file language="${AGENT_VIDEO_LANGUAGE:-zh}"
 
   whisper_log="$(mktemp "$OUT_DIR/.whisper-mode.XXXXXX")"
-  if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" zh >"$whisper_log" 2>&1; then
+  if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" "$language" >"$whisper_log" 2>&1; then
     # 标准路径失败，检查是否是格式/下载错误
     if [[ "$(yt_common_last_stage "$whisper_log")" == "media_download" ]] \
       && grep -Eqi "403|HTTP Error|Requested format is not available|Only images" "$whisper_log"; then
@@ -473,7 +474,7 @@ run_whisper_mode() {
       yt_common_print_diagnostic "$whisper_log" >&2
       rm -f "$whisper_log"
       whisper_log="$(mktemp "$OUT_DIR/.whisper-mode.XXXXXX")"
-      if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" zh yt_common_mode_whisper_audio_with_format_fallback >"$whisper_log" 2>&1; then
+      if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" "$language" yt_common_mode_whisper_audio_with_format_fallback >"$whisper_log" 2>&1; then
         cat "$whisper_log"
         rm -f "$whisper_log"
         return 1

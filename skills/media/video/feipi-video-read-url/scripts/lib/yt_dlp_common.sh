@@ -412,6 +412,15 @@ yt_common_rank_subtitle_file() {
   stem="${base%.*}"
   lang_tag="${stem##*.}"
 
+  if [[ "${AGENT_VIDEO_LANGUAGE:-}" == en ]]; then
+    case "$lang_tag" in
+      en-orig) echo "01" ;;
+      en|en-*) echo "02" ;;
+      ai-en|ai-en-*) echo "03" ;;
+    esac
+    return 0
+  fi
+
   case "$lang_tag" in
     zh|zh-*|cmn|cmn-*)
       echo "01"
@@ -435,6 +444,7 @@ yt_common_find_new_subtitle_file() {
 
   while IFS= read -r file; do
     rank="$(yt_common_rank_subtitle_file "$file")"
+    [[ -n "$rank" ]] || continue
     printf "%s\t%s\n" "$rank" "$file"
   done < <(find "$out_dir" -type f \( -name '*.vtt' -o -name '*.srt' \) -newer "$marker" | sort) \
     | sort -t $'\t' -k1,1 -k2,2 \

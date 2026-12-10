@@ -2,6 +2,9 @@
 
 ## 2026-12-10
 
+- feipi-reading-create-bilingual-html v1：生成文章与视频中英对照阅读页
+- feipi-image-localize-text v1：局部汉化图片标签并保留原图
+- feipi-video-read-url v27：支持提取英文字幕与英语转写
 - feipi-writing-refine-text v7：周会提纲支持扫读，默认直接交付成稿
 - workbench skills：统一安装明细与汇总的状态配色
 

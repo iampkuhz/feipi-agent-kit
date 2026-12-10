@@ -1,0 +1,9 @@
+version: 1
+interface:
+  display_name: "图片文字汉化"
+  short_description: "局部替换图内外文标签，保持图形和数据，提供原图与译图或图旁译注。"
+  icon_small: "./assets/interaction-review-output.png"
+  icon_large: "./assets/interaction-review-output.png"
+  default_prompt: "用 $feipi-image-localize-text 把图中指定的外文标签换成简体中文。保留原图、数字和图形结构，核对后交译图与对照清单。"
+policy:
+  allow_implicit_invocation: true

@@ -5,6 +5,7 @@ skills:
   - skills/collaboration/feipi-multica-manage-tasks
   - skills/content/delivery/feipi-interaction-review-output
   - skills/content/presentations/feipi-techreport-ppt-skill
+  - skills/content/feipi-reading-create-bilingual-html
   - skills/content/writing/feipi-writing-refine-text
   - skills/diagram/feipi-drawio-generate-diagram
   - skills/diagram/feipi-mermaid-generate-diagram
@@ -14,6 +15,7 @@ skills:
   - skills/feitato/feitato-mode
   - skills/feitato/feitato-statechart
   - skills/health/feipi-health-maintain-family-records
+  - skills/media/feipi-image-localize-text
   - skills/media/notes/feipi-xiaohongshu-read-note
   - skills/media/video/feipi-video-read-url
   - skills/feitato/feitato-assess-blast-radius
