@@ -24,7 +24,7 @@ MULTICA_CLI_BIN="/path/to/native/multica" ./multica-agents --setup --profile clo
 multica-agents --preview
 ```
 
-默认安装只建立命令链接。再次同时指定选择和 `--setup` 会更新本机选择。安装器在 `~/.local/state/multica/agent-install/` 保存 CLI 的绝对路径、选中的 profile 和服务地址的校验值。登录与凭据由原生 CLI 管理。CLI 消失、登录失效或服务地址改变时，先用原生 CLI 核对配置，再按上面的命令重新选择。
+默认安装只建立命令链接。显式选择时，安装器先用所选 CLI 和 profile 读取工作区列表。读取成功后，在 `~/.local/state/multica/agent-install/` 保存 CLI 的绝对路径、选中的 profile 和服务地址的校验值。读取失败时保留已保存的选择。登录与凭据由原生 CLI 管理。CLI 消失、登录失效或服务地址改变时，先用原生 CLI 核对配置，再按上面的命令重新选择。
 
 默认使用 CLI 当前的工作区，优先选本机注册的匹配 runtime。需要选择时，终端会列出候选及序号。也可像下方示例一样，输入网页工作区切换菜单里的名称，以及「Runtimes」页面上的机器名或 runtime 名。
 

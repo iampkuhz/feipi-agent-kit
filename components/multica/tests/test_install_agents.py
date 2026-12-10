@@ -262,6 +262,33 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertIn('MULTICA_CLI_BIN', failure.stderr)
         self.assertEqual(self.selection.read_bytes(), saved)
 
+    def test_setup_keeps_working_selection_when_reselected_profile_is_expired(self):
+        healthy = self.state()
+        self.save_state({**healthy, 'no_current_workspace': True, 'workspaces': []})
+        self.invoke('./multica-agents', '--setup', '--profile', 'poolab')
+        saved = self.selection.read_bytes()
+        self.save_state(healthy)
+
+        alternate = self.root / 'other-cli'
+        shutil.copy2(self.root / 'multica', alternate)
+        expired_state = self.root / 'expired.json'
+        expired_state.write_text(json.dumps({
+            **healthy, 'cli_name': alternate.name, 'profile': 'stale', 'expected_profile': 'stale', 'expired': True,
+        }))
+        failed = self.invoke('./multica-agents', '--setup', '--profile', 'stale', expected=1,
+                             env={**self.env, 'MULTICA_CLI_BIN': str(alternate),
+                                  'TEST_MULTICA_STATE': str(expired_state)})
+        self.assertIn('workspace list 失败', failed.stderr)
+        self.assertNotIn('CLI 模拟敏感错误正文', failed.stderr)
+        self.assertEqual(self.selection.read_bytes(), saved)
+
+        outside = self.root / 'outside after selection'
+        outside.mkdir()
+        env = {**self.env, 'PATH': str(self.link.parent) + os.pathsep + self.env['PATH']}
+        result = self.invoke('multica-agents', '--preview', cwd=outside, env=env)
+        self.assertIn('创建', result.stdout)
+        self.assertEqual(self.state(), healthy)
+
     def test_setup_writes_nothing_in_preview_or_task_context(self):
         self.invoke('./multica-agents', '--setup', '--profile', 'poolab', '--preview', expected=1)
         for scope in ({'MULTICA_AGENT_ID': str(uuid4())}, {'MULTICA_TASK_ENV_FILE': str(self.root / 'task.env')},

@@ -416,8 +416,10 @@ def main():
             if args.preview:
                 raise AdaptError('请分别运行 --setup 和 --preview。')
             selected = Multica(binary, args.profile) if binary or args.profile else None
-            if selected and server and normalize_server_url(server) != selected.server_url:
-                raise AdaptError('MULTICA_SERVER_URL 与所选 CLI 配置不同。请取消临时服务地址后重跑 --setup。')
+            if selected:
+                if server and normalize_server_url(server) != selected.server_url:
+                    raise AdaptError('MULTICA_SERVER_URL 与所选 CLI 配置不同。请取消临时服务地址后重跑 --setup。')
+                selected('workspace', 'list', expect=list)
             publish_command()
             if selected:
                 private_write(selection, {'cli': selected.command[0], 'profile': args.profile,
