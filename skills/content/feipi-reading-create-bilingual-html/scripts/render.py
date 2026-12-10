@@ -168,7 +168,7 @@ def figure(block, root, time):
     caption = "<figcaption>" + "".join(annotations) + "</figcaption>" if annotations else ""
     comparison = " comparison" if len(images) == 2 else ""
     return (f'<figure class="reading-figure"><div class="figure-media">{time}'
-            f'<div class="figure-images{comparison}">{"".join(images)}</div>'
+            f'<div class="figure-images{comparison}" role="region" aria-label="图示" tabindex="0">{"".join(images)}</div>'
             f'{controls}</div>{caption}</figure>')
 
 
