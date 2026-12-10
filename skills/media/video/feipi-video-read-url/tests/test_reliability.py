@@ -147,7 +147,7 @@ EOF
 printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
 ''')
         cookie = self.root / "input-cookie.txt"
-        original = "# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\t2147483647\tSID\tfixture-private-value\n"
+        original = "# Netscape HTTP Cookie File\n#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t2147483647.5\tSID\tfixture-private-value\n"
         cookie.write_text(original)
         trace = self.root / "auth-calls"
         options = dict(self.env, AUTH_CALLS=str(trace), AGENT_YOUTUBE_COOKIE_FILE=str(cookie),
@@ -186,17 +186,22 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         self.assertFalse(recovered.exists())
 
         bad_cookie = self.root / "bad-cookie.txt"
-        bad_cookie.write_text("# Netscape HTTP Cookie File\n.youtube.com\tTRUE\t/\tTRUE\tSID\tprivate-malformed-value\n")
-        malformed = invoke(url, recovered, "--resume-from", str(base), AGENT_YOUTUBE_COOKIE_FILE=str(bad_cookie))
-        self.assertIn("youtube_cookie_file_invalid_format", malformed.stderr)
-        self.assertNotIn("private-malformed-value", malformed.stdout + malformed.stderr)
-        self.assertFalse(trace.exists())
-        self.assertFalse(recovered.exists())
-        check = subprocess.run(["bash", str(SCRIPTS / "setup_youtube_cookies.sh"), "--check"],
-                               env=dict(options, AGENT_YOUTUBE_COOKIE_FILE=str(bad_cookie)),
-                               capture_output=True, text=True, timeout=10)
-        self.assertNotEqual(check.returncode, 0)
-        self.assertEqual(check.stderr.strip(), "youtube_cookie_file_invalid_format")
+        bad_records = (
+            ".youtube.com\tTRUE\t/\tTRUE\tSID\tprivate-malformed-value",
+            ".youtube.com\tFALSE\t/\tTRUE\t2147483647\tSID\tprivate-malformed-value",
+        )
+        for record in bad_records:
+            bad_cookie.write_text("# Netscape HTTP Cookie File\n" + record + "\n")
+            malformed = invoke(url, recovered, "--resume-from", str(base), AGENT_YOUTUBE_COOKIE_FILE=str(bad_cookie))
+            self.assertIn("youtube_cookie_file_invalid_format", malformed.stderr)
+            self.assertNotIn("private-malformed-value", malformed.stdout + malformed.stderr)
+            self.assertFalse(trace.exists())
+            self.assertFalse(recovered.exists())
+            check = subprocess.run(["bash", str(SCRIPTS / "setup_youtube_cookies.sh"), "--check"],
+                                   env=dict(options, AGENT_YOUTUBE_COOKIE_FILE=str(bad_cookie)),
+                                   capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(check.returncode, 0)
+            self.assertEqual(check.stderr.strip(), "youtube_cookie_file_invalid_format")
 
         result = invoke(url, recovered, "--resume-from", str(base), AGENT_VIDEO_LANGUAGE="zh")
         self.assertEqual(result.returncode, 2, result.stderr)
@@ -225,10 +230,11 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
     def test_youtube_cookie_warnings_hide_rejected_record(self):
         log = self.root / "auth.log"
         log.write_text("WARNING: skipping cookie file entry due to invalid length 6: 'private-cookie-value'\n"
+                       "http.cookiejar.LoadError: invalid Netscape format cookies file: 'private-cookie-value'\n"
                        "ERROR: [youtube] Sign in to confirm your age\n")
         result = self.shell('yt_common_print_diagnostic "$1"', log)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("youtube_cookie_file_invalid_format", result.stdout)
+        self.assertEqual(result.stdout.count("youtube_cookie_file_invalid_format"), 2)
         self.assertIn("Sign in to confirm your age", result.stdout)
         self.assertNotIn("private-cookie-value", result.stdout)
 

@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """检查 YouTube Cookie 文件结构，只返回本地配置状态。"""
 
+import math
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -28,11 +30,12 @@ def cookie_file_text(reference):
         fields = row.split("\t")
         if len(fields) != 7 or fields[1] not in ("TRUE", "FALSE") or fields[3] not in ("TRUE", "FALSE"):
             raise ValueError("youtube_cookie_file_invalid_format")
-        try:
-            if fields[4]:
-                int(fields[4])
-        except ValueError:
-            raise ValueError("youtube_cookie_file_invalid_format") from None
+        domain = fields[0].removeprefix("#HttpOnly_")
+        if not domain or domain.startswith(".") != (fields[1] == "TRUE"):
+            raise ValueError("youtube_cookie_file_invalid_format")
+        expires = fields[4]
+        if expires and (not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", expires) or not math.isfinite(float(expires))):
+            raise ValueError("youtube_cookie_file_invalid_format")
     return data
 
 
