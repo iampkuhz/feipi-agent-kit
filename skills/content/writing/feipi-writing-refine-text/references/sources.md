@@ -8,7 +8,7 @@
 |------|-------------------|----------|
 | [Anthropic Skill authoring best practices](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) | 入口负责导航，详细规则按任务加载；资源直接从入口可达；用实际执行验证。 | 场景与条件资源分别路由；不把最大行数当设计目标，也不把分文件本身当作渐进加载已经生效。 |
 | [Google Voice and tone](https://developers.google.com/style/tone) | 清晰有用优先，直接、友善而不过度口语化，避免空泛措辞与机械句式。 | 按中文场景与关系判断语气；不将技术文档的英文风格一律套用到私人聊天，也不删除必要礼貌。 |
-| [blader/humanizer](https://github.com/blader/humanizer/blob/main/SKILL.md) | 从句段作用识别冗余，检查改写事实；在线程回复中考虑读者已有上下文，优先给出决定及必要理由。 | 有草稿时交付正文与问题清单；不统一禁词或标点，不以增加虚构经历和反应制造人味。 |
+| [blader/humanizer](https://github.com/blader/humanizer/blob/main/SKILL.md) | 从句段作用识别冗余，检查改写事实；在线程回复中考虑读者已有上下文，优先给出决定及必要理由。 | 编辑时记录原文问题，按交付需要提供清单；不统一禁词或标点，不以增加虚构经历和反应制造人味。 |
 | [ai-zixun/humanizer-zh](https://github.com/ai-zixun/humanizer-zh/blob/main/SKILL.md) | 区分中文文本用途，处理机械结构和空泛判断，保留原意及判断强度。 | 不主动提议模仿作者；不统一禁用破折号；不自动把技术缩写替换为近似中文概念。 |
 | [nothing0here/humanizer-zh](https://github.com/nothing0here/humanizer-zh/blob/main/SKILL.md) | 关注职场黑话、无效连接及多场景语气。 | 仅参考问题分类；示例中的具体改写需要逐项核对原文，不能将“更具体”作为补造效果或事实的理由。 |
 
