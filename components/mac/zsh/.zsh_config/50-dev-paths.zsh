@@ -32,3 +32,6 @@ fi
 if [[ -d "/opt/homebrew/opt/libpq/bin" ]]; then
   path=("/opt/homebrew/opt/libpq/bin" $path)
 fi
+
+# 兼容装在 Homebrew Node 目录里的全局 CLI，保留现有 Node 优先级。
+path_append "/opt/homebrew/opt/node/bin"
