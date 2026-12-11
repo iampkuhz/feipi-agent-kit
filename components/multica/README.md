@@ -49,6 +49,8 @@ MULTICA_CLI_BIN=/path/to/ant-multica multica-agents --profile ant --preview
 
 Playbook 按任务选用，跨阶段的 Playbook 可调用不同角色。同一候选的独立验证交给未参与实现的 Agent 会话。每张 Issue 的交接简报传入目标项目、仓库、起点或候选、可改范围、验证入口和证据位置。项目资源登记仓库及起始 ref，项目规约决定验证方式、获准的 Git 远端和工单结束条件。简报可沿用 [任务和交接模板](TASK_TEMPLATE.md)。
 
+Managed Git 项目可在 Multica 项目说明中固定 Feitato Mode 版本。各席从该项目绑定启动，在本轮检出内准备规则包。 [配置和验收](docs/managed-feitato.md)
+
 `git pull` 后重跑即可按 Agent UUID 更新。既有 Multica 公有云安装记录原位沿用，原先安装的 `Codex Builder` 会按原 UUID 更新为 `Feitato Implementer`。跨版本接入其他服务的既有 Agent 时，可按其网页名称绑定，例如 `--bind "codex-builder=Codex Builder"`。希望只看变更时可加 `--preview`，使用命名登录 profile 时加 `--profile PROFILE`。
 
 需要由 Git 管理某个 Agent 的 Workspace Skill 绑定时，在对应声明添加 `"workspace_skills": ["feipi-multica-manage-tasks"]`，其中列出的 Skill 须已存在于目标 workspace。列表会同步整套绑定，`[]` 会清空。省略该字段时沿用平台配置。Skill 正文及 runtime Skill 继承设置沿用各自的管理入口。

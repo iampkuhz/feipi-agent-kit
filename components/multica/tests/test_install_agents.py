@@ -1,4 +1,6 @@
-"""从独立命令入口验证同步行为，使用临时 HOME 和模拟的 Multica CLI。"""
+"""验证 Multica Agent 同步和托管检出准备。"""
+from concurrent.futures import ThreadPoolExecutor
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -7,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 
@@ -468,3 +471,140 @@ class InstallAgentsTest(unittest.TestCase):
         self.command('install')
         self.assertEqual(self.state()['agents'][original]['skills'], [])
         self.assertEqual(self.state()['writes'], ['create', 'skills', 'skills'])
+
+
+SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/prepare-feitato.py'
+SPEC = importlib.util.spec_from_file_location('prepare_feitato', SCRIPT)
+bootstrap = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(bootstrap)
+
+
+class PrepareFeitatoTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.kit = self.root / 'kit'
+        self.config = self.root / 'run/.multica/project/resources.json'
+        self.config.parent.mkdir(parents=True)
+        self.checkout = self.root / 'run/project'
+        self.launch = self.checkout.parent
+        self.target = self.checkout / '.agents/skills/feitato-mode'
+
+        self.init(self.kit, bootstrap.KIT_URL)
+        mode = self.kit / bootstrap.MODE
+        for name in ('SKILL.md', 'playbooks/bug-fix.md', 'maintenance/README.md'):
+            path = mode / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(name + '\n')
+        self.commit(self.kit)
+        self.pin = {'kit_commit': self.git(self.kit, 'rev-parse', 'HEAD'),
+                    'mode_tree': self.git(self.kit, 'rev-parse', 'HEAD:' + bootstrap.MODE)}
+        patcher = patch.object(bootstrap, 'KIT', self.kit)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+        self.url = 'https://github.com/example/project.git'
+        self.init(self.checkout, self.url)
+        (self.checkout / '.gitignore').write_text('/.agents/skills/\n')
+        (self.checkout / '.codex').mkdir()
+        self.codex = self.checkout / '.codex/config.toml'
+        self.codex.write_text('model = "existing"\n')
+        self.commit(self.checkout)
+        self.head = self.git(self.checkout, 'rev-parse', 'HEAD')
+        self.bind()
+
+    def git(self, path, *args):
+        return subprocess.run(['git', '-C', path, *args], check=True, text=True,
+                              capture_output=True).stdout.strip()
+
+    def init(self, path, url):
+        path.mkdir()
+        self.git(path, 'init', '--quiet')
+        self.git(path, 'remote', 'add', 'origin', url)
+
+    def commit(self, path):
+        self.git(path, 'add', '--all')
+        self.git(path, '-c', 'user.name=Test', '-c', 'user.email=test@example.com',
+                 '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture')
+
+    def bind(self, *, pin=None, head=None, enabled=True):
+        description = ('项目说明\n' + bootstrap.BINDING + ' ' + json.dumps(self.pin if pin is None else pin)
+                       if enabled else '项目说明')
+        self.config.write_text(json.dumps({
+            'project_id': 'native-project', 'project_description': description,
+            'resources': [{'id': 'native-resource', 'resource_type': 'github_repo',
+                           'resource_ref': {'url': self.url, 'ref': self.head if head is None else head}}],
+        }))
+
+    def prepare(self, checkout=None):
+        return bootstrap.prepare(self.launch, checkout or self.checkout)
+
+    def test_two_clean_checkouts_and_concurrent_reentry_preserve_git_and_codex(self):
+        first_status = self.git(self.checkout, 'status', '--porcelain=v1')
+        before = self.codex.read_bytes()
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            outcomes = [job['status'] for job in executor.map(self.prepare, (None, None))]
+        self.assertCountEqual(outcomes, ['installed', 'unchanged'])
+        skill = self.target / 'SKILL.md'
+        timestamp = skill.stat().st_mtime_ns
+        second = self.prepare()
+        self.assertEqual(second['status'], 'unchanged')
+        self.assertEqual(second['files'], 3)
+        self.assertEqual(skill.stat().st_mtime_ns, timestamp)
+        self.assertEqual((self.target / 'maintenance/README.md').read_text(), 'maintenance/README.md\n')
+        self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), self.head)
+        self.assertEqual(self.git(self.checkout, 'status', '--porcelain=v1'), first_status)
+        self.assertEqual(self.codex.read_bytes(), before)
+
+        new_checkout = self.launch / 'second'
+        self.git(self.launch, 'clone', '--quiet', str(self.checkout), str(new_checkout))
+        self.git(new_checkout, 'remote', 'set-url', 'origin', self.url)
+        result = self.prepare(new_checkout)
+        self.assertEqual(result['status'], 'installed')
+        self.assertEqual(result['mode_tree'], second['mode_tree'])
+
+    def test_unconfigured_project_skips_installation(self):
+        self.bind(enabled=False)
+        self.assertEqual(self.prepare(), {'status': 'disabled'})
+        self.assertFalse(self.target.parent.exists())
+
+    def test_bad_version_and_source_stop_before_any_project_writes(self):
+        for key, message in [('kit_commit', 'Kit commit'), ('mode_tree', 'Git tree')]:
+            with self.subTest(key=key):
+                self.bind(pin={**self.pin, key: '0' * 40})
+                with self.assertRaisesRegex(ValueError, message):
+                    self.prepare()
+        self.bind(head='0' * 40)
+        with self.assertRaisesRegex(ValueError, 'Git HEAD 失配'):
+            self.prepare()
+        self.bind()
+        self.git(self.kit, 'remote', 'set-url', 'origin', 'https://github.com/other/kit.git')
+        with self.assertRaisesRegex(ValueError, '未授权'):
+            self.prepare()
+        self.assertFalse(self.target.parent.exists())
+
+    def test_existing_same_name_and_changed_installation_are_preserved(self):
+        self.target.mkdir(parents=True)
+        with self.assertRaisesRegex(ValueError, '同名入口归属'):
+            self.prepare()
+        self.target.rmdir()
+        self.prepare()
+        path = self.target / 'playbooks/bug-fix.md'
+        path.write_text('local change\n')
+        with self.assertRaisesRegex(ValueError, '已安装内容'):
+            self.prepare()
+        self.assertEqual(path.read_text(), 'local change\n')
+
+    def test_tracked_package_and_missing_ignore_stop_before_installation(self):
+        (self.checkout / '.gitignore').write_text('')
+        with self.assertRaisesRegex(ValueError, '须已被 Git 忽略'):
+            self.prepare()
+        self.assertFalse(self.target.parent.exists())
+        self.target.mkdir(parents=True)
+        path = self.target / 'SKILL.md'
+        path.write_text('tracked\n')
+        self.git(self.checkout, 'add', str(path))
+        with self.assertRaisesRegex(ValueError, 'Git 跟踪文件冲突'):
+            self.prepare()
+        self.assertEqual(path.read_text(), 'tracked\n')
