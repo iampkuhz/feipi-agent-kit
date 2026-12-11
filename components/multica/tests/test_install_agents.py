@@ -171,6 +171,98 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertEqual(len({row['instructions'] for row in installed.values()}), 4)
         self.assertCountEqual(self.state()['writes'], ['create', 'create', 'create', 'update', 'create'])
 
+    def test_two_runtimes_install_independent_role_sets(self):
+        shutil.copyfile(SOURCE / 'config/runtime-agents.json', self.catalog)
+        self.command(None)
+        state = self.state()
+        for agent in state['agents'].values():
+            agent.update(model='daily-model', thinking_level='xhigh')
+        isolated = str(uuid4())
+        state['runtimes'].append({**state['runtimes'][0], 'id': isolated, 'custom_name': 'LexiFlow',
+                                  'daemon_id': str(uuid4())})
+        self.save_state(state)
+        daily = state['agents']
+
+        scope = ('--workspace', 'test-space', '--runtime', 'LexiFlow')
+        prefix = ('--name-prefix', 'LexiFlow')
+        directory = self.selection.parent / self.workspace
+        daily_receipt = directory / (self.runtime + '.json')
+        isolated_receipt = directory / (isolated + '.json')
+        daily_receipt_before = daily_receipt.read_bytes()
+        unprefixed = self.command(None, *scope, '--preview', automatic=True, expected=1)
+        self.assertIn('其他 runtime', unprefixed.stderr)
+        preview = self.command(None, *scope, *prefix, '--preview', automatic=True)
+        for agent in daily.values():
+            self.assertIn(f"LexiFlow {agent['name']}: 创建", preview.stdout)
+        self.assertEqual(self.state(), state)
+        self.assertFalse(isolated_receipt.exists())
+
+        self.assertIn('已读回', self.command(None, *scope, *prefix, automatic=True).stdout)
+        installed = self.state()
+        self.assertEqual(len(installed['agents']), 2 * len(daily))
+        self.assertEqual(installed['writes'], ['create'] * (2 * len(daily)))
+        daily_bindings = json.loads(daily_receipt_before)
+        receipt = json.loads(isolated_receipt.read_bytes())
+        self.assertEqual(receipt['name_prefix'], 'LexiFlow')
+        self.assertEqual(set(receipt['bindings']), set(daily_bindings))
+        self.assertEqual(len(set(receipt['bindings'].values())), len(daily_bindings))
+        for key, daily_id in daily_bindings.items():
+            isolated_id = receipt['bindings'][key]
+            self.assertNotIn(isolated_id, daily)
+            self.assertEqual(installed['agents'][daily_id], daily[daily_id])
+            agent = installed['agents'][isolated_id]
+            self.assertEqual(agent['name'], f"LexiFlow {daily[daily_id]['name']}")
+            self.assertEqual(agent['runtime_id'], isolated)
+            self.assertEqual(agent['instructions'], daily[daily_id]['instructions'])
+            self.assertNotIn('model', agent)
+            self.assertNotIn('thinking_level', agent)
+
+        isolated_receipt_before = isolated_receipt.read_bytes()
+        self.assertEqual(self.command(None, *scope, *prefix, automatic=True).stdout.count('已同步'), len(daily))
+        self.assertEqual(self.command(None).stdout.count('已同步'), len(daily))
+        for args in ((), ('--name-prefix', 'Other')):
+            failed = self.command(None, *scope, *args, automatic=True, expected=1)
+            self.assertIn('要求 --name-prefix LexiFlow', failed.stderr)
+        failed = self.command(None, *prefix, expected=1)
+        self.assertIn('已有无前缀的安装回执', failed.stderr)
+        self.assertEqual(self.state(), installed)
+        self.assertEqual(daily_receipt.read_bytes(), daily_receipt_before)
+        self.assertEqual(isolated_receipt.read_bytes(), isolated_receipt_before)
+
+    def test_prefixed_collision_and_binding_validate_name_and_runtime(self):
+        agent_id = str(uuid4())
+        prefix = ('--name-prefix', 'LexiFlow')
+        name = 'LexiFlow Codex Builder'
+        state = self.state()
+        agent = {'id': agent_id, 'name': name, 'workspace_id': self.workspace, 'runtime_id': str(uuid4())}
+        state['agents'][agent_id] = agent
+        self.save_state(state)
+        self.assertIn('其他 runtime', self.command(None, *prefix, expected=1).stderr)
+        binding = ('--bind', f'codex-builder={agent_id}')
+        self.assertIn('不属于目标', self.command(None, *prefix, *binding, expected=1).stderr)
+
+        agent.update(runtime_id=self.runtime, name='Codex Builder')
+        self.save_state(state)
+        self.assertIn(f'名称应为 {name}', self.command(None, *prefix, *binding, expected=1).stderr)
+
+        agent['name'] = name.lower()
+        self.save_state(state)
+        self.assertIn('冲突', self.command(None, *prefix, expected=1).stderr)
+
+        agent['name'] = name
+        self.save_state(state)
+        failed = self.command(None, *prefix, expected=1)
+        self.assertIn(f"--bind '{name}'", failed.stderr)
+        self.assertEqual(self.state(), state)
+        receipt = self.selection.parent / self.workspace / (self.runtime + '.json')
+        self.assertFalse(receipt.exists())
+
+        self.command(None, *prefix, '--bind', name)
+        self.assertIn('已同步', self.command(None, *prefix).stdout)
+        self.assertEqual(self.state()['writes'], ['update'])
+        self.assertEqual(list(self.state()['agents']), [agent_id])
+        self.assertEqual(json.loads(receipt.read_bytes())['bindings'], {'codex-builder': agent_id})
+
     def test_automatic_target_requires_a_local_registered_runtime(self):
         state = self.state()
         built_in = state['runtimes'][0]
