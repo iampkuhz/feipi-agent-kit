@@ -1,10 +1,10 @@
-# Managed Git 项目启动 Feitato Mode
+# Multica 项目启动 Feitato Mode
 
 Multica 将项目说明和资源写入每轮启动目录的 `.multica/project/resources.json`。启用的项目在说明里登记一行 `feitato-mode-bootstrap:`，并提供下方启动命令。Kit 来源固定为 `https://github.com/iampkuhz/feipi-agent-kit.git`。项目维护者在有权编辑项目配置时发布绑定。项目原有说明可以保留。消费工单沿用日常目标、范围和验收字段。
 
 `kit_commit` 固定含启动器的完整 Kit 提交 SHA。用 `git rev-parse "<kit_commit>:skills/feitato/feitato-mode"` 取得 `mode_tree`。两者都须能从官方远端读回。更新版本时随新 checkout 启用新绑定。旧 checkout 遇到不同版本或同名个人安装时会停在归属检查。
 
-## 项目说明中的启动段
+## Managed Git 项目说明中的启动段
 
 将下方起止标记之间的内容追加到已获准启用的项目说明。将两个占位符换成完整 SHA。已有工作流的角色从 Project Context 执行该段。若项目已有更早读取 Mode 的步骤，应把同一启动段安排在首次读取前，并核对该工作流的使用范围。
 
@@ -51,8 +51,21 @@ PY
 ```
 <!-- project-bootstrap-end -->
 
+## 隔离项目的 `local_directory/in_place` 同根启动
+
+项目维护者先核准独占试验目录与 daemon，并在项目中登记唯一一条资源，类型为 `local_directory`，显式设置 `execution_mode=in_place`。用 `pwd -P` 在实际 Git 根取得 `local_path`，避免符号链接。项目说明沿用上面的启动段，把绑定行替换为下面这一行。填写平台资源 UUID 和该 Git 根的完整 HEAD。用 `git config --local --get remote.origin.url` 取得 origin 原值，使用无凭据 URL。
+
+```text
+feitato-mode-bootstrap: {"kit_commit":"<kit-commit>","mode_tree":"<mode-tree>","in_place":{"resource_id":"<resource-uuid>","origin":"https://github.com/<owner>/<repo>.git","head":"<project-head>"}}
+```
+
+在本轮原生 Multica 工单的启动目录执行。启动段中定位 Managed Git 检出的说明改为直接在代码块的 `launch=$(pwd -P)` 后设置 `checkout="$launch"`。各席沿用同一组固定版本，执行后按回执定位 Skill 和对应 Playbook。
+
+启动器用本轮注入的 `MULTICA_CLI_PATH` 只读核对运行中的工单和 daemon，再将注入快照与平台当前的项目绑定及资源登记对照。工单、工作区、daemon、资源、实际 Git 根、origin 或 HEAD 失配时停止。缺少可核对的原生 Run，或资源配置不唯一时也停止。池化运行时由官方 CLI 加载本轮身份。项目提交更新后，先由维护者更新固定 HEAD，再启动后续工单。
+
 ## 验收
 
 - 确认各席从项目说明收到相同绑定。用专用校验卡经原生状态进入实现和独立验收，记录 Run、Git HEAD、两个版本标识、`files` 以及各自实际加载的 Playbook。普通工单正文沿用任务要求。
 - 同一检出再次运行返回 `unchanged`，新检出返回 `installed`。核对前后 Git HEAD、跟踪文件和 Codex 配置。启动器只在 Git 已忽略的 `.agents/skills/` 中发布完整 Git tree，另写归属回执及装配锁。
 - 未启用项目继续原有流程。固定版本失配、未授权来源、Git 跟踪路径以及同名归属冲突均应阻断。当前 PR 的 `Kit verification` 和实际原生 Run 证据供独立席回读。
+- 同根入口的回归使用临时 Git 仓库与合成的原生 CLI 返回值。专用 daemon 上的连续角色 Run 需要按试验项目的门禁另行验证。
