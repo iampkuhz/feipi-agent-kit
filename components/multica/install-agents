@@ -289,7 +289,8 @@ def get_plan(cli, args, roles, bindings, requested):
                 raise AdaptError(f'{name} 已存在于其他 runtime。请选择该 Agent 当前绑定的 runtime。')
             if args.name_prefix and conflict['name'] != name:
                 raise AdaptError(f'{name} 与已有名称 {conflict["name"]} 冲突。请使用其他前缀。')
-            raise AdaptError(f'{name} 已存在。可用 --bind {shlex.quote(name)} 纳入同步。')
+            binding = shlex.quote(f'{key}={name}')
+            raise AdaptError(f'{name} 已存在。可用 --bind {binding} 纳入同步。')
         desired = desired_agent(item, target)
         for field in ('model', 'thinking_level'):
             if desired[field] is None:

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import shlex
 import shutil
 import subprocess
 import sys
@@ -252,7 +253,7 @@ class InstallAgentsTest(unittest.TestCase):
         agent['name'] = name
         self.save_state(state)
         failed = self.command(None, *prefix, expected=1)
-        self.assertIn(f"--bind '{name}'", failed.stderr)
+        self.assertIn(f"--bind 'codex-builder={name}'", failed.stderr)
         self.assertEqual(self.state(), state)
         receipt = self.selection.parent / self.workspace / (self.runtime + '.json')
         self.assertFalse(receipt.exists())
@@ -262,6 +263,41 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertEqual(self.state()['writes'], ['update'])
         self.assertEqual(list(self.state()['agents']), [agent_id])
         self.assertEqual(json.loads(receipt.read_bytes())['bindings'], {'codex-builder': agent_id})
+
+    def test_conflict_hint_binds_existing_agent_with_equals_in_prefix(self):
+        shutil.copyfile(SOURCE / 'config/runtime-agents.json', self.catalog)
+        self.command(None)
+        state = self.state()
+        daily = state['agents'].copy()
+        runtime_id, agent_id = str(uuid4()), str(uuid4())
+        state['runtimes'].append({**state['runtimes'][0], 'id': runtime_id, 'custom_name': 'QA',
+                                  'daemon_id': str(uuid4())})
+        name = 'Env=QA Feitato Coordinator'
+        state['agents'][agent_id] = {'id': agent_id, 'name': name, 'workspace_id': self.workspace,
+                                     'runtime_id': runtime_id, 'model': 'qa-model'}
+        self.save_state(state)
+        scope = ('--workspace', 'test-space', '--runtime', 'QA', '--name-prefix', 'Env=QA')
+        receipt = self.selection.parent / self.workspace / (runtime_id + '.json')
+
+        failed = self.command(None, *scope, '--preview', automatic=True, expected=1)
+        self.assertIn('可用 --bind ', failed.stderr)
+        suggested = failed.stderr.partition('可用 ')[2].partition(' 纳入同步。')[0]
+        self.assertEqual(self.state(), state)
+        self.assertFalse(receipt.exists())
+
+        installed = self.command(None, *scope, *shlex.split(suggested), automatic=True)
+        self.assertIn('已读回', installed.stdout)
+        after = self.state()
+        for daily_id, agent in daily.items():
+            self.assertEqual(after['agents'][daily_id], agent)
+        self.assertEqual(after['agents'][agent_id]['name'], name)
+        self.assertEqual(after['agents'][agent_id]['runtime_id'], runtime_id)
+        self.assertEqual(after['agents'][agent_id]['model'], 'qa-model')
+        bindings = json.loads(receipt.read_bytes())['bindings']
+        self.assertEqual(bindings['feitato-coordinator'], agent_id)
+        self.assertEqual(len(bindings), len(daily))
+        self.assertEqual(self.command(None, *scope, automatic=True).stdout.count('已同步'), len(daily))
+        self.assertEqual(self.state(), after)
 
     def test_automatic_target_requires_a_local_registered_runtime(self):
         state = self.state()
