@@ -163,6 +163,7 @@ bash components/mac/bootstrap/brew.sh check  # 单独检查共享/单机 Homebre
 工作台 doctor 也会核实不在父进程 PATH 中的 nvm Node，避免全新机器安装成功后误报缺失。
 SSH 中缺少交互 PATH 时，doctor 还会只读探测 `/opt/homebrew/bin` 和 `/usr/local/bin`，不要求重复安装已有软件。
 交互 Zsh 同时识别 nvm 默认别名中的 `24.22.3` 与 `v24.22.3`，让全局 CLI 在新终端直接可用。
+如果 `/opt/homebrew/opt/node/bin` 存在，Zsh 会把它作为 PATH 后备目录，兼容已装在那里的全局 CLI（例如 `ifinarc-cli`），保留现有 Node 优先级。从该终端启动的 Bash 安装脚本也会继承这条 PATH。
 
 恢复私有设置并准备当前终端的环境变量后，可执行真实 Agent 文件任务：
 
