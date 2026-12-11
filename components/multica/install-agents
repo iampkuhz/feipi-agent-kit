@@ -287,7 +287,10 @@ def get_plan(cli, args, roles, bindings, requested):
                 raise AdaptError(f'{name} 已归档。请在 Multica 恢复它后再同步，或修改仓库声明中的名称。')
             if conflict.get('runtime_id') != args.runtime_id:
                 raise AdaptError(f'{name} 已存在于其他 runtime。请选择该 Agent 当前绑定的 runtime。')
-            raise AdaptError(f'{name} 已存在。可用 --bind {shlex.quote(name)} 纳入同步。')
+            if args.name_prefix and conflict['name'] != name:
+                raise AdaptError(f'{name} 与已有名称 {conflict["name"]} 冲突。请使用其他前缀。')
+            binding = shlex.quote(f'{key}={name}')
+            raise AdaptError(f'{name} 已存在。可用 --bind {binding} 纳入同步。')
         desired = desired_agent(item, target)
         for field in ('model', 'thinking_level'):
             if desired[field] is None:
@@ -298,6 +301,8 @@ def get_plan(cli, args, roles, bindings, requested):
             if (current.get('id') != agent_id or current.get('workspace_id') != args.workspace_id
                     or current.get('runtime_id') != args.runtime_id or current.get('archived_at')):
                 raise AdaptError(f'{key} 的绑定不属于目标 workspace/runtime，或 Agent 已归档。')
+            if args.name_prefix and current.get('name') != name:
+                raise AdaptError(f'{key} 的已绑定 Agent 名称应为 {name}。请核对目标名称和绑定。')
         changes = {field: value for field, value in desired.items()
                    if not agent_id or normalize(current.get(field), field) != normalize(value, field)}
         skill_ids = None
@@ -323,7 +328,27 @@ def resolve_skills(names, skills):
     return sorted(ids)
 
 
-def install(cli, plan, bindings, receipt):
+def read_bindings(receipt, name_prefix):
+    saved = read_json(receipt, {})
+    if not isinstance(saved, dict):
+        raise AdaptError('安装回执格式无效。')
+    if 'name_prefix' in saved:
+        prefix, bindings = saved['name_prefix'], saved.get('bindings')
+        if not isinstance(prefix, str) or not prefix or not isinstance(bindings, dict):
+            raise AdaptError('带名称前缀的安装回执格式无效。')
+        if name_prefix != prefix:
+            raise AdaptError(f'该 runtime 的安装回执要求 --name-prefix {shlex.quote(prefix)}。')
+        return bindings
+    if name_prefix and saved:
+        raise AdaptError('该 runtime 已有无前缀的安装回执。请使用原命令同步，或为前缀组选用独立 runtime。')
+    return saved
+
+
+def write_bindings(receipt, bindings, name_prefix):
+    private_write(receipt, {'name_prefix': name_prefix, 'bindings': bindings} if name_prefix else bindings)
+
+
+def install(cli, plan, bindings, receipt, name_prefix):
     for key, agent_id, changes, skill_ids in plan:
         if changes:
             command = ['agent', 'update', agent_id] if agent_id else ['agent', 'create']
@@ -333,7 +358,7 @@ def install(cli, plan, bindings, receipt):
             if not agent_id:
                 agent_id = str(UUID(result['id']))
                 bindings[key] = agent_id
-                private_write(receipt, bindings)
+                write_bindings(receipt, bindings, name_prefix)
         if skill_ids is not None:
             cli('agent', 'skills', 'set', agent_id, '--skill-ids', ','.join(skill_ids), expect=None)
 
@@ -363,7 +388,7 @@ def resolve_bindings(cli, requested, roles):
 
 
 def run(cli, args, roles, receipt):
-    saved = read_json(receipt, {})
+    saved = read_bindings(receipt, args.name_prefix)
     requested = resolve_bindings(cli, args.bind, roles)
     if any(key in saved and saved[key] != value for key, value in requested.items()):
         raise AdaptError('已有安装记录与指定的 Agent 绑定冲突。')
@@ -380,8 +405,8 @@ def run(cli, args, roles, receipt):
     if args.preview:
         return
     if bindings != saved:
-        private_write(receipt, bindings)
-    install(cli, plan, bindings, receipt)
+        write_bindings(receipt, bindings, args.name_prefix)
+    install(cli, plan, bindings, receipt, args.name_prefix)
     _, _, after = get_plan(cli, args, roles, bindings, requested)
     if any(not agent_id or changes or skills is not None for _, agent_id, changes, skills in after):
         raise AdaptError('安装后读回仍有差异；请用 --preview 核对。')
@@ -399,10 +424,14 @@ def main():
     runtime = parser.add_mutually_exclusive_group()
     runtime.add_argument('--runtime', metavar='名称', help='网页上的机器名或 runtime 名，默认优先使用本机')
     runtime.add_argument('--runtime-id', type=uuid_arg, help=argparse.SUPPRESS)
+    parser.add_argument('--name-prefix', type=str.strip, metavar='前缀',
+                        help='在目标 runtime 的每个 Agent 名称前加此前缀和一个空格')
     parser.add_argument('--profile', help='显式选择已登录的 CLI profile')
     parser.add_argument('--bind', type=binding_arg, action='append', default=[], metavar='Agent 名称',
                         help='将目标 runtime 上的已有 Agent 纳入同步，可重复使用')
     args = parser.parse_args()
+    if args.name_prefix == '':
+        parser.error('--name-prefix 不能为空')
     args.preview = args.preview or args.action == 'plan'
     try:
         if any(os.environ.get(key) for key in ('MULTICA_TASK_ID', 'MULTICA_AGENT_ID', 'MULTICA_TASK_CONFIG_ROOT',
@@ -415,6 +444,8 @@ def main():
         if args.setup:
             if args.preview:
                 raise AdaptError('请分别运行 --setup 和 --preview。')
+            if args.name_prefix:
+                raise AdaptError('请在预览或同步 Agent 时使用 --name-prefix。')
             selected = Multica(binary, args.profile) if binary or args.profile else None
             if selected:
                 if server and normalize_server_url(server) != selected.server_url:
@@ -430,6 +461,8 @@ def main():
         args.profile = args.profile or saved.get('profile')
         cli = Multica(binary or saved.get('cli'), args.profile, server, server_digest=saved.get('server_digest'))
         roles = runtime_roles()
+        if args.name_prefix:
+            roles = [{**role, 'name': f"{args.name_prefix} {role['name']}"} for role in roles]
         resolve_target(cli, args, roles)
         if cli.server_url != PUBLIC_SERVER:
             state = state / 'servers' / digest(cli.server_url)

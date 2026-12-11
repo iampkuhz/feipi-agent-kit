@@ -47,6 +47,15 @@ MULTICA_CLI_BIN=/path/to/ant-multica multica-agents --profile ant --preview
 | `Feitato Implementer` | 在任务指定的 checkout 实现、修复和自测，提交可复核证据 | Feature、Bug fix、Refactoring |
 | `Feitato Verifier` | 独立审查需求、设计或代码，按指定操作面和候选复跑验收 | 独立审查、Verify claim、Shipping 核验 |
 
+同一工作区的第二个 runtime 可以用 `--name-prefix` 安装独立的一组角色。安装器在原名称前加上前缀和一个空格，例如 `LexiFlow Feitato Implementer`。
+
+```bash
+multica-agents --workspace "我的工作区" --runtime "LexiFlow" --name-prefix "LexiFlow" --preview
+multica-agents --workspace "我的工作区" --runtime "LexiFlow" --name-prefix "LexiFlow"
+```
+
+预览、安装和后续同步使用同一个前缀。已有同名 Agent 时，报错会给出 `--bind "KEY=带前缀的完整显示名称"`，例如 `--bind "feitato-coordinator=Env=QA Feitato Coordinator"`。同步前会校验 runtime 绑定。同名冲突、回执前缀不符或绑定名称不符时，安装器会先报错。原有默认组继续用省略前缀的命令同步。
+
 Playbook 按任务选用，跨阶段的 Playbook 可调用不同角色。同一候选的独立验证交给未参与实现的 Agent 会话。每张 Issue 的交接简报传入目标项目、仓库、起点或候选、可改范围、验证入口和证据位置。项目资源登记仓库及起始 ref，项目规约决定验证方式、获准的 Git 远端和工单结束条件。简报可沿用 [任务和交接模板](TASK_TEMPLATE.md)。
 
 Managed Git 项目可在 Multica 项目说明中固定 Feitato Mode 版本。各席从该项目绑定启动，在本轮检出内准备规则包。 [配置和验收](docs/managed-feitato.md)
