@@ -30,9 +30,9 @@ def profile_mappings(root, codex_home):
 
 
 @contextmanager
-def installation_lock(directory):
+def installation_lock(directory, name='.install.lock'):
     directory.mkdir(parents=True, mode=0o700, exist_ok=True)
-    with os.fdopen(os.open(directory/'.install.lock',
+    with os.fdopen(os.open(directory/name,
                            os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), 'r+') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield
