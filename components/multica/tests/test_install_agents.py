@@ -1,4 +1,4 @@
-"""验证 Multica Agent 同步和托管检出准备。"""
+"""验证 Multica Agent 同步和 Git 检出准备。"""
 from concurrent.futures import ThreadPoolExecutor
 import importlib.util
 import json
@@ -7,6 +7,7 @@ from pathlib import Path
 import pty
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -608,3 +609,252 @@ class PrepareFeitatoTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Git 跟踪文件冲突'):
             self.prepare()
         self.assertEqual(path.read_text(), 'tracked\n')
+
+
+    def configure_in_place(self):
+        self.config = self.checkout / '.multica/project/resources.json'
+        self.config.parent.mkdir(parents=True)
+        ids = {name: str(uuid4()) for name in ('project', 'resource', 'daemon', 'workspace',
+                                              'runtime', 'issue', 'agent', 'run')}
+        self.ids = ids
+        self.resource = {'id': ids['resource'], 'resource_type': 'local_directory',
+                         'resource_ref': {'execution_mode': 'in_place', 'local_path': str(self.checkout),
+                                          'daemon_id': ids['daemon']}}
+        self.local_pin = {'resource_id': ids['resource'], 'origin': self.url, 'head': self.head}
+        self.context = {'project_id': ids['project'], 'resources': [self.resource]}
+        self.native = {
+            'daemon status': {'status': 'running', 'daemon_id': ids['daemon'],
+                              'workspaces': [{'id': ids['workspace'], 'runtimes': [ids['runtime']]}]},
+            f"agent tasks {ids['agent']}": [
+                {'id': ids['run'], 'issue_id': ids['issue'], 'agent_id': ids['agent'],
+                 'workspace_id': ids['workspace'], 'status': 'running', 'work_dir': str(self.checkout),
+                 'runtime_id': ids['runtime']},
+            ],
+            f"issue get {ids['issue']}": {'id': ids['issue'], 'workspace_id': ids['workspace'],
+                                         'project_id': ids['project']},
+            f"project get {ids['project']}": {'id': ids['project'], 'workspace_id': ids['workspace']},
+            f"project resource list {ids['project']}": [
+                json.loads(json.dumps({**self.resource, 'project_id': ids['project']})),
+            ],
+        }
+        self.native_file = self.root / 'native.json'
+        cli = self.root / 'native-multica'
+        cli.write_text('#!/usr/bin/env python3\n' + """
+import json
+import os
+from pathlib import Path
+import sys
+
+assert sys.argv[-2:] == ['--output', 'json']
+state = json.loads(Path(os.environ['TEST_IN_PLACE_NATIVE']).read_text())
+print(json.dumps(state[' '.join(sys.argv[1:-2])]))
+""")
+        cli.chmod(0o700)
+        self.native_env = {
+            'MULTICA_CLI_PATH': str(cli), 'MULTICA_DAEMON_PORT': '12345',
+            'MULTICA_AGENT_ID': ids['agent'], 'MULTICA_WORKSPACE_ID': ids['workspace'],
+            'MULTICA_TASK_ENV_FILE': str(self.root / 'cli-owned-task-env'),
+            'TEST_IN_PLACE_NATIVE': str(self.native_file),
+        }
+        for directory in ('scripts/workbench', 'scripts/harness'):
+            shutil.copytree(SCRIPT.parents[3] / directory, self.kit / directory,
+                            ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copyfile(SCRIPT.parents[3] / 'scripts/package_skill.py', self.kit / 'scripts/package_skill.py')
+        self.launcher = self.kit / SCRIPT.relative_to(SCRIPT.parents[3])
+        self.launcher.parent.mkdir(parents=True)
+        shutil.copyfile(SCRIPT, self.launcher)
+        self.commit(self.kit)
+        self.pin['kit_commit'] = self.git(self.kit, 'rev-parse', 'HEAD')
+        self.bind_in_place()
+
+    def bind_in_place(self, *, pin=None, enabled=True, live=True):
+        description = '项目说明'
+        if enabled:
+            description += '\n' + bootstrap.BINDING + ' ' + json.dumps(
+                {**self.pin, 'in_place': self.local_pin} if pin is None else pin)
+        self.context['project_description'] = description
+        if live:
+            self.native[f"project get {self.ids['project']}"]['description'] = description
+        self.config.write_text(json.dumps(self.context))
+
+    def launch_in_place(self, *, cwd=None, launch=None, checkout=None, launcher=None):
+        self.native_file.write_text(json.dumps(self.native))
+        env = {**os.environ, **self.native_env}
+        env.pop('MULTICA_TASK_ID', None)
+        return subprocess.run([sys.executable, str(launcher or self.launcher),
+                               str(launch or self.checkout), str(checkout or self.checkout)],
+                              cwd=cwd or self.checkout, env=env, text=True, capture_output=True)
+
+    def assert_in_place_blocked(self, message, **paths):
+        result = self.launch_in_place(**paths)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(message, result.stderr)
+
+    def test_in_place_installs_and_reenters_preserving_git_and_codex(self):
+        self.configure_in_place()
+        staged = self.checkout / 'staged.txt'
+        staged.write_text('staged\n')
+        self.git(self.checkout, 'add', staged.name)
+        self.codex.write_text('model = "local"\n')
+        status = self.git(self.checkout, 'status', '--porcelain=v1')
+        index = self.checkout / '.git/index'
+        index_before = index.read_bytes()
+        tracked = [self.checkout / name for name in self.git(self.checkout, 'ls-files').splitlines()]
+        content_before = [path.read_bytes() for path in tracked]
+        native_before = self.config.read_bytes()
+
+        for expected in ('installed', 'unchanged'):
+            with self.subTest(expected=expected):
+                result = self.launch_in_place()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                receipt = json.loads(result.stdout)
+                self.assertEqual(receipt['status'], expected)
+                self.assertEqual(receipt['head'], self.head)
+                self.assertEqual(receipt['files'], 3)
+                self.assertEqual(receipt['resource_id'], self.ids['resource'])
+                self.assertEqual(receipt['daemon_id'], self.ids['daemon'])
+                self.assertEqual(Path(receipt['skill']), self.target / 'SKILL.md')
+        self.assertEqual(self.git(self.checkout, 'rev-parse', 'HEAD'), self.head)
+        self.assertEqual(index.read_bytes(), index_before)
+        self.assertEqual(self.git(self.checkout, 'status', '--porcelain=v1'), status)
+        self.assertEqual([path.read_bytes() for path in tracked], content_before)
+        self.assertEqual(self.config.read_bytes(), native_before)
+
+    def test_in_place_requires_opt_in_and_live_project_binding(self):
+        self.configure_in_place()
+        self.bind_in_place(enabled=False)
+        result = self.launch_in_place()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout), {'status': 'disabled'})
+        self.bind_in_place(pin=self.pin)
+        self.assert_in_place_blocked('同根启动需要明确')
+        self.bind_in_place(pin={**self.pin, 'in_place': {**self.local_pin, 'head': 'main'}})
+        self.assert_in_place_blocked('完整 Git HEAD')
+        self.bind_in_place(enabled=False)
+        self.bind_in_place(live=False)
+        self.assert_in_place_blocked('当前项目配置失配')
+        self.bind_in_place()
+        self.context['project_id'] = str(uuid4())
+        self.bind_in_place(live=False)
+        self.assert_in_place_blocked('项目身份失配')
+        self.assertFalse(self.target.parent.exists())
+
+    def test_in_place_requires_native_daemon_and_unique_running_issue(self):
+        self.configure_in_place()
+        daemon = self.native['daemon status']
+        daemon['daemon_id'] = str(uuid4())
+        self.assert_in_place_blocked('daemon 失配')
+        daemon['daemon_id'] = self.ids['daemon']
+        runs = self.native[f"agent tasks {self.ids['agent']}"]
+        run = runs[0]
+        runs[:] = [run, {**run, 'id': str(uuid4())}]
+        self.assert_in_place_blocked('唯一 Multica 工单 Run')
+        for field, wrong in [('work_dir', str(self.root)), ('runtime_id', str(uuid4())),
+                             ('status', 'completed'), ('agent_id', str(uuid4()))]:
+            with self.subTest(field=field):
+                runs[:] = [{**run, field: wrong}]
+                self.assert_in_place_blocked('唯一 Multica 工单 Run')
+        runs[:] = [run]
+        cli = self.native_env['MULTICA_CLI_PATH']
+        self.native_env['MULTICA_CLI_PATH'] = str(self.root / 'missing-multica')
+        self.assert_in_place_blocked('无法通过本轮 Multica CLI')
+        self.native_env['MULTICA_CLI_PATH'] = cli
+        self.native_env['MULTICA_DAEMON_PORT'] = ''
+        self.assert_in_place_blocked('任务身份和 daemon 端口')
+        self.assertFalse(self.target.parent.exists())
+
+    def test_in_place_requires_the_same_single_registered_resource(self):
+        self.configure_in_place()
+        registered = self.native[f"project resource list {self.ids['project']}"]
+        original = registered[0]
+        for rows, message in [
+            ([], '有且仅有'),
+            ([original, original], '有且仅有'),
+            ([{**original, 'id': str(uuid4())}], '有且仅有'),
+            ([{**original, 'resource_type': 'unknown'}], '有且仅有'),
+            ([{**original, 'project_id': str(uuid4())}], '当前登记失配'),
+            ([{**original, 'resource_ref': {**original['resource_ref'], 'daemon_id': str(uuid4())}}],
+             '当前登记失配'),
+        ]:
+            with self.subTest(rows=rows):
+                registered[:] = rows
+                self.assert_in_place_blocked(message)
+        registered[:] = [original]
+        self.context['resources'] = [self.resource, {'resource_type': 'unknown'}]
+        self.bind_in_place()
+        self.assert_in_place_blocked('有且仅有')
+        self.context['resources'] = [self.resource]
+        ref = self.resource['resource_ref']
+        for mode in ('worktree', 'unknown', ''):
+            with self.subTest(mode=mode):
+                ref['execution_mode'] = mode
+                self.bind_in_place()
+                self.assert_in_place_blocked('明确为 in_place')
+        self.assertFalse(self.target.parent.exists())
+
+    def test_in_place_rejects_outside_linked_and_non_root_paths(self):
+        self.configure_in_place()
+        link = self.root / 'link'
+        link.symlink_to(self.checkout, target_is_directory=True)
+        self.assert_in_place_blocked('无符号链接', launch=link, checkout=link)
+        self.assert_in_place_blocked('无符号链接', checkout=self.launch)
+        self.assert_in_place_blocked('无符号链接', cwd=self.launch)
+        ref = self.resource['resource_ref']
+        for target in (link, self.root):
+            ref['local_path'] = str(target)
+            self.bind_in_place()
+            self.assert_in_place_blocked('实际 Git 根路径')
+        ref['local_path'] = str(self.checkout)
+        self.bind_in_place()
+        sidecar = self.config.parent
+        moved = self.root / 'project-sidecar'
+        sidecar.rename(moved)
+        sidecar.symlink_to(moved, target_is_directory=True)
+        self.assert_in_place_blocked('注入目录须为实际目录')
+        sidecar.unlink()
+        moved.rename(sidecar)
+        git_dir = self.checkout / '.git'
+        git_dir.rename(self.root / 'project-git')
+        git_dir.symlink_to(self.root / 'project-git', target_is_directory=True)
+        self.assert_in_place_blocked('无符号链接')
+        git_dir.unlink()
+        (self.root / 'project-git').rename(git_dir)
+        # 让平台绑定和当前目录都指向 Git 子目录，仍须由 Git 自身确认根。
+        nested = self.checkout / '.codex'
+        self.config = nested / '.multica/project/resources.json'
+        self.config.parent.mkdir(parents=True)
+        ref['local_path'] = str(nested)
+        self.native[f"agent tasks {self.ids['agent']}"][0]['work_dir'] = str(nested)
+        self.native[f"project resource list {self.ids['project']}"][0]['resource_ref']['local_path'] = str(nested)
+        self.bind_in_place()
+        self.assert_in_place_blocked('须为实际 Git checkout 根', cwd=nested, launch=nested, checkout=nested)
+        self.assertFalse((nested / '.agents').exists())
+        self.assertFalse(self.target.parent.exists())
+
+    def test_in_place_requires_pinned_git_and_preserves_same_name_installation(self):
+        self.configure_in_place()
+        for key, message in [('kit_commit', 'Kit commit'), ('mode_tree', 'Git tree')]:
+            with self.subTest(key=key):
+                self.bind_in_place(pin={**self.pin, key: '0' * 40, 'in_place': self.local_pin})
+                self.assert_in_place_blocked(message)
+        self.bind_in_place()
+        self.git(self.kit, 'remote', 'set-url', 'origin', 'https://github.com/other/kit.git')
+        self.assert_in_place_blocked('未授权')
+        self.git(self.kit, 'remote', 'set-url', 'origin', bootstrap.KIT_URL)
+        self.native_env['GIT_INDEX_FILE'] = str(self.root / 'alternate-index')
+        self.assert_in_place_blocked('Git 仓库或索引重定向')
+        self.native_env.pop('GIT_INDEX_FILE')
+        self.git(self.checkout, 'remote', 'set-url', 'origin', 'https://github.com/other/project.git')
+        self.assert_in_place_blocked('Git origin')
+        self.git(self.checkout, 'remote', 'set-url', 'origin', self.url)
+        self.local_pin['head'] = '0' * 40
+        self.bind_in_place()
+        self.assert_in_place_blocked('Git HEAD 失配')
+        self.assertFalse(self.target.parent.exists())
+        self.local_pin['head'] = self.head
+        self.bind_in_place()
+        self.target.mkdir(parents=True)
+        personal_skill = self.target / 'SKILL.md'
+        personal_skill.write_text('用户安装\n')
+        self.assert_in_place_blocked('同名入口归属')
+        self.assertEqual(personal_skill.read_text(), '用户安装\n')
