@@ -692,6 +692,7 @@ print(json.dumps(state[' '.join(sys.argv[1:-2])]))
 
     def test_in_place_installs_and_reenters_preserving_git_and_codex(self):
         self.configure_in_place()
+        self.native_env['GIT_NO_REPLACE_OBJECTS'] = '1'
         staged = self.checkout / 'staged.txt'
         staged.write_text('staged\n')
         self.git(self.checkout, 'add', staged.name)
@@ -841,6 +842,7 @@ print(json.dumps(state[' '.join(sys.argv[1:-2])]))
         self.git(self.kit, 'remote', 'set-url', 'origin', 'https://github.com/other/kit.git')
         self.assert_in_place_blocked('未授权')
         self.git(self.kit, 'remote', 'set-url', 'origin', bootstrap.KIT_URL)
+        self.native_env['GIT_NO_REPLACE_OBJECTS'] = '1'
         self.native_env['GIT_INDEX_FILE'] = str(self.root / 'alternate-index')
         self.assert_in_place_blocked('Git 仓库或索引重定向')
         self.native_env.pop('GIT_INDEX_FILE')

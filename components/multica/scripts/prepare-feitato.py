@@ -142,8 +142,11 @@ def check_in_place(launch, checkout, context, binding):
     if (local_daemon(resources, resource_id, checkout) != daemon_id
             or resources[0].get('project_id') != project_id):
         raise ValueError('in_place 注入的 daemon 或项目资源归属与 Multica 当前登记失配')
-    git_env = checked_git(checkout, 'rev-parse', '--local-env-vars').splitlines()
-    if any(name in os.environ for name in git_env):
+    git_env = set(checked_git(checkout, 'rev-parse', '--local-env-vars').splitlines())
+    # 保留 Workbench Gate 禁止对象替换的保护设置。
+    if os.environ.get('GIT_NO_REPLACE_OBJECTS') == '1':
+        git_env.discard('GIT_NO_REPLACE_OBJECTS')
+    if git_env.intersection(os.environ):
         raise ValueError('in_place 启动环境含 Git 仓库或索引重定向配置')
     root, _ = project_identity(checkout)
     if root != checkout:
