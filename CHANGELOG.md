@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-13
+
+- feipi-skill-govern v21：校验业务 Skill 发布记录与安装版本。
+
 ## 2026-12-12
 
 - workbench multica：逐角色装配 TOML Skill 绑定及部署预览
