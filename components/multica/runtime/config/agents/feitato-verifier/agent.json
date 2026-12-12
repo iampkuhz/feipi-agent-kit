@@ -1,7 +1,17 @@
 {
   "name": "Feitato Verifier",
   "provider": "codex",
+  "description": null,
+  "model": null,
+  "thinking_level": null,
+  "service_tier": null,
+  "runtime_config": null,
+  "custom_args": null,
   "max_concurrent_tasks": 3,
+  "conversation_starters": null,
+  "permission_mode": null,
+  "public_to_workspace": null,
+  "public_to_members": null,
   "workspace_skills": [
     "feipi-multica-manage-tasks",
     "feitato-verify-benchmarks"
@@ -22,5 +32,8 @@
     "feitato-create-verification-skill",
     "feitato-remove-ai-patterns"
   ],
-  "inherit_runtime_skills": false
+  "inherit_runtime_skills": false,
+  "disabled_runtime_skills": [],
+  "mcp_servers": null,
+  "environment": null
 }

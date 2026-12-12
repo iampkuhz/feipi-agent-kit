@@ -78,10 +78,16 @@ class WorkbenchMultica(unittest.TestCase):
                               for key in ('feitato-mode', 'coding-helper')})
             self.assertNotIn('feitato-mode-bootstrap:', agent['instructions'])
         verifier['skills'].append({'id': 'mode-id', 'enabled': True})
+        local_overrides = {'model': 'workspace-model', 'permission_mode': 'public_to',
+                           'public_to_members': ['workspace-member'], 'mcp_servers': ['review-data'],
+                           'environment': {'REPORT_FORMAT': 'json'}}
+        verifier.update(local_overrides)
         self.save(original)
         self.invoke(*args, '--role', 'feitato-verifier')
         original = self.state()
-        self.assertNotIn('mode-id', {row['id'] for row in original['agents'][verifier['id']]['skills']})
+        updated = original['agents'][verifier['id']]
+        self.assertNotIn('mode-id', {row['id'] for row in updated['skills']})
+        self.assertEqual({key: updated[key] for key in local_overrides}, local_overrides)
         result = self.invoke(*args, '--role', 'feitato-implementer')
         self.assertIn('feitato-implementer', result)
         self.assertEqual(self.state(), original)
