@@ -39,15 +39,27 @@ def remote_files(row):
     return {'SKILL.md': row['content'], **{item['path']: item['content'] for item in row.get('files', [])}}
 
 
-def apply_skills(client):
+def workspace_skill_sources(roles):
     config = load_json(CONFIG / 'workspace-skills.json')
+    sources = {name: (KIT / path).resolve() for name, path in config.items()}
+    for name, source in sources.items():
+        if (KIT / 'skills') not in source.parents or source.name != name or not (source / 'SKILL.md').is_file():
+            raise CommandError(f'工作区 Skill 声明路径无效：{name}')
+    for role, policy in roles.items():
+        missing = set(policy['workspace_skills']) - sources.keys()
+        if missing:
+            raise CommandError(f'{role} 的挂载未登记到工作区：{", ".join(sorted(missing))}')
+        for name in policy['specialty_skills']:
+            if not (KIT / 'skills' / 'feitato' / name / 'SKILL.md').is_file():
+                raise CommandError(f'{role} 的专项 Skill 找不到正式入口：{name}')
+    return sources
+
+
+def apply_skills(client, sources):
     rows = client('skill', 'list')
     with TemporaryDirectory(prefix='kit-multica-skills-') as directory:
         scratch = Path(directory)
-        for name in sorted(config):
-            source = (KIT / config[name]).resolve()
-            if (KIT / 'skills') not in source.parents or source.name != name:
-                raise CommandError(f'工作区 Skill 声明路径无效：{name}')
+        for name, source in sorted(sources.items()):
             contents = stage_skill(source, scratch / name)
             matches = [row for row in rows if row['name'].casefold() == name.casefold()]
             existing = select(matches, name, ('name',), 'Skill') if matches else None

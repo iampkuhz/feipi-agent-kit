@@ -1,0 +1,52 @@
+# 按角色绑定工作区 Skill。
+inherit_runtime_skills = false
+disabled_runtime_skills = []
+
+# 日常工程 Run 的挂载及调用场景。
+[allowed]
+feipi-multica-manage-tasks = "读取已审需求与线程，发布候选、验证结果和 PR，向验证席交接。"
+feitato-verify-bug-fix-with-tdd = "用户要求 TDD，或缺陷可低成本复现时使用。先复现，再修复和复验，带证据回工单。"
+principle-model-the-domain = "核对状态、数据形状及跨文件假定。动手建模沿本角色权限。"
+principle-attack-the-premise = "检验重复失败的共同前提。"
+principle-boundary-discipline = "在输入边界一次校验。"
+principle-fix-root-causes = "修正最早的故障点。"
+principle-foundational-thinking = "先定主要访问与数据结构。"
+principle-laziness-protocol = "减少重复结构和额外抽象。"
+principle-make-operations-idempotent = "让状态操作可重跑。"
+principle-minimize-reader-load = "简化代码阅读路径。"
+principle-subtract-before-you-add = "先清理再建设。"
+principle-type-system-discipline = "用类型保障边界约束。"
+feitato-design-code-structure = "比较任务范围内的类型、签名和模块边界。大型或有争议的设计交协调角色组织专项竞案。"
+feitato-control-cli = "通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。"
+feitato-control-ui = "通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。"
+principle-test-behavior-not-implementation = "通过公共入口测行为。"
+principle-prove-it-works = "从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。"
+principle-separate-before-serializing-shared-state = "并发写入先分离。"
+principle-sequence-verifiable-units = "逐项验证再推进。"
+feitato-record-task-progress = "记录决策和证据。跨 Run 交接使用接收角色可读取的工单回执。"
+principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
+principle-never-block-on-the-human = "在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。"
+
+# 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
+[specialty]
+feitato-create-verification-skill = "建立项目实物验收入口。"
+feitato-maintain-verification-skill = "维护项目验收地图。"
+feitato-create-formal-verification-skill = "建立形式验证入口。"
+feitato-maintain-formal-verification-skill = "校准已有形式验证。"
+feitato-prevent-recurring-mistakes = "防止重复工程错误。"
+principle-build-the-lever = "将可重复工作做成工具。"
+principle-encode-lessons-in-structure = "让结构或检查防止复发。"
+principle-migrate-callers-then-delete-legacy-apis = "验证旧接口退役。"
+principle-redesign-from-first-principles = "从新需求推导结构。"
+
+# 此角色明确禁止调用的能力。
+[forbidden]
+out_of_scope = [
+  "feitato-mode",
+  "feitato-run-complex-workflow",
+  "skill-creator",
+  "skill-installer",
+  "feitato-sharpen-task",
+  "feitato-verify-benchmarks",
+  "feitato-compare-candidates",
+]

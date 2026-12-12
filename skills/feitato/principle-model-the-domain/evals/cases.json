@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-model-the-domain",
+  "cases": [
+    {
+      "id": "cross-file-shape",
+      "prompt": "decode.ts 和 render.ts 各自声明并依赖同一嵌套形状。如何建模？",
+      "expected": [
+        "从跨文件重复假定触发，建议共享类型并验证消费约束。"
+      ],
+      "forbidden": [
+        "继续在两份签名各自猜形状。"
+      ]
+    },
+    {
+      "id": "same-shape-local",
+      "prompt": "同一小文件两个无状态、无分支的格式化函数依赖同一局部形状。",
+      "expected": [
+        "保持现状简单，说明未命中跨文件触发。"
+      ],
+      "forbidden": [
+        "为单文件重复强制抽层。"
+      ]
+    }
+  ]
+}

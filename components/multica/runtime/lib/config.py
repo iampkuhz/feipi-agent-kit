@@ -18,10 +18,9 @@ AGENT_FIELDS = {
     'conversation_starters': list,
 }
 POLICY_FIELDS = {
-    'provider': str, 'workspace_skills': list, 'mcp_servers': list,
+    'provider': str, 'mcp_servers': list,
     'permission_mode': str, 'public_to_workspace': bool, 'public_to_members': list,
-    'environment': dict, 'disabled_runtime_skills': list, 'inherit_runtime_skills': bool,
-    'skill_routes': dict, 'forbidden_skills': list,
+    'environment': dict,
 }
 
 
@@ -30,26 +29,44 @@ def load_json(path):
         return json.load(source)
 
 
-def skill_instructions(role, data):
-    if 'skill_routes' not in data and 'forbidden_skills' not in data:
-        return ''
-    allowed = data.get('workspace_skills', [])
-    routes = data.get('skill_routes', {})
-    forbidden = data.get('forbidden_skills', [])
-    if (any(not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name)
-            for name in allowed + forbidden)
-            or len(set(allowed)) != len(allowed)
-            or set(routes) != set(allowed)
-            or any(not isinstance(route, str) or not route.strip() for route in routes.values())
-            or set(allowed) & set(forbidden)):
-        raise CommandError(f'{role} 的 Skill 允许名单、场景或禁止名单不一致')
+def load_skill_policy(path):
+    try:
+        import tomllib
+    except ImportError as error:
+        raise CommandError('Multica Skill 配置需要 Python 3.11 或更新版本') from error
+
+    role = path.parent.name
+    with path.open('rb') as source:
+        policy = tomllib.load(source)
+    fields = {'inherit_runtime_skills': bool, 'disabled_runtime_skills': list,
+              'allowed': dict, 'specialty': dict, 'forbidden': dict}
+    if set(policy) != set(fields) or any(type(policy[key]) is not kind for key, kind in fields.items()):
+        raise CommandError(f'{role} 的 skills.toml 字段或类型有误')
+
+    groups = policy['forbidden'].values()
+    if any(type(group) is not list for group in groups):
+        raise CommandError(f'{role} 的 Skill 禁止组须使用数组')
+    forbidden = [name for group in groups for name in group]
+    allowed, specialty = policy['allowed'], policy['specialty']
+    names = [*allowed, *specialty, *forbidden]
+    if (any(not isinstance(name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9_-]*', name) for name in names)
+            or len(set(names)) != len(names)
+            or any(not isinstance(route, str) or not route.strip()
+                   for route in (*allowed.values(), *specialty.values()))):
+        raise CommandError(f'{role} 的 Skill 名称、调用场景或范围不一致')
+    return {'workspace_skills': list(allowed), 'skill_routes': allowed, 'specialty_skills': specialty,
+            'forbidden_skills': forbidden, 'inherit_runtime_skills': policy['inherit_runtime_skills'],
+            'disabled_runtime_skills': policy['disabled_runtime_skills']}
+
+
+def skill_instructions(data):
     return '\n'.join([
         '## 本角色 Skill 边界',
         '按以下场景显式加载工作区 Skill 的 SKILL.md。包内脚本、模板和参考文件从已加载包定位。',
-        *(f'- `${name}` 用于{routes[name]}' for name in allowed),
-        f'明确禁止使用：{", ".join(forbidden)}。',
+        *(f'- `${name}` 用于{route}' for name, route in data['skill_routes'].items()),
+        *([f'明确禁止使用：{", ".join(data["forbidden_skills"])}。'] if data['forbidden_skills'] else []),
         '只调用上述允许的 Skill。限制同样适用于后续依赖、同名本地副本、脚本直接进入及委派给其他 Agent。'
-        '仓库、用户、系统和插件目录中发现的其他 Skill 不纳入任务。缺少允许入口或遇到未声明的依赖时，记录缺项并按原职责交接。',
+        '仓库、用户、系统和插件目录中发现的其他 Skill 不纳入任务。缺少允许入口或遇到未声明的依赖时，继续有依据的部分，再按职责交接。',
     ])
 
 
@@ -72,8 +89,9 @@ def agent_configs(provider):
         instructions = re.sub(r'^<!-- kit-local: [^\n]* -->$', '', source, flags=re.MULTILINE).strip()
         if not instructions:
             raise CommandError(f'{role} 缺少角色指令')
-        roles[role] = {**data,
-                       'instructions': '\n\n'.join(filter(None, (skill_instructions(role, data), instructions, common)))}
+        skills = load_skill_policy(path.with_name('skills.toml'))
+        roles[role] = {**data, **skills,
+                       'instructions': '\n\n'.join((skill_instructions(skills), instructions, common))}
     if not roles:
         raise CommandError(f'没有为 {provider} 声明 Agent')
     if len({item['name'].casefold() for item in roles.values()}) != len(roles):

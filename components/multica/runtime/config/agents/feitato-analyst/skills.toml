@@ -1,0 +1,34 @@
+# 按角色绑定工作区 Skill。
+inherit_runtime_skills = false
+disabled_runtime_skills = []
+
+# 日常工程 Run 的挂载及调用场景。
+[allowed]
+feipi-multica-manage-tasks = "核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。"
+feitato-sharpen-task = "仅在用户明确要求深化任务时调用，使用改写稿补严验收和范围，再回工单交接。"
+feitato-reframe-problem = "核术语并重述问题。"
+principle-experience-first = "从真实使用者的核心操作和错误态制定需求及验收标准。原型实现交实现角色。"
+feitato-teach-code = "只读讲解已查证的代码和设计动机。需要独立代码走读时申请专项承接。"
+feitato-trace-design-rationale = "只读查提交和 PR 中记载的设计动机。机制有疑问时查实际入口，需独立走读则交专项。"
+principle-model-the-domain = "核对状态、数据形状及跨文件假定。动手建模沿本角色权限。"
+principle-outcome-oriented-execution = "按可验收终态推进。"
+principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
+principle-never-block-on-the-human = "在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。"
+
+# 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
+[specialty]
+feitato-explain-code-flow = "按源码解释运行路径。"
+feitato-recall-work-context = "从获准历史恢复上下文。"
+principle-exhaust-the-design-space = "用同条件对比备选方案。"
+
+# 此角色明确禁止调用的能力。
+[forbidden]
+out_of_scope = [
+  "feitato-mode",
+  "feitato-run-complex-workflow",
+  "skill-creator",
+  "skill-installer",
+  "feitato-verify-bug-fix-with-tdd",
+  "feitato-design-code-structure",
+  "feitato-compare-candidates",
+]

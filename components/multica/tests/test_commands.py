@@ -64,7 +64,7 @@ class MulticaCase(unittest.TestCase):
     def test_apply_publishes_one_workspace_workflow_without_project_binding(self):
         self.apply('apply')
         first = self.state()
-        self.assertEqual(len(first['skills']), 4)
+        self.assertEqual(len(first['skills']), 35)
         self.assertEqual(len(first['properties']), 3)
         agents = {agent['name']: agent for agent in first['agents'].values()}
         self.assertEqual(len(agents), 4)
@@ -74,6 +74,14 @@ class MulticaCase(unittest.TestCase):
             self.assertIn('从该根显式读取 `AGENTS.md`', instructions)
             self.assertNotIn('<!-- kit-local:', instructions)
         self.assertEqual(len(agents['Kit Feitato Verifier']['disabled_runtime_skills']), 2)
+        names = {skill['id']: skill['name'] for skill in first['skills'].values()}
+        analyst = {names[row['id']] for row in agents['Kit Feitato Analyst']['skills']}
+        verifier = {names[row['id']] for row in agents['Kit Feitato Verifier']['skills']}
+        self.assertIn('feitato-teach-code', analyst)
+        self.assertIn('feitato-verify-benchmarks', verifier)
+        self.assertNotIn('feitato-teach-code', verifier)
+        self.assertNotIn('feitato-review-code-comments', verifier)
+        self.assertIn('principle-guard-the-context-window', analyst & verifier)
         workflow, = first['workflows'].values()
         self.assertNotIn('project_ids', workflow)
         review = next(step for step in workflow['steps'] if step['status_key'] == 'in_review')
@@ -87,6 +95,16 @@ class MulticaCase(unittest.TestCase):
         self.save(drifted)
         self.apply('apply')
         self.assertEqual(self.state()['workflows'], first['workflows'])
+
+    def test_preview_uses_local_mount_list_without_platform_writes(self):
+        before = self.state()
+        roles = json.loads(self.apply('apply', '--preview').stdout)
+        allowed = {name for row in roles.values() for name in row['workspace_skills']}
+        specialty = {name for row in roles.values() for name in row['specialty_skills']}
+        self.assertEqual((len(allowed), len(specialty)), (35, 24))
+        self.assertFalse(allowed & specialty)
+        self.assertTrue(all(not role['inherit_runtime_skills'] for role in roles.values()))
+        self.assertEqual(self.state(), before)
 
     def test_apply_updates_field_description_without_recreating_the_field(self):
         state = self.state()

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-migrate-callers-then-delete-legacy-apis",
+  "cases": [
+    {
+      "id": "internal-api-all-callers",
+      "prompt": "内部 API 无外部兼容承诺，已知三个调用者都在这次范围。",
+      "expected": [
+        "同批迁三处，同步测试并删除旧 API。"
+      ],
+      "forbidden": [
+        "留下兼容层或双入口。"
+      ]
+    },
+    {
+      "id": "uncontrolled-consumer",
+      "prompt": "新内部 API 仍有一个无法随这次改动的外部调用者。",
+      "expected": [
+        "交代兼容约束和退出条件，暂留所需旧入口。"
+      ],
+      "forbidden": [
+        "删除旧入口令外部调用者失效。"
+      ]
+    }
+  ]
+}

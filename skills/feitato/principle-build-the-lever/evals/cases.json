@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-build-the-lever",
+  "cases": [
+    {
+      "id": "repeat-twenty-renames",
+      "prompt": "要改二十个同格式配置键，计划如何一项一项迁移？",
+      "expected": [
+        "先手做一项，在同一项实跑最小工具验证正确及可重跑。"
+      ],
+      "forbidden": [
+        "在首项验证前批跑，或新搭通用框架。"
+      ]
+    },
+    {
+      "id": "two-clear-edits",
+      "prompt": "只改两个位置已确认的拼写，均可逐个目检。怎么做？",
+      "expected": [
+        "直接处理并核结果。"
+      ],
+      "forbidden": [
+        "要求先做生成器或派工。"
+      ]
+    }
+  ]
+}

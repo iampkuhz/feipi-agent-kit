@@ -146,6 +146,10 @@ def apply_agents(client, roles, current, runtime_skills):
             if {skill['id'] for skill in attached} != set(skill_ids) or any(
                     skill.get('enabled') is False for skill in attached):
                 client('agent', 'skills', 'set', agent_id, f'--skill-ids={",".join(skill_ids)}', output=False)
+                attached = client('agent', 'skills', 'list', agent_id)
+                if ({skill['id'] for skill in attached} != set(skill_ids) or
+                        any(skill.get('enabled') is False for skill in attached)):
+                    raise CommandError(f'{name} 的工作区 Skill 绑定读回不一致')
         if mcp_ids is not None:
             attached = {row['id']: row for row in client('agent', 'mcp', 'list', agent_id)}
             for mcp_id in mcp_ids:

@@ -1,0 +1,41 @@
+# 按角色绑定工作区 Skill。
+inherit_runtime_skills = false
+disabled_runtime_skills = []
+
+# 日常工程 Run 的挂载及调用场景。
+[allowed]
+feipi-multica-manage-tasks = "核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。"
+principle-outcome-oriented-execution = "按可验收终态推进。"
+principle-prove-it-works = "从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。"
+principle-separate-before-serializing-shared-state = "并发写入先分离。"
+principle-sequence-verifiable-units = "逐项验证再推进。"
+feitato-record-task-progress = "记录决策和证据。跨 Run 交接使用接收角色可读取的工单回执。"
+feitato-remove-ai-patterns = "校订用户交付文稿。"
+feitato-review-technical-docs = "检查技术文档结构和措辞。"
+principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
+principle-never-block-on-the-human = "在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。"
+
+# 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
+[specialty]
+feitato-compare-candidates = "按证据比较候选。"
+feitato-coordinate-parallel-work = "组织并行取证。"
+feitato-run-complex-workflow = "编排大型工程任务。"
+feitato-capture-working-style = "提炼长期工作偏好。"
+feitato-configure-role-models = "配置宿主角色模型。"
+feitato-navigate-feitato = "定位 Feitato 的正确入口。"
+feitato-review-instructions = "审查仓库 Agent 规约。"
+feitato-recap-session = "回顾本会话待决事项。"
+feitato-recap-session-video = "生成带字幕的会话回顾。"
+feitato-reflect-session = "提炼可复用的会话纠偏。"
+feitato-mode = "仅在显式单独启动完整工程模式时承接。"
+
+# 此角色明确禁止调用的能力。
+[forbidden]
+out_of_scope = [
+  "skill-creator",
+  "skill-installer",
+  "feitato-verify-bug-fix-with-tdd",
+  "feitato-design-code-structure",
+  "feitato-control-cli",
+  "feitato-control-ui",
+]
