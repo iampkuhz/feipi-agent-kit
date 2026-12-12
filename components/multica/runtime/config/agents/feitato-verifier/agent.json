@@ -3,6 +3,24 @@
   "provider": "codex",
   "max_concurrent_tasks": 3,
   "workspace_skills": [
-    "feipi-multica-manage-tasks"
-  ]
+    "feipi-multica-manage-tasks",
+    "feitato-verify-benchmarks"
+  ],
+  "skill_routes": {
+    "feipi-multica-manage-tasks": "确认候选、已审目标和独立验收身份，回写结果并移交待合入或退回实现。",
+    "feitato-verify-benchmarks": "仅当验收含性能指标或 benchmark 主张时使用。在独立副本复跑并报告数字与证据，再回工单。"
+  },
+  "forbidden_skills": [
+    "feitato-mode",
+    "feitato-run-complex-workflow",
+    "skill-creator",
+    "skill-installer",
+    "feitato-verify-bug-fix-with-tdd",
+    "feitato-design-code-structure",
+    "feitato-compare-candidates",
+    "feitato-review-code-comments",
+    "feitato-create-verification-skill",
+    "feitato-remove-ai-patterns"
+  ],
+  "inherit_runtime_skills": false
 }

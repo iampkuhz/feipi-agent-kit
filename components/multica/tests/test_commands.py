@@ -25,9 +25,16 @@ class WorkbenchMultica(unittest.TestCase):
             executable.chmod(0o700)
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(('MULTICA_', 'GIT_CONFIG_COUNT'))}
-        self.env.update(MULTICA_FIXTURE=str(self.state_file),
+        self.env.update(MULTICA_FIXTURE=str(self.state_file), MULTICA_FIXTURE_API='1',
+                        MULTICA_ADMIN_TOKEN='test-admin', PYTHONPATH=str(FIXTURE.parent),
                         PATH=str(self.directory) + os.pathsep + os.environ['PATH'])
         self.save({'agents': {}, 'workflows': {}, 'writes': [], 'tip': TIP, 'comparison': 'ahead',
+                   'runtime_skills': [
+                       {'provider': 'codex', 'root': 'universal', 'key': 'feitato-mode',
+                        'name': 'feitato-mode', 'can_disable': True},
+                       {'provider': 'codex', 'root': 'provider', 'key': 'coding-helper',
+                        'name': 'coding-helper', 'can_disable': True},
+                   ],
                    'pr': {'base': {'repo': {'full_name': 'owner/repo'}, 'ref': 'main'},
                           'head': {'sha': HEAD}, 'merged': True, 'merge_commit_sha': MERGE}})
 
@@ -44,21 +51,52 @@ class WorkbenchMultica(unittest.TestCase):
         return result.stdout
 
     def target(self):
-        return ['--workspace', '试点', '--runtime', '试点执行机', '--cli', str(self.cli)]
+        return ['--workspace', '试点', '--runtime', '试点执行机', '--cli', str(self.cli),
+                '--server-url', 'https://multica.invalid']
 
     def test_agent_roles_reuse_instances_and_apply_precise_skills(self):
         args = ['agent', 'apply', *self.target()]
-        self.invoke(*args, '--preview')
+        preview = self.invoke(*args, '--preview')
+        self.assertIn('feitato-verify-benchmarks', preview)
         self.assertEqual(self.state()['writes'], [])
         self.invoke(*args)
         original = self.state()
         self.assertEqual(len(original['agents']), 4)
+        bindings = {row['name']: {skill['id'] for skill in row['skills']} for row in original['agents'].values()}
+        self.assertEqual(bindings['Feitato Analyst'], {'skill-id', 'sharpen-id'})
+        self.assertEqual(bindings['Feitato Coordinator'], {'skill-id'})
         implementer = next(row for row in original['agents'].values() if row['name'] == 'Feitato Implementer')
         self.assertIn('负责实现和自测', implementer['instructions'])
-        self.assertEqual(implementer['skills'], [{'id': 'skill-id', 'enabled': True}])
+        self.assertEqual({row['id'] for row in implementer['skills']}, {'skill-id', 'tdd-id'})
+        verifier = next(row for row in original['agents'].values() if row['name'] == 'Feitato Verifier')
+        self.assertEqual({row['id'] for row in verifier['skills']}, {'skill-id', 'bench-id'})
+        self.assertIn('明确禁止使用：feitato-mode', verifier['instructions'])
+        self.assertIn('同样适用于后续依赖', verifier['instructions'])
+        for agent in original['agents'].values():
+            self.assertEqual({row['key'] for row in agent['disabled_runtime_skills']},
+                             {'feitato-mode', 'coding-helper'})
+            self.assertNotIn('feitato-mode-bootstrap:', agent['instructions'])
+        verifier['skills'].append({'id': 'mode-id', 'enabled': True})
+        self.save(original)
+        self.invoke(*args, '--role', 'feitato-verifier')
+        original = self.state()
+        self.assertNotIn('mode-id', {row['id'] for row in original['agents'][verifier['id']]['skills']})
         result = self.invoke(*args, '--role', 'feitato-implementer')
         self.assertIn('feitato-implementer', result)
         self.assertEqual(self.state(), original)
+
+    def test_agent_stops_before_writes_if_runtime_inventory_cannot_be_enforced(self):
+        args = ['agent', 'apply', *self.target()]
+        initial = self.state()
+        initial['fail_inventory'] = True
+        self.save(initial)
+        self.invoke(*args, expected=1)
+        self.assertEqual(self.state(), initial)
+        initial['fail_inventory'] = False
+        initial['runtime_skills'][0]['can_disable'] = False
+        self.save(initial)
+        self.invoke(*args, expected=1)
+        self.assertEqual(self.state(), initial)
 
     def test_workflow_uses_real_role_ids_and_stops_before_binding_on_failure(self):
         self.invoke('agent', 'apply', *self.target())

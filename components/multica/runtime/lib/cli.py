@@ -2,9 +2,11 @@
 import json
 import os
 import subprocess
+from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
+from uuid import UUID
 
 
 class CommandError(ValueError):
@@ -64,19 +66,39 @@ class Multica:
             raise CommandError('配置发布须在管理员终端运行')
         return token
 
-    def set_runtime_skill(self, agent_id, payload):
+    def admin_request(self, method, path, payload=None):
+        token = self.admin_token()
         request = Request(
-            f'{self.server.rstrip("/")}/api/agents/{agent_id}/runtime-skills/enabled',
-            data=json.dumps(payload).encode(), method='PUT',
-            headers={'Authorization': f'Bearer {self.admin_token()}',
-                     'X-Workspace-ID': self.workspace, 'Content-Type': 'application/json'})
+            f'{self.server.rstrip("/")}/api/{path}',
+            data=None if payload is None else json.dumps(payload).encode(), method=method,
+            headers={'Authorization': f'Bearer {token}', 'X-Workspace-ID': self.workspace,
+                     'Content-Type': 'application/json'})
         try:
-            with build_opener(RefuseRedirect).open(request, timeout=30):
-                pass
+            with build_opener(RefuseRedirect).open(request, timeout=15) as response:
+                return None if response.status == 204 else json.load(response)
         except HTTPError as error:
-            raise CommandError(f'设置本机 Skill 禁用状态失败（HTTP {error.code}）') from error
-        except URLError as error:
+            raise CommandError(f'Multica Skill 管理请求失败（{method}，HTTP {error.code}）') from error
+        except (TimeoutError, URLError) as error:
             raise CommandError('无法连接 Multica Skill 管理接口') from error
+
+    def runtime_skills(self):
+        runtime_id = str(UUID(self.runtime['id']))
+        endpoint = f'runtimes/{runtime_id}/local-skills'
+        if self.runtime.get('runtime_mode') != 'local' or self.runtime.get('provider') not in ('codex', 'claude'):
+            raise CommandError('禁用继承 Skill 需要本地 Codex 或 Claude runtime')
+        current = self.admin_request('POST', endpoint)
+        request_id = str(UUID(current['id']))
+        deadline = monotonic() + 30
+        while current['status'] in ('pending', 'running') and monotonic() < deadline:
+            sleep(0.5)
+            current = self.admin_request('GET', f'{endpoint}/{request_id}')
+        if (current['status'] != 'completed' or current['id'] != request_id
+                or current['runtime_id'] != runtime_id or current.get('supported') is not True):
+            raise CommandError('无法取得目标 runtime 的本机 Skill 清单，未应用 Agent 配置')
+        return current.get('skills') or []
+
+    def set_runtime_skill(self, agent_id, payload):
+        self.admin_request('PUT', f'agents/{UUID(agent_id)}/runtime-skills/enabled', payload)
 
 
 def add_target_options(parser):

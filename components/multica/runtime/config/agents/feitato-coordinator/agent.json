@@ -4,5 +4,21 @@
   "max_concurrent_tasks": 3,
   "workspace_skills": [
     "feipi-multica-manage-tasks"
-  ]
+  ],
+  "skill_routes": {
+    "feipi-multica-manage-tasks": "核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。"
+  },
+  "forbidden_skills": [
+    "feitato-mode",
+    "feitato-run-complex-workflow",
+    "skill-creator",
+    "skill-installer",
+    "feitato-verify-bug-fix-with-tdd",
+    "feitato-design-code-structure",
+    "feitato-compare-candidates",
+    "feitato-coordinate-parallel-work",
+    "feitato-control-cli",
+    "feitato-control-ui"
+  ],
+  "inherit_runtime_skills": false
 }
