@@ -7,6 +7,19 @@
 - `runtime/config/workflows/engineering.json` 使用角色键，安装时转换成目标 runtime 上的 Agent ID。给每个项目选用工作区内唯一的专用名称，用 `--project <UUID>` 绑定。更新已有 Workflow 前，由发布者确认它的实际绑定范围，并指定它唯一绑定的项目。原生 CLI 只返回调用者可见的项目，脚本据此拒绝更新可见的其他项目绑定。
 - `runtime/commands/` 每个入口文件对应同名一级命令；`runtime/lib/` 放配置、原生调用、Agent 应用和项目启动实现。仓库级 `scripts/workbench/main.py` 将 Multica 参数转交组件。
 
+## Agent 字段默认值
+
+四份角色声明按身份与执行、调用权限、Skill、MCP 和环境排列，列出安装器支持的全部字段。可选字段的 `null` 表示新建时采用平台或 runtime 默认，更新时保留现有值。改成具体值后由 Kit 应用。空列表和空对象是显式值，例如 `mcp_servers: []` 会清除工作区 MCP 绑定，`environment: {}` 会清除 Agent 自定义环境变量。
+
+| 字段 | 默认工程角色声明 |
+| --- | --- |
+| `name`、`provider`、`max_concurrent_tasks` | 逐角色名称，Codex，最大并发 3 |
+| `description`、`model`、`thinking_level`、`service_tier`、`runtime_config`、`custom_args`、`conversation_starters` | `null`，沿用平台或 runtime |
+| `permission_mode`、`public_to_workspace`、`public_to_members` | `null`，沿用平台调用范围。设置 `public_to` 时应同时声明成员或工作区范围。 |
+| `workspace_skills`、`skill_routes`、`forbidden_skills` | 逐角色声明 |
+| `inherit_runtime_skills`、`disabled_runtime_skills` | `false` 和 `[]`，从实际执行机生成禁用项，当前无手工追加路径。 |
+| `mcp_servers`、`environment` | `null`，沿用 Agent 或平台现有设置。 |
+
 ## 角色的 Skill 入口
 
 | 角色 | 启动和主要场景 | 专项入口及返回路径 |
@@ -47,6 +60,8 @@ Multica 的本机禁用接口覆盖执行机报告的路径。Codex 还会独立
 省略可选资源字段时由平台现状决定。安装以原生响应判定成功，失败时按命令名和退出码定位。选择的凭据和目标工作区需属于同一服务。
 
 ## 工单验收
+
+[查看工程工单状态图（draw.io）](workflow-state-machine.drawio)。图中覆盖八个 Workflow 状态，实线表示工程交付路径，虚线表示退回、阻塞和平台允许的其他状态操作。换列触发有接收席的下一棒。退出 Run 不会自行换列，已取消或已完成的人工重开由有权成员选择目标列。
 
 协调席在合入后运行以下只读检查。命令需要已登录 GitHub CLI，检查 PR 的仓库、目标分支、独立验收绑定的完整 head 及当前远端分支的合入提交可达性。核对成功后由协调席发回执并迁移状态。Multica 的 Workflow 负责状态和派发，其原生状态迁移没有执行本命令的服务端条件。
 

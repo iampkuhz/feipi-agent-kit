@@ -59,9 +59,12 @@ def agent_configs(provider, prefix):
     for path in sorted((CONFIG / 'agents').glob('*/agent.json')):
         data = load_json(path)
         types = AGENT_FIELDS | POLICY_FIELDS
-        invalid = [key for key, value in data.items() if type(value) is not types.get(key)]
+        invalid = [key for key, value in data.items()
+                   if key not in types or (value is not None and type(value) is not types[key])]
         if invalid or not data.get('provider') or not data.get('name'):
             raise CommandError(f'Agent 声明无效：{path.parent.name}（{", ".join(invalid)}）')
+        # Null leaves the platform default or the existing Agent value in effect.
+        data = {key: value for key, value in data.items() if value is not None}
         if data['provider'] != provider:
             continue
         role = path.parent.name
