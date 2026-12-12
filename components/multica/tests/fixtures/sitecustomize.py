@@ -1,0 +1,51 @@
+"""让 Workbench 测试在本进程内使用 Multica 管理 API 夹具。"""
+import io
+import json
+import os
+from pathlib import Path
+from urllib.parse import urlsplit
+import urllib.request
+
+RUNTIME = '00000000-0000-4000-8003-000000000001'
+REQUEST = '00000000-0000-4000-8003-000000000002'
+
+
+class FixtureResponse(io.BytesIO):
+    status = 200
+
+
+class FixtureOpener:
+    def open(self, request, timeout):
+        url = urlsplit(request.full_url)
+        assert url.scheme == 'https' and url.hostname == 'multica.invalid'
+        assert request.get_header('Authorization') == 'Bearer test-admin'
+        path = Path(os.environ['MULTICA_FIXTURE'])
+        state = json.loads(path.read_text())
+        method = request.get_method()
+        endpoint = f'/api/runtimes/{RUNTIME}/local-skills'
+        if method == 'POST' and url.path == endpoint:
+            result = {'id': REQUEST, 'runtime_id': RUNTIME, 'status': 'pending'}
+        elif method == 'GET' and url.path == f'{endpoint}/{REQUEST}':
+            result = {'id': REQUEST, 'runtime_id': RUNTIME,
+                      'status': 'failed' if state.get('fail_inventory') else 'completed',
+                      'supported': True, 'skills': state['runtime_skills']}
+        elif method == 'PUT' and url.path.endswith('/runtime-skills/enabled'):
+            agent_id = url.path.split('/')[3]
+            item = json.loads(request.data)
+            assert item['runtime_id'] == RUNTIME
+            agent = state['agents'][agent_id]
+            stored = agent.setdefault('disabled_runtime_skills', [])
+            assert item.pop('enabled') is False
+            stored.append({**item, 'provider': 'codex'})
+            state['writes'].append(['disable-skill', agent_id, item['key']])
+            path.write_text(json.dumps(state), encoding='utf-8')
+            response = FixtureResponse()
+            response.status = 204
+            return response
+        else:
+            raise AssertionError((method, url.path))
+        return FixtureResponse(json.dumps(result).encode())
+
+
+if os.environ.get('MULTICA_FIXTURE_API') == '1':
+    urllib.request.build_opener = lambda *handlers: FixtureOpener()

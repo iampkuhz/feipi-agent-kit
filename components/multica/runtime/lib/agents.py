@@ -87,8 +87,9 @@ def agent_flags(desired, current, runtime):
     return flags
 
 
-def runtime_skill_changes(client, desired, current):
-    if 'disabled_runtime_skills' not in desired:
+def runtime_skill_changes(client, desired, current, runtime_skills):
+    disable_inheritance = desired.get('inherit_runtime_skills') is False
+    if not disable_inheritance and 'disabled_runtime_skills' not in desired:
         return []
     runtime = client.runtime
     if runtime.get('runtime_mode') != 'local' or runtime.get('provider') not in ('codex', 'claude'):
@@ -105,12 +106,26 @@ def runtime_skill_changes(client, desired, current):
             raise CommandError('本机 Skill 标识须使用有效的 root、相对 key 和适用的 plugin')
         return root, key, plugin
 
-    wanted = {identity(item) for item in desired['disabled_runtime_skills']}
+    wanted = {identity(item): item.get('name', '') for item in desired.get('disabled_runtime_skills', [])}
     stored = {identity(item) for item in (current or {}).get('disabled_runtime_skills') or []
               if item.get('runtime_id') == runtime['id'] and item.get('provider') == runtime['provider']}
+    if disable_inheritance:
+        for item in runtime_skills:
+            if item.get('provider') != runtime['provider'] or item.get('can_disable') is not True:
+                raise CommandError('目标 runtime 返回了无法按角色禁用的本机 Skill')
+            root, key, plugin = identity(item)
+            name = item.get('name', '')
+            wanted[root, key, plugin] = name
+            if runtime['provider'] == 'codex':
+                # Multica inventory deduplicates equal keys across both Codex roots.
+                other_root = 'universal' if root == 'provider' else 'provider'
+                wanted[other_root, key, plugin] = name
+        changed = wanted.keys() - stored
+    else:
+        changed = wanted.keys() ^ stored
     return [{'runtime_id': runtime['id'], 'root': root, 'key': key, 'plugin': plugin,
-             'enabled': (root, key, plugin) in stored}
-            for root, key, plugin in sorted(wanted ^ stored)]
+             'name': wanted.get((root, key, plugin), ''), 'enabled': (root, key, plugin) in stored}
+            for root, key, plugin in sorted(changed)]
 
 
 def environment(desired):
@@ -130,18 +145,22 @@ def environment(desired):
 def apply_agents(client, roles, current, preview):
     skills = client('skill', 'list') if any('workspace_skills' in row for row in roles.values()) else []
     servers = client('workspace', 'mcp', 'list') if any('mcp_servers' in row for row in roles.values()) else []
+    runtime_skills = client.runtime_skills() if any(
+        role.get('inherit_runtime_skills') is False for role in roles.values()) else []
     plan = []
     for key, desired in roles.items():
         existing = current[key]
         flags = agent_flags(desired, existing, client.runtime['id'])
         skill_ids = named_ids(skills, desired['workspace_skills'], 'Skill') if 'workspace_skills' in desired else None
         mcp_ids = named_ids(servers, desired['mcp_servers'], 'MCP server') if 'mcp_servers' in desired else None
-        policy = runtime_skill_changes(client, desired, existing)
+        policy = runtime_skill_changes(client, desired, existing, runtime_skills)
         plan.append((key, desired['name'], existing, flags, skill_ids, mcp_ids, policy, environment(desired)))
 
     for key, name, existing, flags, skill_ids, mcp_ids, policy, env in plan:
         print(f'{key}：{"更新" if existing else "创建"} {name}')
         if preview:
+            selected = ', '.join(roles[key].get('workspace_skills', [])) or '无'
+            print(f'  工作区 Skill：{selected}。本机 Skill 状态变化：{len(policy)} 项')
             continue
         if existing:
             agent_id = existing['id']

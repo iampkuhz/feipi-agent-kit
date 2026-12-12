@@ -20,6 +20,8 @@ if Path(sys.argv[0]).name == 'gh':
     print(json.dumps(response))
     sys.exit(0)
 
+if args[:2] == ['--server-url', 'https://multica.invalid']:
+    args = args[2:]
 if args[:2] == ['--workspace-id', 'workspace-id']:
     args = args[2:]
 assert args[-2:] == ['--output', 'json']
@@ -27,14 +29,18 @@ args = args[:-2]
 command = tuple(args[:2])
 agents = state['agents']
 workspace = 'workspace-id'
-runtime = 'runtime-id'
+runtime = '00000000-0000-4000-8003-000000000001'
 response = None
 if command == ('workspace', 'list'):
     response = [{'id': workspace, 'name': '试点'}]
 elif command == ('runtime', 'list'):
-    response = [{'id': runtime, 'name': '试点执行机', 'provider': 'codex', 'workspace_id': workspace}]
+    response = [{'id': runtime, 'name': '试点执行机', 'provider': 'codex', 'runtime_mode': 'local', 'workspace_id': workspace}]
 elif command == ('skill', 'list'):
-    response = [{'id': 'skill-id', 'name': 'feipi-multica-manage-tasks'}]
+    response = [{'id': 'skill-id', 'name': 'feipi-multica-manage-tasks'},
+                {'id': 'sharpen-id', 'name': 'feitato-sharpen-task'},
+                {'id': 'tdd-id', 'name': 'feitato-verify-bug-fix-with-tdd'},
+                {'id': 'bench-id', 'name': 'feitato-verify-benchmarks'},
+                {'id': 'mode-id', 'name': 'feitato-mode'}]
 elif command == ('agent', 'list'):
     response = list(agents.values())
 elif command == ('agent', 'create') or command == ('agent', 'update'):

@@ -3,6 +3,21 @@
   "provider": "codex",
   "max_concurrent_tasks": 3,
   "workspace_skills": [
-    "feipi-multica-manage-tasks"
-  ]
+    "feipi-multica-manage-tasks",
+    "feitato-verify-bug-fix-with-tdd"
+  ],
+  "skill_routes": {
+    "feipi-multica-manage-tasks": "读取已审需求与线程，发布候选、验证结果和 PR，向验证席交接。",
+    "feitato-verify-bug-fix-with-tdd": "用户要求 TDD，或缺陷可低成本复现时使用。先复现，再修复和复验，带证据回工单。"
+  },
+  "forbidden_skills": [
+    "feitato-mode",
+    "feitato-run-complex-workflow",
+    "skill-creator",
+    "skill-installer",
+    "feitato-sharpen-task",
+    "feitato-verify-benchmarks",
+    "feitato-compare-candidates"
+  ],
+  "inherit_runtime_skills": false
 }

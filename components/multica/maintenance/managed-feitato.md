@@ -1,5 +1,7 @@
 # Multica 项目启动 Feitato Mode
 
+本说明用于另行授权启用 Feitato Mode 的项目和角色。默认工程 Workflow 的四个角色禁止加载 Mode，沿各自的 Skill 声明工作。
+
 Multica 将项目说明和资源写入每轮启动目录的 `.multica/project/resources.json`。启用的项目在说明里登记一行 `feitato-mode-bootstrap:`，并提供下方启动命令。Kit 来源固定为 `https://github.com/iampkuhz/feipi-agent-kit.git`。项目维护者在有权编辑项目配置时发布绑定。项目原有说明可以保留。消费工单沿用日常目标、范围和验收字段。
 
 `kit_commit` 固定含启动器的完整 Kit 提交 SHA。用 `git rev-parse "<kit_commit>:skills/feitato/feitato-mode"` 取得 `mode_tree`。两者都须能从官方远端读回。更新版本时随新 checkout 启用新绑定。旧 checkout 遇到不同版本或同名个人安装时会停在归属检查。

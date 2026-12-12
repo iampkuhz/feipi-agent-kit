@@ -3,6 +3,21 @@
   "provider": "codex",
   "max_concurrent_tasks": 3,
   "workspace_skills": [
-    "feipi-multica-manage-tasks"
-  ]
+    "feipi-multica-manage-tasks",
+    "feitato-sharpen-task"
+  ],
+  "skill_routes": {
+    "feipi-multica-manage-tasks": "核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。",
+    "feitato-sharpen-task": "仅在用户明确要求深化任务时调用，使用改写稿补严验收和范围，再回工单交接。"
+  },
+  "forbidden_skills": [
+    "feitato-mode",
+    "feitato-run-complex-workflow",
+    "skill-creator",
+    "skill-installer",
+    "feitato-verify-bug-fix-with-tdd",
+    "feitato-design-code-structure",
+    "feitato-compare-candidates"
+  ],
+  "inherit_runtime_skills": false
 }
