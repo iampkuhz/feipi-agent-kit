@@ -3,6 +3,7 @@
 ## 2026-12-13
 
 - feipi-interaction-review-output v4：按目标渠道的实际风险触发，记录可回查的诊断和接收证据，由原任务 Agent 修订并复审成稿
+- feipi-skill-govern v21：校验业务 Skill 发布记录与安装版本。
 
 ## 2026-12-12
 

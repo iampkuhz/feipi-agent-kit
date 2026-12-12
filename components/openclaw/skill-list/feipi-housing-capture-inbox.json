@@ -3,11 +3,11 @@
   "name": "feipi-housing-capture-inbox",
   "source": {
     "type": "git-subdirectory",
-    "repository": "~/Documents/life/2028.装修/home-renovation-playbook-2028",
+    "repository": "git@nas-gitea:iampkuhz/home-renovation-playbook-2028.git",
     "ref": "main",
     "path": ".agents/skills/feipi-housing-capture-inbox"
   },
   "setup": {
-    "useLocalWorkingTree": true
+    "requireReleaseCheck": true
   }
 }

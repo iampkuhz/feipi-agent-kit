@@ -25,6 +25,7 @@
 可选配置：
 
 - `enabled: false`：暂不参与默认安装；必须同时写明 `disabledReason`。
+- `setup.requireReleaseCheck: true`：安装前执行 Kit 的 Skill 治理校验，检查来源仓库根目录的版本记录，回执保存版本、日期和记录。接入后须使用已提交 Git ref，不能与 `useLocalWorkingTree` 同时启用。
 - `setup.npmInstall: true`：安装或更新后在 managed skill 目录执行 `npm ci --omit=dev --ignore-scripts`。
 - `runtime.requiredEnv`：记录运行时需要的环境变量；bootstrap 只报告缺失，不读取或打印变量值。
 
@@ -47,7 +48,7 @@ bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life
 bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life/child-growth-diary" --yes
 ```
 
-`--local-repo` 检测 Git 工作树根目录，匹配已声明从该仓库安装的 manifest。预检会读取清单指定的主干和 Skill 路径，并显示目标状态。安装走同一个 bootstrap 流程和 OpenClaw 原生安装命令。
+`--local-repo` 检测 Git 工作树根目录，根据声明的本地路径或仓库已配置的同一远端 URL 选择 manifest。预检会读取清单指定的主干和 Skill 路径，并显示目标状态。安装走同一个 bootstrap 流程和 OpenClaw 原生安装命令。
 
 删除 manifest 不会自动删除已安装 skill；卸载属于独立的显式操作，避免清单误删导致 live 状态被破坏。
 
@@ -58,9 +59,13 @@ bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life
 
 本地 Git 来源可显式设置 `setup.useLocalWorkingTree: true`，要求当前分支与 ref 一致，并记录运行源码树 SHA-256；安装不触发 Git 提交。未启用该选项的来源仍按 Git ref 克隆。
 
-`feipi-housing-capture-inbox` 的来源指向本机独立住宅装修 Git 仓库，使用 `main` 工作树与来源哈希安装。迁移时先恢复 `~/Documents/life/2028.装修/home-renovation-playbook-2028` 的源码与 Git 历史，再执行 bootstrap；日记和附件单独恢复。安装仅取 `.agents/skills/feipi-housing-capture-inbox`，不读取日记与媒体。
-
 `feipi-video-read-url` 与 `feipi-xiaohongshu-read-note` 使用本机 `~/Documents/tools/llm/feipi-agent-kit` 的 `main` 工作树，安装器记录已提交基线及运行源码树哈希；迁移时先恢复该源码仓库。修改仅在来源维护，再按 manifest 安装，不直接修改受管 skill。
+
+## 私有业务 Skill 的受管发布
+
+新增私有业务 Skill 时开启发布检查。已登记的旧业务 Skill 在下次修改行为或分发时接入。Agent 负责通过正式入口复现、补必要的回归、运行技术和业务检查并更新版本记录。源码合入来源库的长期主干后，bootstrap 从该 Git ref 读取候选，运行治理校验并记录提交和版本。已有安装的运行内容发生变化时，须有新的版本记录，同日同版本的后续改动更新当日记录。位于源码库 `.agents/skills/` 的旧业务 Skill 若要替换已有运行内容，bootstrap 会要求先接入发布检查。已接入的 Skill 保留此检查。预检失败会保留原安装。`--dry-run` 执行同一检查。
+
+`feipi-housing-capture-inbox` 使用私有 NAS 仓库的 `main`，本机装修库仍提供笔记目录。从本地仓库定向安装时，`--local-repo` 按其 `nas-backup` 远端匹配。新版在 OpenClaw 加载后核对来源记录，渠道实收按已有授权验证。
 
 ## 源码与安装归属
 
