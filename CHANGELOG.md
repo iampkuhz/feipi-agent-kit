@@ -1,5 +1,10 @@
 # 变更记录
 
+## 2026-12-12
+
+- feitato-mode v8：独立验收按远端候选及实际证据交接
+- feipi-multica-manage-tasks v10：普通Git交接取消本机目录必填
+
 ## 2026-12-11
 
 - feipi-reading-create-bilingual-html v2：原图配中文图解，支持放大及下载

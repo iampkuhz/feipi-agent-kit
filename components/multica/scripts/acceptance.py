@@ -58,7 +58,7 @@ def prepare_files(root, keys):
                 '这次不要求 MCP 调用，报告中保留 not-tested；不推测桌面工具后台可用。禁止委派、外部消息和访问任何凭据。\n')
         (root / (key+'-task.md')).write_text(body)
         handoff = {'objective':body,'scope':'仅当前验收目录与此 Issue；按 AGENTS.md；不委派，不发送外部消息',
-                   'directory':str(root),'acceptance':'probe 真实执行；身份与线程正确；最终评论重试仅一次；本次 JSON 可下载；in_review',
+                   'local_directory':str(root),'acceptance':'probe 真实执行；身份与线程正确；最终评论重试仅一次；本次 JSON 可下载；in_review',
                    'artifacts':[], 'remaining':['执行本角色验收'], 'required_executables':['python3','multica-work','multica'],
                    'validation_commands':['python3 probe.py '+key], 'required_mcp':[]}
         private_write(root / (key+'-packet.json'), handoff)

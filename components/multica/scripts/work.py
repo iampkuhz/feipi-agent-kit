@@ -111,19 +111,21 @@ def packet(path):
     value = read_json(path)
     if not isinstance(value, dict):
         raise AdaptError('交接包必须是 JSON 对象。')
-    for key in ('objective', 'scope', 'directory', 'acceptance'):
+    for key in ('objective', 'scope', 'acceptance'):
         if not isinstance(value.get(key), str) or not value[key].strip():
             raise AdaptError('交接包缺少非空字段：' + key)
-    # 旧字段只作为兼容输入；不再用 which() 检查整条验收命令。
-    if 'required_commands' in value:
-        if 'required_executables' in value:
-            raise AdaptError('请只使用 required_executables；不要同时提供旧 required_commands。')
-        value['required_executables'] = value.pop('required_commands')
-    for key in ('artifacts', 'remaining', 'required_executables', 'validation_commands', 'required_mcp'):
-        value.setdefault(key, [])
-        if not isinstance(value[key], list) or any(not isinstance(x, str) or not x.strip() for x in value[key]):
+    optional_lists = ('artifacts', 'remaining', 'required_executables', 'validation_commands', 'required_mcp')
+    if value.keys() - {'objective', 'scope', 'acceptance', 'local_directory', *optional_lists}:
+        raise AdaptError('交接包包含未声明字段；请按现行任务模板重建。')
+    if 'local_directory' in value:
+        directory = value['local_directory']
+        if not isinstance(directory, str) or not PurePosixPath(directory).is_absolute():
+            raise AdaptError('local_directory 必须指向已注册的本机目录资源。')
+    for key in optional_lists:
+        items = value.get(key, [])
+        if not isinstance(items, list) or any(not isinstance(x, str) or not x.strip() for x in items):
             raise AdaptError('交接包字段须为非空字符串数组：' + key)
-    if any(re.search(r'\s', x) for x in value['required_executables']):
+    if any(re.search(r'\s', x) for x in value.get('required_executables', [])):
         raise AdaptError('required_executables 只写可执行文件名；完整命令放 validation_commands。')
     return value
 
@@ -141,16 +143,20 @@ def preflight(issue, target, handoff, allow_current=False):
         active = [r for r in active if r.get('id') != os.environ['MULTICA_TASK_ID'] and r.get('task_id') != os.environ['MULTICA_TASK_ID']]
     if active:
         raise AdaptError('Issue 存在活动 run；先核对接手方式，不能重复派发。')
+    if 'local_directory' not in handoff:
+        return agent
     resources = cli('project', 'resource', 'list', SCOPE['project_id'])
     local = [r['resource_ref'] for r in resources if r.get('resource_type') == 'local_directory']
-    if local:
-        runtimes = cli('runtime', 'list')
-        runtime = next((r for r in runtimes if r.get('id') == agent.get('runtime_id')), {})
-        daemon = runtime.get('daemon_id')
-        # 只比较平台已知的执行端路径；不在派发端检查目录、PATH 或 MCP。
-        candidates = [r for r in local if r.get('daemon_id') == daemon] if daemon else []
-        if candidates and not any(str(PurePosixPath(r.get('local_path', ''))) == str(PurePosixPath(handoff['directory'])) for r in candidates):
-            raise AdaptError('交接目录与目标 runtime 的项目目录不一致。')
+    runtimes = cli('runtime', 'list')
+    runtime = next((r for r in runtimes if r.get('id') == agent.get('runtime_id')), {})
+    daemon = runtime.get('daemon_id')
+    directory = PurePosixPath(handoff['local_directory'])
+    if not daemon or not any(
+        resource.get('daemon_id') == daemon
+        and PurePosixPath(resource.get('local_path', '')) == directory
+        for resource in local
+    ):
+        raise AdaptError('未找到目标 runtime 已注册的本机目录资源。')
     return agent
 
 
@@ -324,8 +330,8 @@ def run(args):
         private_write(path, record)
         return {'replayed_receipt': bool(old), 'result': result, 'steps': record['steps'],
                 'accepted': False,
-                'execution_checks': {'state': 'verify-in-runtime', 'required_executables': handoff['required_executables'],
-                                     'required_mcp': handoff['required_mcp']} if handoff else None,
+                'execution_checks': {'state': 'verify-in-runtime', 'required_executables': handoff.get('required_executables', []),
+                                     'required_mcp': handoff.get('required_mcp', [])} if handoff else None,
                 'notice': '本机操作回执，不证明测试通过、全局只执行一次或任务验收。'}
 
 

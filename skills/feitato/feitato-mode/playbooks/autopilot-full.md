@@ -5,7 +5,7 @@
 1. **确认授权。** 只要计划就交计划。先定本轮获准的队列和动作。操作者保留的事项和队列外 PR 最远到 merge-ready。
 2. **派 owner。** 从 Feiteto Skill 根读 `references/pr-state.md`「绑定仓库与 forge」，整批沿用该绑定。按总入口「派工与回接」给每个 owner 可接手的独立工作区。owner 构建，获准开 PR 后通读同根 `playbooks/opening-a-pr.md`，尽早开 PR，让 CI 和机器人评审并行。跟进前通读同根 `playbooks/babysit.md`，用 drive 跟到 merge-ready。Babysit 报需 rebase 时，获准的 owner 按本路线改基并发布。
 
-   **报告 code-ready head 和自验证据。** 发送 code-ready 前，从当前 Skill 根读 `references/clean-code-diff.md`，核对并清理本次差异，再用 `$feitato-review-code-comments` 审注释。rebase 到当前 trunk，先报告 code-ready SHA 再自验实际产物。后续每个 head 都报告。自验、当前 CI 和 Babysit 完成后交 merge-ready 回执。修复期间沿用该 base，除非 trunk 引入冲突、导致 CI 失败或已知同时改同一文件。推送 code-ready 或需 verifier 的后续 head 前，在已提交的 head 跑改动路径的检查。
+   **报告 code-ready head 和自验证据。** 发送 code-ready 前，从当前 Skill 根读 `references/clean-code-diff.md`，核对并清理本次差异，再用 `$feitato-review-code-comments` 审注释。rebase 到当前 trunk，用 PR 或远端仓库引用及完整 commit ID 报告 code-ready，再自验实际候选。候选变化时更新交接，能从原生 PR 或 CI 回读的字段直接引用。自验、当前 CI 和 Babysit 完成后交 merge-ready 回执。修复期间沿用该 base，除非 trunk 引入冲突、导致 CI 失败或已知同时改同一文件。推送 code-ready 或需 verifier 的后续 head 前，在已提交的 head 跑改动路径的检查。
 
    **留下可接手的记录。** 获准后尽早推送，用 `$feitato-record-task-progress` 在主会话可读处留决策记录。每个单元发布后再做下一个。派工人记录每个 agent 的 ID、状态及同类历史运行得出的失联阈值。只强推自己的分支，用 `--force-with-lease` 绑定自己最后推送或接手时核实的 SHA。发现他人推送，停写并上报。
 3. **从 trunk 并行推进。** 各 PR 单独以 trunk 为 base，分别落地。有实际依赖时，由主会话先定顺序。Full 等前置落地并复验后再推进依赖项。需要基于父 PR 验证后移交时，按总入口选 Autopilot-stack。

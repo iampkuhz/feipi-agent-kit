@@ -46,7 +46,7 @@ multica-work recover TASK-123 --project PROJECT_UUID --request-id task-123-mater
 
 本机部署与 `acceptance.py` 的逻辑键仍来自声明：当前声明的 `codex-builder` 是通用部署角色。历史部署键需显式补齐声明、runtime 及实际验收后再启用。这些是本机运维约定；普通派发从平台选择 UUID 或唯一精确名称，不要求目标进入该名单。
 
-交接包字段见 [任务模板](../TASK_TEMPLATE.md)。派发端只核对平台已知的资源约束，不要求 in_place 或派发端存在执行目录。执行端确认真实 cwd、`required_executables` 与 `required_mcp`，完整验证命令放 `validation_commands`。未知能力待探针确认，不能伪称可用、清空要求绕过，或仅因本机无验证器就拒绝派发。模型、推理与并发漂移继续由运维 plan/doctor 诊断。
+交接包字段见 [任务模板](../TASK_TEMPLATE.md)。派发端只核对平台已知的资源约束，不要求 in_place 或派发端存在执行目录。普通 Git 任务用平台分配的 checkout。仅获准使用特定且已注册的本机目录时由简报明确 `local_directory`。执行端核实实际 cwd 和任务声明的工具或 MCP，仓库已有验证入口时直接引用。未知能力待探针确认，不能伪称可用、清空要求绕过，或仅因本机无验证器就拒绝派发。模型、推理与并发漂移继续由运维 plan/doctor 诊断。
 
 ## 变更配置
 
