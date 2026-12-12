@@ -37,8 +37,8 @@ class WorkbenchMultica(unittest.TestCase):
     def state(self):
         return json.loads(self.state_file.read_text(encoding='utf-8'))
 
-    def invoke(self, *args, expected=0):
-        result = subprocess.run([str(ROOT/'workbench'), 'multica', *args], cwd=self.directory,
+    def invoke(self, *args, expected=0, kit=ROOT):
+        result = subprocess.run([str(kit/'workbench'), 'multica', *args], cwd=self.directory,
                                 env=self.env, capture_output=True, text=True, timeout=35)
         self.assertEqual(result.returncode, expected, result.stderr)
         return result.stdout
@@ -122,15 +122,19 @@ class WorkbenchMultica(unittest.TestCase):
             '-c', 'commit.gpgSign=false', 'commit', '-qm', 'fixture')
         data = {'project_id': PROJECT, 'resources': [{'id': 'resource', 'resource_type': 'github_repo',
                  'resource_ref': {'url': 'https://github.com/example/project.git', 'ref': git(checkout, 'rev-parse', 'HEAD')}}]}
-        pins = {'kit_commit': git(ROOT, 'rev-parse', 'HEAD'),
-                'mode_tree': git(ROOT, 'rev-parse', 'HEAD:skills/feitato/feitato-mode')}
+        kit = self.directory / 'kit'
+        git(self.directory, 'clone', '--quiet', '--shared', str(ROOT), str(kit))
+        pins = {'kit_commit': git(kit, 'rev-parse', 'HEAD'),
+                'mode_tree': git(kit, 'rev-parse', 'HEAD:skills/feitato/feitato-mode')}
         data['project_description'] = 'feitato-mode-bootstrap: '+json.dumps(pins)
         context.write_text(json.dumps(data))
-        first = json.loads(self.invoke(*args))
+        self.invoke(*args, expected=1, kit=kit)
+        git(kit, 'remote', 'set-url', 'origin', 'https://github.com/iampkuhz/feipi-agent-kit.git')
+        first = json.loads(self.invoke(*args, kit=kit))
         self.assertEqual(first['status'], 'installed')
-        self.assertEqual(json.loads(self.invoke(*args))['status'], 'unchanged')
+        self.assertEqual(json.loads(self.invoke(*args, kit=kit))['status'], 'unchanged')
         self.assertEqual(git(checkout, 'status', '--porcelain'), '')
         pins['mode_tree'] = '0'*40
         data['project_description'] = 'feitato-mode-bootstrap: '+json.dumps(pins)
         context.write_text(json.dumps(data))
-        self.invoke(*args, expected=1)
+        self.invoke(*args, expected=1, kit=kit)
