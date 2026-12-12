@@ -1,0 +1,91 @@
+// 以目前的 Feitato Verifier 为例。删除注释后，可与对应角色的 agent.json 对照。
+// 安装器只读 runtime/config/agents/<角色键>/agent.json 和同目录的 instructions.md。
+// 可选字段填 null 会省略该字段。新建时使用平台或 runtime 默认，更新时保留当前值。
+{
+  // 必填。填写非空显示名。同一目标工作区按名称精确匹配，--name-prefix 可添加项目前缀。
+  "name": "Feitato Verifier",
+
+  // 必填。平台 provider 键，须与 --runtime 所选执行器的 provider 一致，例如 codex 或 claude。
+  "provider": "codex",
+
+  // 可选。Agent 列表和资料中的简介，例如 "独立验证代码候选与验收证据"。角色行为写入 instructions.md。
+  "description": null,
+
+  // 可选。填目标 runtime 目录中的模型 ID。不要在 custom_args 重复指定模型。
+  "model": null,
+
+  // 可选。填该模型支持的推理档位，例如目录中提供的 "medium" 或 "high"。空串使用 runtime 默认。
+  "thinking_level": null,
+
+  // 可选。Codex 速度档位。空串继承本机 Codex 配置，"default" 显式用标准档。
+  // "priority" 等其他值须出现在执行器目录中，且该机器和模型支持对应服务档位。
+  "service_tier": null,
+
+  // 可选。目标 provider 接受的 JSON 对象。字段随执行器变化，按对应执行器的文档填写。
+  "runtime_config": null,
+
+  // 可选。字符串数组，每项一个 CLI 参数，无 shell 展开。[] 表示无自定义参数。
+  // 避免执行器保留参数和凭据。凭据通过受管环境变量注入。
+  "custom_args": null,
+
+  // 可选。单个 Agent 同时执行的 Run 上限，整数 1–50。Multica 新建默认 6，Kit 当前显式设 3。
+  // 先查该角色的排队及执行机余量，再逐角色综合验证 5、6 或更高。in_place 共用目录的任务仍可能串行。
+  "max_concurrent_tasks": 3,
+
+  // 可选。最多三组对象，例如 {"label":"独立验收","prompt":"核对当前候选及验收证据"}。
+  // label 最长 80 字符，prompt 最长 4000 字符。[] 清除自定义开场。
+  "conversation_starters": null,
+
+  // 可选。"private" 限所有者调用，"public_to" 用下方范围。两项范围设置只与 public_to 一起使用。
+  "permission_mode": null,
+
+  // 可选。布尔值。true 将调用范围设为整个工作区，false 时 public_to 需要成员名单。
+  "public_to_workspace": null,
+
+  // 可选。工作区允许调用的成员 UUID 数组。public_to 至少需要工作区或一个成员。
+  "public_to_members": null,
+
+  // 工作区 Skill 名称或 ID 的精确启用列表。[] 清空工作区 Skill 绑定。
+  // 同时使用下方 skill_routes 时，这里填 Skill 名称。
+  "workspace_skills": [
+    "feipi-multica-manage-tasks",
+    "feitato-verify-benchmarks"
+  ],
+
+  // 每个允许的 Skill 都需要同名键。填写触发场景、产出以及如何回到原工单。
+  "skill_routes": {
+    "feipi-multica-manage-tasks": "确认候选、已审目标和独立验收身份，回写结果并移交待合入或退回实现。",
+    "feitato-verify-benchmarks": "仅当验收含性能指标或 benchmark 主张时使用。在独立副本复跑并报告数字与证据，再回工单。"
+  },
+
+  // 禁止调用的 Skill 名称列表。与允许名单无交集，也适用于间接调用和委派。
+  // 此字段生成角色指令。平台可下发的本机禁用项由后两个字段配置。
+  "forbidden_skills": [
+    "feitato-mode",
+    "feitato-run-complex-workflow",
+    "skill-creator",
+    "skill-installer",
+    "feitato-verify-bug-fix-with-tdd",
+    "feitato-design-code-structure",
+    "feitato-compare-candidates",
+    "feitato-review-code-comments",
+    "feitato-create-verification-skill",
+    "feitato-remove-ai-patterns"
+  ],
+
+  // false 按当前本地 Codex 或 Claude 执行机的清单增量禁用，并保留已有禁用项。
+  // true 不做全量禁用。下方列表有值时仍可声明当前执行机的精确禁用集。
+  "inherit_runtime_skills": false,
+
+  // 可选。每项填写 root、相对 key，可加显示用 name。root 为 "provider" 或 "universal"。
+  // Claude 插件用 "plugin" 根，并填写 plugin 标识。false 模式下 [] 表示无手工追加，仍禁用清单项。
+  // 继承打开或未声明时，填 [] 会清空该执行机已存的禁用项。省略字段则保留。
+  "disabled_runtime_skills": [],
+
+  // 可选。现有工作区 MCP 名称或 ID 数组。[] 清空 Agent 的工作区 MCP 绑定。执行机 MCP 另行配置。
+  "mcp_servers": null,
+
+  // 可选。目标变量名到发布终端变量名的映射，例如 {"REPORT_FORMAT":"KIT_REPORT_FORMAT"}。
+  // {} 清空 Agent 自定义环境变量。使用变量名引用，勿把明文凭据写进声明。
+  "environment": null
+}
