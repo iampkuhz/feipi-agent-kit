@@ -149,6 +149,11 @@ class WorkbenchMultica(unittest.TestCase):
         self.invoke(*close, expected=1)
         self.assertEqual(self.state(), state)
         state['pr']['merged'] = True
+        receipt = state['issue']['properties'].pop('工程独立验收回执')
+        self.save(state)
+        self.invoke(*close, expected=1)
+        self.assertEqual(self.state(), state)
+        state['issue']['properties']['工程独立验收回执'] = receipt
         self.save(state)
         self.assertEqual(json.loads(self.invoke(*close))['status'], 'done')
         self.assertEqual(self.state()['issue']['status'], 'done')

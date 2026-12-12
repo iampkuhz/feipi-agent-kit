@@ -82,6 +82,17 @@ def delivery_context(client, args, config):
     return current, fields, base, ready
 
 
+def check_run_assignee(issue):
+    if (agent := os.environ.get('MULTICA_AGENT_ID')) and issue.get('assignee_id') != agent:
+        raise CommandError('工单已经交给其他角色')
+
+
+def check_auto_complete(client, issue):
+    linkage = client('issue', 'pull-requests', issue)
+    if linkage.get('auto_complete', {}).get('issue_disabled') is not True:
+        raise CommandError('代码卡须先关闭单卡的 PR 自动结卡')
+
+
 def review(args):
     client = Multica(args)
     config = load_json(CONFIG / 'delivery.json')
@@ -89,8 +100,8 @@ def review(args):
     issue = current['id']
     if current['status'] != 'in_review':
         raise CommandError('只有审核中工单可以提交独立验收回执')
-    if (agent := os.environ.get('MULTICA_AGENT_ID')) and current.get('assignee_id') != agent:
-        raise CommandError('工单已交给其他角色，不能写验收回执')
+    check_run_assignee(current)
+    check_auto_complete(client, issue)
     workflow = client('project', 'workflow', 'get', current['project_id'])['workflow']
     if not any(row['status_key'] == 'in_review' and row.get('next_status_key') == ready
                for row in workflow['steps']):
@@ -123,19 +134,14 @@ def close(args):
     if not any(row['status_key'] == ready and row.get('next_status_key') == 'done'
                for row in project_workflow['steps']):
         raise CommandError('项目未配置待合入到 Done 的工程接力')
-    linkage = client('issue', 'pull-requests', issue)
-    if linkage.get('auto_complete', {}).get('issue_disabled') is not True:
-        raise CommandError('代码卡须先关闭单卡的 PR 自动结卡')
-    if fields.get('review'):
-        receipt = json.loads(fields['review'])
-        if (receipt['repo'].casefold(), receipt['pr'], receipt['base'], receipt['head']) != (
-                args.repo.casefold(), args.pr, base, args.head):
-            raise CommandError('仓库、PR、目标或 head 与独立验收回执不符')
-    elif fields.get('repository') or not any(
-            f'{row["repo_owner"]}/{row["repo_name"]}'.casefold() == args.repo.casefold()
-            and row['number'] == args.pr and row.get('provider', 'github') == 'github'
-            for row in linkage['pull_requests']):
+    check_run_assignee(current)
+    check_auto_complete(client, issue)
+    if not fields.get('review'):
         raise CommandError('缺少工单的独立验收回执')
+    receipt = json.loads(fields['review'])
+    if (receipt['repo'].casefold(), receipt['pr'], receipt['base'], receipt['head']) != (
+            args.repo.casefold(), args.pr, base, args.head):
+        raise CommandError('仓库、PR、目标或 head 与独立验收回执不符')
     evidence = merge_evidence(args.repo, args.pr, base, args.head)
     if current['status'] != 'done' and not args.preview:
         if client('issue', 'get', issue)['status'] != ready:
