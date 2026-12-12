@@ -31,7 +31,7 @@
 
 ## 工单验收
 
-协调席在合入后运行以下只读检查。命令需要已登录 GitHub CLI，检查 PR 的仓库、目标分支、独立验收绑定的完整 head 及当前远端分支的合入提交可达性。
+协调席在合入后运行以下只读检查。命令需要已登录 GitHub CLI，检查 PR 的仓库、目标分支、独立验收绑定的完整 head 及当前远端分支的合入提交可达性。核对成功后由协调席发回执并迁移状态。Multica 的 Workflow 负责状态和派发，其原生状态迁移没有执行本命令的服务端条件。
 
 ```bash
 ./workbench multica verify merge --repo "$repo" --pr "$pr" --base "$base" --head "$reviewed_head"
