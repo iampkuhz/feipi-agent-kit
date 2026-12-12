@@ -1,6 +1,6 @@
 ---
 name: feipi-multica-manage-tasks
-description: 管理 Multica 项目、仓库资源与 Issue，查询进展、分派 Agent 或发布交付材料。用于明确的 Multica 请求或已启用任务协作的仓库，平台写入按授权执行。
+description: 用 Multica 查询、创建或更新工单，回复和发布材料，按 Workflow 接力，指派 Agent 或设置单卡唤醒。也适用于管理项目与仓库资源。平台写入按授权执行。
 disable-model-invocation: false
 icon: board-kanban
 color: blue
@@ -8,45 +8,31 @@ color: blue
 
 # Multica 项目与任务协作
 
-默认使用已安装的官方 `multica`。项目、Issue 和 Agent 以平台查询为准；无需安装本机运维包装器、加入受管 Agent 名单或对齐部署声明。首次使用时看本机版本和相关子命令帮助，不自行登录、升级或改部署配置。
+使用已安装的官方 `multica`。首次使用时查看本机版本及所需子命令帮助。沿用已选工作区和平台提供的任务上下文。`SKILL_DIR` 指本次加载的 Skill 根。
 
 ## 确定身份与目标
 
-- 已有明确的工作区、项目和 Issue，直接核对后操作。平台提供的当前任务及项目上下文也是有效入口，不需要重新接入仓库。
-- 用户说“当前仓库的任务”，才用 `python3 "$SKILL_DIR/scripts/project.py" context --directory 实际目录` 自动定位。`SKILL_DIR` 是本次加载的 Skill 目录。机器映射与仓库入口只服务自动发现和主动关联，见 [项目接入](references/project-setup.md)。
-- 后台沿用本次注入的任务身份。task token、task ID、agent ID、workspace ID 和 server URL 必须完整；不得改用个人 profile。身份不全时安全停止写入，保留本地结果。
-- 每次写入都先核对工作区、项目和 Issue 的归属，复用单轮已经核实的信息。目录执行还需核对实际 cwd 与用户授权范围；已存在活动 Run 时不能未经核对重复启动。
+- 后台使用本轮注入的 task token、task ID、agent ID、workspace ID 和 server URL。缺任何一项时保留本地结果并报告，停止写入。交互式调用沿用用户选定的身份和工作区。
+- 写前从 Skill 根读 `references/operations.md`「核对身份与归属」。仅在用户明确授权或仓库规则已对当前客户端和工作范围启用协作时写入。
+- 用户以当前仓库为目标且平台未提供明确项目时，才按 `references/project-setup.md`「定位与主动纳管分开」定位。项目资料、成员及仓库资源的管理见 `references/project-management.md`。
+- 需要执行仓库操作时，从本轮项目资源确认实际 checkout 和 Git 根，读取目标仓库的 `AGENTS.md` 及适用规约。
 
-只有用户明确要求任务写入，或仓库规则在本次客户端与工作范围内明确启用主动协作，才关联并回写。分析产生了报告或本地文件本身不构成写入 Multica 的授权。
+## 选择工单操作
 
-## 按意图操作
+从 Skill 根读 `references/operations.md` 的对应章节。已有活动 Run、接收方不明确或写入结果未知时，先用查询核对现状。
 
-| 意图 | 入口与结果 |
-|---|---|
-| 管理项目本身 | 清单、概览、建项、状态、日期、负责人、仓库资源等见 [项目管理](references/project-management.md)。项目状态和 Issue 状态分别核实。 |
-| 查询、创建、更新 Issue | 优先用原生 list/get/create/update；正文用 [需求模板](templates/task.md)。完整的轻量根线程索引用于查找有效要求，再展开相关线程；不把最新五条当全历史。 |
-| 当前聊天处理 | 在已有授权和项目范围内继续工作。必要的归属备注只表示“由当前聊天处理”，不表示取得目录锁或接管原生会话。 |
-| 派发或交接 | 先核对项目 Workflow 的目标状态与接收席，按 [操作参考](references/operations.md)「写入、派发与发布」选择一个触发入口。 |
-| 发布结果 | 用评论、已有提交/PR 或用户需要的附件发布实际结果；可参考 [交付模板](templates/delivery.md)。发布材料不自动改整单状态，也不代表验收通过。 |
-| 工程代码交付 | 仅在项目工程 Workflow 启用这套交付门禁时，读取 [工程交付](references/engineering-delivery.md)，按当前阶段锁定目标、写独立回执或核实合入。 |
-| 申请验收或改状态 | 按项目门禁和当前阶段的证据选择实际状态键，有下一席时用原生状态接力。命令及静默更新的用法见 [操作参考](references/operations.md)「写入、派发与发布」。 |
+| 章节 | 核心入口 | 何时使用 |
+| --- | --- | --- |
+| 查询工单与执行 | `multica issue list / search / get`、`issue comment list`、`issue runs` | 找卡、读取要求和状态、核对已有 Run。先看完整的根线程摘要，再按需展开。 |
+| 创建工单 | `multica issue create` | 用 `templates/task.md` 写范围和验收条件。区分先登记和明确要求启动。 |
+| 静默更新工单 | `multica issue update --no-start` | 补充需求或调整字段，保留主动触发下一步的决定。 |
+| 回复与发布材料 | `multica issue comment add` | 在正确线程发布说明、证据、PR 或附件。按本轮最终评论和正文文件约定执行。 |
+| 推进与退回 | `multica issue status` | 达到项目步骤条件且获准后按 Workflow 换列，核对接收方和 Run。 |
+| 指派与手工派发 | `multica agent list / get`、`issue assign --no-start`、`issue comment add` | 设负责人，或在已获授权时明确 `@Agent` 唤醒。先检查是否已有状态接力或匹配唤醒。 |
+| 单卡唤醒与续接 | `multica issue wakeup list / create` | 已确认需等待本卡的事件或时间，登记续接条件，读回目标和规则。 |
 
-原生写操作的核对顺序、评论文件与线程要求、回执和可选恢复工具见 [操作参考](references/operations.md)。用户明确授权的后续动作连续完成，不重复确认；候选歧义、身份或范围冲突才集中澄清。
+工程 Workflow 启用交付门禁时，从 Skill 根读 `references/engineering-delivery.md` 的对应章节。按项目规约锁定目标、记录独立验收或核实实际合入，再执行获准的状态变更。
 
-## 执行端与平台契约
+## 回报与恢复
 
-当前运行环境给出的回复规则优先于通用示例。后台按本轮实际 trigger/thread 目标回复；若平台要求每轮只发布最终评论，就不要另发开始、进度和交付评论。合并多线程或特殊角色的回复目标遵守平台给出的具体契约。
-
-Agent 评论先写工作目录内的 UTF-8 正文文件，再用 `--content-file` 发送；不以 stdin、inline content 或 shell 转义拼接正文。只在发送成功后清理正文文件，失败或结果未知时保留。普通更新需要保持静默时使用 `/note`；已选手工派发时才显式 mention。
-
-派发端只核实平台可查询的身份、归属、活动运行及资源约束。必需可执行文件、MCP、实际 cwd 和验证能力由实际执行端确认；未知不等于可用，也不等于不可执行。模型、推理等级、并发与本机声明的差异属于运维诊断，不是普通任务的必经关卡。
-
-交接包用 [模板](templates/handoff.json) 写清目标、范围、期望目录、通过标准、已有产物和剩余工作。`required_executables` 只放程序名；`validation_commands` 放完整验收命令；`required_mcp` 放执行端需核验的能力。执行端先做有界检查，有真实缺口就反馈具体失败层，不伪造可用结论或自行修改个人环境。
-
-## 结果、重试与边界
-
-返回核实过的项目/任务链接或 UUID、做了什么、实际状态及执行者、证据或剩余问题。queued 只是派发已接收，退出码零不等于需求通过；“已发布材料”“已申请验收”和“已验收完成”分别陈述。
-
-原生操作结果未知时先从平台读回评论、Run、字段和附件。若能确认仅有一个步骤未执行，重试该步骤；无法判断时保留待核状态。
-
-服务运维、模型部署、渠道通知和客户端私有会话接入不属于此 Skill。专用项目规则按当前项目加载，不把历史环境的角色或工具配置当作通用限制。
+返回已核实的 Issue 链接或 UUID、实际状态与执行结果、证据和缺项。分别说明材料已发布、已转验收、验收通过及已结卡。发出请求后结果未知时，从 Skill 根读 `references/operations.md`「恢复结果未知的操作」。

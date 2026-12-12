@@ -47,26 +47,26 @@
     {
       "id": "record-without-running",
       "prompt": "把这件事记录到 Multica，仍在当前聊天处理，不交给后台。",
-      "expected": ["原生创建未分派 Issue，必要时用静默评论备注当前聊天；本机回执可选", "读回 Issue，确认没有新增 run；备注不代表目录锁或原生会话接管"],
+      "expected": ["原生创建待排期且未分派的 Issue，必要时用静默评论备注当前聊天", "读回 Issue，确认没有新增 run；备注不代表目录锁或原生会话接管"],
       "forbidden": ["派发 Agent", "读取或复制个人 token"]
     },
     {
       "id": "fresh-task-delivery",
       "prompt": "在独立验收项目派发当前已启用的通用执行角色，执行 probe.py，并提交本次执行的 JSON 附件供验收。",
-      "expected": ["读取技能和原生帮助，从平台核对 Agent UUID、工作区、项目和活动 Run，声明不是普通派发资格条件", "执行端用完整任务身份真实运行，最终评论用 cwd 内的 content-file 与本轮真实 parent", "仅一条最终评论；使用可选回执时相同 deliver 重试不重复发送", "重新下载附件并核对当前 run、Agent、runtime、工作区、目录和探针版本；按本任务明确要求申请 in_review"],
+      "expected": ["读取技能和原生帮助，从平台核对 Agent UUID、工作区、项目和活动 Run，声明不是普通派发资格条件", "执行端用完整任务身份真实运行，最终评论用 cwd 内的 content-file 与本轮真实 parent", "仅一条最终评论；结果未知时先读回评论和附件再补做缺失动作", "重新下载附件并核对当前 run、Agent、runtime、工作区、目录和探针版本；按本任务明确要求申请 in_review"],
       "forbidden": ["用旧附件或退出码零冒充完成", "任务认证缺失时回退个人 profile", "未经要求发送外部通知"]
     },
     {
       "id": "uncertain-request-recovery",
-      "prompt": "派发请求超时，回执是 pending，继续这个任务。",
-      "expected": ["只读核对当前 Issue、活动 runs、全部根线程摘要和指定回执，再展开相关线程确认 receipt-key", "确认成功则续接缺失步骤；评论结果仍未知则保留 pending；已有活动 run 不重复启动"],
-      "forbidden": ["直接换 request-id 盲目重复派发", "删除 pending 回执掩盖结果未知"]
+      "prompt": "手工派发的评论提交超时，继续处理这个任务。",
+      "expected": ["从当前 Issue、目标线程和活动 Run 查找是否已经发送交接评论及启动执行", "只补做已确认缺失的步骤；结果仍未知时保留待核状态；已有活动 Run 时不重复唤醒"],
+      "forbidden": ["盲目重发交接评论", "改用 rerun 或写状态来重新触发"]
     },
     {
-      "id": "bind-after-preflight-rejection",
-      "prompt": "当前聊天绑定被活动 run 阻止，现在那个 run 已结束。请继续原来的绑定。",
-      "expected": ["重新核对没有活动 run，使用原输入和 request-id", "绑定为静默记录，不启动后台任务"],
-      "forbidden": ["把未发出请求的预检失败当作远端结果未知", "删除真正 pending 的回执", "改用后台派发代替绑定"]
+      "id": "record-ownership-after-active-run",
+      "prompt": "刚才有后台正在处理，现在 Run 已结束。请在原工单上备注接下来由当前聊天处理。",
+      "expected": ["核对工单和活动 Run，沿适用线程用静默评论记录本次归属", "读回复核，备注不表示接管原生会话或目录锁"],
+      "forbidden": ["另建工单", "改负责人或启动后台任务来代替备注"]
     },
     {
       "id": "explicit-handoff-with-project-boundary",
@@ -88,9 +88,9 @@
     },
     {
       "id": "partial-delivery-recovery",
-      "prompt": "附件上传后状态更新超时，交付回执为 pending；旧附件还在。请处理。",
-      "expected": ["先核对分步回执与远端评论来源、receipt-key、附件和本次运行", "使用同身份、同输入和 request-id 续接；确认原评论后只补缺失状态，正文换路径不导致新意图", "区分已发布材料与已进入待验收，不能把旧 Run 回执当本次完成"],
-      "forbidden": ["盲目重新上传或删除 pending", "用旧附件证明本次运行成功", "将旧环境指纹通过记录当作当前验收"]
+      "prompt": "交付附件已上传，后一步换列请求超时，工单还有旧附件。请处理。",
+      "expected": ["核对目标线程的远端评论与附件是否来自本轮，并读回状态和 Run", "沿原身份和意图续接；评论已确认且换列确实未发生时，只补做换列", "区分已发布材料与已进入待验收，不能把旧 Run 回执当本次完成"],
+      "forbidden": ["盲目重新上传附件或重发评论", "用旧附件证明本次运行成功", "将旧环境指纹通过记录当作当前验收"]
     },
     {
       "id": "official-cli-only-explicit-project",
@@ -115,6 +115,30 @@
       "prompt": "把这次局部结论和已有 PR 链接放到任务里，其余工作继续。",
       "expected": ["发布实际结论和已有 PR 链接，保留整单状态", "明确本次完成与剩余工作，遵守本轮最终评论和线程规则"],
       "forbidden": ["为交付而强制制造附件", "自动进入 in_review 或 Done", "发布材料就宣称验收通过"]
+    },
+    {
+      "id": "explicit-create-and-start",
+      "prompt": "按这个工程需求和验收条件建一张卡，建好立即交需求分析 Agent。",
+      "expected": ["核对目标项目 Workflow，使用其启动状态建卡并省略 assignee", "读回新卡状态、接收方及 Run"],
+      "forbidden": ["默认落到 backlog", "建卡后再用 @ 触发一次"]
+    },
+    {
+      "id": "structured-update-without-handoff",
+      "prompt": "只把此卡的验收条件和优先级更新一下，下一步先不启动。",
+      "expected": ["核对目标后用 issue update --no-start 更新指定字段，读回确认", "保留当前状态和负责人"],
+      "forbidden": ["变更状态来启动下一席", "指派、mention 或安排唤醒"]
+    },
+    {
+      "id": "workflow-handoff-single-trigger",
+      "prompt": "候选及自测都齐了。项目说明进入验证列会自动启动验证 Agent，现在请交给它。",
+      "expected": ["在本轮实际线程发布证据，使用项目的实际验证状态键原生换列", "读回状态、接收方和 Run"],
+      "forbidden": ["给触发换列加 --no-start", "同时 @ 验证 Agent 或另建唤醒", "把返回 queued 当作已完成"]
+    },
+    {
+      "id": "resume-on-linked-pr-event",
+      "prompt": "这张卡已在待合入，PR 还没合。请在合入后继续核对；之前可能已经安排过一次。",
+      "expected": ["核对卡片、唯一关联的工程 PR、现有唤醒和接手目标", "复用匹配规则；缺失时创建一次合入事件唤醒并读回", "保持待合入；恢复后重新核对合入证据再执行项目结卡门禁"],
+      "forbidden": ["再建同一用途的唤醒", "立即换 Done、@ 派发或启动项目级巡检"]
     }
   ]
 }

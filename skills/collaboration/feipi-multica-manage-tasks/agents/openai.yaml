@@ -1,10 +1,10 @@
 version: 10
 interface:
   display_name: "Multica 项目与任务协作"
-  short_description: "用本机 CLI 管理 Multica 项目与资源，协作处理 Issue、派发和验收。"
+  short_description: "用官方 CLI 查询、建卡、更新、回复、换列、派发和唤醒 Multica 工单。"
   icon_small: "./assets/multica-manage-tasks.png"
   icon_large: "./assets/multica-manage-tasks.png"
-  default_prompt: "请使用 $feipi-multica-manage-tasks，以官方 CLI 核对身份、工作区、项目和 Issue，按用户意图查询、修改、派发或发布结果。明确项目无需本机运维映射；遵守当前平台的最终评论和线程契约，材料发布与整单状态分开，未知结果先核对再重试。"
+  default_prompt: "请使用 $feipi-multica-manage-tasks，以官方 CLI 核对身份、工作区、项目和 Issue，选择对应的原生工单操作。按本轮线程发布材料；换列接力、指派和唤醒按各自条件执行，交接只用一个触发入口。结果未知时先读回。"
 
 policy:
   allow_implicit_invocation: true
