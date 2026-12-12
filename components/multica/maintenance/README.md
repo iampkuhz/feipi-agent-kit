@@ -28,6 +28,8 @@
 
 ## 应用和核对
 
+已有四席的项目先应用 Workflow，确认步骤指令已生效，再更新其 Agent。单独更新某个角色前也核对所有消费该角色的项目已应用配套步骤。新项目先装 Agent，再绑定 Workflow，绑定就绪后开始派工。以下分别是新装时的 Agent 和 Workflow 命令。
+
 ```bash
 ./workbench multica agent apply --workspace "$workspace" --runtime "$runtime" --server-url "$server" --preview
 ./workbench multica agent apply --workspace "$workspace" --runtime "$runtime" --server-url "$server"
