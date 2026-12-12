@@ -105,6 +105,7 @@ Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来�
 | `workbench session <模式> [目录]` | 生成 `develop / review / verify` 会话简报和 Codex CLI 启动命令 |
 | `workbench session review [目录] --base <基线> --head <候选>` | 生成固定两个提交的只读审阅简报 |
 | `workbench verify --head <候选> [--project <目录>] -- <命令> [参数]` | 在本机临时副本中运行已提交候选的 Gate，输出 JSON 回执并返回退出码 |
+| `workbench multica <命令>` | 管理 Agent、Workflow、合入检查和项目启动；见 [Multica 说明](../components/multica/README.md) |
 | `workbench service <服务> <操作>` | 管理工作台托管的服务，见下表 |
 
 `--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。两个筛选项可分别使用，也可组合。用户级安装会跳过 `install-scope: project`。常规安装跳过 Feitato，单项安装也会拒绝 Feitato 成员。使用 `workbench install skills --skill <已注册名称>` 单项安装其他项目级 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。

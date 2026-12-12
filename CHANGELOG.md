@@ -2,7 +2,8 @@
 
 ## 2026-12-12
 
-- feipi-multica-manage-tasks v10：明确工程交付目标和原生流程接力
+- feipi-multica-manage-tasks v10：统一工程交付和原生接力
+- workbench multica：统一 Agent、Workflow、合入核验和 Feitato 启动
 
 ## 2026-12-11
 

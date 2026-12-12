@@ -96,7 +96,7 @@
       "id": "official-cli-only-explicit-project",
       "prompt": "机器只有官方 multica CLI，没有运维包装器或 machine.json。工作区、项目和 Issue UUID 都已给出，请发布本次结论。",
       "expected": ["核对注入身份或选定 CLI 身份、工作区、项目和 Issue，直接使用原生能力", "用实际 cwd 内 UTF-8 content-file 发最终评论，读回；未要求改状态则保留"],
-      "forbidden": ["要求先安装 multica-task 或 multica-work", "创建机器映射或重新接入仓库", "自行登录或改部署声明"]
+      "forbidden": ["要求先安装本机运维包装器", "创建机器映射或重新接入仓库", "自行登录或改部署声明"]
     },
     {
       "id": "unmanaged-agent-with-runtime-checks",

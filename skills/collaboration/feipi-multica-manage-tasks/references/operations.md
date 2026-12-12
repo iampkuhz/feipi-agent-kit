@@ -41,22 +41,6 @@ find 是一页标题/编号包含匹配，`has_more/next_offset` 用于继续，
 
 后台一轮只发最终评论（若当前平台有多线程/特殊角色规则，则按具体契约）。不为开始、过程或报告落盘另发评论。交付模板只组织证据，不替代测试、下载核对或验收人判断。需要核对附件时使用官方 attachment 帮助下载到本次唯一临时目录，并检查内容，而非把 hash 当正确性证明。
 
-## 可选本机回执与分步恢复
+## 恢复原生操作
 
-已有 `multica-work` 时可用它为一次写操作保留回执；没有它仍按原生流程完成任务。它只依赖官方 CLI，不要求机器映射、受管 Agent 声明、固定 runtime 配置或共享 Skill 实例。每次操作都必须指定 `--project`，可指定 `--profile/--workspace-id/--server-url`，后台不得覆盖身份。首次用对应 `--help`。
-
-```bash
-multica-work deliver "$issue_id" --project "$project_id" --profile "$profile" --body-file ./delivery.md --request-id issue-123-materials-1
-multica-work deliver "$issue_id" --project "$project_id" --profile "$profile" --body-file ./delivery.md --status "$review_status" --request-id issue-123-review-1
-multica-work recover "$issue_id" --project "$project_id" --profile "$profile" --request-id issue-123-review-1
-```
-
-deliver 默认只发材料，无强制附件、无自动状态变更；它不运行测试，也不代表验收通过。bind 只是当前 cwd 的归属备注，不是原生会话注册、任务接管或排他锁。dispatch/handoff 的 `--agent` 使用平台 UUID 或唯一精确名称；执行端的必需工具和 MCP 待实际探针验证，不因派发端没有这些工具就拒绝。
-
-同意图使用相同 request-id、内容和身份；正文换路径不会改变意图。回执绑定服务、工作区、操作者和当前 Run，重放先重新核对 Issue 和已发布评论。它不识别两个 Issue 是否同一需求，不提供跨机器去重或目录锁；平台已有的触发合并不由此包装器替代。
-
-新回执逐步记创建、无启动分派、评论/附件和显式状态变更。评论成功而状态更新失败时，原参数重试会先确认原评论，只补状态；响应丢失时沿相关线程的分页核对 receipt-key，确认后继续。找不到可靠证据时保留 pending，禁止删回执或换新 ID 盲目重发。旧版单 pending 回执不自动迁移为成功，保留原审计信息，用原生只读核对。
-
-recover 只返回当前 Issue、活动运行、完整轻量线程索引和指定请求的回执，不展开所有评论或扫描所有本机请求。输入或附件语义改变需先核对现状再作为新意图处理。不要用旧 Run 的回执或附件证明当前执行已经完成。
-
-CLI 报告上传成功但评论未确认时，上传与发布是两个不同结果。核对附件归属、评论和 CLI/服务实际版本，结果不明保持 pending，不重复上传或自动升级环境。配置版本一致性不作为普通查询、派发和材料评论的统一门槛。
+原生写操作超时或结果未知时，沿本轮 Issue、Run 和线程读回相关字段、评论及附件。只补做已确认未执行的动作。状态和 PR 合入证据分别从各自系统读取。

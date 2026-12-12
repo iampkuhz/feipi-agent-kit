@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""以本轮测试目录中的配置模拟原生 CLI 回执。"""
+import json
+import os
+from pathlib import Path
+import sys
+
+path = Path(os.environ['MULTICA_FIXTURE'])
+state = json.loads(path.read_text(encoding='utf-8'))
+args = sys.argv[1:]
+
+if Path(sys.argv[0]).name == 'gh':
+    endpoint = args[1]
+    if '/pulls/' in endpoint:
+        response = state['pr']
+    elif '/git/ref/' in endpoint:
+        response = {'object': {'sha': state['tip']}}
+    else:
+        response = {'status': state['comparison']}
+    print(json.dumps(response))
+    sys.exit(0)
+
+if args[:2] == ['--workspace-id', 'workspace-id']:
+    args = args[2:]
+assert args[-2:] == ['--output', 'json']
+args = args[:-2]
+command = tuple(args[:2])
+agents = state['agents']
+workspace = 'workspace-id'
+runtime = 'runtime-id'
+response = None
+if command == ('workspace', 'list'):
+    response = [{'id': workspace, 'name': '试点'}]
+elif command == ('runtime', 'list'):
+    response = [{'id': runtime, 'name': '试点执行机', 'provider': 'codex', 'workspace_id': workspace}]
+elif command == ('skill', 'list'):
+    response = [{'id': 'skill-id', 'name': 'feipi-multica-manage-tasks'}]
+elif command == ('agent', 'list'):
+    response = list(agents.values())
+elif command == ('agent', 'create') or command == ('agent', 'update'):
+    pairs = args[2:] if command[1] == 'create' else args[3:]
+    options = {flag[2:].replace('-', '_'): value for flag, value in zip(pairs[::2], pairs[1::2], strict=True)}
+    if 'max_concurrent_tasks' in options:
+        options['max_concurrent_tasks'] = int(options['max_concurrent_tasks'])
+    agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
+    if command[1] == 'create':
+        agents[agent_id] = {'id': agent_id, 'workspace_id': workspace, 'runtime_id': runtime}
+    agents[agent_id].update(options)
+    state['writes'].append([command[1], agent_id])
+    response = agents[agent_id]
+elif args[:3] == ['agent', 'skills', 'list']:
+    response = agents[args[3]].get('skills', [])
+elif args[:3] == ['agent', 'skills', 'set']:
+    agents[args[3]]['skills'] = [{'id': value, 'enabled': True}
+                               for value in args[4].split('=', 1)[1].split(',') if value]
+    state['writes'].append(['skills', args[3]])
+elif command == ('project', 'get'):
+    response = {'id': args[2], 'workspace_id': workspace}
+elif command == ('workflow', 'list'):
+    response = list(state['workflows'].values())
+elif command in (('workflow', 'create'), ('workflow', 'update')):
+    if state.get('fail_workflow'):
+        sys.exit(3)
+    workflow_id = ('00000000-0000-4000-8001-000000000001' if command[1] == 'create' else args[2])
+    response = state['workflows'].setdefault(workflow_id, {'id': workflow_id})
+    if command[1] == 'create':
+        response['name'] = args[args.index('--name')+1]
+    response['steps'] = json.loads(Path(args[args.index('--steps-file')+1]).read_text())
+    state['writes'].append([command[1] + '-workflow', workflow_id])
+elif args[:3] == ['project', 'workflow', 'set']:
+    state['workflows'][args[4]]['project_ids'] = [args[3]]
+    state['writes'].append(['bind-workflow', args[3]])
+else:
+    sys.exit(f'Fixture 不支持命令：{args[:3]}')
+path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+print(json.dumps(response, ensure_ascii=False))
