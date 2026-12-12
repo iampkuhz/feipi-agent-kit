@@ -26,7 +26,7 @@ color: blue
 | 管理项目本身 | 清单、概览、建项、状态、日期、负责人、仓库资源等见 [项目管理](references/project-management.md)。项目状态和 Issue 状态分别核实。 |
 | 查询、创建、更新 Issue | 优先用原生 list/get/create/update；正文用 [需求模板](templates/task.md)。完整的轻量根线程索引用于查找有效要求，再展开相关线程；不把最新五条当全历史。 |
 | 当前聊天处理 | 在已有授权和项目范围内继续工作。必要的归属备注只表示“由当前聊天处理”，不表示取得目录锁或接管原生会话。 |
-| 派发或交接 | 从平台 Agent 清单取得准确 UUID，核对目标和活动 Run，再用原生无启动分派与明确 mention。交接包见下文，命令见 [操作参考](references/operations.md)。 |
+| 派发或交接 | 从平台 Agent 清单取得准确 UUID，核对目标和活动 Run，优先用原生工作流状态接力。没有匹配接力且获准显式派发时才使用 mention。交接包见下文，命令见 [操作参考](references/operations.md)。 |
 | 发布结果 | 用评论、已有提交/PR 或用户需要的附件发布实际结果；可参考 [交付模板](templates/delivery.md)。发布材料不自动改整单状态，也不代表验收通过。 |
 | 申请验收或改状态 | 依据整单完成情况、用户意图和项目工作流选择实际状态键，再单独 update `--no-start` 并读回。部分成果不强制进入 Review。 |
 

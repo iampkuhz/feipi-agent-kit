@@ -111,13 +111,19 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('--attachment',self.writes[0])
 
     def test_all_writes_refuse_foreign_issue_before_sending(self):
-        for action in ('note','deliver','dispatch','handoff','bind'):
+        for action in ('note','deliver','dispatch','bind'):
             with self.subTest(action=action):
                 self.item['project_id']='other-project'
                 with self.assertRaisesRegex(base.AdaptError,'Issue 不属于'):
                     work.run(self.args(action))
                 self.assertEqual(self.writes,[])
                 self.assertEqual(self.receipts(),[])
+
+    def test_old_handoff_cannot_bypass_native_state_or_write(self):
+        with self.assertRaisesRegex(base.AdaptError, '原生状态接力'):
+            work.run(self.args('handoff', agent='Platform Worker', packet=self.packet()))
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.writes, [])
 
     def test_dynamic_agent_worktree_and_unverified_remote_capabilities_are_allowed(self):
         out=work.run(self.args('dispatch',agent='Platform Worker',packet=self.packet()))

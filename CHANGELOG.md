@@ -3,7 +3,7 @@
 ## 2026-12-12
 
 - feitato-mode v8：独立验收按远端候选及实际证据交接
-- feipi-multica-manage-tasks v10：普通Git交接取消本机目录必填
+- feipi-multica-manage-tasks v10：简化普通交接并统一原生接力
 
 ## 2026-12-11
 

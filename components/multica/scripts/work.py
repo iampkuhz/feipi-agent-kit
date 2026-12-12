@@ -130,7 +130,7 @@ def packet(path):
     return value
 
 
-def preflight(issue, target, handoff, allow_current=False):
+def preflight(issue, target, handoff):
     agents = cli('agent', 'list')
     matches = [a for a in agents if a.get('id') == target or a.get('name') == target]
     if len(matches) != 1:
@@ -139,8 +139,6 @@ def preflight(issue, target, handoff, allow_current=False):
     if agent.get('workspace_id') != SCOPE['workspace_id'] or agent.get('archived_at'):
         raise AdaptError('Agent 不属于所选工作区或已归档。')
     active = cli('issue', 'runs', issue, '--active')
-    if allow_current and task_context():
-        active = [r for r in active if r.get('id') != os.environ['MULTICA_TASK_ID'] and r.get('task_id') != os.environ['MULTICA_TASK_ID']]
     if active:
         raise AdaptError('Issue 存在活动 run；先核对接手方式，不能重复派发。')
     if 'local_directory' not in handoff:
@@ -207,12 +205,17 @@ def find_post(issue, parent, marker, comment_id=None):
     return None
 
 
+ACTIONS = ("record", "bind", "note", "dispatch", "deliver", "status", "recover")
+
+
 def run(args):
+    if args.action not in ACTIONS:
+        raise AdaptError('不支持此操作；跨 Run 接手沿项目原生状态接力。')
     if args.action not in ('status', 'recover') and not (args.request_id or '').strip():
         raise AdaptError('request-id 不能为空。')
     principal = scope(args)
     if task_context() and args.action in ('record', 'dispatch', 'bind'):
-        raise AdaptError('后台只发布当前任务结果或明确 handoff；不建立新的本机执行归属。')
+        raise AdaptError('后台只发布当前任务结果；后续接手由工单原生工作流触发。')
     SCOPE['project_id'] = args.project
     item = None if args.action == 'record' else checked_issue(args.issue, args.project)
     if item:
@@ -264,12 +267,12 @@ def run(args):
                 if any(c.get('source_task_id') == os.environ['MULTICA_TASK_ID'] for c in prior):
                     raise AdaptError('本 Run 已发布最终评论；先核对原结果，不再另发过程或重复交付评论。')
         agent = None
-        if args.action in ('dispatch', 'handoff') and not old:
-            agent = preflight(args.issue, args.agent, handoff, args.action == 'handoff')
-        elif args.action in ('dispatch', 'handoff') and not old['steps'].get('comment'):
+        if args.action == 'dispatch' and not old:
+            agent = preflight(args.issue, args.agent, handoff)
+        elif args.action == 'dispatch' and not old['steps'].get('comment'):
             # 崩溃可能发生在无启动分派已完成、评论步骤尚未登记的间隙。
             # 即将补发首次评论时重新核实活动运行，不能借旧回执绕过派发保护。
-            preflight(args.issue, old['agent']['id'], handoff, args.action == 'handoff')
+            preflight(args.issue, old['agent']['id'], handoff)
         if args.action == 'bind' and not old and cli('issue', 'runs', args.issue, '--active'):
             raise AdaptError('已有后台任务，不能备注为当前聊天处理。')
         record = old or {'schema': 2, 'request_id': rid, 'principal': principal, 'operation': operation,
@@ -338,7 +341,7 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    for action in ('record', 'bind', 'note', 'dispatch', 'deliver', 'handoff', 'status', 'recover'):
+    for action in ACTIONS:
         p = sub.add_parser(action)
         p.add_argument('--project', required=True, help='明确的项目 UUID；不需要本机映射')
         p.add_argument('--workspace-id')
@@ -353,7 +356,7 @@ def main():
             p.add_argument('issue')
         if action in ('record', 'note', 'deliver'):
             p.add_argument('--body-file', required=True)
-        if action in ('dispatch', 'handoff'):
+        if action == 'dispatch':
             p.add_argument('--agent', required=True, help='平台 Agent UUID 或唯一精确名称')
             p.add_argument('--packet', required=True)
         if action == 'bind':

@@ -35,7 +35,7 @@ find 是一页标题/编号包含匹配，`has_more/next_offset` 用于继续，
 | 改需求、日期、优先级或状态 | `mc issue update "$issue_id" ... --no-start --output json`；只传要求修改的字段，读回。状态必须匹配项目实际工作流。 |
 | 静默备注或发布材料 | 正文以 `/note` 开头：`mc issue comment add "$issue_id" --content-file ./reply.md --output json`；任务评论触发的回复需加本轮指定的 `--parent`。附件按需要追加 `--attachment`，已有提交或 PR 链接可直接放正文。 |
 | 明确派发 | `mc agent list --output json` 选择 UUID，`mc agent get "$agent_id" --output json` 核对；查 `mc issue runs "$issue_id" --active --output json`。确认可启动后先 `mc issue assign "$issue_id" --to-id "$agent_id" --no-start --output json`，再发布包含 `[@名称](mention://agent/UUID)` 和交接内容的评论。读回触发结果和 Run；不使用会取消旧任务的 rerun。 |
-| 下一角色交接 | 在平台要求的本轮线程中，用上面的明确 mention 发最终交接评论；通常不需要再次分派。遵守当前运行契约，不用静默 `/note` 吞掉需要的唤醒。 |
+| 下一角色交接 | 匹配的状态接力优先，使用普通证据回执及状态流转。已安排的原生唤醒覆盖本次交接时，发布普通回执等待唤醒。只有两个入口均未匹配且已授权时，才在本轮原生线程用明确 mention 唤醒下一席。 |
 | 申请验收 | 材料发布后，仅在整单已满足申请条件且有相应意图时，单独 `mc issue update "$issue_id" --status "$review_status" --no-start --output json` 并读回。部分交付默认保留整单状态。 |
 
 后台一轮只发最终评论（若当前平台有多线程/特殊角色规则，则按具体契约）。不为开始、过程或报告落盘另发评论。交付模板只组织证据，不替代测试、下载核对或验收人判断。需要核对附件时使用官方 attachment 帮助下载到本次唯一临时目录，并检查内容，而非把 hash 当正确性证明。
@@ -50,7 +50,7 @@ multica-work deliver "$issue_id" --project "$project_id" --profile "$profile" --
 multica-work recover "$issue_id" --project "$project_id" --profile "$profile" --request-id issue-123-review-1
 ```
 
-deliver 默认只发材料，无强制附件、无自动状态变更；它不运行测试，也不代表验收通过。bind 只是当前 cwd 的归属备注，不是原生会话注册、任务接管或排他锁。dispatch/handoff 的 `--agent` 使用平台 UUID 或唯一精确名称；执行端的必需工具和 MCP 待实际探针验证，不因派发端没有这些工具就拒绝。
+deliver 默认只发材料，无强制附件、无自动状态变更；它不运行测试，也不代表验收通过。bind 只是当前 cwd 的归属备注，不是原生会话注册、任务接管或排他锁。dispatch 的 `--agent` 使用平台 UUID 或唯一精确名称；执行端的必需工具和 MCP 待实际探针验证，不因派发端没有这些工具就拒绝。
 
 同意图使用相同 request-id、内容和身份；正文换路径不会改变意图。回执绑定服务、工作区、操作者和当前 Run，重放先重新核对 Issue 和已发布评论。它不识别两个 Issue 是否同一需求，不提供跨机器去重或目录锁；平台已有的触发合并不由此包装器替代。
 
