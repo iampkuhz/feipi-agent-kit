@@ -10,40 +10,17 @@ from lib.config import AGENT_FIELDS
 SKILL_ROOTS = {'provider', 'universal', 'plugin'}
 
 
-def bindings(values):
-    result = {}
-    for raw in values:
-        key, separator, identity = raw.partition('=')
-        if not separator or key in result:
-            raise CommandError('--bind 使用唯一的 角色键=Agent UUID')
-        result[key] = str(UUID(identity))
-    return result
-
-
-def resolve_agents(client, roles, explicit, *, allow_create=False):
-    unknown = explicit.keys() - roles.keys()
-    if unknown or len(set(explicit.values())) != len(explicit):
-        raise CommandError('Agent 绑定必须是当前配置中不同的角色和实例')
+def resolve_agents(client, roles):
     agents = client('agent', 'list', '--include-archived')
     found = {}
     for key, desired in roles.items():
         name = desired['name']
         matches = [row for row in agents if row['name'].casefold() == name.casefold()]
-        if key in explicit:
-            row = select(agents, explicit[key], ('id',), 'Agent')
-            if any(match['id'] != row['id'] for match in matches):
-                raise CommandError(f'目标名称已被其他 Agent 使用：{name}')
-        elif matches or not allow_create:
-            row = select(agents, name, ('name',), 'Agent')
-        else:
-            row = None
+        row = select(matches, name, ('name',), 'Agent') if matches else None
         if row and (row.get('workspace_id') != client.workspace or row.get('runtime_id') != client.runtime['id']
                     or row.get('archived_at')):
-            raise CommandError(f'{name} 未绑定到指定 runtime，或已归档')
+            raise CommandError(f'{name} 未绑定到当前 runtime，或已归档')
         found[key] = row
-    ids = [row['id'] for row in found.values() if row]
-    if len(ids) != len(set(ids)):
-        raise CommandError('同一 Agent 实例不能绑定到多个角色')
     return found
 
 
@@ -142,11 +119,9 @@ def environment(desired):
     return values
 
 
-def apply_agents(client, roles, current, preview):
+def apply_agents(client, roles, current, runtime_skills):
     skills = client('skill', 'list') if any('workspace_skills' in row for row in roles.values()) else []
     servers = client('workspace', 'mcp', 'list') if any('mcp_servers' in row for row in roles.values()) else []
-    runtime_skills = client.runtime_skills() if any(
-        role.get('inherit_runtime_skills') is False for role in roles.values()) else []
     plan = []
     for key, desired in roles.items():
         existing = current[key]
@@ -156,18 +131,16 @@ def apply_agents(client, roles, current, preview):
         policy = runtime_skill_changes(client, desired, existing, runtime_skills)
         plan.append((key, desired['name'], existing, flags, skill_ids, mcp_ids, policy, environment(desired)))
 
+    applied = {}
     for key, name, existing, flags, skill_ids, mcp_ids, policy, env in plan:
         print(f'{key}：{"更新" if existing else "创建"} {name}')
-        if preview:
-            selected = ', '.join(roles[key].get('workspace_skills', [])) or '无'
-            print(f'  工作区 Skill：{selected}。本机 Skill 状态变化：{len(policy)} 项')
-            continue
         if existing:
             agent_id = existing['id']
             if flags:
                 client('agent', 'update', agent_id, *flags, output=False)
         else:
             agent_id = str(UUID(client('agent', 'create', *flags)['id']))
+        applied[key] = agent_id
         if skill_ids is not None:
             attached = client('agent', 'skills', 'list', agent_id)
             if {skill['id'] for skill in attached} != set(skill_ids) or any(
@@ -186,3 +159,4 @@ def apply_agents(client, roles, current, preview):
             client.set_runtime_skill(agent_id, change)
         if env is not None:
             client('agent', 'env', 'set', agent_id, '--custom-env-stdin', data=json.dumps(env), output=False)
+    return applied

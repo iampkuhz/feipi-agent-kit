@@ -53,7 +53,7 @@ def skill_instructions(role, data):
     ])
 
 
-def agent_configs(provider, prefix):
+def agent_configs(provider):
     common = (CONFIG / 'collaboration.md').read_text(encoding='utf-8').strip()
     roles = {}
     for path in sorted((CONFIG / 'agents').glob('*/agent.json')):
@@ -71,7 +71,7 @@ def agent_configs(provider, prefix):
         instructions = path.with_name('instructions.md').read_text(encoding='utf-8').strip()
         if not instructions:
             raise CommandError(f'{role} 缺少角色指令')
-        roles[role] = {**data, 'name': ' '.join(part for part in (prefix.strip(), data['name']) if part),
+        roles[role] = {**data,
                        'instructions': '\n\n'.join(filter(None, (skill_instructions(role, data), instructions, common)))}
     if not roles:
         raise CommandError(f'没有为 {provider} 声明 Agent')
@@ -80,7 +80,5 @@ def agent_configs(provider, prefix):
     return roles
 
 
-def workflow_steps(name):
-    if not re.fullmatch(r'[a-z][a-z0-9-]*', name):
-        raise CommandError('Workflow 声明键无效')
-    return load_json(CONFIG / 'workflows' / f'{name}.json')
+def workflow_steps():
+    return load_json(CONFIG / 'workflows' / 'engineering.json')

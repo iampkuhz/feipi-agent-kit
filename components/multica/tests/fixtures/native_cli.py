@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from zipfile import ZipFile
 import sys
 
 path = Path(os.environ['MULTICA_FIXTURE'])
@@ -18,11 +19,13 @@ if Path(sys.argv[0]).name == 'gh':
     elif '/compare/' in endpoint:
         response = {'status': state['comparison']}
     else:
-        response = {'full_name': 'owner/repo', 'default_branch': 'main'}
+        sys.exit('Fixture 不支持该 GitHub API')
     print(json.dumps(response))
     sys.exit(0)
 
-if args[:2] == ['--server-url', 'https://multica.invalid']:
+profile = None
+if args[:1] == ['--profile']:
+    profile = args[1]
     args = args[2:]
 if args[:2] == ['--workspace-id', '00000000-0000-4000-8000-000000000001']:
     args = args[2:]
@@ -33,16 +36,40 @@ agents = state['agents']
 workspace = '00000000-0000-4000-8000-000000000001'
 runtime = '00000000-0000-4000-8003-000000000001'
 response = None
-if command == ('workspace', 'list'):
-    response = [{'id': workspace, 'name': '试点'}]
+if command == ('daemon', 'status'):
+    running = profile == 'desktop' and not state.get('stopped')
+    reported = [{'id': workspace, 'runtimes': [runtime]}]
+    response = {'status': 'running' if running else 'stopped', 'server_url': 'https://multica.invalid',
+                'workspaces': reported if running else []}
 elif command == ('runtime', 'list'):
-    response = [{'id': runtime, 'name': '试点执行机', 'provider': 'codex', 'runtime_mode': 'local', 'workspace_id': workspace}]
+    response = [{'id': runtime, 'provider': 'codex', 'runtime_mode': 'local',
+                 'workspace_id': workspace, 'status': 'online'}]
 elif command == ('skill', 'list'):
-    response = [{'id': 'skill-id', 'name': 'feipi-multica-manage-tasks'},
-                {'id': 'sharpen-id', 'name': 'feitato-sharpen-task'},
-                {'id': 'tdd-id', 'name': 'feitato-verify-bug-fix-with-tdd'},
-                {'id': 'bench-id', 'name': 'feitato-verify-benchmarks'},
-                {'id': 'mode-id', 'name': 'feitato-mode'}]
+    response = [{'id': row['id'], 'name': row['name']} for row in state['skills'].values()]
+elif command == ('skill', 'get'):
+    response = state['skills'][args[2]]
+elif command == ('skill', 'import'):
+    with ZipFile(args[args.index('--file') + 1]) as archive:
+        name = Path(archive.filename).stem
+        skill_id = name
+        row = {'id': skill_id, 'name': name, 'content': archive.read('SKILL.md').decode(),
+               'files': [{'path': path, 'content': archive.read(path).decode()} for path in archive.namelist()
+                         if path != 'SKILL.md']}
+    state['skills'][skill_id] = row
+    state['writes'].append(['import', skill_id])
+    response = {'skill': row}
+elif command == ('property', 'list'):
+    response = list(state['properties'].values())
+elif command == ('property', 'create'):
+    name = args[args.index('--name') + 1]
+    response = {'id': f'field-{len(state["properties"])}', 'name': name,
+                'type': args[args.index('--type') + 1], 'description': args[args.index('--description') + 1]}
+    state['properties'][name] = response
+    state['writes'].append(['property', name])
+elif command == ('property', 'update'):
+    response = next(row for row in state['properties'].values() if row['id'] == args[2])
+    response['description'] = args[args.index('--description') + 1]
+    state['writes'].append(['property-update', response['name']])
 elif command == ('agent', 'list'):
     response = list(agents.values())
 elif command == ('agent', 'create') or command == ('agent', 'update'):
@@ -62,15 +89,6 @@ elif args[:3] == ['agent', 'skills', 'set']:
     agents[args[3]]['skills'] = [{'id': value, 'enabled': True}
                                for value in args[4].split('=', 1)[1].split(',') if value]
     state['writes'].append(['skills', args[3]])
-elif command == ('issue', 'create'):
-    assert args[args.index('--pr-auto-complete')+1] == 'off'
-    assert sys.stdin.read().strip()
-    properties = dict(args[i+1].split('=', 1) for i,v in enumerate(args) if v=='--property')
-    response = {'id': 'issue-id', 'workspace_id': workspace, 'identifier': 'T-1',
-                'project_id': args[args.index('--project')+1],
-                'status': args[args.index('--status')+1], 'properties': properties}
-    state['issue'] = response
-    state['writes'].append(['create-issue', properties])
 elif command == ('issue', 'get'):
     response = state['issue']
 elif args[:3] == ['issue', 'property', 'set']:
@@ -78,7 +96,7 @@ elif args[:3] == ['issue', 'property', 'set']:
 elif args[:3] == ['issue', 'property', 'list']:
     response = [{'name': key, 'type': 'text', 'value': value} for key, value in state['issue']['properties'].items()]
 elif command == ('issue', 'pull-requests'):
-    response = {'auto_complete': {'issue_disabled': True}, 'pull_requests': [
+    response = {'auto_complete': {'issue_disabled': state.get('auto_off', True)}, 'pull_requests': [
         {'repo_owner': 'owner', 'repo_name': 'repo', 'number': 9, 'provider': 'github'}]}
 elif command == ('issue', 'status'):
     state['issue']['status'] = args[3]
@@ -87,24 +105,22 @@ elif command == ('issue', 'status'):
 elif args[:3] == ['project', 'workflow', 'get']:
     response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
                                        {'status_key': 'started_2', 'next_status_key': 'done'}]}}
-elif command == ('project', 'get'):
-    response = {'id': args[2], 'workspace_id': workspace}
 elif command == ('issue-status', 'list'):
     response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}]
+elif command == ('workflow', 'get'):
+    response = state['workflows'][args[2]]
 elif command == ('workflow', 'list'):
     response = list(state['workflows'].values())
 elif command in (('workflow', 'create'), ('workflow', 'update')):
     if state.get('fail_workflow'):
         sys.exit(3)
     workflow_id = ('00000000-0000-4000-8001-000000000001' if command[1] == 'create' else args[2])
-    response = state['workflows'].setdefault(workflow_id, {'id': workflow_id})
+    response = state['workflows'].setdefault(workflow_id, {'id': workflow_id, 'workspace_id': workspace})
     if command[1] == 'create':
         response['name'] = args[args.index('--name')+1]
+    response['description'] = args[args.index('--description') + 1]
     response['steps'] = json.loads(Path(args[args.index('--steps-file')+1]).read_text())
     state['writes'].append([command[1] + '-workflow', workflow_id])
-elif args[:3] == ['project', 'workflow', 'set']:
-    state['workflows'][args[4]]['project_ids'] = [args[3]]
-    state['writes'].append(['bind-workflow', args[3]])
 else:
     sys.exit(f'Fixture 不支持命令：{args[:3]}')
 path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')

@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
@@ -43,30 +44,56 @@ class RefuseRedirect(HTTPRedirectHandler):
         return None
 
 
+def daemon_cli(daemon, discovery_cli):
+    pid = daemon.get('pid')
+    if type(pid) is not int or pid < 1:
+        return discovery_cli
+    if sys.platform == 'darwin':
+        process = subprocess.run(['ps', '-p', str(pid), '-o', 'comm='], capture_output=True, text=True, timeout=5)
+        executable = process.stdout.strip() if process.returncode == 0 else ''
+    elif sys.platform.startswith('linux'):
+        try:
+            executable = os.readlink(f'/proc/{pid}/exe')
+        except OSError:
+            executable = ''
+    else:
+        executable = ''
+    path = Path(executable)
+    if path.is_absolute() and path.name == 'multica' and os.access(path, os.X_OK):
+        return executable
+    return discovery_cli
+
+
 class Multica:
-    def __init__(self, args):
-        binary = args.cli or os.environ.get('MULTICA_CLI_PATH') or os.environ.get('MULTICA_CLI_BIN') or 'multica'
-        self.command = [binary]
-        self.profile = args.profile
-        if self.profile:
-            self.command.extend(('--profile', self.profile))
-        self.server = args.server_url
-        if self.server:
-            self.command.extend(('--server-url', self.server))
-        if in_task_context():
-            workspace = os.environ.get('MULTICA_WORKSPACE_ID')
-            if (not workspace or args.workspace != workspace or self.profile or self.server
-                    or (args.cli and args.cli != os.environ.get('MULTICA_CLI_PATH'))):
-                raise CommandError('后台必须使用本轮注入的工作区及认证')
-            self.workspace = str(UUID(workspace))
-        else:
-            workspace = select(self('workspace', 'list'), args.workspace, ('id', 'slug', 'name'), '工作区')
-            self.workspace = workspace['id']
+    def __init__(self):
+        if in_task_context() or os.environ.get('MULTICA_DAEMON_PORT'):
+            raise CommandError('在运行 Multica daemon 的管理员终端发布配置')
+        cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
+        root = Path.home() / '.multica'
+        sessions = []
+        for profile in ('', *(p.parent.name for p in sorted((root / 'profiles').glob('*/config.json')))):
+            command = [cli, '--profile', profile] if profile else [cli]
+            daemon = run_json([*command, 'daemon', 'status', '--output', 'json'])
+            if daemon.get('status') == 'running':
+                sessions.append((command, daemon,
+                                 root / 'profiles' / profile / 'config.json' if profile else root / 'config.json'))
+        if len(sessions) != 1:
+            raise CommandError('需要唯一正在运行的本机 Multica daemon')
+        self.command, daemon, self.config_path = sessions[0]
+        self.command[0] = daemon_cli(daemon, cli)
+        self.server = daemon['server_url'].rstrip('/')
+        workspaces = daemon['workspaces']
+        if len(workspaces) != 1:
+            raise CommandError('当前 daemon 没有唯一的工作区')
+        workspace = workspaces[0]
+        self.workspace = str(UUID(workspace['id']))
         self.command.extend(('--workspace-id', self.workspace))
-        if runtime := getattr(args, 'runtime', None):
-            self.runtime = select(self('runtime', 'list'), runtime, ('id', 'name', 'custom_name'), 'runtime')
-            if self.runtime.get('workspace_id') not in (None, self.workspace):
-                raise CommandError('runtime 不属于目标工作区')
+        runtimes = [row for row in self('runtime', 'list')
+                    if row['id'] in workspace['runtimes'] and row.get('provider') == 'codex'
+                    and row.get('runtime_mode') == 'local' and row.get('status') == 'online']
+        if len(runtimes) != 1:
+            raise CommandError('当前 daemon 没有唯一在线的本地 Codex runtime')
+        self.runtime = runtimes[0]
 
     def __call__(self, *args, data=None, output=True):
         try:
@@ -75,24 +102,16 @@ class Multica:
             raise CommandError(f'multica {" ".join(args[:2])} 失败：{error}') from error
 
     def admin_token(self):
-        url = urlsplit(self.server or '')
-        if url.scheme != 'https' or not url.hostname or url.username or url.path not in ('', '/') or url.query or url.fragment:
-            raise CommandError('管理本机 Skill 需要显式指定 HTTPS --server-url')
-        if in_task_context() or any(os.environ.get(key) for key in (
-                'MULTICA_TOKEN', 'MULTICA_AGENT_ID', 'MULTICA_DAEMON_PORT')):
-            raise CommandError('配置发布须在管理员终端运行')
-        token = os.environ.get('MULTICA_ADMIN_TOKEN')
-        if not token and self.profile and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', self.profile):
-            profile_path = Path.home() / '.multica' / 'profiles' / self.profile / 'config.json'
-            if profile_path.is_file():
-                try:
-                    config = json.loads(profile_path.read_text(encoding='utf-8'))
-                    if config.get('server_url', '').rstrip('/') == self.server.rstrip('/'):
-                        token = config.get('token')
-                except (OSError, ValueError, AttributeError):
-                    raise CommandError('无法使用已选 Multica 登录 profile') from None
-        if not isinstance(token, str) or not token or token.startswith('mat_'):
-            raise CommandError('使用同一服务的已登录管理员 --profile，或提供 MULTICA_ADMIN_TOKEN')
+        url = urlsplit(self.server)
+        if url.scheme != 'https' or not url.hostname or url.username or url.path or url.query or url.fragment:
+            raise CommandError('管理本机 Skill 需要当前 Multica daemon 使用 HTTPS')
+        if os.environ.get('MULTICA_TOKEN'):
+            raise CommandError('配置发布使用当前 daemon 的登录身份，须移除 MULTICA_TOKEN 覆盖')
+        config = json.loads(self.config_path.read_text(encoding='utf-8'))
+        token = config.get('token')
+        if (config.get('server_url', '').rstrip('/') != self.server
+                or not isinstance(token, str) or not token or token.startswith('mat_')):
+            raise CommandError('当前 daemon 缺少同一服务的管理员登录')
         return token
 
     def admin_request(self, method, path, payload=None):
@@ -130,18 +149,3 @@ class Multica:
 
     def set_runtime_skill(self, agent_id, payload):
         self.admin_request('PUT', f'agents/{UUID(agent_id)}/runtime-skills/enabled', payload)
-
-
-def add_connection_options(parser):
-    workspace = os.environ.get('MULTICA_WORKSPACE_ID') if in_task_context() else None
-    parser.add_argument('--workspace', required=not workspace, default=workspace, help='工作区名称、slug 或 UUID')
-    parser.add_argument('--profile', help='原生 CLI 登录 profile')
-    parser.add_argument('--cli', help='原生 Multica CLI 路径')
-    parser.add_argument('--server-url', help='明确指定 Multica 服务')
-    parser.add_argument('--preview', action='store_true', help='显示选中的对象和动作')
-
-
-def add_target_options(parser):
-    add_connection_options(parser)
-    parser.add_argument('--runtime', required=True, help='runtime 名称或 UUID')
-    parser.add_argument('--name-prefix', default='', help='给同一组角色加名前缀')
