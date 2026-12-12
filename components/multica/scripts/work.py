@@ -111,24 +111,26 @@ def packet(path):
     value = read_json(path)
     if not isinstance(value, dict):
         raise AdaptError('交接包必须是 JSON 对象。')
-    for key in ('objective', 'scope', 'directory', 'acceptance'):
+    for key in ('objective', 'scope', 'acceptance'):
         if not isinstance(value.get(key), str) or not value[key].strip():
             raise AdaptError('交接包缺少非空字段：' + key)
-    # 旧字段只作为兼容输入；不再用 which() 检查整条验收命令。
-    if 'required_commands' in value:
-        if 'required_executables' in value:
-            raise AdaptError('请只使用 required_executables；不要同时提供旧 required_commands。')
-        value['required_executables'] = value.pop('required_commands')
-    for key in ('artifacts', 'remaining', 'required_executables', 'validation_commands', 'required_mcp'):
-        value.setdefault(key, [])
-        if not isinstance(value[key], list) or any(not isinstance(x, str) or not x.strip() for x in value[key]):
+    optional_lists = ('artifacts', 'remaining', 'required_executables', 'validation_commands', 'required_mcp')
+    if value.keys() - {'objective', 'scope', 'acceptance', 'local_directory', *optional_lists}:
+        raise AdaptError('交接包包含未声明字段；请按现行任务模板重建。')
+    if 'local_directory' in value:
+        directory = value['local_directory']
+        if not isinstance(directory, str) or not PurePosixPath(directory).is_absolute():
+            raise AdaptError('local_directory 必须指向已注册的本机目录资源。')
+    for key in optional_lists:
+        items = value.get(key, [])
+        if not isinstance(items, list) or any(not isinstance(x, str) or not x.strip() for x in items):
             raise AdaptError('交接包字段须为非空字符串数组：' + key)
-    if any(re.search(r'\s', x) for x in value['required_executables']):
+    if any(re.search(r'\s', x) for x in value.get('required_executables', [])):
         raise AdaptError('required_executables 只写可执行文件名；完整命令放 validation_commands。')
     return value
 
 
-def preflight(issue, target, handoff, allow_current=False):
+def preflight(issue, target, handoff):
     agents = cli('agent', 'list')
     matches = [a for a in agents if a.get('id') == target or a.get('name') == target]
     if len(matches) != 1:
@@ -137,20 +139,22 @@ def preflight(issue, target, handoff, allow_current=False):
     if agent.get('workspace_id') != SCOPE['workspace_id'] or agent.get('archived_at'):
         raise AdaptError('Agent 不属于所选工作区或已归档。')
     active = cli('issue', 'runs', issue, '--active')
-    if allow_current and task_context():
-        active = [r for r in active if r.get('id') != os.environ['MULTICA_TASK_ID'] and r.get('task_id') != os.environ['MULTICA_TASK_ID']]
     if active:
         raise AdaptError('Issue 存在活动 run；先核对接手方式，不能重复派发。')
+    if 'local_directory' not in handoff:
+        return agent
     resources = cli('project', 'resource', 'list', SCOPE['project_id'])
     local = [r['resource_ref'] for r in resources if r.get('resource_type') == 'local_directory']
-    if local:
-        runtimes = cli('runtime', 'list')
-        runtime = next((r for r in runtimes if r.get('id') == agent.get('runtime_id')), {})
-        daemon = runtime.get('daemon_id')
-        # 只比较平台已知的执行端路径；不在派发端检查目录、PATH 或 MCP。
-        candidates = [r for r in local if r.get('daemon_id') == daemon] if daemon else []
-        if candidates and not any(str(PurePosixPath(r.get('local_path', ''))) == str(PurePosixPath(handoff['directory'])) for r in candidates):
-            raise AdaptError('交接目录与目标 runtime 的项目目录不一致。')
+    runtimes = cli('runtime', 'list')
+    runtime = next((r for r in runtimes if r.get('id') == agent.get('runtime_id')), {})
+    daemon = runtime.get('daemon_id')
+    directory = PurePosixPath(handoff['local_directory'])
+    if not daemon or not any(
+        resource.get('daemon_id') == daemon
+        and PurePosixPath(resource.get('local_path', '')) == directory
+        for resource in local
+    ):
+        raise AdaptError('未找到目标 runtime 已注册的本机目录资源。')
     return agent
 
 
@@ -201,12 +205,17 @@ def find_post(issue, parent, marker, comment_id=None):
     return None
 
 
+ACTIONS = ("record", "bind", "note", "dispatch", "deliver", "status", "recover")
+
+
 def run(args):
+    if args.action not in ACTIONS:
+        raise AdaptError('不支持此操作；跨 Run 接手沿项目原生状态接力。')
     if args.action not in ('status', 'recover') and not (args.request_id or '').strip():
         raise AdaptError('request-id 不能为空。')
     principal = scope(args)
     if task_context() and args.action in ('record', 'dispatch', 'bind'):
-        raise AdaptError('后台只发布当前任务结果或明确 handoff；不建立新的本机执行归属。')
+        raise AdaptError('后台只发布当前任务结果；后续接手由工单原生工作流触发。')
     SCOPE['project_id'] = args.project
     item = None if args.action == 'record' else checked_issue(args.issue, args.project)
     if item:
@@ -258,12 +267,12 @@ def run(args):
                 if any(c.get('source_task_id') == os.environ['MULTICA_TASK_ID'] for c in prior):
                     raise AdaptError('本 Run 已发布最终评论；先核对原结果，不再另发过程或重复交付评论。')
         agent = None
-        if args.action in ('dispatch', 'handoff') and not old:
-            agent = preflight(args.issue, args.agent, handoff, args.action == 'handoff')
-        elif args.action in ('dispatch', 'handoff') and not old['steps'].get('comment'):
+        if args.action == 'dispatch' and not old:
+            agent = preflight(args.issue, args.agent, handoff)
+        elif args.action == 'dispatch' and not old['steps'].get('comment'):
             # 崩溃可能发生在无启动分派已完成、评论步骤尚未登记的间隙。
             # 即将补发首次评论时重新核实活动运行，不能借旧回执绕过派发保护。
-            preflight(args.issue, old['agent']['id'], handoff, args.action == 'handoff')
+            preflight(args.issue, old['agent']['id'], handoff)
         if args.action == 'bind' and not old and cli('issue', 'runs', args.issue, '--active'):
             raise AdaptError('已有后台任务，不能备注为当前聊天处理。')
         record = old or {'schema': 2, 'request_id': rid, 'principal': principal, 'operation': operation,
@@ -324,15 +333,15 @@ def run(args):
         private_write(path, record)
         return {'replayed_receipt': bool(old), 'result': result, 'steps': record['steps'],
                 'accepted': False,
-                'execution_checks': {'state': 'verify-in-runtime', 'required_executables': handoff['required_executables'],
-                                     'required_mcp': handoff['required_mcp']} if handoff else None,
+                'execution_checks': {'state': 'verify-in-runtime', 'required_executables': handoff.get('required_executables', []),
+                                     'required_mcp': handoff.get('required_mcp', [])} if handoff else None,
                 'notice': '本机操作回执，不证明测试通过、全局只执行一次或任务验收。'}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    for action in ('record', 'bind', 'note', 'dispatch', 'deliver', 'handoff', 'status', 'recover'):
+    for action in ACTIONS:
         p = sub.add_parser(action)
         p.add_argument('--project', required=True, help='明确的项目 UUID；不需要本机映射')
         p.add_argument('--workspace-id')
@@ -347,7 +356,7 @@ def main():
             p.add_argument('issue')
         if action in ('record', 'note', 'deliver'):
             p.add_argument('--body-file', required=True)
-        if action in ('dispatch', 'handoff'):
+        if action == 'dispatch':
             p.add_argument('--agent', required=True, help='平台 Agent UUID 或唯一精确名称')
             p.add_argument('--packet', required=True)
         if action == 'bind':

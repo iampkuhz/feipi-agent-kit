@@ -95,7 +95,7 @@ class Workflow(unittest.TestCase):
         base.update(values); return argparse.Namespace(**base)
 
     def packet(self, **values):
-        handoff=dict(objective='交付实际产物',scope='仅目标仓库',directory='/remote/repo',acceptance='验证通过',
+        handoff=dict(objective='交付实际产物',scope='仅目标仓库',acceptance='验证通过',
                      required_executables=['not-on-dispatcher'],validation_commands=['git diff HEAD --check'],required_mcp=['remote-mcp'])
         handoff.update(values); return self.file('handoff.json',json.dumps(handoff))
 
@@ -111,13 +111,19 @@ class Workflow(unittest.TestCase):
         self.assertNotIn('--attachment',self.writes[0])
 
     def test_all_writes_refuse_foreign_issue_before_sending(self):
-        for action in ('note','deliver','dispatch','handoff','bind'):
+        for action in ('note','deliver','dispatch','bind'):
             with self.subTest(action=action):
                 self.item['project_id']='other-project'
                 with self.assertRaisesRegex(base.AdaptError,'Issue 不属于'):
                     work.run(self.args(action))
                 self.assertEqual(self.writes,[])
                 self.assertEqual(self.receipts(),[])
+
+    def test_old_handoff_cannot_bypass_native_state_or_write(self):
+        with self.assertRaisesRegex(base.AdaptError, '原生状态接力'):
+            work.run(self.args('handoff', agent='Platform Worker', packet=self.packet()))
+        self.assertEqual(self.reads, [])
+        self.assertEqual(self.writes, [])
 
     def test_dynamic_agent_worktree_and_unverified_remote_capabilities_are_allowed(self):
         out=work.run(self.args('dispatch',agent='Platform Worker',packet=self.packet()))
@@ -134,9 +140,21 @@ class Workflow(unittest.TestCase):
         with self.assertRaisesRegex(base.AdaptError,'不唯一'): work.run(args)
         self.agents.pop(); self.runs=[{'id':'running'}]
         with self.assertRaisesRegex(base.AdaptError,'活动 run'): work.run(args)
-        self.runs=[]; args.packet=self.packet(directory='/outside/scope')
+        self.runs=[]; args.packet=self.packet(local_directory='/outside/scope')
         with self.assertRaisesRegex(base.AdaptError,'目录'): work.run(args)
         self.assertEqual(self.writes,[]); self.assertEqual(self.receipts(),[])
+
+    def test_ordinary_packet_has_no_machine_directory_or_duplicate_requirements(self):
+        minimal = self.file('minimal.json', json.dumps(
+            dict(objective='实现', scope='当前工单仓库', acceptance='通过项目测试')
+        ))
+        self.assertEqual(set(work.packet(minimal)), {'objective', 'scope', 'acceptance'})
+        for retired in ('directory', 'required_commands', 'inputs_sha256'):
+            with self.subTest(retired=retired), self.assertRaisesRegex(base.AdaptError, '未声明'):
+                work.packet(self.packet(**{retired: 'old'}))
+        result = work.run(self.args('dispatch', agent='Platform Worker',
+                                    packet=self.packet(local_directory='/remote/repo')))
+        self.assertEqual(result['execution_checks']['state'], 'verify-in-runtime')
 
     def test_same_content_new_path_replays_after_verifying_remote_comment(self):
         args=self.args(); work.run(args)

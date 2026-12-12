@@ -18,8 +18,8 @@
 
 ## 验证证据与换 head
 
-- 每个 PR 由一名未参与实现的 verifier 用匹配操作面的 control Skill 走用户路径，对比 parent 和 head。UI 调用 `$feitato-control-ui`，CLI 调用 `$feitato-control-cli`，路线明确指定其他驱动时沿该路线。精确入口和已指定驱动都缺失时，报告缺项并暂停依赖现场验证的 verdict。给 `PASS`、`PASS+NOTES` 或 `FAIL`，绑定所测 base、head、补丁和实跑证据，获准后记到对应 PR。绿 CI、作者自测、机器人批准分别记录。每个新 head 要自己的绿 CI。
-- 需要复用 verdict 时，分别取此前实际验证的和当前 PR 的 base 到 head 补丁，用 `git patch-id` 比较。补丁相同可沿用覆盖范围仍成立的 verdict。下层 PR 换 head 后，先 restack 上层再逐条核对应补丁和当前 CI。
+- 每个 PR 由一名未参与实现的 verifier 从自身 checkout 或 forge 读取同一候选。用 PR 或仓库引用及完整 commit ID 定位 head，按验收条件选择需实际执行的用户路径。需要对照行为时才复跑 base。UI 调用 `$feitato-control-ui`，CLI 调用 `$feitato-control-cli`，路线明确指定其他驱动时沿该路线。精确入口和已指定驱动都缺失时，报告缺项并暂停依赖现场验证的 verdict。给 `PASS`、`PASS+NOTES` 或 `FAIL`，绑定 PR 实际 head commit ID、影响核验的 base 以及实际证据，获准后记到对应 PR。绿 CI、作者自测、机器人批准分别记录。每个新 head 要自己的绿 CI。
+- 需要复用 verdict 时，分别取此前实际验证的和当前 PR 的 base 到 head 补丁，用 `git patch-id` 比较。补丁相同只证明差异等价。另核新 base、依赖、验证入口及验收范围，确认未影响该证据才可沿用。当前 head 的 CI 仍须重验。下层 PR 换 head 后，先 restack 上层再逐条核对应补丁和当前 CI。
 - 差异仅在测试、文档或 lint 配置时，可复用两边已证明构建产物相同的 lane。噪声须能用旧 SHA 重复构建或内嵌 commit SHA 解释，列对应文件。变化本身重新跑检查并复核。dev server 等无可比产物的 lane、产物变化或其他受漂移影响的行为重验。
 - 按 Full 核验规则处理 rebase、解冲突、小修或纯措辞变化后的新 head 时，在确定 verifier 范围前从 Feiteto Skill 根读 `references/pr-state-full.md`。文件不可读时报告该路径，暂停核验分派和依赖该核验结论的放行。
 
