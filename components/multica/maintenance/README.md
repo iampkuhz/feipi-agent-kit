@@ -61,7 +61,9 @@ Multica 的本机禁用接口覆盖执行机报告的路径。Codex 还会独立
 
 ## 工单验收
 
-[查看手机竖版工单状态图（draw.io）](workflow-state-machine.drawio)。图中覆盖八个 Workflow 状态。每条箭头标明执行席或平台事件和触发条件。蓝线表示工程接力，棕线表示退回，紫线表示人工或平台路径。
+[查看简版工单状态图（draw.io）](workflow-state-machine.drawio)。图中只画八个 Workflow 状态及迁移关系。箭头把执行者和目标的依据放在一起，人工换列统一用图底的规则表示。
+
+默认工程接力中，`next_status_key`、`back_status_key` 和列顺序决定 Multica 给 Agent 的目标提示。`instructions` 和角色指令描述执行条件。处理席判断条件成立后，用 `multica issue status <工单> <目标状态键>` 写入状态。写入成功后，目标列配置了可用的 `handler` 并符合接力条件时，Multica 才向下一席派发。
 
 审阅当前状态迁移时，可对照这些仍待明确的规则。
 
