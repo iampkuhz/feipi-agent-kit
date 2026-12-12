@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-12
+
+- feipi-multica-manage-tasks v10：明确工程交付目标和原生流程接力
+
 ## 2026-12-11
 
 - feipi-reading-create-bilingual-html v2：原图配中文图解，支持放大及下载

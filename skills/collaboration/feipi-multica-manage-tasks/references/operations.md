@@ -32,10 +32,11 @@ find 是一页标题/编号包含匹配，`has_more/next_offset` 用于继续，
 | 意图 | 原生操作 |
 |---|---|
 | 记录需求、不启动 | `mc issue create --project "$project_id" --title "$title" --status backlog --description-file ./task.md --output json`；不传 assignee，读回确认未启动。项目用自定义初始状态时按项目实际状态键。 |
-| 改需求、日期、优先级或状态 | `mc issue update "$issue_id" ... --no-start --output json`；只传要求修改的字段，读回。状态必须匹配项目实际工作流。 |
+| 静默更新需求、日期、优先级或状态 | `mc issue update "$issue_id" ... --no-start --output json`；只传要求修改的字段，读回。状态必须匹配项目实际工作流。 |
 | 静默备注或发布材料 | 正文以 `/note` 开头：`mc issue comment add "$issue_id" --content-file ./reply.md --output json`；任务评论触发的回复需加本轮指定的 `--parent`。附件按需要追加 `--attachment`，已有提交或 PR 链接可直接放正文。 |
 | 明确派发 | `mc agent list --output json` 选择 UUID，`mc agent get "$agent_id" --output json` 核对；查 `mc issue runs "$issue_id" --active --output json`。确认可启动后先 `mc issue assign "$issue_id" --to-id "$agent_id" --no-start --output json`，再发布包含 `[@名称](mention://agent/UUID)` 和交接内容的评论。读回触发结果和 Run；不使用会取消旧任务的 rerun。 |
-| 下一角色交接 | 在平台要求的本轮线程中，用上面的明确 mention 发最终交接评论；通常不需要再次分派。遵守当前运行契约，不用静默 `/note` 吞掉需要的唤醒。 |
+| 原生 Workflow 交接 | 当前阶段通过且目标状态有对应接收席时，在当前线程发普通证据回执，再用 `mc issue status "$issue_id" "$next_status" --output json` 原生推进，读回状态、接收席及新的 Run。 |
+| 其他已授权交接 | 没有对应状态接力时，先检查已有的一次性唤醒是否匹配本轮 Run、产出和接收席，否则走明确 mention。每次交接使用一个触发入口。 |
 | 申请验收 | 材料发布后，仅在整单已满足申请条件且有相应意图时，单独 `mc issue update "$issue_id" --status "$review_status" --no-start --output json` 并读回。部分交付默认保留整单状态。 |
 
 后台一轮只发最终评论（若当前平台有多线程/特殊角色规则，则按具体契约）。不为开始、过程或报告落盘另发评论。交付模板只组织证据，不替代测试、下载核对或验收人判断。需要核对附件时使用官方 attachment 帮助下载到本次唯一临时目录，并检查内容，而非把 hash 当正确性证明。

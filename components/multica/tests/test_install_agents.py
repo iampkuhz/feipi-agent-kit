@@ -74,6 +74,27 @@ elif command in {('agent', 'create'), ('agent', 'update')}:
     result = agents.setdefault(agent_id, {'id': agent_id, 'workspace_id': workspace})
     result.update(patch)
     state['writes'].append(command[1])
+elif command == ('workflow', 'list'):
+    result = list(state.get('workflows', {}).values())
+elif command in {('workflow', 'create'), ('workflow', 'update')}:
+    if state.get('fail_workflow'):
+        sys.exit(3)
+    creating = command[1] == 'create'
+    workflow_id = str(uuid4()) if creating else args[2]
+    workflows = state.setdefault('workflows', {})
+    result = workflows.setdefault(workflow_id, {'id': workflow_id})
+    if creating:
+        result['name'] = args[args.index('--name') + 1]
+    result['steps'] = json.loads(Path(args[args.index('--steps-file') + 1]).read_text())
+    state['writes'].append(command[1] + '-workflow')
+    path.write_text(json.dumps(state))
+elif args[:3] == ['project', 'workflow', 'set']:
+    project, workflow_id = args[3:]
+    state.setdefault('projects', {})[project] = workflow_id
+    state['workflows'][workflow_id]['project_ids'] = [project]
+    state['writes'].append('bind-workflow')
+    result = None
+    path.write_text(json.dumps(state))
 elif command == ('skill', 'list'):
     result = state['skills']
 elif command == ('agent', 'skills') and args[2] == 'list':
@@ -148,6 +169,33 @@ class InstallAgentsTest(unittest.TestCase):
         data['agents'][0].update(values)
         self.catalog.write_text(json.dumps(data))
 
+    def test_native_workflow_install_uses_role_ids_and_binds_only_after_success(self):
+        shutil.copyfile(SOURCE / 'config/runtime-agents.json', self.catalog)
+        project = str(uuid4())
+        args = ('--workflow', '工程交付', '--project', project)
+        self.command(None, '--preview', *args)
+        self.assertEqual(self.state()['writes'], [])
+        self.command(None, *args)
+        state = self.state()
+        workflow_id = state['projects'][project]
+        steps = state['workflows'][workflow_id]['steps']
+        self.assertEqual([step['status_key'] for step in steps if 'status_key' in step],
+                         ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled'])
+        self.assertEqual(steps[4]['new_status']['name'], '待合入')
+        self.assertEqual({step['handler']['id'] for step in steps if 'handler' in step}, set(state['agents']))
+        self.assertEqual(state['writes'][-2:], ['create-workflow', 'bind-workflow'])
+
+        self.command(None, *args)
+        state = self.state()
+        self.assertEqual(list(state['workflows']), [workflow_id])
+        self.assertEqual(state['writes'][-2:], ['update-workflow', 'bind-workflow'])
+
+        state['fail_workflow'] = True
+        self.save_state(state)
+        failure = self.command(None, *args, expected=1)
+        self.assertIn('workflow update 失败（退出码 3）', failure.stderr)
+        self.assertEqual(self.state()['writes'], state['writes'])
+
     def test_common_roles_install_once_and_migrate_builder_in_place(self):
         self.change_declaration(model='existing-model', thinking_level='xhigh')
         self.command(None)
@@ -198,7 +246,7 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertEqual(self.state(), state)
         self.assertFalse(isolated_receipt.exists())
 
-        self.assertIn('已读回', self.command(None, *scope, *prefix, automatic=True).stdout)
+        self.assertIn('Agent 同步成功', self.command(None, *scope, *prefix, automatic=True).stdout)
         installed = self.state()
         self.assertEqual(len(installed['agents']), 2 * len(daily))
         self.assertEqual(installed['writes'], ['create'] * (2 * len(daily)))
@@ -286,7 +334,7 @@ class InstallAgentsTest(unittest.TestCase):
         self.assertFalse(receipt.exists())
 
         installed = self.command(None, *scope, *shlex.split(suggested), automatic=True)
-        self.assertIn('已读回', installed.stdout)
+        self.assertIn('Agent 同步成功', installed.stdout)
         after = self.state()
         for daily_id, agent in daily.items():
             self.assertEqual(after['agents'][daily_id], agent)

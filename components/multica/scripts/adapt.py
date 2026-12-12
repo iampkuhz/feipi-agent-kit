@@ -10,7 +10,6 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 import uuid
 
 from adaptation import (ROOT, MACHINE, STATE, ACTIVE, AdaptError, agent_runs, cli, digest, expand,
@@ -43,8 +42,6 @@ def evidence_fingerprint(m, c):
     evidence = {'machine': m, 'catalog': c, 'capabilities': read_json(ROOT / 'config/capabilities.json'),
                 'skills': {p: file_inventory(kit / p) for p in c['skill_checks']},
                 'implementation': {p: file_inventory(ROOT / p) for p in ['bin', 'scripts']}}
-    if any(a['runtime'] == 'openclaw-isolated' for a in c['agents']):
-        evidence['openclaw'] = read_json(Path(expand(m['openclaw_state'])) / 'openclaw.json')
     return digest(evidence)
 
 
@@ -213,16 +210,6 @@ def doctor():
     checks = []
     def check(name, ok, detail):
         checks.append({'check': name, 'status': 'pass' if ok else 'blocked', 'detail': detail})
-    if any(a['key'] == 'litellm-coder' for a in c['agents']):
-        url = m.get('litellm_readiness_url')
-        if not url:
-            check('litellm-ready', False, '已启用的执行器缺少服务地址')
-        else:
-            try:
-                with urllib.request.urlopen(url, timeout=4) as response:
-                    check('litellm-ready', response.status == 200, '仅验证 LiteLLM 服务就绪')
-            except (OSError, ValueError) as exc:
-                check('litellm-ready', False, type(exc).__name__)
     try:
         command = expand(m.get('commands', {}).get('multica', 'multica'))
         p = subprocess.run([command, '--version'], text=True, capture_output=True, timeout=15)
@@ -231,12 +218,10 @@ def doctor():
         check('version:multica', False, '命令不可用或超时')
     directories = list(dict.fromkeys(str(Path(expand(p)).parent) for p in m.get('commands', {}).values()))
     daemon_path = os.pathsep.join(directories + [str(Path.home()/'.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin'])
-    for key, name in [('codex','codex'),('qoder','qodercli'),('openclaw','openclaw')]:
-        if ('openclaw-isolated' if key == 'openclaw' else key) not in runtimes:
-            continue
-        declared = m.get('commands', {}).get(key)
-        found = shutil.which(name, path=daemon_path)
-        check('command-binding:' + key, bool(declared and found) and Path(expand(declared)).resolve() == Path(found).resolve(),
+    if 'codex' in runtimes:
+        declared = m.get('commands', {}).get('codex')
+        found = shutil.which('codex', path=daemon_path)
+        check('command-binding:codex', bool(declared and found) and Path(expand(declared)).resolve() == Path(found).resolve(),
               '机器声明应与 daemon 搜索到的可执行文件一致；同版本也不能代替路径核对')
     check('profile', profile_matches(m), '只比较服务与工作区，不输出凭据')
     capabilities = read_json(ROOT / 'config/capabilities.json', {'runtimes': {}})
@@ -246,20 +231,16 @@ def doctor():
     for relative in c['skill_checks']:
         source = Path(expand(m['agent_kit'])) / relative
         expected = file_inventory(source)
-        clients = {'.codex'}
-        clients.update(client for runtime, client in [('qoder', '.qoder'), ('openclaw-isolated', '.openclaw')] if runtime in runtimes)
-        for client in sorted(clients):
-            actual = file_inventory(Path.home() / client / 'skills' / source.name)
-            changed = sorted(k for k in set(expected or {}) | set(actual or {}) if (expected or {}).get(k) != (actual or {}).get(k))
-            check('skill:' + client + ':' + source.name, bool(expected) and not changed, {'different_files': changed[:12], 'count': len(changed)})
+        actual = file_inventory(Path.home() / '.codex/skills' / source.name)
+        changed = sorted(k for k in set(expected or {}) | set(actual or {})
+                         if (expected or {}).get(k) != (actual or {}).get(k))
+        check('skill:.codex:' + source.name, bool(expected) and not changed,
+              {'different_files': changed[:12], 'count': len(changed)})
     kit = Path(expand(m['agent_kit']))
     head = subprocess.run(['git', '-C', str(kit), 'rev-parse', 'HEAD'], text=True, capture_output=True)
     checks.append({'check': 'skill-source', 'status': 'recorded', 'detail': {'repository': str(kit), 'head': head.stdout.strip(),
                    'content_sha256': {Path(p).name: digest(file_inventory(kit / p)) for p in c['skill_checks']},
                    'note': '内容摘要包含未提交更改；HEAD 不能单独代表安装内容'}})
-    if 'openclaw-isolated' in runtimes:
-        isolated = read_json(Path(expand(m.get('openclaw_state', ''))) / 'openclaw.json', {})
-        check('openclaw-isolated', bool(m.get('openclaw_state')) and not isolated.get('channels') and isolated.get('plugins', {}).get('slots', {}).get('memory') == 'none', '隔离配置无渠道且关闭 memory 插件；实际 MCP 另由运行验收核对')
     for key, p in m['projects'].items():
         check('project:' + key, Path(expand(p['root'])).is_dir(), '目录存在；项目工程规则由项目维护')
     try:
