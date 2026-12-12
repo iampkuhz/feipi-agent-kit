@@ -68,7 +68,8 @@ def agent_configs(provider):
         if data['provider'] != provider:
             continue
         role = path.parent.name
-        instructions = path.with_name('instructions.md').read_text(encoding='utf-8').strip()
+        source = path.with_name('instructions.md').read_text(encoding='utf-8')
+        instructions = re.sub(r'^<!-- kit-local: [^\n]* -->$', '', source, flags=re.MULTILINE).strip()
         if not instructions:
             raise CommandError(f'{role} 缺少角色指令')
         roles[role] = {**data,

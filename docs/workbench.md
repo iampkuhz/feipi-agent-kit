@@ -82,9 +82,21 @@ receipt=$(mktemp)
 
 在任务简报里记录按 `AGENTS.md`「Git 提交与远端同步」确定的远端和目标分支，以及 PR 范围和用户验收条件。已有 PR 按 Feitato 的 `Shipping` 推进，从开发到合入的一批独立 PR 走 `Autopilot-full`。由同一负责人维护 PR 和已核验的 head，进入下一轮前在现有任务记录留下 PR、head、验证结果和待办。接手时沿 `Session pickup` 继续。
 
-合入前核对当前 PR head 的 `Kit verification` 检查及独立验证。合入后回读 PR 的状态、目标分支和合入提交，并确认该提交已进入远端 `main`。缺审批、CI 或独立验证时，在同一 PR 或任务记录留下阻断及恢复条件。
+合入前核对 PR 目标为 Kit 的 `main`、当前 head 与独立验证一致，并核对 `Kit verification` 和项目门禁。默认创建 Merge commit，保留已验 head 和原提交的祖先关系。在 GitHub 网页选择 **Create a merge commit**。CLI 显式传合并方式和已验 head。
 
-本机用 Feitato Watcher 跟进 GitHub PR 时，终端需要能找到 Bun 和已登录的 GitHub CLI。已取得当前 head 的独立验证和合入授权，需要等待 `Kit verification` 时，可对这条 PR 启用 GitHub 自动合并。后续接手仍用原 PR 和 head，并以实际合入回读收尾。
+```bash
+gh pr merge "$pr" --repo iampkuhz/feipi-agent-kit --merge --match-head-commit "$reviewed_head"
+```
+
+本机用 Feitato Watcher 跟进 GitHub PR 时，终端需要能找到 Bun 和已登录的 GitHub CLI。已有当前 head 的独立验证和合入授权，需要等 `Kit verification` 时，对同一 PR 启用 Merge commit 自动合并。
+
+```bash
+gh pr merge "$pr" --repo iampkuhz/feipi-agent-kit --auto --merge --match-head-commit "$reviewed_head"
+```
+
+若 PR 仍在等待自动合并，回读 `autoMergeRequest.mergeMethod`，确认值为 `MERGE`。Merge commit 方式被平台阻止时，记录阻断及恢复条件，改用其他合并方式须经用户明确授权。若候选 head 变化，重新核对独立验证和放行条件。
+
+合入后回读 PR 的状态、目标分支和合入提交。按默认方式交付时，确认合入提交已进入远端 `main`，且其第二父提交是本次已验 head。缺审批、CI 或独立验证时，在同一 PR 或任务记录留下阻断及恢复条件。
 
 ## 项目 MCP
 
