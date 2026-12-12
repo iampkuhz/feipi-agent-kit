@@ -113,7 +113,13 @@ def runtime_skill_changes(client, desired, current, runtime_skills):
         for item in runtime_skills:
             if item.get('provider') != runtime['provider'] or item.get('can_disable') is not True:
                 raise CommandError('目标 runtime 返回了无法按角色禁用的本机 Skill')
-            wanted[identity(item)] = item.get('name', '')
+            root, key, plugin = identity(item)
+            name = item.get('name', '')
+            wanted[root, key, plugin] = name
+            if runtime['provider'] == 'codex':
+                # Multica inventory deduplicates equal keys across both Codex roots.
+                other_root = 'universal' if root == 'provider' else 'provider'
+                wanted[other_root, key, plugin] = name
         changed = wanted.keys() - stored
     else:
         changed = wanted.keys() ^ stored

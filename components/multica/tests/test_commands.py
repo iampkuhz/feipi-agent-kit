@@ -73,8 +73,9 @@ class WorkbenchMultica(unittest.TestCase):
         self.assertIn('明确禁止使用：feitato-mode', verifier['instructions'])
         self.assertIn('同样适用于后续依赖', verifier['instructions'])
         for agent in original['agents'].values():
-            self.assertEqual({row['key'] for row in agent['disabled_runtime_skills']},
-                             {'feitato-mode', 'coding-helper'})
+            self.assertEqual({(row['root'], row['key']) for row in agent['disabled_runtime_skills']},
+                             {(root, key) for root in ('provider', 'universal')
+                              for key in ('feitato-mode', 'coding-helper')})
             self.assertNotIn('feitato-mode-bootstrap:', agent['instructions'])
         verifier['skills'].append({'id': 'mode-id', 'enabled': True})
         self.save(original)

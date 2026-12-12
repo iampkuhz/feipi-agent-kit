@@ -37,7 +37,7 @@
 | --- | --- |
 | `workspace_skills` | 原生命令应用精确允许名单，移除配置以外的工作区绑定。 |
 | `skill_routes` / `forbidden_skills` | 分别声明允许 Skill 的使用场景和明确禁止的名字。安装器发布为角色指令，后续调用同样遵循名单。 |
-| `inherit_runtime_skills: false` | 查询所选本地 Codex/Claude runtime 的 Skill 清单，按实际路径禁用可继承项，保留既有禁用项。清单失败或包含无法禁用的项时，停止发布。新增执行机 Skill 后重新应用。 |
+| `inherit_runtime_skills: false` | 查询所选本地 Codex/Claude runtime 的 Skill 清单，按实际路径禁用可继承项，保留既有禁用项。Codex 的同名相对路径会从个人通用目录和 Codex 目录同时禁用。清单失败或包含无法禁用的项时，停止发布。新增执行机 Skill 后重新应用。 |
 | `mcp_servers` | 工作区 MCP 的精确启用名单，空列表清空。执行机本地 MCP 由 runtime 另行管理。 |
 | `environment` | Agent 变量名到本机环境变量名的映射，声明后以此集合写入。值通过 stdin 发给原生 CLI。 |
 | `disabled_runtime_skills` | 当前本地 Codex/Claude runtime 的禁用清单。每项提供 `root` 和相对 `key`，Claude 插件项另提供 `plugin`。此字段需要明确的 HTTPS `--server-url` 与该服务的 `MULTICA_ADMIN_TOKEN`，通过该服务的 Agent Skill 管理接口应用。 |
