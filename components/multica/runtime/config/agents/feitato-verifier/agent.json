@@ -1,0 +1,8 @@
+{
+  "name": "Feitato Verifier",
+  "provider": "codex",
+  "max_concurrent_tasks": 3,
+  "workspace_skills": [
+    "feipi-multica-manage-tasks"
+  ]
+}

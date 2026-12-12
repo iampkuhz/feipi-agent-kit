@@ -493,6 +493,10 @@ def main():
     os.umask(0o077)
     p = argparse.ArgumentParser(prog='./workbench', description='个人工作台')
     sub = p.add_subparsers(dest='action')
+    sub.add_parser('multica', help='安装 Multica 配置并执行工单辅助命令')
+    if sys.argv[1:2] == ['multica']:
+        entry = ROOT/'components/multica/runtime/main.py'
+        return subprocess.call([sys.executable, '-B', str(entry), *sys.argv[2:]])
     doctor_parser = sub.add_parser('doctor', help='检查配置与运行状态')
     doctor_parser.add_argument('component', choices=(*COMPONENTS, 'feitato'), nargs='?')
     doctor_parser.add_argument('path', nargs='?', type=Path, help='Feitato 项目目录')
