@@ -63,7 +63,7 @@ bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life
 
 ## 私有业务 Skill 的受管发布
 
-新增私有业务 Skill 时开启发布检查。已登记的旧业务 Skill 在下次修改行为或分发时接入。Agent 负责通过正式入口复现、补必要的回归、运行技术和业务检查并更新版本记录。源码合入来源库的长期主干后，bootstrap 从该 Git ref 读取候选，运行治理校验并记录提交和版本。已有安装的运行内容发生变化时，须有新的版本记录，同日同版本的后续改动更新当日记录。预检失败会保留原安装。`--dry-run` 执行同一检查。
+新增私有业务 Skill 时开启发布检查。已登记的旧业务 Skill 在下次修改行为或分发时接入。Agent 负责通过正式入口复现、补必要的回归、运行技术和业务检查并更新版本记录。源码合入来源库的长期主干后，bootstrap 从该 Git ref 读取候选，运行治理校验并记录提交和版本。已有安装的运行内容发生变化时，须有新的版本记录，同日同版本的后续改动更新当日记录。位于源码库 `.agents/skills/` 的旧业务 Skill 若要替换已有运行内容，bootstrap 会要求先接入发布检查。已接入的 Skill 保留此检查。预检失败会保留原安装。`--dry-run` 执行同一检查。
 
 `feipi-housing-capture-inbox` 使用私有 NAS 仓库的 `main`，本机装修库仍提供笔记目录。从本地仓库定向安装时，`--local-repo` 按其 `nas-backup` 远端匹配。新版在 OpenClaw 加载后核对来源记录，渠道实收按已有授权验证。
 

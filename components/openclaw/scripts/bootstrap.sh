@@ -554,6 +554,12 @@ for index in "${!skill_names[@]}"; do
     fi
   fi
 
+  if [[ -z "$governed_source" && -f "$target_dir/.openclaw/source-origin.json" ]] &&
+    jq -e '.release != null' "$target_dir/.openclaw/source-origin.json" >/dev/null; then
+    echo "已纳入发布检查的 Skill 不能移除 requireReleaseCheck：$slug" >&2
+    exit 1
+  fi
+
   while IFS= read -r env_name; do
     [[ -n "$env_name" ]] || continue
     if [[ -z "${!env_name-}" ]]; then
@@ -600,6 +606,10 @@ for index in "${!skill_names[@]}"; do
     else
       diff_status=$?
       if [[ "$diff_status" -eq 1 ]]; then
+        if [[ -z "$governed_source" && "${subdirectories[$index]}" == .agents/skills/* ]]; then
+          echo "业务 Skill 的运行内容已有改动，请先按 skill-list/README.md 接入发布检查：$slug" >&2
+          exit 1
+        fi
         if [[ -n "$governed_source" ]] && ! python3 "$GOVERN_SCRIPTS/check_release.py" \
           "$governed_source" "${governed_changelogs[$index]}" --runtime-sha256 "${runtime_hashes[$index]}" \
           --installed-origin "$target_dir/.openclaw/source-origin.json" >/dev/null; then

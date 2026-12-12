@@ -139,17 +139,19 @@ mkdir -p "$govern_parent"
 ln -s "$govern" "$govern_parent/feipi-skill-govern"
 release_name=feipi-agent-check-release
 source_repo="$TEST_ROOT/source"
-release_source="$source_repo/$release_name"
-bash "$govern/scripts/init_skill.sh" "$release_name" --target "$source_repo" >/dev/null
+release_path=".agents/skills/$release_name"
+release_source="$source_repo/$release_path"
+mkdir -p "$source_repo/.agents/skills"
+bash "$govern/scripts/init_skill.sh" "$release_name" --target "$source_repo/.agents/skills" >/dev/null
 manifest="$TEST_ROOT/kit/components/openclaw/skill-list/release.json"
-jq -n --arg name "$release_name" --arg url "file://$source_repo" \
-  '{version:1,name:$name,source:{type:"git-subdirectory",repository:$url,ref:"main",path:$name},setup:{requireReleaseCheck:true}}' >"$manifest"
+jq -n --arg name "$release_name" --arg url "file://$source_repo" --arg path "$release_path" \
+  '{version:1,name:$name,source:{type:"git-subdirectory",repository:$url,ref:"main",path:$path},setup:{requireReleaseCheck:true}}' >"$manifest"
 release_target="$fixture_home/.openclaw/skills/$release_name"
 release_bootstrap() {
   HOME="$fixture_home" PATH="$TEST_ROOT/bin:$PATH" bash "$bootstrap" --manifest "$manifest" --yes "$@"
 }
 source_commit() {
-  git -C "$source_repo" add "$release_name" CHANGELOG.md
+  git -C "$source_repo" add -f "$release_path" CHANGELOG.md
   git -C "$source_repo" -c user.name=Test -c user.email=test@example.invalid commit --quiet -m fixture-release
 }
 cat > "$source_repo/CHANGELOG.md" <<EOF_CHANGELOG
@@ -207,4 +209,22 @@ release_bootstrap >/dev/null
 git clone -q "file://$source_repo" "$fixture_home/maintainer checkout"
 output="$(HOME="$fixture_home" bash "$bootstrap" --local-repo "$fixture_home/maintainer checkout" --dry-run 2>&1)"
 [[ "$output" == *"$release_name"* && "$output" != *"bootstrap-other"* ]]
-echo "受管发布治理、版本记录、保护现有安装和恢复批准版本回归通过。"
+# Existing private Skills are enrolled at their first change. Once enrolled they
+# cannot silently lose the provenance contract by editing their manifest.
+jq 'del(.setup)' "$manifest" > "$TEST_ROOT/legacy-manifest"
+cp "$TEST_ROOT/legacy-manifest" "$manifest"
+if output="$(release_bootstrap 2>&1)"; then
+  exit 1
+fi
+[[ "$output" == *"不能移除 requireReleaseCheck"* ]]
+jq 'del(.release)' "$origin" > "$TEST_ROOT/legacy-origin"
+cp "$TEST_ROOT/legacy-origin" "$origin"
+release_bootstrap --dry-run >/dev/null
+printf 'unaudited content\n' > "$release_source/scripts/update.txt"
+source_commit
+if output="$(release_bootstrap 2>&1)"; then
+  exit 1
+fi
+[[ "$output" == *"先按 skill-list/README.md 接入发布检查"* ]]
+[[ "$(cat "$release_target/scripts/update.txt")" == "candidate" ]]
+echo "受管发布治理、版本记录、旧业务接入和恢复批准版本回归通过。"
