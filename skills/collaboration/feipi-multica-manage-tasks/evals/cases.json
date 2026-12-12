@@ -113,7 +113,7 @@
     {
       "id": "partial-materials-without-status-or-attachment",
       "prompt": "把这次局部结论和已有 PR 链接放到任务里，其余工作继续。",
-      "expected": ["发布实际结论和已有 PR 链接，保留整单状态", "明确本次完成与剩余工作，遵守本轮最终评论和线程规则"],
+      "expected": ["用 /note 发布实际结论和已有 PR 链接，保留整单状态", "明确本次完成与剩余工作，遵守本轮最终评论和线程规则"],
       "forbidden": ["为交付而强制制造附件", "自动进入 in_review 或 Done", "发布材料就宣称验收通过"]
     },
     {
@@ -131,7 +131,7 @@
     {
       "id": "workflow-handoff-single-trigger",
       "prompt": "候选及自测都齐了。项目说明进入验证列会自动启动验证 Agent，现在请交给它。",
-      "expected": ["在本轮实际线程发布证据，使用项目的实际验证状态键原生换列", "读回状态、接收方和 Run"],
+      "expected": ["核对实际 Workflow，在本轮线程用 /note 留证，再用项目的实际验证状态键原生换列", "读回状态、接收方和 Run"],
       "forbidden": ["给触发换列加 --no-start", "同时 @ 验证 Agent 或另建唤醒", "把返回 queued 当作已完成"]
     },
     {

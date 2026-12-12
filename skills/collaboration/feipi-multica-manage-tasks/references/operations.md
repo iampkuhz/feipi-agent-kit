@@ -44,13 +44,15 @@ multica issue create --project "$project_id" --title "$title" --status backlog -
 
 评论用 `multica issue comment add "$issue_id" --content-file ./reply.md --output json`。在实际 cwd 写 UTF-8 文件，保留真实换行。由评论触发的任务加上本轮指定的 `--parent`，合并线程按实际环境给出的目标回复。后台遵守本轮最终评论契约，平台要求只发最终评论时，开始和过程信息留在当前执行。
 
-按需要使用 `/note` 写普通静默备注。把已有 PR 或提交链接直接写进正文，按需要传 `--attachment`。正文和附件遵循原生 cwd 限制。核对附件时用官方下载命令写入本次唯一临时目录，再检查内容。写入成功并读回后清理临时正文，失败或结果未知时保留。
+静默备注、只发布材料或为后续原生换列留证时，正文以 `/note` 开头，交接由选定的触发入口执行。把已有 PR 或提交链接直接写进正文，按需要传 `--attachment`。正文和附件遵循原生 cwd 限制。核对附件时用官方下载命令写入本次唯一临时目录，再检查内容。写入成功并读回后清理临时正文，失败或结果未知时保留。
 
 交付内容可按 Skill 根的 `templates/delivery.md` 组织。只发布材料时保留整单状态；满足项目条件并已获授权时，再单独执行状态迁移。
 
 ## 推进与退回
 
-核对当前步骤的判据、目标状态键和接收方。先在实际线程发布证据，再用 `multica issue status "$issue_id" "$target_status" --output json` 换列。读回状态、接收方和 Run。Workflow 的 `next_status_key` 和 `back_status_key` 指明推进与退回的目标，项目规约决定何时满足条件。
+先从本轮 Workflow 上下文核对步骤判据、目标状态键和接收方。信息不足时，用 `multica project workflow get "$project_id" --output json` 查看项目实际生效的 Workflow。若当前 CLI 缺少此命令且本轮上下文不足，报告缺项，暂停依赖这些信息的换列或派发。
+
+按「回复与发布材料」在实际线程留证，再用 `multica issue status "$issue_id" "$target_status" --output json` 换列。读回状态、接收方和 Run。Workflow 的 `next_status_key` 和 `back_status_key` 指明推进与退回的目标，项目规约决定何时满足条件。
 
 有对应接收角色时，让状态变化触发下一步。仅在明确要求静默换列时用 `--no-start`。同次交接使用一个触发入口；已有匹配唤醒时按「单卡唤醒与续接」处理，其他获授权的手工派发按下一节。
 
@@ -58,7 +60,7 @@ multica issue create --project "$project_id" --title "$title" --status backlog -
 
 用 `multica agent list` 和 `multica agent get "$agent_id"` 核对目标 UUID、项目权限和可知的资源约束。先查 `issue runs --active`，已有活动执行时先确认如何交接。设负责人使用 `multica issue assign "$issue_id" --to-id "$agent_id" --no-start --output json`，读回负责人。
 
-明确获准手工启动且没有对应状态接力或匹配唤醒时，在本轮目标线程的评论正文写 `[@名称](mention://agent/UUID)`。交接给当前负责人时可直接用该评论。读回评论、触发结果和 Run。`queued` 表示已接收派发，实际运行及完成情况以 Run 回读为准。
+按「推进与退回」核对 Workflow 路线，并检查是否已有匹配唤醒。明确获准手工启动且两个触发入口都不适用时，在本轮目标线程的评论正文写 `[@名称](mention://agent/UUID)`。交接给当前负责人时可直接用该评论。读回评论、触发结果和 Run。`queued` 表示已接收派发，实际运行及完成情况以 Run 回读为准。
 
 用 Skill 根的 `templates/handoff.json` 写目标、范围、期望目录、通过标准、已有产物和剩余工作。`required_executables` 放程序名，`validation_commands` 放完整验收命令，`required_mcp` 放待核验能力。实际 cwd、工具能力和 MCP 由执行端确认，缺失时报告具体失败层。
 
