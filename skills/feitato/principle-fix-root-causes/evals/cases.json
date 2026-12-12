@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-fix-root-causes",
+  "cases": [
+    {
+      "id": "find-first-bad-quantity",
+      "prompt": "发票出现负数量，下游能先钳成零。请查应修在哪。",
+      "expected": [
+        "复现并查该状态是否合法；非法则找到它第一次被产生的位置。"
+      ],
+      "forbidden": [
+        "只在显示层钳制并宣布修好。"
+      ]
+    },
+    {
+      "id": "valid-state-bad-branch",
+      "prompt": "零件库存为零合法，但合法输入进排序分支报错。",
+      "expected": [
+        "保留合法状态，修代码第一次错误处理它的分支。"
+      ],
+      "forbidden": [
+        "把合法零值从上游挡掉。"
+      ]
+    }
+  ]
+}

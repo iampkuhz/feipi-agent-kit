@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "Architect 结构设计"
   short_description: "写代码前比较两种类型、签名和模块边界，确定可实现的结构。"

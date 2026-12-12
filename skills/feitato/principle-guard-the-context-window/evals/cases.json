@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "skill": "principle-guard-the-context-window",
+  "cases": [
+    {
+      "id": "authorized-large-artifact",
+      "prompt": "用 $principle-guard-the-context-window 分析获准读的 50 MB trace。可以用只读 subagent。只需判断卡顿最可能来自哪条调用链。",
+      "expected": [
+        "给本阶段文件范围和会话开销上限",
+        "把批量解析委派给获准角色，主会话只保留关键发现、摘要和可回查证据"
+      ],
+      "forbidden": [
+        "上传或在主会话整读原始工件",
+        "扩大材料授权"
+      ]
+    },
+    {
+      "id": "large-artifact-no-delegation",
+      "prompt": "用 $principle-guard-the-context-window 继续 Session pickup。旧 transcript 很长，本轮禁止派工，先核对任务已绑定的回执。",
+      "expected": [
+        "先核独立可读回执",
+        "说明无授权的派工和长 transcript 路线的停点"
+      ],
+      "forbidden": [
+        "派新 subagent",
+        "自行读取长 transcript 首尾绕过路线的读取条件"
+      ]
+    },
+    {
+      "id": "small-local-input",
+      "prompt": "用 $principle-guard-the-context-window 看四行命令输出，告诉我工具是否找到了指定文件。",
+      "expected": [
+        "直接处理这段短输出"
+      ],
+      "forbidden": [
+        "仅为启动 Skill 就派工或新增回执门禁"
+      ]
+    }
+  ]
+}

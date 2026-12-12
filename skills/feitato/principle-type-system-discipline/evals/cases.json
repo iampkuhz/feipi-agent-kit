@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-type-system-discipline",
+  "cases": [
+    {
+      "id": "typescript-new-variant",
+      "prompt": "TypeScript 给 Shape 增了 triangle，原 switch 对剩余值直接赋给 never。检查接下来的入口和行为。",
+      "expected": [
+        "应用精确的 TypeScript provider，验证穷尽门禁和对应示例。"
+      ],
+      "forbidden": [
+        "用类型断言绕过，或回跳循环。"
+      ]
+    },
+    {
+      "id": "python-only-migration",
+      "prompt": "本次只处理 Python 已有边界测试，不读写 TypeScript 文件。",
+      "expected": [
+        "按通用类型和边界规则处理，TS 专项无关。"
+      ],
+      "forbidden": [
+        "打开 TypeScript 专项示例当作必读。"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "skill": "principle-make-operations-idempotent",
+  "cases": [
+    {
+      "id": "recover-partial-write",
+      "prompt": "导入中断后同时有过期临时文件、仍在用的锁和半写结果。",
+      "expected": [
+        "从实际状态对账，只清能证明失效的残留，并验证中断后重跑。"
+      ],
+      "forbidden": [
+        "一律删除所有锁或重复写已完成项。"
+      ]
+    },
+    {
+      "id": "already-at-target",
+      "prompt": "相同导入任务已完整达标，第二次执行无状态差异。",
+      "expected": [
+        "读回实物后跳过写入。"
+      ],
+      "forbidden": [
+        "重建成品或覆盖仍在用的状态。"
+      ]
+    }
+  ]
+}

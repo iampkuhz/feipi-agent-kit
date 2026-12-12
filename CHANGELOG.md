@@ -2,6 +2,42 @@
 
 ## 2026-12-12
 
+- workbench multica：逐角色装配 TOML Skill 绑定及部署预览
+- feitato-assess-blast-radius v2：补只读取证及专项交接
+- feitato-challenge-design-changes v2：支持单会话独立反证
+- feitato-compare-candidates v3：更新独立工程原则引用
+- feitato-design-code-structure v2：明确复杂竞案的交接条件
+- feitato-mode v8：从独立入口读取工程原则
+- feitato-review-code-comments v3：更新独立工程原则引用
+- feitato-review-instructions v3：更新独立工程原则引用
+- feitato-run-complex-workflow v4：更新独立工程原则引用
+- feitato-teach-code v2：支持普通只读走读
+- feitato-trace-design-rationale v2：核对机制时先查真实入口
+- principle-attack-the-premise v3：恢复独立调用与角色挂载
+- principle-boundary-discipline v3：恢复独立调用与角色挂载
+- principle-build-the-lever v3：恢复独立调用与角色挂载
+- principle-encode-lessons-in-structure v3：恢复独立调用与角色挂载
+- principle-exhaust-the-design-space v3：恢复独立调用与角色挂载
+- principle-experience-first v3：恢复独立调用与角色挂载
+- principle-explain-the-number v3：恢复独立调用与角色挂载
+- principle-fix-root-causes v3：恢复独立调用与角色挂载
+- principle-foundational-thinking v3：恢复独立调用与角色挂载
+- principle-guard-the-context-window v3：恢复独立调用与角色挂载
+- principle-laziness-protocol v3：恢复独立调用与角色挂载
+- principle-make-operations-idempotent v3：恢复独立调用与角色挂载
+- principle-migrate-callers-then-delete-legacy-apis v3：恢复独立调用与角色挂载
+- principle-minimize-reader-load v3：恢复独立调用与角色挂载
+- principle-model-the-domain v3：恢复独立调用与角色挂载
+- principle-never-block-on-the-human v3：恢复独立调用与角色挂载
+- principle-outcome-oriented-execution v3：恢复独立调用与角色挂载
+- principle-prove-it-works v3：恢复独立调用与角色挂载
+- principle-redesign-from-first-principles v3：恢复独立调用与角色挂载
+- principle-separate-before-serializing-shared-state v3：恢复独立调用与角色挂载
+- principle-sequence-verifiable-units v3：恢复独立调用与角色挂载
+- principle-subtract-before-you-add v3：恢复独立调用与角色挂载
+- principle-test-behavior-not-implementation v3：恢复独立调用与角色挂载
+- principle-type-system-discipline v3：恢复独立调用与角色挂载
+
 - workbench multica：发布工作区 Skill，配置原生工单字段，并先由验证席记录候选，再按实际合入结卡
 
 - workbench multica：显式列出工程角色全部配置字段，并提供工单状态图

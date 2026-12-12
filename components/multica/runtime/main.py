@@ -1,5 +1,6 @@
 """装配当前 Multica 工作区的工程配置。"""
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -7,7 +8,7 @@ import sys
 from lib.agents import apply_agents, resolve_agents
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json
-from lib.skills import apply_skills
+from lib.skills import apply_skills, workspace_skill_sources
 from lib.workflow import apply_workflow
 
 
@@ -40,11 +41,19 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
     actions = parser.add_subparsers(dest='action', required=True)
-    actions.add_parser('apply', help='发布工程配置')
-    parser.parse_args()
+    apply = actions.add_parser('apply', help='发布工程配置')
+    apply.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
+    args = parser.parse_args()
     try:
+        roles = agent_configs('codex')
+        sources = workspace_skill_sources(roles)
+        if args.preview:
+            fields = ('name', 'workspace_skills', 'specialty_skills', 'forbidden_skills',
+                      'inherit_runtime_skills', 'disabled_runtime_skills')
+            print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
+                             ensure_ascii=False, indent=2))
+            return 0
         client = Multica()
-        roles = agent_configs(client.runtime['provider'])
         current = resolve_agents(client, roles)
         workflows = client('workflow', 'list')
         runtime_skills = client.runtime_skills()
@@ -52,7 +61,7 @@ def main():
                for item in runtime_skills):
             raise CommandError('当前 runtime 返回了无法按角色禁用的本机 Skill')
         apply_fields(client)
-        apply_skills(client)
+        apply_skills(client, sources)
         agents = apply_agents(client, roles, current, runtime_skills)
         apply_workflow(client, agents, workflows)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:

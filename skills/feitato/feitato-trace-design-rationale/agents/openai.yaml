@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "查设计决定的来由"
   short_description: "查设计取舍、行为更改、回归、复盘或实测阈值时，从提交和 PR 讨论还原决策。"

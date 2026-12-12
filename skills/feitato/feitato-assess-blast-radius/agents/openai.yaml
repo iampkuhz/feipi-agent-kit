@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "核改动影响范围"
   short_description: "发版前从源码和调用关系查改动会波及哪些间接消费者，并实跑证明放行所依赖的一两条事实。"

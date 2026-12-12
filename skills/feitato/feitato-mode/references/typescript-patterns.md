@@ -1,6 +1,6 @@
 # TypeScript 模式
 
-各条规则的代码示例见下文，适用场景见 `references/typescript-practices.md`。通用规则按 `references/principles/type-system-discipline.md` 与 `references/principles/boundary-discipline.md`。
+各条规则的代码示例见下文，适用场景见 `references/typescript-practices.md`。通用规则按 `$principle-type-system-discipline` 与 `$principle-boundary-discipline`。
 
 ## 品牌类型
 
@@ -273,7 +273,7 @@ const config = { theme: "dark", cols: 3 } satisfies Config;
 
 ## 边界验证
 
-数据进入时验证一次，内部信任类型。按 `references/principles/boundary-discipline.md`。
+数据进入时验证一次，内部信任类型。按 `$principle-boundary-discipline`。
 
 - **线格式（proto、JSON-RPC）。** 有此解析选项时用 `ignoreUnknownFields` 保持前向兼容。
 - **持久化 JSON。** 用带版本的数据块，解析时捕获异常。
