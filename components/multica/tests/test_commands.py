@@ -68,6 +68,11 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(len(first['properties']), 3)
         agents = {agent['name']: agent for agent in first['agents'].values()}
         self.assertEqual(len(agents), 4)
+        for agent in agents.values():
+            instructions = agent['instructions']
+            self.assertIn('工作区 Skill `$feipi-multica-manage-tasks`', instructions)
+            self.assertIn('从该根显式读取 `AGENTS.md`', instructions)
+            self.assertNotIn('<!-- kit-local:', instructions)
         self.assertEqual(len(agents['Kit Feitato Verifier']['disabled_runtime_skills']), 2)
         workflow, = first['workflows'].values()
         self.assertNotIn('project_ids', workflow)
