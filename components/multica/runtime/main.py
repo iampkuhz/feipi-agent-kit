@@ -23,10 +23,17 @@ def apply_fields(client):
             item = select(matches, name, ('name',), '工单字段')
             if item.get('archived') or item.get('archived_at') or item['type'] != field['type']:
                 raise CommandError(f'工单字段冲突：{name}')
+            if item.get('description') == field['description']:
+                continue
+            saved = client('property', 'update', item['id'], '--description', field['description'])
+            action = '更新'
         else:
-            client('property', 'create', '--name', name, '--type', field['type'],
-                   '--description', field['description'])
-            print(f'工单字段已创建：{name}')
+            saved = client('property', 'create', '--name', name, '--type', field['type'],
+                           '--description', field['description'])
+            action = '创建'
+        if any(saved.get(key) != field[key] for key in ('name', 'type', 'description')):
+            raise CommandError(f'工单字段{action}结果与声明不符：{name}')
+        print(f'工单字段已{action}：{name}')
 
 
 def main():

@@ -62,9 +62,14 @@ elif command == ('property', 'list'):
     response = list(state['properties'].values())
 elif command == ('property', 'create'):
     name = args[args.index('--name') + 1]
-    response = {'name': name, 'type': args[args.index('--type') + 1]}
+    response = {'id': f'field-{len(state["properties"])}', 'name': name,
+                'type': args[args.index('--type') + 1], 'description': args[args.index('--description') + 1]}
     state['properties'][name] = response
     state['writes'].append(['property', name])
+elif command == ('property', 'update'):
+    response = next(row for row in state['properties'].values() if row['id'] == args[2])
+    response['description'] = args[args.index('--description') + 1]
+    state['writes'].append(['property-update', response['name']])
 elif command == ('agent', 'list'):
     response = list(agents.values())
 elif command == ('agent', 'create') or command == ('agent', 'update'):

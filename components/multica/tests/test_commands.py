@@ -77,6 +77,18 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply')
         self.assertEqual(self.state(), first)
 
+    def test_apply_updates_field_description_without_recreating_the_field(self):
+        state = self.state()
+        state['properties']['工程交付分支'] = {
+            'id': 'existing-field', 'name': '工程交付分支', 'type': 'text',
+            'description': '旧字段说明',
+        }
+        self.save(state)
+        self.apply('apply')
+        field = self.state()['properties']['工程交付分支']
+        self.assertEqual(field['id'], 'existing-field')
+        self.assertEqual(field['description'], '工单确认的实际 PR 目标分支')
+
     def test_apply_requires_an_admin_terminal_and_running_daemon(self):
         initial = self.state()
         initial['stopped'] = True
