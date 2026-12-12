@@ -41,10 +41,10 @@
         <mxCell id="manual" value="有权成员选择列&#10;可恢复、取消或重开" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
           <mxGeometry x="170" y="1958" width="200" height="88" as="geometry" />
         </mxCell>
-        <mxCell id="pr_section" value="平台 PR 事件（工程代码卡关闭）" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EDF1F9;strokeColor=none;align=left;spacingLeft=9;fontSize=22;fontStyle=1;" vertex="1" parent="1">
+        <mxCell id="pr_section" value="平台 PR 事件（工程代码卡应关闭）" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EDF1F9;strokeColor=none;align=left;spacingLeft=9;fontSize=22;fontStyle=1;" vertex="1" parent="1">
           <mxGeometry x="16" y="2315" width="528" height="52" as="geometry" />
         </mxCell>
-        <mxCell id="pr_event" value="PR 合入事件" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
+        <mxCell id="pr_event" value="PR 合入或关联变化" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
           <mxGeometry x="170" y="2403" width="200" height="68" as="geometry" />
         </mxCell>
         <mxCell id="pr_target" value="工作区配置的目标列&#10;常见设置为 Done" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
@@ -177,7 +177,7 @@
             <mxPoint x="93.0" y="13.980000000000018" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="webhook" value="Multica 收到合入事件&#10;全部关联 PR 已合入&#10;工作区开启，单卡未关闭" edge="1" parent="1" source="pr_event" target="pr_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="webhook" value="Multica 重新评估关联 PR&#10;全部关联 PR 已合入&#10;两级开关启用，目标列有效&#10;未结案、非分诊、未到目标" edge="1" parent="1" source="pr_event" target="pr_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
             <mxPoint x="139.0" y="0.0" as="offset" />
           </mxGeometry>
