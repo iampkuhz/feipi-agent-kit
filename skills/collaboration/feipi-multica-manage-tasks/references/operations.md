@@ -36,7 +36,7 @@ multica issue create --project "$project_id" --title "$title" --status "$status_
 
 ## 静默更新工单
 
-接收工单和指定字段的最终值。用 `multica issue update "$issue_id" --no-start` 加相应参数，只发送已选字段。正文修改优先使用当前 CLI 支持的 `--description-base-revision` 绑定生成正文时采用的版本，遇到并发修改时交回差异。状态和负责人分别按「推进与退回」「指派与手工派发」。读回字段，按实际结果报告。
+接收工单和指定字段的最终值。内置字段用 `multica issue update "$issue_id" --no-start`，自定义字段用 `multica issue property set "$issue_id" --name "$field" --value "$value"`。只发送已选字段，确认现有自动化的触发效果符合请求。正文修改优先使用当前 CLI 支持的 `--description-base-revision` 绑定生成正文时采用的版本，遇到并发修改时交回差异。状态和负责人分别按「推进与退回」「指派与手工派发」。读回字段，按实际结果报告。
 
 ## 回复与发布材料
 
