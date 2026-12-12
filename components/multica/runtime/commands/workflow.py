@@ -36,8 +36,8 @@ def run(args):
     rows = client('workflow', 'list')
     current = (select(rows, name, ('name',), 'Workflow')
                if any(row['name'].casefold() == name.casefold() for row in rows) else None)
-    if current and (current.get('is_default') or (project and set(current.get('project_ids') or []) - {project})):
-        raise CommandError('请为目标项目使用独立 Workflow 名称')
+    if current and (current.get('is_default') or set(current.get('project_ids') or []) - {project}):
+        raise CommandError('Workflow 已在使用。指定其唯一绑定项目，或使用独立 Workflow 名称')
     print(f'{"更新" if current else "创建"}工程 Workflow：{name}')
     if project:
         print(f'绑定项目：{project}')

@@ -72,6 +72,9 @@ class WorkbenchMultica(unittest.TestCase):
         self.assertEqual(workflow['project_ids'], [PROJECT])
         self.assertEqual({step['handler']['id'] for step in workflow['steps'] if 'handler' in step},
                          set(state['agents']))
+        self.invoke(*args[:-2], expected=1)
+        self.invoke(*args[:-1], '00000000-0000-4000-8002-000000000002', expected=1)
+        self.assertEqual(self.state(), state)
         state['fail_workflow'] = True
         self.save(state)
         self.invoke(*args, expected=1)
