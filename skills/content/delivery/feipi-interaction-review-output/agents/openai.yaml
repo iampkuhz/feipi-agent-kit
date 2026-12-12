@@ -1,10 +1,10 @@
-version: 3
+version: 4
 interface:
   display_name: "交付交互审查"
-  short_description: "审查手机与聊天渠道交付的展示、产物访问和用户操作，反馈具体问题并复核修订。"
+  short_description: "审查目标渠道的阅读、产物访问和操作障碍，给出可复验的修订条件。"
   icon_small: "./assets/interaction-review-output.png"
   icon_large: "./assets/interaction-review-output.png"
-  default_prompt: "用 $feipi-interaction-review-output 审查这份交付在目标渠道中是否可读、可查看、可操作；反馈具体问题和修正要求。作为汇报前自检时先修订复审，只展示可用正文和实质未解决项。"
+  default_prompt: "用 $feipi-interaction-review-output 审查当前交付稿。逐条指出原稿位置、收件人的具体障碍、依据和可核验的通过条件。作为自检时，结合原任务证据和授权修订并复审，交付可直接使用的正文。"
 
 policy:
   allow_implicit_invocation: true
