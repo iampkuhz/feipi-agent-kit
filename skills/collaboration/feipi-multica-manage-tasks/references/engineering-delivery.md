@@ -4,11 +4,15 @@
 
 ## 锁定交付目标
 
-此步骤由工程 Workflow 选定，包含写入仓库、目标分支和关闭单卡 PR 自动结卡。分析席核对实际项目仓库的无凭据 Git origin。正文指定目标分支时使用指定值，否则采用项目约定的主干，项目未约定时核对 GitHub 默认分支。核实目标确实存在。正文与字段冲突时先澄清。使用原生 CLI 一次写入并读回两个字段和结卡开关。
+此步骤由工程 Workflow 选定，包含写入仓库、目标分支和关闭单卡 PR 自动结卡。分析席核对实际项目仓库的无凭据 Git origin。正文指定目标分支时使用指定值，否则采用项目约定的主干，项目未约定时核对 GitHub 默认分支。核实目标确实存在。正文与字段冲突时先澄清。先关闭自动结卡，再写两个字段。每步成功后才继续，最终读回属性和结卡开关。部分写入时保留本次输入，按实际读回补完缺项。
 
 ```bash
-multica issue update "$issue" --property "工程交付仓库=$repo" --property "工程交付分支=$base" --pr-auto-complete off --no-start
+multica issue update "$issue" --pr-auto-complete off --no-start --output json &&
+multica issue property set "$issue" --name "工程交付仓库" --value "$repo" --output json &&
+multica issue property set "$issue" --name "工程交付分支" --value "$base" --output json
 ```
+
+成功后用 `multica issue property list "$issue" --output json` 核对两个字段，并用 `multica issue pull-requests "$issue" --output json` 核对 `auto_complete.issue_disabled`。
 
 工程项目选定先登记或启动分析后，分别用项目的 `backlog` 或 `todo`。实际建卡和读回按 Skill 根的 `references/operations.md`「创建工单」。
 

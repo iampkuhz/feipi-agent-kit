@@ -14,7 +14,7 @@ multica issue get "$issue_id" --output json
 
 ## 查询工单与执行
 
-已知工单用 `issue get`。项目内清单用 `issue list --project "$project_id"`，按 `has_more` 翻页。`issue search "$query"` 可跨标题、正文和评论找候选，按需包含已关闭工单。候选用 `issue get` 核对完整编号、工作区和项目。
+已知工单用 `issue get`。项目内清单用 `multica issue list --project "$project_id" --output json`，按 `has_more` 和 `--offset` 翻页。`issue search "$query"` 可跨标题、正文和评论找候选，按需包含已关闭工单。候选用 `issue get` 核对完整编号、工作区和项目。
 
 ```bash
 multica issue comment list "$issue_id" --roots-only --summary --output json
