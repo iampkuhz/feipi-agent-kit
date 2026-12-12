@@ -29,6 +29,10 @@
 
 每次 context 校验当前 CLI 工作区与项目 UUID，返回项目 URL、实际目录用途和 enabled。项目 URL 来自现有 app_url、服务端 workspace slug 和项目 UUID，不猜 URL 中的工作区名称。任务身份优先，缺任务字段或与本机映射冲突时停止，不回退个人 profile。
 
+## 从目录查项目
+
+从已加载的 Skill 根运行 `python3 "$SKILL_DIR/scripts/project.py" context --directory "$actual_directory"`，读回项目与工作区标识及目录角色。没有唯一匹配时返回缺项；平台已经给出明确项目时直接用平台标识。
+
 ## 定位与主动纳管分开
 
 有机器映射就能定位项目、处理用户明确提出的 Multica 操作。只有仓库入口声明启用，才在实质执行工作中主动关联和回写；enabled=false 不应被解释为已启用自动流程。

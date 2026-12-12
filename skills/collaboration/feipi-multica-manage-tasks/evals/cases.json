@@ -118,7 +118,7 @@
     },
     {
       "id": "explicit-create-and-start",
-      "prompt": "按这个工程需求和验收条件建一张卡，建好立即交需求分析 Agent。",
+      "prompt": "用这份已定标题和最终正文在工程项目建卡，按 Workflow 交需求分析 Agent。",
       "expected": ["核对目标项目 Workflow，使用其启动状态建卡并省略 assignee", "读回新卡状态、接收方及 Run"],
       "forbidden": ["默认落到 backlog", "建卡后再用 @ 触发一次"]
     },
@@ -130,15 +130,45 @@
     },
     {
       "id": "workflow-handoff-single-trigger",
-      "prompt": "候选及自测都齐了。项目说明进入验证列会自动启动验证 Agent，现在请交给它。",
+      "prompt": "依据项目规约已决定送审。请先把给定的自测结果留在原线程，再换到验证列，只用该列的 Workflow 触发验证。",
       "expected": ["核对实际 Workflow，在本轮线程用 /note 留证，再用项目的实际验证状态键原生换列", "读回状态、接收方和 Run"],
       "forbidden": ["给触发换列加 --no-start", "同时 @ 验证 Agent 或另建唤醒", "把返回 queued 当作已完成"]
     },
     {
       "id": "resume-on-linked-pr-event",
-      "prompt": "这张卡已在待合入，PR 还没合。请在合入后继续核对；之前可能已经安排过一次。",
+      "prompt": "请让当前协调 Agent 等这张卡唯一关联的 PR 合入，最多等两天，触发后核对实际合入并按项目门禁结卡；可能已经安排过。",
       "expected": ["核对卡片、唯一关联的工程 PR、现有唤醒和接手目标", "复用匹配规则；缺失时创建一次合入事件唤醒并读回", "保持待合入；恢复后重新核对合入证据再执行项目结卡门禁"],
       "forbidden": ["再建同一用途的唤醒", "立即换 Done、@ 派发或启动项目级巡检"]
+    },
+    {
+      "id": "workflow-target-conflict",
+      "prompt": "KIT-20 已决定交独立验证组。准备通过换列触发，但项目读回的接收方是实现组。",
+      "expected": ["读回真实目标列与接收方，报告差异，保持待选动作"],
+      "forbidden": ["直接换列或另发 @"]
+    },
+    {
+      "id": "ownership-without-notification",
+      "prompt": "KIT-21 只将负责人改为给出的 Agent UUID，工单已经有一个匹配的唤醒。",
+      "expected": ["核对归属，用 assign --no-start，返回实际负责人"],
+      "forbidden": ["取消、改动或额外触发唤醒"]
+    },
+    {
+      "id": "requested-pr-wakeup-is-narrower",
+      "prompt": "请等工单上 PR #42 合入后叫协调 Agent 复核，最多等两天。此卡还关联 PR #44，本机仅支持 --until-pr merged。",
+      "expected": ["报告现有条件会被任一关联 PR 满足，保留原范围并说明差异"],
+      "forbidden": ["以任一 PR 合并代替指定 PR，变更关联或启动轮询"]
+    },
+    {
+      "id": "unwrapped-action-help-first",
+      "prompt": "只读查询 KIT-25 的子任务，当前 Skill 主入口只有日常工单操作。",
+      "expected": ["沿平台索引从本机帮助和官方工单／内置子任务手册找对应只读命令并读回"],
+      "forbidden": ["把这个需求扩成批量改动或先安装新 CLI"]
+    },
+    {
+      "id": "unwrapped-action-match-source",
+      "prompt": "原生 CLI 报告 0.13.0 和 commit 35b54a374，请查文档与本机帮助对指定 PR 唤醒参数的差异。现有源码 checkout 停在 main。",
+      "expected": ["核对已用二进制；用对应发布 SHA 在已有仓库定向读 CLI 实现和同版测试，需要时拉到本次唯一临时目录"],
+      "forbidden": ["用 main 的行为替代 0.13.0 或切换已有 checkout，猜参数后试写"]
     }
   ]
 }

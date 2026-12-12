@@ -1,6 +1,6 @@
 # Multica 项目管理 Skill：对标与设计
 
-`feipi-multica-manage-tasks` 在同一入口管理项目、资源和 Issue。工单协作按查询、创建、静默更新、回复与发布、推进与退回、指派与派发、单卡唤醒选择原生命令。工程验收与结卡继续由项目门禁核验证据。v5 默认使用官方 `multica`：平台已明确项目时，无需机器映射或仓库接入；本机映射只服务目录自动发现。部署声明管理哪些 Agent，与平台上哪些 Agent 可被授权执行任务，是两个独立问题。
+`feipi-multica-manage-tasks` 在同一入口管理项目、资源和 Issue。调用者先选定动作、目标、最终内容和触发效果，Skill 执行七类原生工单操作并读回。工程 Workflow 显式调用项目交付门禁。清单外操作查 [官方手册与同版源码](../skills/collaboration/feipi-multica-manage-tasks/references/platform-reference.md)。v5 默认使用官方 `multica`：平台已明确项目时，无需机器映射或仓库接入；本机映射只服务目录自动发现。部署声明管理哪些 Agent，与平台上哪些 Agent 可被授权执行任务，是两个独立问题。
 
 | 对标来源 | 实现中的做法 | Multica Skill 的对应选择 |
 |---|---|---|

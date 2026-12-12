@@ -8,7 +8,7 @@
       "type": "agent",
       "id": "feitato-analyst"
     },
-    "instructions": "用 feipi-multica-manage-tasks 的 templates/task.md 审清问题、范围和可复验的验收条件。代码卡按该 Skill 的 references/engineering-delivery.md「锁定交付目标」写入实际仓库和目标分支，关闭单卡的 PR 自动结卡。需求、验收及授权明确后按 next_status_key 交实现席。负责人明确延期时按 back_status_key 退到 backlog。尚待澄清且未决定延期时留在 todo，记录缺项。",
+    "instructions": "先按项目要求审清问题、范围和可复验的验收条件，可用 feipi-multica-manage-tasks 的 templates/task.md 组织已审内容。代码卡按该 Skill 的 references/engineering-delivery.md「锁定交付目标」写入实际仓库和目标分支，关闭单卡的 PR 自动结卡。需求、验收及授权明确后按 next_status_key 交实现席。负责人明确延期时按 back_status_key 退到 backlog。尚待澄清且未决定延期时留在 todo，记录缺项。",
     "next_status_key": "in_progress",
     "back_status_key": "backlog"
   },
@@ -28,7 +28,7 @@
       "type": "agent",
       "id": "feitato-verifier"
     },
-    "instructions": "独立验证实际候选和目标分支。缺陷按 back_status_key 退回实现，缺外部条件进入 blocked。代码复验通过后，按 feipi-multica-manage-tasks 的 references/engineering-delivery.md「记录验收」运行包内交付脚本并交待合入。只读工单依项目定义的验收及收尾路径办理。",
+    "instructions": "独立验证实际候选和目标分支。缺陷按 back_status_key 退回实现，缺外部条件进入 blocked。代码复验通过后，按 feipi-multica-manage-tasks 的 references/engineering-delivery.md「记录验收」执行工程复合动作：记录独立验收回执并推进待合入。只读工单依项目定义的验收及收尾路径办理。",
     "next_status_key": "engineering_merge_ready",
     "back_status_key": "in_progress"
   },

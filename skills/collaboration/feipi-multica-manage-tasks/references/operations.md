@@ -2,7 +2,7 @@
 
 ## 核对身份与归属
 
-交互式调用沿用选定的 CLI profile 和工作区。如需明确指定，使用原生全局 `--profile` 和 `--workspace-id`，不切换默认配置。后台直接用注入身份调用 `multica`，不读取或回退个人 profile。`SKILL_DIR` 指本次加载的 Skill 根。
+交互式调用沿用已选 profile 与工作区。后台沿用本轮任务凭据、任务 ID、Agent ID、工作区和服务地址，缺项或冲突时暂停写入。复用运行环境提供的目标和回复线程，不切换到个人 profile。
 
 ```bash
 multica workspace get --output json
@@ -10,11 +10,11 @@ multica project get "$project_id" --output json
 multica issue get "$issue_id" --output json
 ```
 
-写前核对工作区 `id`、项目 `id/workspace_id`、已有工单的 `id/project_id/workspace_id`。本轮可复用已核实结果，切换目标或恢复未知请求时重新核对。执行仓库命令前核对实际 cwd 和项目授权。
+写前核对目标所属工作区、项目和工单，以及调用者授权的动作。已确认数据可在本轮复用。把名称解析成标识前核对唯一性。若原生操作会有超出请求的写入或触发，报告差异，等调用者选定下一步。
 
 ## 查询工单与执行
 
-已知项目时用 `multica issue list --project "$project_id" --output json`，按 `has_more` 翻页。跨标题、描述和评论找线索可用 `multica issue search "$query" --output json`。搜索返回候选，逐张用 `issue get` 核对完整编号及项目，尤其是按编号搜索时。
+已知工单用 `issue get`。项目内清单用 `multica issue list --project "$project_id" --output json`，按 `has_more` 和 `--offset` 翻页。`issue search "$query"` 可跨标题、正文和评论找候选，按需包含已关闭工单。候选用 `issue get` 核对完整编号、工作区和项目。
 
 ```bash
 multica issue comment list "$issue_id" --roots-only --summary --output json
@@ -22,56 +22,48 @@ multica issue comment list "$issue_id" --thread "$thread_id" --tail 10 --output 
 multica issue runs "$issue_id" --active --output json
 ```
 
-完整查看根线程摘要，再展开含有效要求、授权或更新的线程。正文或回复仍不完整时沿相关线程继续读取。展开线程的翻页游标在 stderr，用成对的 `--before/--before-id`。只看最近几条或折叠结论时，按实际覆盖范围报告。需要被折叠的已解决讨论时，按当前 CLI 帮助选择相应的完整读取模式。
-
-`scripts/project.py` 的 `find` 和 `read` 可辅助有界查询。用 `--project-id` 指定已核对的项目，只有从本机目录自动发现时才用 `--directory`。`find` 是一页标题或编号匹配，按 `has_more/next_offset` 继续。`read` 默认返回需求预览和全部根线程摘要，按需使用 `--full-description`、`--thread` 和 `--runs`。后台省略 profile，所选工作区必须等于注入值。
+调查完整讨论时，查看根线程索引，再展开相关线程。用 stderr 返回的成对 `--before` 和 `--before-id` 继续翻页，被折叠的讨论按当前帮助获取完整正文。只看了预览或部分页时，报告覆盖范围。查已结束的 Run 时省略 `--active`。
 
 ## 创建工单
 
-从 Skill 根用 `templates/task.md` 写问题、范围和验收条件，在实际工作目录保存 UTF-8 正文。
+接收已确定的项目、标题、最终正文和初始状态。若调用者明确选「仅登记」或「按项目 Workflow 启动」，从当前项目规约及 Workflow 查到实际状态键，核对该列和指定负责人会怎样触发。默认列无法确认、触发效果冲突或目标有歧义时，返回缺项。
 
 ```bash
-multica issue create --project "$project_id" --title "$title" --status backlog --description-file ./task.md --output json
+multica issue create --project "$project_id" --title "$title" --status "$status_key" --description-file ./task.md --output json
 ```
 
-先登记用项目实际待排期状态，工程 Workflow 为 `backlog`。明确要求立即交 Workflow 时，使用项目的启动状态，工程 Workflow 为 `todo`，让目标列决定接收方。按这两种方式建卡时都省略 assignee，读回卡片和 Run。注明“由当前聊天处理”时可发静默备注。它只记录归属意图，目录锁和原生会话依运行环境确定。
+`./task.md` 保存调用者准备的 UTF-8 正文。只在指派也明确授权且效果一致时传 `--assignee-id`。创建后读回卡号、状态、负责人和实际派发结果，区分建卡成功与派发接受。
 
 ## 静默更新工单
 
-用 `multica issue update "$issue_id" --no-start`，只传授权变更的字段，例如 `--description-file`、`--priority` 或本版 CLI 支持的字段参数。读回实际字段。项目的自定义状态按配置核对；带接收角色的阶段交接按下文「推进与退回」。
+接收工单和指定字段的最终值。内置字段用 `multica issue update "$issue_id" --no-start`，自定义字段用 `multica issue property set "$issue_id" --name "$field" --value "$value"`。只发送已选字段，确认现有自动化的触发效果符合请求。正文修改优先使用当前 CLI 支持的 `--description-base-revision` 绑定生成正文时采用的版本，遇到并发修改时交回差异。状态和负责人分别按「推进与退回」「指派与手工派发」。读回字段，按实际结果报告。
 
 ## 回复与发布材料
 
-评论用 `multica issue comment add "$issue_id" --content-file ./reply.md --output json`。在实际 cwd 写 UTF-8 文件，保留真实换行。由评论触发的任务加上本轮指定的 `--parent`，合并线程按实际环境给出的目标回复。后台遵守本轮最终评论契约，平台要求只发最终评论时，开始和过程信息留在当前执行。
+调用者给出最终正文、静默或正常回复方式、附件及回复目标。保存 UTF-8 正文，用 `multica issue comment add "$issue_id" --content-file ./reply.md --output json`。评论触发的 Run 使用实际线程的 `--parent`。平台限定最终评论数量或合并线程目标时，按本轮契约执行。附件按需加 `--attachment`，按 CLI 的工作目录限制提供文件。
 
-静默备注、只发布材料或为后续原生换列留证时，正文以 `/note` 开头，交接由选定的触发入口执行。把已有 PR 或提交链接直接写进正文，按需要传 `--attachment`。正文和附件遵循原生 cwd 限制。核对附件时用官方下载命令写入本次唯一临时目录，再检查内容。写入成功并读回后清理临时正文，失败或结果未知时保留。
-
-交付内容可按 Skill 根的 `templates/delivery.md` 组织。只发布材料时保留整单状态；满足项目条件并已获授权时，再单独执行状态迁移。
+选择静默时以 `/note` 开头。正常回复可能沿平台规则路由到 Agent，调用者对触发有明确限制时先核对效果。显式 `@` 按「指派与手工派发」。读回评论、附件和平台触发结果。成功确认后清理临时正文，失败或结果未知时保留。核验附件时用官方命令下载到本次唯一临时目录。
 
 ## 推进与退回
 
-先从本轮 Workflow 上下文核对步骤判据、目标状态键和接收方。信息不足时，用 `multica project workflow get "$project_id" --output json` 查看项目实际生效的 Workflow。若当前 CLI 缺少此命令且本轮上下文不足，报告缺项，暂停依赖这些信息的换列或派发。
+接收明确状态或已选择的 Workflow 前进／退回，以及是否允许启动接力。用运行上下文或 `multica project workflow get "$project_id" --output json` 核对当前列、目标列和接收方。已选前进／退回时仅按该步配置解析状态键。配置与预期不符或本版缺查询能力且上下文不足时，报告差异。
 
-按「回复与发布材料」在实际线程留证，再用 `multica issue status "$issue_id" "$target_status" --output json` 换列。读回状态、接收方和 Run。Workflow 的 `next_status_key` 和 `back_status_key` 指明推进与退回的目标，项目规约决定何时满足条件。
-
-有对应接收角色时，让状态变化触发下一步。仅在明确要求静默换列时用 `--no-start`。同次交接使用一个触发入口；已有匹配唤醒时按「单卡唤醒与续接」处理，其他获授权的手工派发按下一节。
+明确请求先留证时，按「回复与发布材料」先发布所给正文。让换列触发接力时使用静默留证。随后执行 `multica issue status "$issue_id" "$target_status" --output json`。调用者选择静默换列时加 `--no-start`。读回实际状态、接收方及 Run。换列受阻时分别报告已完成的写入及原因。
 
 ## 指派与手工派发
 
-用 `multica agent list` 和 `multica agent get "$agent_id"` 核对目标 UUID、项目权限和可知的资源约束。先查 `issue runs --active`，已有活动执行时先确认如何交接。设负责人使用 `multica issue assign "$issue_id" --to-id "$agent_id" --no-start --output json`，读回负责人。
+调用者选定只改负责人、只唤醒目标或两者都做。核对工单、`agent list/get` 返回的目标 UUID 及授权。手工启动前查询活动 Run。现有执行、Workflow 接力或匹配唤醒可能与所选动作冲突时，报告实际情况，由调用者决定下一步。
 
-按「推进与退回」核对 Workflow 路线，并检查是否已有匹配唤醒。明确获准手工启动且两个触发入口都不适用时，在本轮目标线程的评论正文写 `[@名称](mention://agent/UUID)`。交接给当前负责人时可直接用该评论。读回评论、触发结果和 Run。`queued` 表示已接收派发，实际运行及完成情况以 Run 回读为准。
-
-用 Skill 根的 `templates/handoff.json` 写目标、范围、期望目录、通过标准、已有产物和剩余工作。`required_executables` 放程序名，`validation_commands` 放完整验收命令，`required_mcp` 放待核验能力。实际 cwd、工具能力和 MCP 由执行端确认，缺失时报告具体失败层。
+- 只改负责人，执行 `multica issue assign "$issue_id" --to-id "$agent_id" --no-start --output json`，读回负责人。
+- 只唤醒，按「回复与发布材料」使用真实线程和调用者给出的正文，加 `[@名称](mention://agent/UUID)`，读回评论、触发结果和 Run。
+- 两者都获授权时，先确认指派再发一次交接。分别报告两项结果。`queued` 表示已接受派发，运行和完成以 Run 回读为准。
 
 ## 单卡唤醒与续接
 
-有已授权的等待条件且确需续接时，用 `multica issue wakeup list "$issue_id" --output json` 核对该卡的现有规则。同一用途、条件和接手目标已有启用且未结束的规则时复用。交互式设置时传已核实的 `--agent-id`；后台为本 Agent 续接时可沿用注入身份。需要在原线程交付时传本轮真实的 `--parent`。事件等待按实际窗口用 `--expires-in` 或 `--expires-at`。在指令写清触发后要检查什么，登记后读回规则并记录恢复点。
+核对调用者给出的工单、条件或时间、接收 Agent、续接指令和事件等待窗口。用 `multica issue wakeup list "$issue_id" --output json` 查已有规则。只复用仍有效且条件、接收方、回复线程、期限和续接指令均符合请求的规则。向指定 Agent 设置时传已核对的 `--agent-id`，后台为本 Agent 续接可沿用注入身份。指定回复线程时加真实 `--parent`。
 
-等待单一时间点时可用 `multica issue wakeup create "$issue_id" --kind at --at "$resume_at" --instruction-file ./resume.md`，其中 `resume_at` 使用 RFC3339 时间。
-
-工程卡等待关联 PR 合入时，先按 Skill 根的 `references/engineering-delivery.md`「等待后续合入」核对关联，再用 `multica issue wakeup create "$issue_id" --until-pr merged --instruction-file ./resume.md` 登记单卡续接。触发后仍须重新核对卡片和实际合入证据。项目级巡检及定期补派由项目单独定义和授权。
+单次时间用 `multica issue wakeup create "$issue_id" --kind at --at "$resume_at" --instruction-file ./resume.md`。事件按实际条件与当前版本帮助选择参数，用 `--expires-in` 或 `--expires-at`。等待关联 PR 合入时，可用 `multica issue wakeup create "$issue_id" --until-pr merged --expires-in "$wait_window" --instruction-file ./resume.md`。任一直接关联 PR 的合入都可能触发。请求指定一条 PR 时，先用 `issue pull-requests` 核对支持的条件与关联范围，有歧义就报告能力差异。唤醒登记后读回规则及条件，触发时由接手 Agent 执行给定指令。
 
 ## 恢复结果未知的操作
 
-超时或结果未知时，先从平台读回工单、字段、评论、附件、唤醒规则或 Run，只补做已确认缺失的动作。无法判断时保留本次输入与待核状态，避免重复建卡、发布或启动。状态和 PR 合入证据分别从各自系统核对。
+沿同一身份、工单、线程和已选动作读回字段、评论、附件、唤醒规则或 Run。能确认某步未发生时才补做。支持幂等键的原生评论重试沿用同一键与输入。仍无法判定时保留本次输入和待核状态并交回，触发计划的变更由调用者决定。
