@@ -16,7 +16,7 @@
 | 变更快照和请求回执 | `~/.local/state/multica/adaptation` | 私有；备份；不提交；并发锁限本机 |
 | 登录态及任务数据 | 官方 CLI profile 与 Multica Cloud | 本机重新登录，平台保存任务和附件 |
 
-`config/agents.json` 只管理列出的字段与机器明确绑定的 UUID。不会按 provider 或显示名模糊接管其他对象，不删除额外技能、MCP、小队或其他项目资源。Qoder Worker 为通用入口。
+`config/agents.json` 只管理列出的字段与机器明确绑定的 UUID。不会按 provider 或显示名模糊接管其他对象，不删除额外技能、MCP、小队或其他项目资源。
 
 ## 日常交互
 
@@ -82,8 +82,6 @@ Cloud 可以从连接的 runtime 使用本机 Skill，或导入完整 Skill 包�
 
 新机使用官方 CLI 登录 Cloud，选择准确工作区并确认 runtime 已在线，再更新私有机器绑定。已知目标时用 `multica-ops rebind --daemon-id UUID`。在支持原生状态检查的本机，`multica-ops rebind --local` 核对 profile、服务、设备、系统、本机 UUID 和工作区注册后写入绑定。随后审阅 plan 再 apply。
 
-若重新启用 OpenClaw 执行器，能力发现与包装命令均须指向隔离目录，保留 CLI 生成的每任务 OPENCLAW_CONFIG_PATH。个人 Gateway 不切换目录、不重启，禁止在 UI 中误选个人实例。
-
 失败先分层：服务/依赖 → daemon/runtime → 认证 → 模型 → 工具/技能 → 产物。`recover` 只查询当前 Issue、活动 runs、全部根线程轻量摘要与指定请求回执，不扫描所有历史和本机请求。pending 表示请求可能已到服务器；按分步记录核对相关线程和附件后，只补缺失动作。旧版单 pending 保留审计，不自动认定成功或删除重试。跨机器/直接 UI 调用不受本机锁保护，平台自己的触发合并机制仍然有效。
 
 ## 可重复验收
@@ -98,7 +96,7 @@ python3 scripts/acceptance.py check --save
 
 prepare 按当前声明创建专用项目及代表角色的未分派 Issue，私有 fixture 用于去重。已有 fixture 会先确认没有活动 run，再刷新探针、任务说明和交接包，避免沿用旧版本脚本。历史 fixture 中停用的角色不参与本轮验收，新增角色缺少 fixture 则停止，不重复创建项目。新一轮验收先核对已有 runs 和产物，使用新的、可说明的 request-id；同一轮重试保留原 ID。fixture 丢失而同名项目存在会拒绝接管，需人工恢复准确绑定。
 
-探针验证五项任务环境、真实执行与计算，以及当前 Agent、runtime、工作区、目录和探针 SHA-256。Agent 仅发一条最终交付评论，以本次 task ID 加 `-deliver` 重复相同命令验证回执；author/source_task_id/parent 必须匹配当前执行。附件重新下载后须与本次报告一致，按本验收任务明确要求进入 in_review。旧附件、错误身份、错误线程、额外过程评论或过期探针均不能证明通过，check 失败返回非零。启用隔离 OpenClaw 时还核对任务配置。
+探针验证五项任务环境、真实执行与计算，以及当前 Agent、runtime、工作区、目录和探针 SHA-256。Agent 仅发一条最终交付评论，以本次 task ID 加 `-deliver` 重复相同命令验证回执；author/source_task_id/parent 必须匹配当前执行。附件重新下载后须与本次报告一致，按本验收任务明确要求进入 in_review。旧附件、错误身份、错误线程、额外过程评论或过期探针均不能证明通过，check 失败返回非零。
 
 MCP 实际调用明确为 not-tested；要依赖某 MCP，应另加其真实任务调用验收。`--save` 保存环境摘要与逐角色结果，配置、机器、技能或 Multica 执行代码变化后 doctor 标记证据待更新。doctor 退出码零只表示静态检查没有阻塞，仍须检查 runtime-capabilities 是否 evidence-required。工作台集成记录见 [工作台验收](../../../docs/workbench-validation.md)。
 
