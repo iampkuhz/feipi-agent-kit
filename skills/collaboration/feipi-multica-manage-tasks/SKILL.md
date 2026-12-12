@@ -1,38 +1,31 @@
 ---
 name: feipi-multica-manage-tasks
-description: 用 Multica 查询、创建或更新工单，回复和发布材料，按 Workflow 接力，指派 Agent 或设置单卡唤醒。也适用于管理项目与仓库资源。平台写入按授权执行。
+description: 执行调用者已选定的 Multica 工单操作并读回结果。支持查询、建卡、静默改字段、回复与发布、换列、指派及派发、单卡唤醒。清单外的已授权操作可按官方资料核对。
 disable-model-invocation: false
 icon: board-kanban
 color: blue
 ---
 
-# Multica 项目与任务协作
+# 执行 Multica 工单操作
 
-使用已安装的官方 `multica`。首次使用时查看本机版本及所需子命令帮助。沿用已选工作区和平台提供的任务上下文。`SKILL_DIR` 指本次加载的 Skill 根。
+调用者确定要做的动作、授权对象、写入内容和触发效果。需求、验收结论和下一步由调用者按项目规约决定。使用本轮可用的官方 `multica`，按当前版本的子命令帮助核对参数。
 
-## 确定身份与目标
+## 输入与输出
 
-- 后台使用本轮注入的 task token、task ID、agent ID、workspace ID 和 server URL。缺任何一项时保留本地结果并报告，停止写入。交互式调用沿用用户选定的身份和工作区。
-- 写前从 Skill 根读 `references/operations.md`「核对身份与归属」。仅在用户明确授权或仓库规则已对当前客户端和工作范围启用协作时写入。
-- 用户以当前仓库为目标且平台未提供明确项目时，才按 `references/project-setup.md`「定位与主动纳管分开」定位。项目资料、成员及仓库资源的管理见 `references/project-management.md`。
-- 需要执行仓库操作时，从本轮项目资源确认实际 checkout 和 Git 根，读取目标仓库的 `AGENTS.md` 及适用规约。
+- 沿用已确认的工作区、项目、工单及回复目标。运行环境提供明确值时复用。仅需将名称、状态或 Workflow 的前进／退回解析为平台标识时，查询得到唯一结果即可。缺动作、目标、正文、触发方式或授权时，把具体缺项交回调用者。
+- 后台沿用本轮注入身份。执行写入前，从 Skill 根读 `references/operations.md`「核对身份与归属」。身份不全或目标与授权范围不符时暂停写入。
+- 已选动作从 Skill 根读 `references/operations.md` 的同名章节。返回实际写入及读回证据。多步动作分别回报。结果未知时按该文件「恢复结果未知的操作」核对同一请求。
 
-## 选择工单操作
+## 七类操作
 
-从 Skill 根读 `references/operations.md` 的对应章节。已有活动 Run、接收方不明确或写入结果未知时，先用查询核对现状。
+| 章节 | 调用者给出的业务输入 |
+| --- | --- |
+| 查询工单与执行 | 工单，或项目与查询条件。按需给线程、Run 或分页范围。 |
+| 创建工单 | 项目、标题、最终正文、初始状态或已选定的建卡方式。 |
+| 静默更新工单 | 工单、要改的字段和最终值。 |
+| 回复与发布材料 | 工单、最终正文、回复方式、所需线程及附件。明确 `@` 交接走「指派与手工派发」。 |
+| 推进与退回 | 工单、目标状态或明确的 Workflow 前进／退回、本次是否允许启动接力。 |
+| 指派与手工派发 | 工单、目标及选择的动作。启动时还需交接正文。 |
+| 单卡唤醒与续接 | 工单、等待条件或时间、接收 Agent、续接指令。事件等待需明确窗口。 |
 
-| 章节 | 核心入口 | 何时使用 |
-| --- | --- | --- |
-| 查询工单与执行 | `multica issue list / search / get`、`issue comment list`、`issue runs` | 找卡、读取要求和状态、核对已有 Run。先看完整的根线程摘要，再按需展开。 |
-| 创建工单 | `multica issue create` | 用 `templates/task.md` 写范围和验收条件。区分先登记和明确要求启动。 |
-| 静默更新工单 | `multica issue update --no-start` | 补充需求或调整字段，保留主动触发下一步的决定。 |
-| 回复与发布材料 | `multica issue comment add` | 在正确线程发布说明、证据、PR 或附件。按本轮最终评论和正文文件约定执行。 |
-| 推进与退回 | `multica issue status` | 达到项目步骤条件且获准后按 Workflow 换列，核对接收方和 Run。 |
-| 指派与手工派发 | `multica agent list / get`、`issue assign --no-start`、`issue comment add` | 设负责人，或在已获授权时明确 `@Agent` 唤醒。先检查是否已有状态接力或匹配唤醒。 |
-| 单卡唤醒与续接 | `multica issue wakeup list / create` | 已确认需等待本卡的事件或时间，登记续接条件，读回目标和规则。 |
-
-工程 Workflow 启用交付门禁时，从 Skill 根读 `references/engineering-delivery.md` 的对应章节。按项目规约锁定目标、记录独立验收或核实实际合入，再执行获准的状态变更。
-
-## 回报与恢复
-
-返回已核实的 Issue 链接或 UUID、实际状态与执行结果、证据和缺项。分别说明材料已发布、已转验收、验收通过及已结卡。发出请求后结果未知时，从 Skill 根读 `references/operations.md`「恢复结果未知的操作」。
+仅提供本地目录时，按 `references/project-setup.md`「从目录查项目」做只读定位。清单外的动作、CLI 版本差异、平台行为或异常，读 `references/platform-reference.md`「检索顺序」，在原授权内确认能执行的同一动作。

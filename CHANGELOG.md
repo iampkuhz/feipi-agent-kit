@@ -8,7 +8,7 @@
 
 - workbench multica：逐角色声明 Skill 入口与禁用名单，默认工程席关闭 Feitato Mode 启动和本机 Skill 继承
 
-- feipi-multica-manage-tasks v10：归并七类原生操作与工程接力
+- feipi-multica-manage-tasks v10：明确七类操作边界并补官方检索
 - workbench multica：统一 Agent、Workflow、合入核验和 Feitato 启动
 
 ## 2026-12-11
