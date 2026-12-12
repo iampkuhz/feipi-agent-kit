@@ -4,6 +4,7 @@ set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)"
 MANIFEST_DIR="$REPO_DIR/skill-list"
+GOVERN_SCRIPTS="$REPO_DIR/../../skills/agent/skills/feipi-skill-govern/scripts"
 OPENCLAW_STATE_ROOT="$HOME/.openclaw"
 MANAGED_SKILLS_DIR="$OPENCLAW_STATE_ROOT/skills"
 TEMP_PARENT="$(cd "${TMPDIR:-/tmp}" && pwd -P)"
@@ -106,6 +107,7 @@ origin_matches_manifest() {
   local subdirectory="$6"
   local manifest_path="$7"
   local source_tree_hash="${8:-}"
+  local release="${9:-null}"
 
   [[ -f "$origin_file" ]] || return 1
   jq -e \
@@ -116,6 +118,7 @@ origin_matches_manifest() {
     --arg subdirectory "$subdirectory" \
     --arg manifest "$manifest_path" \
     --arg sourceTreeHash "$source_tree_hash" \
+    --argjson release "$release" \
     '.version == 1
       and .source == "git"
       and .slug == $slug
@@ -124,7 +127,8 @@ origin_matches_manifest() {
       and .git.commit == $commit
       and .subdirectory == $subdirectory
       and .manifest == $manifest
-      and (.git.sourceTreeSha256 // "") == $sourceTreeHash' \
+      and (.git.sourceTreeSha256 // "") == $sourceTreeHash
+      and (.release // null) == $release' \
     "$origin_file" >/dev/null 2>&1
 }
 
@@ -137,6 +141,7 @@ write_manifest_origin() {
   local subdirectory="$6"
   local manifest_path="$7"
   local source_tree_hash="${8:-}"
+  local release="${9:-null}"
   local origin_dir="$target_dir/.openclaw"
   local origin_file="$origin_dir/source-origin.json"
   local origin_tmp
@@ -151,6 +156,7 @@ write_manifest_origin() {
     --arg subdirectory "$subdirectory" \
     --arg manifest "$manifest_path" \
     --arg sourceTreeHash "$source_tree_hash" \
+    --argjson release "$release" \
     '{
       version: 1,
       source: "git",
@@ -167,7 +173,7 @@ write_manifest_origin() {
       },
       subdirectory: $subdirectory,
       manifest: $manifest
-    }' >"$origin_tmp"; then
+    } + (if $release == null then {} else {release: $release} end)' >"$origin_tmp"; then
     unlink "$origin_tmp" 2>/dev/null || true
     return 1
   fi
@@ -247,6 +253,7 @@ if [[ "$DRY_RUN" -eq 0 ]] && ! command -v openclaw >/dev/null 2>&1; then
 fi
 
 local_repo=""
+local_remote_urls=""
 if [[ -n "$LOCAL_REPO_INPUT" ]]; then
   if ! local_repo="$(cd -- "$LOCAL_REPO_INPUT" >/dev/null 2>&1 && pwd -P)"; then
     echo "本地仓库目录不可访问：${LOCAL_REPO_INPUT}。请先恢复该源码工作树。" >&2
@@ -256,6 +263,7 @@ if [[ -n "$LOCAL_REPO_INPUT" ]]; then
     echo "请提供本地 Git 工作树的根目录：$local_repo" >&2
     exit 1
   fi
+  local_remote_urls="$(git -C "$local_repo" config --get-regexp '^remote\..*\.url$' | cut -d ' ' -f 2- || true)"
   echo "检测到本地 Git 工作树：$local_repo"
 fi
 
@@ -301,6 +309,10 @@ required_env_sets=()
 source_dirs=()
 commits=()
 source_tree_hashes=()
+governed_sources=()
+governed_changelogs=()
+runtime_hashes=()
+releases=()
 actions=()
 seen_names="|"
 
@@ -312,9 +324,12 @@ for manifest_file in "${manifest_files[@]}"; do
   if [[ -n "$local_repo" ]]; then
     selected_source="$(jq -er '.source.repository | strings' "$manifest_file")" || continue
     selected_source="$(expand_repository_path "$selected_source")"
-    [[ "$selected_source" == /* ]] || continue
-    selected_source="$(cd -- "$selected_source" >/dev/null 2>&1 && pwd -P)" || continue
-    [[ "$selected_source" == "$local_repo" ]] || continue
+    if [[ "$selected_source" == /* ]]; then
+      selected_source="$(cd -- "$selected_source" >/dev/null 2>&1 && pwd -P)" || continue
+      [[ "$selected_source" == "$local_repo" ]] || continue
+    elif ! grep -Fxq -- "$selected_source" <<< "$local_remote_urls"; then
+      continue
+    fi
     matched_manifests=$((matched_manifests + 1))
   fi
   if ! jq -e '
@@ -331,6 +346,7 @@ for manifest_file in "${manifest_files[@]}"; do
     and ((.setup // {}) | type == "object")
     and ((.setup.npmInstall // false) | type == "boolean")
     and ((.setup.useLocalWorkingTree // false) | type == "boolean")
+    and (if (.setup // {} | has("requireReleaseCheck")) then (.setup.requireReleaseCheck | type == "boolean") else true end)
     and ((.runtime.requiredEnv // []) | type == "array")
     and all((.runtime.requiredEnv // [])[];
       type == "string" and test("^[A-Z_][A-Z0-9_]*$")
@@ -346,6 +362,7 @@ for manifest_file in "${manifest_files[@]}"; do
   subdirectory="$(jq -r '.source.path' "$manifest_file")"
   npm_install="$(jq -r '.setup.npmInstall // false' "$manifest_file")"
   use_local_working_tree="$(jq -r '.setup.useLocalWorkingTree // false' "$manifest_file")"
+  require_release_check="$(jq -r '.setup.requireReleaseCheck // false' "$manifest_file")"
   required_env_json="$(jq -c '.runtime.requiredEnv // []' "$manifest_file")"
   enabled="$(jq -r 'if has("enabled") then .enabled else true end' "$manifest_file")"
 
@@ -379,6 +396,10 @@ for manifest_file in "${manifest_files[@]}"; do
     continue
   fi
 
+  if [[ "$require_release_check" == "true" && "$use_local_working_tree" == "true" ]]; then
+    echo "受治理的 Skill 必须从已提交的 Git ref 安装：$manifest_path" >&2
+    exit 1
+  fi
   repository="$(expand_repository_path "$repository")"
   if [[ "$repository" == /* ]]; then
     if ! resolved_repository="$(cd -- "$repository" >/dev/null 2>&1 && pwd -P)"; then
@@ -454,9 +475,9 @@ source, target = map(Path, sys.argv[1:])
 shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True,
                 ignore=shutil.ignore_patterns('maintenance', 'tests', 'evals', 'node_modules', 'tmp', '__pycache__'))
 PY
-  source_tree_hash=""
-  if [[ "$use_local_working_tree" == "true" ]]; then
-    source_tree_hash="$(python3 - "$runtime_source_dir" <<'PY'
+  runtime_hash=""
+  if [[ "$use_local_working_tree" == "true" || "$require_release_check" == "true" ]]; then
+    runtime_hash="$(python3 - "$runtime_source_dir" <<'PY'
 import hashlib
 from pathlib import Path
 import sys
@@ -480,7 +501,19 @@ PY
   required_env_sets+=("$required_env_json")
   source_dirs+=("$runtime_source_dir")
   commits+=("$(git -C "$checkout_dir" rev-parse HEAD)")
-  source_tree_hashes+=("$source_tree_hash")
+  if [[ "$use_local_working_tree" == "true" ]]; then
+    source_tree_hashes+=("$runtime_hash")
+  else
+    source_tree_hashes+=("")
+  fi
+  runtime_hashes+=("$runtime_hash")
+  if [[ "$require_release_check" == "true" ]]; then
+    governed_sources+=("$source_dir")
+    governed_changelogs+=("$checkout_dir/CHANGELOG.md")
+  else
+    governed_sources+=("")
+    governed_changelogs+=("")
+  fi
 done
 
 if [[ -n "$local_repo" && "$matched_manifests" -eq 0 ]]; then
@@ -510,6 +543,22 @@ for index in "${!skill_names[@]}"; do
   target_dir="$MANAGED_SKILLS_DIR/$slug"
   action=""
   detail=""
+  release=null
+  governed_source="${governed_sources[$index]}"
+  if [[ -n "$governed_source" ]]; then
+    if ! bash "$GOVERN_SCRIPTS/validate.sh" "$governed_source" --require-maintenance >&2 \
+      || ! release="$(python3 "$GOVERN_SCRIPTS/check_release.py" "$governed_source" "${governed_changelogs[$index]}" \
+        --runtime-sha256 "${runtime_hashes[$index]}")"; then
+      echo "治理预检失败，保留当前安装：$slug" >&2
+      exit 1
+    fi
+  fi
+
+  if [[ -z "$governed_source" && -f "$target_dir/.openclaw/source-origin.json" ]] &&
+    jq -e '.release != null' "$target_dir/.openclaw/source-origin.json" >/dev/null; then
+    echo "已纳入发布检查的 Skill 不能移除 requireReleaseCheck：$slug" >&2
+    exit 1
+  fi
 
   while IFS= read -r env_name; do
     [[ -n "$env_name" ]] || continue
@@ -541,7 +590,7 @@ for index in "${!skill_names[@]}"; do
         "${commits[$index]}" \
         "${subdirectories[$index]}" \
         "${manifest_paths[$index]}" \
-        "${source_tree_hashes[$index]}"; then
+        "${source_tree_hashes[$index]}" "$release"; then
         action="update"
         detail="内容一致，更新 Git 来源记录"
         update_count=$((update_count + 1))
@@ -557,6 +606,16 @@ for index in "${!skill_names[@]}"; do
     else
       diff_status=$?
       if [[ "$diff_status" -eq 1 ]]; then
+        if [[ -z "$governed_source" && "${subdirectories[$index]}" == .agents/skills/* ]]; then
+          echo "业务 Skill 的运行内容已有改动，请先按 skill-list/README.md 接入发布检查：$slug" >&2
+          exit 1
+        fi
+        if [[ -n "$governed_source" ]] && ! python3 "$GOVERN_SCRIPTS/check_release.py" \
+          "$governed_source" "${governed_changelogs[$index]}" --runtime-sha256 "${runtime_hashes[$index]}" \
+          --installed-origin "$target_dir/.openclaw/source-origin.json" >/dev/null; then
+          echo "治理预检失败，保留当前安装：$slug" >&2
+          exit 1
+        fi
         action="update"
         detail="Git 内容有变化"
         update_count=$((update_count + 1))
@@ -568,6 +627,7 @@ for index in "${!skill_names[@]}"; do
     fi
   fi
 
+  releases+=("$release")
   actions+=("$action")
   printf '%-8s %-48s %s\n' "[$action]" "$slug" "$detail"
   printf '         %s#%s:%s\n' \
@@ -654,7 +714,7 @@ for index in "${!skill_names[@]}"; do
     "${commits[$index]}" \
     "${subdirectories[$index]}" \
     "${manifest_paths[$index]}" \
-    "${source_tree_hashes[$index]}"; then
+    "${source_tree_hashes[$index]}" "${releases[$index]}"; then
     echo "无法写入 $slug 的 Git 来源记录。" >&2
     failed_count=$((failed_count + 1))
     continue

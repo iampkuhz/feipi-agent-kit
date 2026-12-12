@@ -29,6 +29,7 @@
 5. Skills 只管理来源
 - `skill-list/<name>.json` 每个 skill 一个文件，只声明 Git repository、ref、子目录和安装选项。
 - 本组件不重复保存 skill 源码；共享源码仍在根目录 skills/。日常共享技能由 `workbench install skills` 实拷，外部业务技能沿用本组件 bootstrap。
+- 新接入私有业务 Skill，或下一次维护已有私有业务 Skill 的行为或分发时，使用 `feipi-skill-govern` 核对正式入口、回归和版本记录。将 manifest 接入 `setup.requireReleaseCheck`，以源码长期主干的已提交版本作为安装来源。发布前运行来源项目的测试，受管安装预检结构和版本，失败保留 live 副本。渠道实收与本地回归分别记录。
 - 删除 manifest 不自动删除已安装 skill。
 
 6. 版本成对锁定
