@@ -1,0 +1,497 @@
+<!doctype html>
+<!-- 按 ../runtime/config/agents/*/skills.toml 的 allowed 与 specialty 更新关系。 -->
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Multica Agent 与 Feitato Skill 关联图</title><style>
+:root{color-scheme:light;--page:#edf4f0;--ink:#162d2a;--muted:#4b6461;--stroke:#c9dcd4;--paper:#fbfdfb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.52 system-ui,-apple-system,"PingFang SC","Noto Sans CJK SC",sans-serif}
+main{width:min(100% - 38px,1400px);margin:29px auto}
+h1{margin:0;line-height:1.18;font-size:clamp(29px,4.1vw,44px);letter-spacing:-.038em}
+header p{margin:6px 0;color:var(--muted)}
+header strong{color:var(--ink)}
+.tools{display:flex;gap:6px 10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:15px 0 9px}
+.tools .hint{font-size:13px;color:var(--muted)}
+.search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;color:var(--muted)}
+.search input{min-width:0;width:min(280px,100%);min-height:35px;padding:5px 9px;color:var(--ink);background:white;border:1px solid #b7cfc8;border-radius:7px;font:inherit}
+.search input:focus-visible{outline:2px solid #1b6c56;outline-offset:2px}
+.search output{font-size:13px}
+.controls{display:flex;gap:5px;flex-wrap:wrap}
+button{cursor:pointer;font:inherit}
+.controls button{color:#264a46;background:white;border:1px solid #b7cfc8;border-radius:7px;min-height:32px;padding:4px 9px;font-size:13px}
+.controls button:hover{background:#e4f0e9}
+button:focus-visible,summary:focus-visible{outline:2px solid #1b6c56;outline-offset:2px}
+.stage{overflow:auto;overscroll-behavior:contain;border:1px solid var(--stroke);border-radius:14px;background:var(--paper)}
+.frame{position:relative;overflow:hidden}
+.canvas{width:1220px;min-height:780px;position:absolute;inset:0 auto auto 0;transform-origin:top left;display:grid;grid-template-columns:424px 1fr 267px;align-items:start;padding:21px 31px 29px;gap:12px;background:radial-gradient(circle at 1px 1px,#d9e7df 1px,transparent 1.3px) 0 0/19px 19px}
+.links{position:absolute;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+path.link{fill:none;stroke-width:2;stroke-linecap:round}
+path.single{stroke-width:3}
+path.shared{stroke-dasharray:6 4;opacity:.67}
+path.special{stroke-dasharray:1 6;opacity:.77}
+circle.junction{stroke:#fff;stroke-width:1.2}
+.left,.right{position:relative;z-index:1}
+.left{grid-column:1}.right{grid-column:3}
+.column-title{color:#475f5a;margin:0 0 14px;font-size:14px;font-weight:760}
+.group{margin:0 0 11px;border:1px solid #cbdad5;background:var(--fill);border-radius:10px;overflow:hidden}
+.group.exclusive{border-left:4px solid var(--accent)}
+.group.specialist{border-left:4px dotted var(--accent)}
+.section-title{margin:26px 0 12px;font-size:14px;color:#475f5a}
+.group summary{list-style:none;display:flex;justify-content:space-between;align-items:center;gap:8px;cursor:pointer;padding:10px 14px;min-height:65px}
+.group summary::-webkit-details-marker{display:none}
+.group summary:hover,.group[open] summary{background:#ffffff54}
+.card-copy{flex:1;min-width:0}
+.group-name,.preview{display:block}
+.group-name{font-size:16px;font-weight:760;color:#1a3730}
+.preview{font-size:13px;color:#48635a}
+.count{color:#30504a;min-width:27px;text-align:center;border:1px solid #d6e3dc;border-radius:6px;background:#ffffffb5;font-weight:750;font-size:13px}
+.chevron{width:7px;height:7px;transform:rotate(45deg);border-right:2px solid var(--accent);border-bottom:2px solid var(--accent);margin:0 2px 4px 1px}
+[open]>summary .chevron{transform:rotate(225deg);margin:4px 2px 0 1px}
+.skill-list{display:grid;gap:6px;list-style:none;margin:0;padding:2px 14px 13px}
+.subcard{min-width:0;background:#fff;border:1px solid #d6e2dc;border-radius:7px;padding:6px 10px}
+.subcard code,.subcard span{display:block;overflow-wrap:anywhere}
+.subcard code{color:#275d52;font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace}
+.subcard span{font-size:13px;color:#304f45}
+.right .agent-list{display:flex;flex-direction:column;justify-content:space-around;height:693px}
+.agent{text-align:left;border:1.4px solid var(--accent);background:var(--fill);color:var(--accent);border-radius:12px;padding:13px 14px;width:100%;min-height:84px}
+.agent strong,.agent span{display:block}
+.agent strong{font-size:19px}
+.agent span{font-size:13px;font-weight:700}
+.agent:hover,.agent[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent)}
+.dim{opacity:.21}
+.links .dim{opacity:.11}
+.links .active{opacity:1;stroke-width:3}
+[hidden]{display:none!important}
+@media(max-width:670px){main{width:calc(100% - 18px);margin:18px auto}.stage{max-height:calc(100svh - 183px);min-height:310px}}
+</style></head>
+<body><main>
+<header>
+  <h1>Multica Agent 与 Feitato Skill 关联图</h1>
+  <p><strong>59 项</strong> · 日常挂载 35 项，专项承接 24 项</p>
+</header>
+<div class="search">
+  <label for="skill-search">查找 Skill</label>
+  <input id="skill-search" type="search" placeholder="输入名称或关键词" autocomplete="off">
+  <output id="search-result" for="skill-search" role="status"></output>
+</div>
+<div class="tools">
+  <span class="hint">点分组展开或折叠，点 Agent 高亮。实线为单角色挂载，虚线为共享挂载，点线为专项承接。</span>
+  <div class="controls" role="group" aria-label="画板操作">
+    <button id="clear" type="button" hidden>清除高亮</button>
+    <button id="collapse" type="button">折叠全部</button>
+    <button id="zoom-out" type="button" aria-label="缩小">−</button>
+    <button id="zoom-in" type="button" aria-label="放大">+</button>
+    <button id="fit" type="button">适合窗口</button>
+  </div>
+</div>
+<div class="stage" tabindex="0" aria-label="可滚动的 Skill 分配画板"><div class="frame">
+  <div class="canvas">
+    <svg class="links" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
+    <section class="left" aria-labelledby="groups-heading">
+      <h2 class="column-title" id="groups-heading">日常挂载 · 35 项</h2>
+
+  <details class="group exclusive" id="group-a"
+           data-roles="a" style="--accent:#24704d;--fill:#e6f3e9">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">只给需求分析</span>
+        <span class="preview">核术语并重述问题 · 深化范围和验收 · 教会读者理解子系统 · 另 2 项</span>
+      </span>
+      <span class="count">5</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="feitato-reframe-problem"><code>feitato-reframe-problem</code><span>核术语并重述问题</span></li><li class="subcard" data-skill="feitato-sharpen-task"><code>feitato-sharpen-task</code><span>深化范围和验收</span></li><li class="subcard" data-skill="principle-experience-first"><code>principle-experience-first</code><span>按用户体验裁定范围</span></li><li class="subcard" data-skill="feitato-teach-code"><code>feitato-teach-code</code><span>教会读者理解子系统</span></li><li class="subcard" data-skill="feitato-trace-design-rationale"><code>feitato-trace-design-rationale</code><span>追溯设计决定的证据</span></li></ul>
+  </details>
+  <details class="group" id="group-ai"
+           data-roles="a i" style="--accent:#536f7b;--fill:#f6fafb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">需求分析 ＋ 实现</span>
+        <span class="preview">表达领域状态与不变量</span>
+      </span>
+      <span class="count">1</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="principle-model-the-domain"><code>principle-model-the-domain</code><span>表达领域状态与不变量</span></li></ul>
+  </details>
+  <details class="group exclusive" id="group-i"
+           data-roles="i" style="--accent:#285c9b;--fill:#e6eef9">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">只给实现</span>
+        <span class="preview">先失败再修复复验 · 检验重复失败的共同前提 · 比较代码结构取舍 · 另 8 项</span>
+      </span>
+      <span class="count">11</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="feitato-verify-bug-fix-with-tdd"><code>feitato-verify-bug-fix-with-tdd</code><span>先失败再修复复验</span></li><li class="subcard" data-skill="principle-attack-the-premise"><code>principle-attack-the-premise</code><span>检验重复失败的共同前提</span></li><li class="subcard" data-skill="principle-boundary-discipline"><code>principle-boundary-discipline</code><span>在输入边界一次校验</span></li><li class="subcard" data-skill="principle-fix-root-causes"><code>principle-fix-root-causes</code><span>修正最早的故障点</span></li><li class="subcard" data-skill="principle-foundational-thinking"><code>principle-foundational-thinking</code><span>先定主要访问与数据结构</span></li><li class="subcard" data-skill="principle-laziness-protocol"><code>principle-laziness-protocol</code><span>减少重复结构和额外抽象</span></li><li class="subcard" data-skill="principle-make-operations-idempotent"><code>principle-make-operations-idempotent</code><span>让状态操作可重跑</span></li><li class="subcard" data-skill="principle-minimize-reader-load"><code>principle-minimize-reader-load</code><span>简化代码阅读路径</span></li><li class="subcard" data-skill="principle-subtract-before-you-add"><code>principle-subtract-before-you-add</code><span>先清理再建设</span></li><li class="subcard" data-skill="principle-type-system-discipline"><code>principle-type-system-discipline</code><span>用类型保障边界约束</span></li><li class="subcard" data-skill="feitato-design-code-structure"><code>feitato-design-code-structure</code><span>比较代码结构取舍</span></li></ul>
+  </details>
+  <details class="group" id="group-iv"
+           data-roles="i v" style="--accent:#536f7b;--fill:#f6fafb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">实现 ＋ 独立验证</span>
+        <span class="preview">驱动真实 CLI 或 TUI · 驱动真实 UI 并回读 · 通过公共入口测行为</span>
+      </span>
+      <span class="count">3</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="feitato-control-cli"><code>feitato-control-cli</code><span>驱动真实 CLI 或 TUI</span></li><li class="subcard" data-skill="feitato-control-ui"><code>feitato-control-ui</code><span>驱动真实 UI 并回读</span></li><li class="subcard" data-skill="principle-test-behavior-not-implementation"><code>principle-test-behavior-not-implementation</code><span>通过公共入口测行为</span></li></ul>
+  </details>
+  <details class="group exclusive" id="group-v"
+           data-roles="v" style="--accent:#694899;--fill:#efe8f8">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">只给独立验证</span>
+        <span class="preview">验证已有状态模型 · 核验性能测量证据 · 核查变更影响范围 · 另 2 项</span>
+      </span>
+      <span class="count">5</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="feitato-statechart"><code>feitato-statechart</code><span>验证已有状态模型</span></li><li class="subcard" data-skill="feitato-verify-benchmarks"><code>feitato-verify-benchmarks</code><span>核验性能测量证据</span></li><li class="subcard" data-skill="principle-explain-the-number"><code>principle-explain-the-number</code><span>解释数字是否支持决策</span></li><li class="subcard" data-skill="feitato-assess-blast-radius"><code>feitato-assess-blast-radius</code><span>核查变更影响范围</span></li><li class="subcard" data-skill="feitato-challenge-design-changes"><code>feitato-challenge-design-changes</code><span>寻找真实设计反证</span></li></ul>
+  </details>
+  <details class="group" id="group-ac"
+           data-roles="a c" style="--accent:#536f7b;--fill:#f6fafb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">需求分析 ＋ 交付协调</span>
+        <span class="preview">按可验收终态推进</span>
+      </span>
+      <span class="count">1</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="principle-outcome-oriented-execution"><code>principle-outcome-oriented-execution</code><span>按可验收终态推进</span></li></ul>
+  </details>
+  <details class="group" id="group-ivc"
+           data-roles="i v c" style="--accent:#536f7b;--fill:#f6fafb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">实现 ＋ 独立验证 ＋ 交付协调</span>
+        <span class="preview">按真实产物验结果</span>
+      </span>
+      <span class="count">1</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="principle-prove-it-works"><code>principle-prove-it-works</code><span>按真实产物验结果</span></li></ul>
+  </details>
+  <details class="group" id="group-ic"
+           data-roles="i c" style="--accent:#536f7b;--fill:#f6fafb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">实现 ＋ 交付协调</span>
+        <span class="preview">并发写入先分离 · 逐项验证再推进 · 记录可接续的决策证据</span>
+      </span>
+      <span class="count">3</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="principle-separate-before-serializing-shared-state"><code>principle-separate-before-serializing-shared-state</code><span>并发写入先分离</span></li><li class="subcard" data-skill="principle-sequence-verifiable-units"><code>principle-sequence-verifiable-units</code><span>逐项验证再推进</span></li><li class="subcard" data-skill="feitato-record-task-progress"><code>feitato-record-task-progress</code><span>记录可接续的决策证据</span></li></ul>
+  </details>
+  <details class="group exclusive" id="group-c"
+           data-roles="c" style="--accent:#85541e;--fill:#f8eddb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">只给交付协调</span>
+        <span class="preview">校订用户交付文稿 · 检查技术文档结构和措辞</span>
+      </span>
+      <span class="count">2</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list"><li class="subcard" data-skill="feitato-remove-ai-patterns"><code>feitato-remove-ai-patterns</code><span>校订用户交付文稿</span></li><li class="subcard" data-skill="feitato-review-technical-docs"><code>feitato-review-technical-docs</code><span>检查技术文档结构和措辞</span></li></ul>
+  </details>
+  <details class="group" id="group-aivc"
+           data-roles="a i v c" style="--accent:#536f7b;--fill:#f6fafb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">四个 Agent 共用</span>
+        <span class="preview">工单协作 · 控制证据读取与派工量 · 推进已授权的可逆动作</span>
+      </span>
+      <span class="count">3</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feipi-multica-manage-tasks"><code>feipi-multica-manage-tasks</code><span>推进 Multica 工单与角色交接</span></li>
+      <li class="subcard" data-skill="principle-guard-the-context-window"><code>principle-guard-the-context-window</code><span>控制证据读取与派工量</span></li>
+      <li class="subcard" data-skill="principle-never-block-on-the-human"><code>principle-never-block-on-the-human</code><span>推进已授权的可逆动作</span></li>
+    </ul>
+  </details>
+  <h3 class="section-title" id="specialties-heading">专项承接 · 24 项</h3>
+  <details class="group specialist" id="special-analysis"
+           data-roles="a" data-specialty style="--accent:#24704d;--fill:#e6f3e9">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">源码调查与方案比较</span>
+        <span class="preview">需求分析承接</span>
+      </span>
+      <span class="count">3</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-explain-code-flow"><code>feitato-explain-code-flow</code><span>按源码解释运行路径</span></li>
+      <li class="subcard" data-skill="feitato-recall-work-context"><code>feitato-recall-work-context</code><span>从获准历史恢复上下文</span></li>
+      <li class="subcard" data-skill="principle-exhaust-the-design-space"><code>principle-exhaust-the-design-space</code><span>用同条件对比备选方案</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-verification-assets"
+           data-roles="i" data-specialty style="--accent:#285c9b;--fill:#e6eef9">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">验收工具建设与维护</span>
+        <span class="preview">实现承接</span>
+      </span>
+      <span class="count">4</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-create-verification-skill"><code>feitato-create-verification-skill</code><span>建立项目实物验收入口</span></li>
+      <li class="subcard" data-skill="feitato-maintain-verification-skill"><code>feitato-maintain-verification-skill</code><span>维护项目验收地图</span></li>
+      <li class="subcard" data-skill="feitato-create-formal-verification-skill"><code>feitato-create-formal-verification-skill</code><span>建立形式验证入口</span></li>
+      <li class="subcard" data-skill="feitato-maintain-formal-verification-skill"><code>feitato-maintain-formal-verification-skill</code><span>校准已有形式验证</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-engineering-maintenance"
+           data-roles="i" data-specialty style="--accent:#285c9b;--fill:#e6eef9">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">批量工具、重构与防复发</span>
+        <span class="preview">实现承接</span>
+      </span>
+      <span class="count">5</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-prevent-recurring-mistakes"><code>feitato-prevent-recurring-mistakes</code><span>防止重复工程错误</span></li>
+      <li class="subcard" data-skill="principle-build-the-lever"><code>principle-build-the-lever</code><span>将可重复工作做成工具</span></li>
+      <li class="subcard" data-skill="principle-encode-lessons-in-structure"><code>principle-encode-lessons-in-structure</code><span>让结构或检查防止复发</span></li>
+      <li class="subcard" data-skill="principle-migrate-callers-then-delete-legacy-apis"><code>principle-migrate-callers-then-delete-legacy-apis</code><span>验证旧接口退役</span></li>
+      <li class="subcard" data-skill="principle-redesign-from-first-principles"><code>principle-redesign-from-first-principles</code><span>从新需求推导结构</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-comment-review"
+           data-roles="v" data-specialty style="--accent:#694899;--fill:#efe8f8">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">只读注释审查</span>
+        <span class="preview">独立验证承接</span>
+      </span>
+      <span class="count">1</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-review-code-comments"><code>feitato-review-code-comments</code><span>审查注释与约束落点</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-orchestration"
+           data-roles="c" data-specialty style="--accent:#85541e;--fill:#f8eddb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">候选比较与专项派工</span>
+        <span class="preview">交付协调承接</span>
+      </span>
+      <span class="count">3</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-compare-candidates"><code>feitato-compare-candidates</code><span>按证据比较候选</span></li>
+      <li class="subcard" data-skill="feitato-coordinate-parallel-work"><code>feitato-coordinate-parallel-work</code><span>组织并行取证</span></li>
+      <li class="subcard" data-skill="feitato-run-complex-workflow"><code>feitato-run-complex-workflow</code><span>编排大型工程任务</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-workbench-maintenance"
+           data-roles="c" data-specialty style="--accent:#85541e;--fill:#f8eddb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">工作台与规约维护</span>
+        <span class="preview">交付协调承接</span>
+      </span>
+      <span class="count">4</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-capture-working-style"><code>feitato-capture-working-style</code><span>提炼长期工作偏好</span></li>
+      <li class="subcard" data-skill="feitato-configure-role-models"><code>feitato-configure-role-models</code><span>配置宿主角色模型</span></li>
+      <li class="subcard" data-skill="feitato-navigate-feitato"><code>feitato-navigate-feitato</code><span>定位 Feitato 的正确入口</span></li>
+      <li class="subcard" data-skill="feitato-review-instructions"><code>feitato-review-instructions</code><span>审查仓库 Agent 规约</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-recap"
+           data-roles="c" data-specialty style="--accent:#85541e;--fill:#f8eddb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">会话回顾与复盘</span>
+        <span class="preview">交付协调承接</span>
+      </span>
+      <span class="count">3</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-recap-session"><code>feitato-recap-session</code><span>回顾本会话待决事项</span></li>
+      <li class="subcard" data-skill="feitato-recap-session-video"><code>feitato-recap-session-video</code><span>生成带字幕的会话回顾</span></li>
+      <li class="subcard" data-skill="feitato-reflect-session"><code>feitato-reflect-session</code><span>提炼可复用的会话纠偏</span></li>
+    </ul>
+  </details>
+  <details class="group specialist" id="special-mode"
+           data-roles="c" data-specialty style="--accent:#85541e;--fill:#f8eddb">
+    <summary>
+      <span class="card-copy">
+        <span class="group-name">完整模式单独启动</span>
+        <span class="preview">交付协调承接</span>
+      </span>
+      <span class="count">1</span>
+      <span class="chevron" aria-hidden="true"></span>
+    </summary>
+    <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-mode"><code>feitato-mode</code><span>显式启动整套工程模式</span></li>
+    </ul>
+  </details>
+    </section>
+    <section class="right" aria-labelledby="agents-heading">
+      <h2 class="column-title" id="agents-heading">工程 Agent</h2>
+      <div class="agent-list">
+<button type="button" class="agent" data-role="a" aria-pressed="false"
+        style="--accent:#24704d;--fill:#e6f3e9">
+  <strong>需求分析 Agent</strong>
+  <span>日常挂载 10 项 · 专项 3 项</span>
+</button>
+<button type="button" class="agent" data-role="i" aria-pressed="false"
+        style="--accent:#285c9b;--fill:#e6eef9">
+  <strong>实现 Agent</strong>
+  <span>日常挂载 22 项 · 专项 9 项</span>
+</button>
+<button type="button" class="agent" data-role="v" aria-pressed="false"
+        style="--accent:#694899;--fill:#efe8f8">
+  <strong>独立验证 Agent</strong>
+  <span>日常挂载 12 项 · 专项 1 项</span>
+</button>
+<button type="button" class="agent" data-role="c" aria-pressed="false"
+        style="--accent:#85541e;--fill:#f8eddb">
+  <strong>交付协调 Agent</strong>
+  <span>日常挂载 10 项 · 专项 11 项</span>
+</button></div>
+    </section>
+  </div>
+</div></div>
+</main><script>
+const stage = document.querySelector(".stage");
+const frame = document.querySelector(".frame");
+const canvas = document.querySelector(".canvas");
+const svg = canvas.querySelector(".links");
+const buttons = [...canvas.querySelectorAll("[data-role]")];
+const rows = [...canvas.querySelectorAll("details.group")];
+const search = document.querySelector("#skill-search");
+const searchResult = document.querySelector("#search-result");
+const specialtiesHeading = document.querySelector("#specialties-heading");
+const skillRows = rows.map(row => ({ row, skills: [...row.querySelectorAll("[data-skill]")] }));
+const boardWidth = 1220;
+let selected = "";
+let zoom = 1;
+let pending = false;
+let expandedBeforeSearch = null;
+const roleMap = new Map(buttons.map(button => [button.dataset.role, button]));
+const fit = () => Math.min(1.14, (stage.clientWidth - 1) / boardWidth);
+const SVG_NS = "http://www.w3.org/2000/svg";
+function stroke(type, values, role) {
+  const element = document.createElementNS(SVG_NS, type);
+  for (const [name, value] of Object.entries(values)) element.setAttribute(name, String(value));
+  if (role && selected) element.classList.add(role === selected ? "active" : "dim");
+  svg.append(element);
+}
+function relative(rect, origin) {
+  return {left:(rect.left-origin.left)/zoom, right:(rect.right-origin.left)/zoom,
+          middle:(rect.top+rect.height/2-origin.top)/zoom};
+}
+function draw() {
+  pending = false;
+  frame.style.width = boardWidth * zoom + "px";
+  frame.style.height = canvas.offsetHeight * zoom + "px";
+  svg.setAttribute("width", boardWidth);
+  svg.setAttribute("height", canvas.offsetHeight);
+  svg.replaceChildren();
+  const origin = canvas.getBoundingClientRect();
+  const right = new Map(buttons.map(button => {
+    const point = relative(button.getBoundingClientRect(), origin);
+    const color = getComputedStyle(button).getPropertyValue("--accent").trim();
+    return [button.dataset.role, { ...point, color, joint: point.left - 34 }];
+  }));
+  for (const row of rows) {
+    if (row.hidden) continue;
+    const targets = row.dataset.roles.split(" ").filter(Boolean);
+    row.classList.toggle("dim", !!selected && !targets.includes(selected));
+    if (!targets.length) continue;
+    const specialist = row.hasAttribute("data-specialty");
+    const start = relative(row.querySelector("summary").getBoundingClientRect(), origin);
+    const joint = start.right + 39;
+    for (const role of targets) {
+      const dest = right.get(role);
+      const width = dest.joint - joint;
+      const path = "M" + joint + " " + start.middle +
+        " C" + (joint+width*.44) + " " + start.middle + " " +
+        (dest.joint-width*.37) + " " + dest.middle + " " + dest.joint + " " + dest.middle;
+      stroke("path", {d:path, class:"link " + (specialist ? "special" : targets.length === 1 ? "single" : "shared"), stroke:dest.color}, role);
+    }
+    const color = targets.length === 1 ? right.get(targets[0]).color : "#617887";
+    const muted = selected && !targets.includes(selected);
+    stroke("path", {d:"M" + start.right + " " + start.middle + " H" + joint, stroke:color, class:"link" + (specialist ? " special" : "") + (muted ? " dim" : "")});
+    stroke("circle", {cx:joint, cy:start.middle, r:4, fill:color, class:"junction" + (muted?" dim":"")});
+  }
+  for (const [role, dest] of right) {
+    stroke("path", {d:"M"+dest.joint+" "+dest.middle+" H"+dest.left, stroke:dest.color, class:"link"}, role);
+    stroke("circle", {cx:dest.joint,cy:dest.middle,r:4,fill:dest.color,class:"junction"}, role);
+  }
+}
+function schedule() {
+  if (!pending) {
+    pending = true;
+    requestAnimationFrame(draw);
+  }
+}
+function setZoom(value) {
+  zoom = Math.max(.24, Math.min(1.7, value));
+  canvas.style.transform = "scale(" + zoom + ")";
+  schedule();
+}
+function highlight(role) {
+  selected = selected === role ? "" : role;
+  for (const [key, button] of roleMap) {
+    button.setAttribute("aria-pressed", String(selected === key));
+    button.classList.toggle("dim", !!selected && selected !== key);
+  }
+  document.querySelector("#clear").hidden = !selected;
+  schedule();
+}
+function filterSkills() {
+  const term = search.value.trim().toLowerCase();
+  if (term && !expandedBeforeSearch) {
+    expandedBeforeSearch = new Set(rows.filter(row => row.open));
+  }
+  let count = 0;
+  let hasSpecialties = false;
+  for (const { row, skills } of skillRows) {
+    for (const skill of skills) {
+      skill.hidden = !skill.textContent.toLowerCase().includes(term);
+    }
+    const matches = skills.filter(skill => !skill.hidden).length;
+    count += matches;
+    row.hidden = matches === 0;
+    if (term) row.open = !row.hidden;
+    if (!term && expandedBeforeSearch) row.open = expandedBeforeSearch.has(row);
+    if (matches && row.hasAttribute("data-specialty")) hasSpecialties = true;
+  }
+  if (!term) expandedBeforeSearch = null;
+  specialtiesHeading.hidden = !hasSpecialties;
+  searchResult.textContent = term ? (count ? `找到 ${count} 项` : "没有匹配的 Skill") : "";
+  schedule();
+}
+search.addEventListener("input", filterSkills);
+for (const button of buttons) button.addEventListener("click", () => highlight(button.dataset.role));
+for (const row of rows) row.addEventListener("toggle", draw);
+document.querySelector("#collapse").addEventListener("click", () => {
+  for (const row of rows) row.open = false;
+  draw();
+});
+document.querySelector("#clear").addEventListener("click", () => highlight(""));
+document.querySelector("#zoom-out").addEventListener("click", () => setZoom(zoom / 1.24));
+document.querySelector("#zoom-in").addEventListener("click", () => setZoom(zoom * 1.24));
+document.querySelector("#fit").addEventListener("click", () => setZoom(fit()));
+new ResizeObserver(schedule).observe(canvas);
+setZoom(Math.max(.82, fit()));
+</script></body></html>
