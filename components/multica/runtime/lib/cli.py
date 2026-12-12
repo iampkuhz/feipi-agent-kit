@@ -1,6 +1,8 @@
 """Multica 原生命令与显式授权的管理 API。"""
 import json
 import os
+from pathlib import Path
+import re
 import subprocess
 from time import monotonic, sleep
 from urllib.error import HTTPError, URLError
@@ -39,17 +41,25 @@ class Multica:
     def __init__(self, args):
         binary = args.cli or os.environ.get('MULTICA_CLI_PATH') or os.environ.get('MULTICA_CLI_BIN') or 'multica'
         self.command = [binary]
-        if args.profile:
-            self.command.extend(('--profile', args.profile))
+        self.profile = args.profile
+        if self.profile:
+            self.command.extend(('--profile', self.profile))
         self.server = args.server_url
         if self.server:
             self.command.extend(('--server-url', self.server))
-        workspace = select(self('workspace', 'list'), args.workspace, ('id', 'slug', 'name'), '工作区')
-        self.workspace = workspace['id']
+        if os.environ.get('MULTICA_TASK_ID'):
+            workspace = os.environ.get('MULTICA_WORKSPACE_ID')
+            if not workspace or args.workspace != workspace or self.profile or self.server:
+                raise CommandError('后台必须使用本轮注入的工作区及认证')
+            self.workspace = str(UUID(workspace))
+        else:
+            workspace = select(self('workspace', 'list'), args.workspace, ('id', 'slug', 'name'), '工作区')
+            self.workspace = workspace['id']
         self.command.extend(('--workspace-id', self.workspace))
-        self.runtime = select(self('runtime', 'list'), args.runtime, ('id', 'name', 'custom_name'), 'runtime')
-        if self.runtime.get('workspace_id') not in (None, self.workspace):
-            raise CommandError('runtime 不属于目标工作区')
+        if runtime := getattr(args, 'runtime', None):
+            self.runtime = select(self('runtime', 'list'), runtime, ('id', 'name', 'custom_name'), 'runtime')
+            if self.runtime.get('workspace_id') not in (None, self.workspace):
+                raise CommandError('runtime 不属于目标工作区')
 
     def __call__(self, *args, data=None, output=True):
         try:
@@ -58,12 +68,23 @@ class Multica:
             raise CommandError(f'multica {" ".join(args[:2])} 失败：{error}') from error
 
     def admin_token(self):
-        token = os.environ.get('MULTICA_ADMIN_TOKEN')
         url = urlsplit(self.server or '')
-        if not token or url.scheme != 'https' or not url.hostname or url.username or url.path not in ('', '/') or url.query or url.fragment:
-            raise CommandError('管理本机 Skill 禁用项须显式提供 HTTPS --server-url 和 MULTICA_ADMIN_TOKEN')
-        if os.environ.get('MULTICA_TOKEN') or os.environ.get('MULTICA_TASK_ID'):
+        if url.scheme != 'https' or not url.hostname or url.username or url.path not in ('', '/') or url.query or url.fragment:
+            raise CommandError('管理本机 Skill 需要显式指定 HTTPS --server-url')
+        if any(os.environ.get(key) for key in ('MULTICA_TOKEN', 'MULTICA_TASK_ID', 'MULTICA_AGENT_ID', 'MULTICA_DAEMON_PORT')):
             raise CommandError('配置发布须在管理员终端运行')
+        token = os.environ.get('MULTICA_ADMIN_TOKEN')
+        if not token and self.profile and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', self.profile):
+            profile_path = Path.home() / '.multica' / 'profiles' / self.profile / 'config.json'
+            if profile_path.is_file():
+                try:
+                    config = json.loads(profile_path.read_text(encoding='utf-8'))
+                    if config.get('server_url', '').rstrip('/') == self.server.rstrip('/'):
+                        token = config.get('token')
+                except (OSError, ValueError, AttributeError):
+                    raise CommandError('无法使用已选 Multica 登录 profile') from None
+        if not isinstance(token, str) or not token or token.startswith('mat_'):
+            raise CommandError('使用同一服务的已登录管理员 --profile，或提供 MULTICA_ADMIN_TOKEN')
         return token
 
     def admin_request(self, method, path, payload=None):
@@ -87,7 +108,9 @@ class Multica:
         if self.runtime.get('runtime_mode') != 'local' or self.runtime.get('provider') not in ('codex', 'claude'):
             raise CommandError('禁用继承 Skill 需要本地 Codex 或 Claude runtime')
         current = self.admin_request('POST', endpoint)
-        request_id = str(UUID(current['id']))
+        request_id = current['id']
+        if not isinstance(request_id, str) or not re.fullmatch(r'[0-9a-fA-F-]{32,36}', request_id):
+            raise CommandError('Multica 返回无效的本机 Skill 查询 ID')
         deadline = monotonic() + 30
         while current['status'] in ('pending', 'running') and monotonic() < deadline:
             sleep(0.5)
@@ -101,11 +124,16 @@ class Multica:
         self.admin_request('PUT', f'agents/{UUID(agent_id)}/runtime-skills/enabled', payload)
 
 
-def add_target_options(parser):
-    parser.add_argument('--workspace', required=True, help='工作区名称、slug 或 UUID')
-    parser.add_argument('--runtime', required=True, help='runtime 名称或 UUID')
+def add_connection_options(parser):
+    workspace = os.environ.get('MULTICA_WORKSPACE_ID') if os.environ.get('MULTICA_TASK_ID') else None
+    parser.add_argument('--workspace', required=not workspace, default=workspace, help='工作区名称、slug 或 UUID')
     parser.add_argument('--profile', help='原生 CLI 登录 profile')
     parser.add_argument('--cli', help='原生 Multica CLI 路径')
     parser.add_argument('--server-url', help='明确指定 Multica 服务')
-    parser.add_argument('--name-prefix', default='', help='给同一组角色加名前缀')
     parser.add_argument('--preview', action='store_true', help='显示选中的对象和动作')
+
+
+def add_target_options(parser):
+    add_connection_options(parser)
+    parser.add_argument('--runtime', required=True, help='runtime 名称或 UUID')
+    parser.add_argument('--name-prefix', default='', help='给同一组角色加名前缀')

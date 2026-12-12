@@ -59,25 +59,28 @@ Multica 的本机禁用接口覆盖执行机报告的路径。Codex 还会独立
 
 省略可选资源字段时由平台现状决定。安装以原生响应判定成功，失败时按命令名和退出码定位。选择的凭据和目标工作区需属于同一服务。
 
-## 工单验收
+## 原生工程工单
 
-[查看简版工单状态图（draw.io）](workflow-state-machine.drawio)。图中只画八个 Workflow 状态及迁移关系。箭头把执行者和目标的依据放在一起，人工换列统一用图底的规则表示。
-
-默认工程接力中，`next_status_key`、`back_status_key` 和列顺序决定 Multica 给 Agent 的目标提示。`instructions` 和角色指令描述执行条件。处理席判断条件成立后，用 `multica issue status <工单> <目标状态键>` 写入状态。写入成功后，目标列配置了可用的 `handler` 并符合接力条件时，Multica 才向下一席派发。
-
-审阅当前状态迁移时，可对照这些仍待明确的规则。
-
-- 分析席和实现席的退回目标已配置，具体应在什么条件下退回还没有定义。验证席通过后的目标由角色指令和 Workflow 顺序确定，当前未显式设置 `next_status_key`。
-- Multica 会向非终态的处理席提示「无法推进时移入阻塞」。Kit 的分析席在缺需求输入时停在待处理，协调席在待合入等待 CI、审批或合入证据。何时继续等待、何时采用平台的阻塞提示，以及阻塞解除后由谁恢复到哪一棒，当前未统一。
-- 换列后仍须确认接收席和新 Run。接力未启动或 Run 失败后的重试、换席和超时责任未定义。工单进入已取消和停止仍在执行的 Run 属于不同操作。
-- 代码卡由协调席负责核验和结案。资料或只读卡交由项目流程收尾，默认 Workflow 没有定义专门的结案路径。
-
-平台的 PR 自动迁移可在 PR 合入或变更关联时重新判断。它要求工作区和单卡均启用、所有关联 PR 已合入且目标列有效，已结案、分诊中或已在目标列的卡片不会由此迁移。默认工程代码卡由分析席在交给实现席前关闭单卡的 PR 自动迁移。
-
-协调席在合入后运行以下只读检查。命令需要已登录 GitHub CLI，检查 PR 的仓库、目标分支、独立验收绑定的完整 head 及当前远端分支的合入提交可达性。核对成功后由协调席发回执并迁移状态。Multica 的 Workflow 负责状态和派发，其原生状态迁移没有执行本命令的服务端条件。
+用原生属性保存交付仓库和目标分支。建卡参数省略分支时，读取 GitHub 仓库默认分支。创建请求会同时填入属性并关闭单卡的 PR 自动结卡。默认先登记在 Backlog，输入与验收明确且需要自动开工时传 `--start`。
 
 ```bash
-./workbench multica verify merge --repo "$repo" --pr "$pr" --base "$base" --head "$reviewed_head"
+./workbench multica issue configure --workspace "$workspace" --profile "$profile"
+./workbench multica issue create --workspace "$workspace" --profile "$profile" \
+  --project "$project_id" --repo "$repo" --title "$title" --description-file "$issue_body" --start
 ```
 
-运行本机回归用 `python3 -m unittest discover -s components/multica/tests -p 'test_*.py'`。真实 Agent 工单用独立仓库、工作区资源和角色组，验证实际 Skill 加载、默认主干、指定开发分支及仅推候选停留在未完成状态。
+发布角色前，先运行 `./workbench multica skill apply --workspace "$workspace" --profile "$profile"`。命令打包声明中的 UTF-8 内容，读回验证每个发布包，重复应用跳过相同内容。角色发布可以通过 `--profile` 使用同一 HTTPS 服务上已登录的管理员身份，或使用 `MULTICA_ADMIN_TOKEN`。Kit 专用角色可以通过 `--name-prefix Kit` 与消费项目的现有共享角色隔离，应用 Workflow 时沿用该前缀。
+
+## 工单验收
+
+验证席复验通过后运行 `workbench multica issue review "$issue" --repo "$repo" --pr "$pr" --head "$reviewed_head"`。命令核对真实 PR 的目标和 head，将独立回执写入原生工单字段，读回后推进待合入。回执能用于本地执行机负责 Git 访问的项目，GitHub App 同步 PR 时还可在工单侧栏看到它。
+
+协调席在合入后运行工程结卡命令。它核对真实项目 Workflow、待合入状态、单卡的 PR 自动结卡开关、独立验收回执、目标分支和实际合入可达性，再写入 Done 并读回。绑定原生工单的执行席使用本轮注入身份，GitHub 读回需要可用的 GitHub CLI 身份。
+
+```bash
+"$kit/workbench" multica issue close "$issue" --repo "$repo" --pr "$pr" --head "$reviewed_head"
+```
+
+未保存结构化目标的旧卡传分析席确认的 `--base`。只核对 GitHub 的事实时运行 `workbench multica verify merge`。Multica 自身仍允许有权限的成员手工迁移状态。
+
+运行本机回归用 `python3 -m unittest discover -s components/multica/tests -p 'test_*.py'`。真实验收使用独立仓库和试验项目，分别验证默认主干、指定开发分支及仅推候选停留在未完成状态。

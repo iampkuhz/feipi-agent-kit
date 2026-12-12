@@ -17,13 +17,14 @@
   {
     "status_key": "in_review",
     "handler": {"type": "agent", "id": "feitato-verifier"},
-    "instructions": "独立检查实际候选和 PR 目标。代码验收通过后按 Workflow 状态表推进到「待合入」的实际状态键；缺陷退回实现，缺外部条件则记录阻塞。",
+    "instructions": "独立检查实际候选和 PR 目标。代码验收通过后用 workbench multica issue review 写入验收回执并接力待合入；缺陷退回实现，缺外部条件则记录阻塞。",
+    "next_status_key": "engineering_merge_ready",
     "back_status_key": "in_progress"
   },
   {
-    "new_status": {"name": "待合入", "category": "started"},
+    "new_status": {"key": "engineering_merge_ready", "name": "待合入", "category": "started", "color": "#6366f1"},
     "handler": {"type": "agent", "id": "feitato-coordinator"},
-    "instructions": "按已审卡片目标及项目门禁推进原 PR。通过 workbench multica verify merge 检查才原生结卡。本轮只推候选、缺合入证据或 PR 目标不符时保留未完成状态。",
+    "instructions": "按已审卡片目标及项目门禁推进原 PR。用 workbench multica issue close 读取工单目标和已验 head，核实实际合入后原生结卡。本轮只推候选、缺合入证据或 PR 目标不符时保留未完成状态。",
     "next_status_key": "done",
     "back_status_key": "in_review"
   },

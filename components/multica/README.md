@@ -4,6 +4,8 @@
 
 | 命令 | 职责 |
 | --- | --- |
+| `./workbench multica skill apply` | 发布并读回 Kit 声明的工作区 Skill |
+| `./workbench multica issue configure/create/review/close` | 安装工程字段、一次建卡并关掉 PR 自动结卡、按合入证据结卡 |
 | `./workbench multica agent apply` | 按逐角色声明配置指定 runtime 的 Agent、工作区 Skill 和其他已声明能力 |
 | `./workbench multica workflow apply` | 应用 Workflow 声明，可绑定指定项目 |
 | `./workbench multica verify merge` | 只读检查 GitHub PR 的目标、已验 head 与实际合入提交 |

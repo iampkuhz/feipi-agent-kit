@@ -15,8 +15,10 @@ if Path(sys.argv[0]).name == 'gh':
         response = state['pr']
     elif '/git/ref/' in endpoint:
         response = {'object': {'sha': state['tip']}}
-    else:
+    elif '/compare/' in endpoint:
         response = {'status': state['comparison']}
+    else:
+        response = {'full_name': 'owner/repo', 'default_branch': 'main'}
     print(json.dumps(response))
     sys.exit(0)
 
@@ -60,8 +62,35 @@ elif args[:3] == ['agent', 'skills', 'set']:
     agents[args[3]]['skills'] = [{'id': value, 'enabled': True}
                                for value in args[4].split('=', 1)[1].split(',') if value]
     state['writes'].append(['skills', args[3]])
+elif command == ('issue', 'create'):
+    assert args[args.index('--pr-auto-complete')+1] == 'off'
+    assert sys.stdin.read().strip()
+    properties = dict(args[i+1].split('=', 1) for i,v in enumerate(args) if v=='--property')
+    response = {'id': 'issue-id', 'workspace_id': workspace, 'identifier': 'T-1',
+                'project_id': args[args.index('--project')+1],
+                'status': args[args.index('--status')+1], 'properties': properties}
+    state['issue'] = response
+    state['writes'].append(['create-issue', properties])
+elif command == ('issue', 'get'):
+    response = state['issue']
+elif args[:3] == ['issue', 'property', 'set']:
+    state['issue']['properties'][args[args.index('--name')+1]]=args[args.index('--value')+1]
+elif args[:3] == ['issue', 'property', 'list']:
+    response = [{'name': key, 'type': 'text', 'value': value} for key, value in state['issue']['properties'].items()]
+elif command == ('issue', 'pull-requests'):
+    response = {'auto_complete': {'issue_disabled': True}, 'pull_requests': [
+        {'repo_owner': 'owner', 'repo_name': 'repo', 'number': 9, 'provider': 'github'}]}
+elif command == ('issue', 'status'):
+    state['issue']['status'] = args[3]
+    state['writes'].append(['status', args[3]])
+    response = state['issue']
+elif args[:3] == ['project', 'workflow', 'get']:
+    response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
+                                       {'status_key': 'started_2', 'next_status_key': 'done'}]}}
 elif command == ('project', 'get'):
     response = {'id': args[2], 'workspace_id': workspace}
+elif command == ('issue-status', 'list'):
+    response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}]
 elif command == ('workflow', 'list'):
     response = list(state['workflows'].values())
 elif command in (('workflow', 'create'), ('workflow', 'update')):

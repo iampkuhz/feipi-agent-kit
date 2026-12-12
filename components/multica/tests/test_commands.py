@@ -125,6 +125,34 @@ class WorkbenchMultica(unittest.TestCase):
         self.invoke(*args, expected=1)
         self.assertEqual(self.state(), state)
 
+    def test_issue_is_created_with_default_or_explicit_branch_and_only_verified_pr_closes_it(self):
+        description = self.directory / 'issue.md'
+        description.write_text('## 验收\n核对候选提交。', encoding='utf-8')
+        target = ['--workspace', '试点', '--cli', str(self.cli)]
+        create = ['issue', 'create', *target, '--project', PROJECT, '--repo', 'owner/repo',
+                  '--title', '试验代码卡', '--description-file', str(description)]
+        self.assertEqual(json.loads(self.invoke(*create))['base'], 'main')
+        self.assertEqual(json.loads(self.invoke(*create, '--base', 'develop'))['base'], 'develop')
+        state = self.state()
+        state['issue']['status'] = 'in_review'
+        self.save(state)
+        delivery = [*target, 'T-1', '--repo', 'owner/repo', '--pr', '9', '--head', HEAD]
+        self.invoke('issue', 'review', *delivery, expected=1)
+        self.assertEqual(self.state(), state)
+        state['pr']['base']['ref'] = 'develop'
+        state['pr']['state'] = 'open'
+        state['pr']['merged'] = False
+        self.save(state)
+        self.assertEqual(json.loads(self.invoke('issue', 'review', *delivery))['status'], 'started_2')
+        state = self.state()
+        close = ['issue', 'close', *delivery]
+        self.invoke(*close, expected=1)
+        self.assertEqual(self.state(), state)
+        state['pr']['merged'] = True
+        self.save(state)
+        self.assertEqual(json.loads(self.invoke(*close))['status'], 'done')
+        self.assertEqual(self.state()['issue']['status'], 'done')
+
     def test_verify_merge_checks_expected_head_base_and_actual_landing(self):
         args = ['verify', 'merge', '--repo', 'owner/repo', '--pr', '9', '--head', HEAD]
         self.assertEqual(json.loads(self.invoke(*args, '--base', 'main'))['merge_commit'], MERGE)
