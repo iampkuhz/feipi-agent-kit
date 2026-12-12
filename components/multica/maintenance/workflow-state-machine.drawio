@@ -1,185 +1,111 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mxfile host="localhost" compressed="false">
-  <diagram id="page1" name="Multica 工单状态机 · 手机竖版">
+  <diagram id="page1" name="Multica 卡片状态与迁移">
     <mxGraphModel grid="1" page="0" background="#ffffff">
       <root>
         <mxCell id="0" />
         <mxCell id="1" parent="0" />
-        <mxCell id="heading" value="Multica 工单状态机" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=none;strokeColor=none;align=left;spacingLeft=2;fontSize=30;fontStyle=1;" vertex="1" parent="1">
-          <mxGeometry x="16" y="16" width="528" height="54" as="geometry" />
+        <mxCell id="heading" value="Multica 卡片状态" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=none;strokeColor=none;align=left;spacingLeft=2;fontSize=27;fontStyle=1;" vertex="1" parent="1">
+          <mxGeometry x="18" y="14" width="520" height="43" as="geometry" />
         </mxCell>
-        <mxCell id="subtitle" value="默认工程流程 · 8 个状态&#10;蓝线：工程接力  棕线：退回&#10;紫线：人工或平台路径" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F1F6FA;strokeColor=#C9D6E2;spacingLeft=12;align=left;fontSize=18;" vertex="1" parent="1">
-          <mxGeometry x="16" y="79" width="528" height="83" as="geometry" />
+        <mxCell id="subtitle" value="Workflow 的 next / back 提示目标列&#10;Agent 用 multica issue status 写入状态&#10;符合条件时按目标列 handler 派发" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F2F6F9;strokeColor=#CBD7E4;align=left;spacingLeft=10;fontSize=16;" vertex="1" parent="1">
+          <mxGeometry x="18" y="61" width="520" height="74" as="geometry" />
         </mxCell>
-        <mxCell id="create" value="建卡入口" style="ellipse;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EAF2FC;strokeColor=#647D9D;fontSize=20;fontStyle=1;" vertex="1" parent="1">
-          <mxGeometry x="198" y="193" width="144" height="54" as="geometry" />
+        <mxCell id="backlog" value="待排期&#10;backlog" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E9F1FD;strokeColor=#687F9D;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="190" y="150" width="172" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="backlog" value="待排期&#10;backlog · 待启动" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F1FC;strokeColor=#687F9D;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="365" width="200" height="74" as="geometry" />
+        <mxCell id="todo" value="待处理 · 分析席&#10;todo" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E9F1FD;strokeColor=#687F9D;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="190" y="258" width="172" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="todo" value="待处理 · 分析席&#10;todo" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F1FC;strokeColor=#687F9D;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="608" width="200" height="74" as="geometry" />
+        <mxCell id="in_progress" value="进行中 · 实现席&#10;in_progress" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E9F1FD;strokeColor=#687F9D;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="190" y="366" width="172" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="in_progress" value="进行中 · 实现席&#10;in_progress" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F1FC;strokeColor=#687F9D;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="833" width="200" height="74" as="geometry" />
+        <mxCell id="in_review" value="审核中 · 验证席&#10;in_review" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E9F1FD;strokeColor=#687F9D;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="190" y="474" width="172" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="in_review" value="审核中 · 验证席&#10;in_review" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F1FC;strokeColor=#687F9D;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="1058" width="200" height="74" as="geometry" />
+        <mxCell id="merge" value="待合入 · 协调席&#10;状态键由平台分配" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E9F1FD;strokeColor=#687F9D;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="190" y="582" width="172" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="merge" value="待合入 · 协调席&#10;平台生成状态键" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F1FC;strokeColor=#687F9D;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="1283" width="200" height="74" as="geometry" />
+        <mxCell id="done" value="已完成&#10;done" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F7EC;strokeColor=#3E8857;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="190" y="690" width="172" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="done" value="已完成 · 工单结案&#10;done" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#E8F7EC;strokeColor=#3E8857;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="1508" width="200" height="74" as="geometry" />
+        <mxCell id="cancelled" value="已取消 · 人工选列&#10;cancelled" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EDF0F5;strokeColor=#747B89;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="22" y="787" width="180" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="blocked" value="阻塞 · 无接力&#10;blocked" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#FFF3D8;strokeColor=#916C2A;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="1733" width="200" height="74" as="geometry" />
+        <mxCell id="blocked" value="阻塞 · 人工恢复&#10;blocked" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#FFF3D8;strokeColor=#8C6427;fontSize=17;strokeWidth=1.4;" vertex="1" parent="1">
+          <mxGeometry x="367" y="787" width="171" height="55" as="geometry" />
         </mxCell>
-        <mxCell id="cancelled" value="已取消 · 工单状态&#10;cancelled" style="rounded=1;whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EEF0F5;strokeColor=#747B89;fontSize=19;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="2200" width="200" height="74" as="geometry" />
+        <mxCell id="manual" value="人工迁移　现态 → 任一其他已列状态&#10;包括取消、重开、解除阻塞后选择恢复列" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F2F6F9;strokeColor=#CBD7E4;align=left;spacingLeft=10;fontSize=16;" vertex="1" parent="1">
+          <mxGeometry x="18" y="854" width="520" height="58" as="geometry" />
         </mxCell>
-        <mxCell id="manual" value="有权成员选择列&#10;可恢复、取消或重开" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="1958" width="200" height="88" as="geometry" />
-        </mxCell>
-        <mxCell id="pr_section" value="平台 PR 事件（工程代码卡应关闭）" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EDF1F9;strokeColor=none;align=left;spacingLeft=9;fontSize=22;fontStyle=1;" vertex="1" parent="1">
-          <mxGeometry x="16" y="2315" width="528" height="52" as="geometry" />
-        </mxCell>
-        <mxCell id="pr_event" value="PR 合入或关联变化" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="2403" width="200" height="68" as="geometry" />
-        </mxCell>
-        <mxCell id="pr_target" value="工作区配置的目标列&#10;常见设置为 Done" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F3EFFC;strokeColor=#8777A5;fontSize=18;strokeWidth=1.5;" vertex="1" parent="1">
-          <mxGeometry x="170" y="2645" width="200" height="74" as="geometry" />
-        </mxCell>
-        <mxCell id="review_section" value="审阅时请核对这四处" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#EDF1F9;strokeColor=none;align=left;spacingLeft=9;fontSize=22;fontStyle=1;" vertex="1" parent="1">
-          <mxGeometry x="16" y="2760" width="528" height="52" as="geometry" />
-        </mxCell>
-        <mxCell id="hold" value="待合入卡住时&#10;协调席等待 CI／审批／合入证据。&#10;等待多久、何时转阻塞或升级，尚未规定。" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F1F6FA;strokeColor=#C9D6E2;spacingLeft=12;align=left;fontSize=18;" vertex="1" parent="1">
-          <mxGeometry x="16" y="2820" width="528" height="104" as="geometry" />
-        </mxCell>
-        <mxCell id="close_gate" value="代码卡如何结案&#10;协调席确认目标分支、已验 head 和合入事实。&#10;资料／只读卡的专门结案路径尚未定义。" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F1F6FA;strokeColor=#C9D6E2;spacingLeft=12;align=left;fontSize=18;" vertex="1" parent="1">
-          <mxGeometry x="16" y="2939" width="528" height="104" as="geometry" />
-        </mxCell>
-        <mxCell id="manual_note" value="阻塞恢复和重开&#10;当前由有权限的人手动选目标状态。&#10;谁负责恢复、恢复到哪一棒，尚未规定。" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F1F6FA;strokeColor=#C9D6E2;spacingLeft=12;align=left;fontSize=18;" vertex="1" parent="1">
-          <mxGeometry x="16" y="3058" width="528" height="104" as="geometry" />
-        </mxCell>
-        <mxCell id="run_note" value="状态变更和接力启动&#10;换列后仍需确认接收席和新 Run。&#10;未启动或 Run 失败后的重试责任尚未规定。" style="whiteSpace=wrap;html=0;fontFamily=Noto Sans CJK SC;fontSize=16;fontColor=#172B4D;strokeColor=#64748B;fillColor=#E8F1FC;spacing=8;fillColor=#F1F6FA;strokeColor=#C9D6E2;spacingLeft=12;align=left;fontSize=18;" vertex="1" parent="1">
-          <mxGeometry x="16" y="3177" width="528" height="104" as="geometry" />
-        </mxCell>
-        <mxCell id="record" value="建卡人&#10;仅登记，选待排期" edge="1" parent="1" source="create" target="backlog" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="schedule" value="有权成员&#10;批准启动、手动换列" edge="1" parent="1" source="backlog" target="todo" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#5F4D87;fontColor=#5F4D87;fontSize=16;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="-101.0" y="1.0" as="offset" />
+            <mxPoint x="123.0" y="-2.0" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="activate" value="建卡人&#10;建卡选待处理&#10;未指定负责人" edge="1" parent="1" source="create" target="todo" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=1;exitY=0.5;exitDx=0;exitDy=0;entryX=1;entryY=0.31;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="approve" value="分析席 · 需求审清&#10;next_status_key" edge="1" parent="1" source="todo" target="in_progress" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#285D9E;fontColor=#285D9E;fontSize=16;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" y="0" as="geometry">
+            <mxPoint x="131.0" y="-2.0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="candidate" value="实现席 · 完成交付回执&#10;next_status_key" edge="1" parent="1" source="in_progress" target="in_review" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#285D9E;fontColor=#285D9E;fontSize=16;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" y="0" as="geometry">
+            <mxPoint x="131.0" y="-2.0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="verified" value="验证席 · 独立验收通过&#10;未设 next，按列序与角色指令" edge="1" parent="1" source="in_review" target="merge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#285D9E;fontColor=#285D9E;fontSize=16;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" y="0" as="geometry">
+            <mxPoint x="131.0" y="-2.0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="landed" value="协调席 · 结案核验通过&#10;next_status_key" edge="1" parent="1" source="merge" target="done" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#285D9E;fontColor=#285D9E;fontSize=16;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
+          <mxGeometry relative="1" y="0" as="geometry">
+            <mxPoint x="131.0" y="-2.0" as="offset" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="defer" value="分析席 · 退回判据未定&#10;back_status_key" edge="1" parent="1" source="todo" target="backlog" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#8A4A1C;fontColor=#8A4A1C;fontSize=16;exitX=0;exitY=0.29;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
             <Array as="points">
-              <mxPoint x="539" y="220" />
-              <mxPoint x="539" y="631" />
+              <mxPoint x="29" y="274.82" />
+              <mxPoint x="29" y="190.6" />
             </Array>
-            <mxPoint x="-79.0" y="-133.50000532544362" as="offset" />
+            <mxPoint x="88.0" y="-1.7099999999999795" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="schedule" value="有权成员&#10;批准开工，移入待处理" edge="1" parent="1" source="backlog" target="todo" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#275DA3;fontColor=#275DA3;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="140.0" y="-0.5" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="approve" value="分析席&#10;范围、验收、分支确认&#10;关闭 PR 自动结卡并交接" edge="1" parent="1" source="todo" target="in_progress" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#275DA3;fontColor=#275DA3;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="140.0" y="1.5" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="candidate" value="实现席&#10;候选可取回，PR 与自测齐备&#10;发回执，释放写入范围" edge="1" parent="1" source="in_progress" target="in_review" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#275DA3;fontColor=#275DA3;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="140.0" y="2.5" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="verified" value="验证席&#10;独立复验已验 head 通过&#10;提交证据，推进待合入" edge="1" parent="1" source="in_review" target="merge" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#275DA3;fontColor=#275DA3;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="140.0" y="2.5" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="landed" value="协调席&#10;核对已验 head 与 PR 目标&#10;目标分支实际合入后结卡" edge="1" parent="1" source="merge" target="done" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#275DA3;fontColor=#275DA3;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="140.0" y="3.5" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="defer" value="分析席&#10;决定退回排期&#10;具体判据待定" edge="1" parent="1" source="todo" target="backlog" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#92501E;fontColor=#92501E;fontSize=17;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.72;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="reclarify" value="实现席 · 退回判据未定&#10;back_status_key" edge="1" parent="1" source="in_progress" target="todo" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#8A4A1C;fontColor=#8A4A1C;fontSize=16;exitX=0;exitY=0.29;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
             <Array as="points">
-              <mxPoint x="38" y="633.9" />
-              <mxPoint x="38" y="418.28" />
+              <mxPoint x="29" y="382.82" />
+              <mxPoint x="29" y="298.6" />
             </Array>
-            <mxPoint x="96.0" y="-4.089999999999918" as="offset" />
+            <mxPoint x="88.0" y="-1.7100000000000364" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="reclarify" value="实现席&#10;退回重新澄清&#10;具体判据待定" edge="1" parent="1" source="in_progress" target="todo" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#92501E;fontColor=#92501E;fontSize=17;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.72;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="rework" value="验证席 · 验收失败&#10;back_status_key" edge="1" parent="1" source="in_review" target="in_progress" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#8A4A1C;fontColor=#8A4A1C;fontSize=16;exitX=0;exitY=0.29;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
             <Array as="points">
-              <mxPoint x="38" y="858.9" />
-              <mxPoint x="38" y="661.28" />
+              <mxPoint x="29" y="490.82" />
+              <mxPoint x="29" y="406.6" />
             </Array>
-            <mxPoint x="96.0" y="-9.089999999999918" as="offset" />
+            <mxPoint x="88.0" y="-1.7100000000000364" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="rework" value="验证席&#10;验收失败或发现缺陷&#10;退回实现" edge="1" parent="1" source="in_review" target="in_progress" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#92501E;fontColor=#92501E;fontSize=17;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.72;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="revalidate" value="协调席 · 候选变化&#10;back_status_key" edge="1" parent="1" source="merge" target="in_review" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#8A4A1C;fontColor=#8A4A1C;fontSize=16;exitX=0;exitY=0.29;exitDx=0;exitDy=0;entryX=0;entryY=0.7;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
             <Array as="points">
-              <mxPoint x="38" y="1083.9" />
-              <mxPoint x="38" y="886.28" />
+              <mxPoint x="29" y="598.82" />
+              <mxPoint x="29" y="514.6" />
             </Array>
-            <mxPoint x="96.0" y="-9.090000000000032" as="offset" />
+            <mxPoint x="88.0" y="-1.7100000000000364" as="offset" />
           </mxGeometry>
         </mxCell>
-        <mxCell id="revalidate" value="协调席&#10;候选已变，要求重验&#10;退回审核" edge="1" parent="1" source="merge" target="in_review" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#92501E;fontColor=#92501E;fontSize=17;exitX=0;exitY=0.35;exitDx=0;exitDy=0;entryX=0;entryY=0.72;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
+        <mxCell id="failure" value="验证席 · 缺外部条件&#10;步骤指令 + 平台提示" edge="1" parent="1" source="in_review" target="blocked" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=1.8;strokeColor=#704F83;fontColor=#704F83;fontSize=16;exitX=1;exitY=0.7;exitDx=0;exitDy=0;entryX=1;entryY=0.41;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
           <mxGeometry relative="1" y="0" as="geometry">
             <Array as="points">
-              <mxPoint x="38" y="1308.9" />
-              <mxPoint x="38" y="1111.28" />
+              <mxPoint x="548" y="514.6" />
+              <mxPoint x="548" y="809.55" />
             </Array>
-            <mxPoint x="96.0" y="-9.090000000000146" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="failure" value="验证席&#10;缺外部先决条件&#10;记录阻塞并移卡" edge="1" parent="1" source="in_review" target="blocked" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=1;exitY=0.71;exitDx=0;exitDy=0;entryX=1;entryY=0.47;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <Array as="points">
-              <mxPoint x="538" y="1110.54" />
-              <mxPoint x="538" y="1767.78" />
-            </Array>
-            <mxPoint x="-103.0" y="223.84000000000015" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="resume" value="有权成员&#10;确认阻塞解除&#10;手动选恢复列" edge="1" parent="1" source="blocked" target="manual" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="139.0" y="0.5" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="cancel" value="有权成员&#10;决定终止工单&#10;手动移入已取消" edge="1" parent="1" source="manual" target="cancelled" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="139.0" y="2.0" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="reopen_done" value="有权成员&#10;决定重开已完工单&#10;手动选择目标列" edge="1" parent="1" source="done" target="manual" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0;exitY=0.6;exitDx=0;exitDy=0;entryX=0;entryY=0.25;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <Array as="points">
-              <mxPoint x="39" y="1552.4" />
-              <mxPoint x="39" y="1980" />
-            </Array>
-            <mxPoint x="84.0" y="-108.20000000000005" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="reopen_cancelled" value="有权成员&#10;决定重开已取消工单&#10;手动选择目标列" edge="1" parent="1" source="cancelled" target="manual" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0;exitY=0.46;exitDx=0;exitDy=0;entryX=0;entryY=0.75;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <Array as="points">
-              <mxPoint x="39" y="2234.04" />
-              <mxPoint x="39" y="2024" />
-            </Array>
-            <mxPoint x="93.0" y="13.980000000000018" as="offset" />
-          </mxGeometry>
-        </mxCell>
-        <mxCell id="webhook" value="Multica 重新评估关联 PR&#10;全部关联 PR 已合入&#10;两级开关启用，目标列有效&#10;未结案、非分诊、未到目标" edge="1" parent="1" source="pr_event" target="pr_target" style="edgeStyle=orthogonalEdgeStyle;rounded=0;html=0;endArrow=block;fontFamily=Noto Sans CJK SC;fontSize=14;labelBackgroundColor=#FFFFFF;edgeStyle=segmentEdgeStyle;strokeWidth=2;strokeColor=#665092;fontColor=#665092;fontSize=17;exitX=0.5;exitY=1;exitDx=0;exitDy=0;entryX=0.5;entryY=0;entryDx=0;entryDy=0;dashed=1;dashPattern=6 4;">
-          <mxGeometry relative="1" y="0" as="geometry">
-            <mxPoint x="139.0" y="0.0" as="offset" />
+            <mxPoint x="-90.0" y="188.92499999999995" as="offset" />
           </mxGeometry>
         </mxCell>
       </root>
