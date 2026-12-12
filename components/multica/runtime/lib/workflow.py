@@ -46,6 +46,7 @@ def step_settings(steps):
 
 def apply_workflow(client, agents, workflows):
     name = 'Feipi Agent Kit · 原生审查与交付'
+    description = 'Kit 工程四席通过原生状态接力，按工单协作 Skill 核实交付目标和合入证据。'
     steps = workflow_steps()
     for step in steps:
         if handler := step.get('handler'):
@@ -55,19 +56,24 @@ def apply_workflow(client, agents, workflows):
     current = select(rows, name, ('name',), 'Workflow') if rows else None
     if current and current.get('is_default'):
         raise CommandError('工程 Workflow 不得覆盖平台 Default')
-    if current and step_settings(client('workflow', 'get', current['id'])['steps']) == step_settings(steps):
-        print(f'工程 Workflow 已同步：{name}（{current["id"]}）')
-        return
+    if current:
+        saved = client('workflow', 'get', current['id'])
+        if saved.get('description') == description and step_settings(saved['steps']) == step_settings(steps):
+            print(f'工程 Workflow 已同步：{name}（{current["id"]}）')
+            return
     with TemporaryDirectory(prefix='multica-workflow-') as directory:
         path = Path(directory) / 'steps.json'
         path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
         if current:
             workflow_id = current['id']
-            client('workflow', 'update', workflow_id, '--steps-file', str(path), output=False)
+            client('workflow', 'update', workflow_id, '--description', description,
+                   '--steps-file', str(path), output=False)
         else:
-            created = client('workflow', 'create', '--name', name, '--steps-file', str(path))
+            created = client('workflow', 'create', '--name', name, '--description', description,
+                             '--steps-file', str(path))
             workflow_id = str(UUID(created['id']))
     saved = client('workflow', 'get', workflow_id)
-    if saved['workspace_id'] != client.workspace or step_settings(saved['steps']) != step_settings(steps):
+    if (saved['workspace_id'] != client.workspace or saved.get('description') != description
+            or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError('工程 Workflow 读回结果与声明不符')
     print(f'工程 Workflow 已应用：{name}（{workflow_id}）')

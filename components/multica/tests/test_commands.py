@@ -77,6 +77,12 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply')
         self.assertEqual(self.state(), first)
 
+        drifted = self.state()
+        drifted['workflows'][workflow['id']]['description'] = '旧 Workflow 说明'
+        self.save(drifted)
+        self.apply('apply')
+        self.assertEqual(self.state()['workflows'], first['workflows'])
+
     def test_apply_updates_field_description_without_recreating_the_field(self):
         state = self.state()
         state['properties']['工程交付分支'] = {

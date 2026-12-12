@@ -118,6 +118,7 @@ elif command in (('workflow', 'create'), ('workflow', 'update')):
     response = state['workflows'].setdefault(workflow_id, {'id': workflow_id, 'workspace_id': workspace})
     if command[1] == 'create':
         response['name'] = args[args.index('--name')+1]
+    response['description'] = args[args.index('--description') + 1]
     response['steps'] = json.loads(Path(args[args.index('--steps-file')+1]).read_text())
     state['writes'].append([command[1] + '-workflow', workflow_id])
 else:
