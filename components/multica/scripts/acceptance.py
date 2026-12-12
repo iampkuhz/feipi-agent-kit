@@ -9,7 +9,7 @@ from adaptation import STATE, AdaptError, cli, digest, machine, private_write, r
 import work
 
 INDEX = STATE / 'acceptance-fixture.json'
-PROBE_AGENTS = ('codex-builder', 'litellm-coder', 'qoder-worker')
+PROBE_AGENTS = ('codex-builder',)
 
 
 def active_agents():
@@ -31,13 +31,11 @@ def active_agents():
 
 PROBE = '''import hashlib,json,os,pathlib,sys
 key=sys.argv[1]
-assert key in ['codex-builder','litellm-coder','qoder-worker']
+assert key == 'codex-builder'
 keys=['MULTICA_TOKEN','MULTICA_TASK_ID','MULTICA_AGENT_ID','MULTICA_WORKSPACE_ID','MULTICA_SERVER_URL']
 report={'agent_key':key,'cwd':str(pathlib.Path.cwd().resolve()),'task_contract':{k:bool(os.getenv(k)) for k in keys},'task_id':os.getenv('MULTICA_TASK_ID'),'agent_id':os.getenv('MULTICA_AGENT_ID'),'workspace_id':os.getenv('MULTICA_WORKSPACE_ID'),'probe_sha256':hashlib.sha256(pathlib.Path(__file__).read_bytes()).hexdigest(),'token_kind':'task' if os.getenv('MULTICA_TOKEN','').startswith('mat_') else 'invalid','mcp_actual_call':'not-tested','calculation':sum([2,3])}
 assert all(report['task_contract'].values()) and report['token_kind']=='task'
 assert report['calculation']==5
-if key=='litellm-coder':
- p=pathlib.Path(os.environ['OPENCLAW_CONFIG_PATH']); c=json.loads(p.read_text()); report['openclaw']={'channels':sorted(c.get('channels',{})),'mcp_names':sorted(c.get('mcp',{}).get('servers',{})),'selector':c.get('agents',{}).get('entries',{}).get('litellm-coder',{}).get('model'), 'state_dir':os.getenv('OPENCLAW_STATE_DIR')}
 pathlib.Path(key+'.json').write_text(json.dumps(report,ensure_ascii=False,indent=2)+'\\n')
 print('probe passed: '+key)
 '''
@@ -161,7 +159,7 @@ def passed(value):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=['prepare','start','check'])
-    p.add_argument('--agent',choices=['codex-builder','litellm-coder','qoder-worker'])
+    p.add_argument('--agent',choices=PROBE_AGENTS)
     p.add_argument('--request-id',help='start 必填，同一次派发重试保持不变')
     p.add_argument('--save',action='store_true',help='check 时保存本次环境与逐项结果，不把部分通过写成全通过')
     a=p.parse_args()

@@ -1,0 +1,33 @@
+[
+  {"status_key": "backlog"},
+  {
+    "status_key": "todo",
+    "handler": {"type": "agent", "id": "feitato-analyst"},
+    "instructions": "用 feipi-multica-manage-tasks 的 templates/task.md 审清问题、范围、验收和交付目标。记录实际仓库与 PR 目标后发普通回执并推进到 in_progress。",
+    "next_status_key": "in_progress",
+    "back_status_key": "backlog"
+  },
+  {
+    "status_key": "in_progress",
+    "handler": {"type": "agent", "id": "codex-builder"},
+    "instructions": "按已审需求实现和自测。代码交付要有可取回的候选与项目授权的 PR，记录验证并释放写域后推进到 in_review。",
+    "next_status_key": "in_review",
+    "back_status_key": "todo"
+  },
+  {
+    "status_key": "in_review",
+    "handler": {"type": "agent", "id": "feitato-verifier"},
+    "instructions": "独立检查实际候选和 PR 目标。代码验收通过后按 Workflow 状态表推进到「待合入」的实际状态键；缺陷退回实现，缺外部条件则记录阻塞。",
+    "back_status_key": "in_progress"
+  },
+  {
+    "new_status": {"name": "待合入", "category": "started"},
+    "handler": {"type": "agent", "id": "feitato-coordinator"},
+    "instructions": "按已审卡片目标及项目门禁推进原 PR。通过协调席的合入核对才原生结卡。本轮只推候选、缺合入证据或 PR 目标不符时保留未完成状态。",
+    "next_status_key": "done",
+    "back_status_key": "in_review"
+  },
+  {"status_key": "blocked"},
+  {"status_key": "done"},
+  {"status_key": "cancelled"}
+]

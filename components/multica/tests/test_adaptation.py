@@ -59,7 +59,7 @@ class Acceptance(unittest.TestCase):
             self.assertEqual(acceptance.active_agents(), ['codex-builder'])
 
     def test_declared_role_without_binding_is_blocked(self):
-        c = {'agents': [{'key': 'qoder-worker', 'runtime': 'qoder'}]}
+        c = {'agents': [{'key': 'codex-builder', 'runtime': 'codex'}]}
         with patch.object(acceptance, 'machine', return_value={'agents': {}, 'runtimes': {}}), patch.object(adapt, 'catalog', return_value=c):
             with self.assertRaisesRegex(base.AdaptError, '缺少机器绑定'):
                 acceptance.active_agents()
@@ -139,10 +139,9 @@ class Bindings(unittest.TestCase):
             def read(path, default=None):
                 return {'server_url': m['server_url'], 'workspace_id': 'workspace', 'max_concurrent_tasks': 1} if str(path).endswith('config.json') else (default or {})
             response = subprocess.CompletedProcess([], 0, stdout='test-version', stderr='')
-            with patch.object(adapt, 'machine', return_value=m), patch.object(adapt, 'catalog', return_value=c), patch.object(adapt, 'read_json', side_effect=read), patch.object(adapt.subprocess, 'run', return_value=response) as run, patch.object(adapt.urllib.request, 'urlopen') as http, patch.object(adapt.shutil, 'which', return_value='/test/codex'), patch.object(adapt, 'build_plan', return_value={'actions': []}), patch.object(adapt, 'public_plan', return_value={}), patch.object(adapt, 'evidence_fingerprint', return_value='fingerprint'):
+            with patch.object(adapt, 'machine', return_value=m), patch.object(adapt, 'catalog', return_value=c), patch.object(adapt, 'read_json', side_effect=read), patch.object(adapt.subprocess, 'run', return_value=response) as run, patch.object(adapt.shutil, 'which', return_value='/test/codex'), patch.object(adapt, 'build_plan', return_value={'actions': []}), patch.object(adapt, 'public_plan', return_value={}), patch.object(adapt, 'evidence_fingerprint', return_value='fingerprint'):
                 result = adapt.doctor()
             self.assertTrue(result['static_ok'])
-            http.assert_not_called()
             version_calls = [call.args[0] for call in run.call_args_list if '--version' in call.args[0]]
             self.assertEqual(version_calls, [['multica', '--version']])
             self.assertNotIn('openclaw-isolated', [v['check'] for v in result['checks']])

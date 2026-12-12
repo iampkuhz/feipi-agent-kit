@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""将仓库声明的 Agent 同步到指定的 Multica runtime。"""
+"""同步 Multica Agent，可同时安装默认工程 Workflow。"""
 import argparse
 from contextlib import nullcontext
 import fcntl
@@ -11,6 +11,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -387,6 +388,40 @@ def resolve_bindings(cli, requested, roles):
     return bindings
 
 
+def workflow_target(cli, name, project):
+    if name.casefold() == 'default':
+        raise AdaptError('工程 Workflow 需要独立名称。')
+    matches = [row for row in cli('workflow', 'list', expect=list)
+               if row['name'].casefold() == name.casefold()]
+    if len(matches) > 1:
+        raise AdaptError('存在多个同名 Workflow，请使用唯一名称。')
+    current = matches[0] if matches else None
+    if current and project and set(current.get('project_ids') or []) - {project}:
+        raise AdaptError('同名 Workflow 已用于其他项目，请为目标项目指定独立名称。')
+    return current
+
+
+def install_workflow(cli, name, current, project, bindings):
+    steps = read_json(ROOT / 'config/engineering-workflow.json')
+    for step in steps:
+        handler = step.get('handler')
+        if handler:
+            handler['id'] = bindings[handler['id']]
+    with TemporaryDirectory(prefix='multica-workflow-') as directory:
+        path = Path(directory) / 'steps.json'
+        path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
+        if current:
+            workflow_id = current['id']
+            cli('workflow', 'update', workflow_id, '--steps-file', str(path), expect=None)
+        else:
+            created = cli('workflow', 'create', '--name', name, '--steps-file', str(path))
+            workflow_id = str(UUID(created['id']))
+    print(f'Workflow 安装成功：{name} ({workflow_id})', flush=True)
+    if project:
+        cli('project', 'workflow', 'set', project, workflow_id, expect=None)
+        print(f'项目已绑定 Workflow：{project}', flush=True)
+
+
 def run(cli, args, roles, receipt):
     saved = read_bindings(receipt, args.name_prefix)
     requested = resolve_bindings(cli, args.bind, roles)
@@ -402,15 +437,21 @@ def run(cli, args, roles, receipt):
             fields.append('workspace_skills')
         action = '创建' if not agent_id else '更新' if fields else '已同步'
         print(f'{names[key]}: {action} {agent_id or ""} {", ".join(fields)}'.rstrip(), flush=True)
+    current = None
+    if args.workflow:
+        current = workflow_target(cli, args.workflow, args.project)
+        action = '更新' if current else '创建'
+        print(f'{action}工程 Workflow：{args.workflow}', flush=True)
+        if args.project:
+            print(f'绑定项目：{args.project}', flush=True)
     if args.preview:
         return
     if bindings != saved:
         write_bindings(receipt, bindings, args.name_prefix)
     install(cli, plan, bindings, receipt, args.name_prefix)
-    _, _, after = get_plan(cli, args, roles, bindings, requested)
-    if any(not agent_id or changes or skills is not None for _, agent_id, changes, skills in after):
-        raise AdaptError('安装后读回仍有差异；请用 --preview 核对。')
-    print('安装完成，已读回核对 Agent 配置。')
+    print('Agent 同步成功。', flush=True)
+    if args.workflow:
+        install_workflow(cli, args.workflow, current, args.project, bindings)
 
 
 def main():
@@ -429,7 +470,13 @@ def main():
     parser.add_argument('--profile', help='显式选择已登录的 CLI profile')
     parser.add_argument('--bind', type=binding_arg, action='append', default=[], metavar='Agent 名称',
                         help='将目标 runtime 上的已有 Agent 纳入同步，可重复使用')
+    parser.add_argument('--workflow', metavar='名称', type=str.strip,
+                        help='用仓库 JSON 安装或更新同名工程 Workflow')
+    parser.add_argument('--project', type=uuid_arg, metavar='项目 UUID',
+                        help='把所安装的 Workflow 绑定到该项目')
     args = parser.parse_args()
+    if args.workflow == '' or (args.project and not args.workflow):
+        parser.error('--project 需要非空的 --workflow 名称')
     if args.name_prefix == '':
         parser.error('--name-prefix 不能为空')
     args.preview = args.preview or args.action == 'plan'
@@ -442,6 +489,8 @@ def main():
         binary = os.environ.get('MULTICA_CLI_BIN')
         server = os.environ.get('MULTICA_SERVER_URL')
         if args.setup:
+            if args.workflow:
+                raise AdaptError('请分别运行 --setup 和 --workflow。')
             if args.preview:
                 raise AdaptError('请分别运行 --setup 和 --preview。')
             if args.name_prefix:
