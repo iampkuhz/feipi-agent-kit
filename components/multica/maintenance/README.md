@@ -4,7 +4,7 @@
 
 - `runtime/config/agents/<角色键>/agent.json` 管逐 Agent 字段，旁边的 `instructions.md` 管职责，共享段在 `runtime/config/collaboration.md`。
 - `feitato-implementer` 是唯一工程实现角色。现有平台实例显示名为 Feitato Implementer，按 workspace、runtime 和精确名称复用已有 UUID。确需接管不同名称的实例时，用 `--bind feitato-implementer=<UUID>` 指定。
-- `runtime/config/workflows/engineering.json` 使用角色键，安装时转换成目标 runtime 上的 Agent ID。项目选用独立名称，用 `--project <UUID>` 绑定。更新已绑定的 Workflow 时，必须指定它唯一绑定的项目。
+- `runtime/config/workflows/engineering.json` 使用角色键，安装时转换成目标 runtime 上的 Agent ID。给每个项目选用工作区内唯一的专用名称，用 `--project <UUID>` 绑定。更新已有 Workflow 前，由发布者确认它的实际绑定范围，并指定它唯一绑定的项目。原生 CLI 只返回调用者可见的项目，脚本据此拒绝更新可见的其他项目绑定。
 - `runtime/commands/` 每个入口文件对应同名一级命令；`runtime/lib/` 放配置、原生调用、Agent 应用和项目启动实现。仓库级 `scripts/workbench/main.py` 将 Multica 参数转交组件。
 
 ## 应用和核对
