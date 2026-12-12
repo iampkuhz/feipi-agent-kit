@@ -24,13 +24,13 @@ if Path(sys.argv[0]).name == 'gh':
 
 if args[:2] == ['--server-url', 'https://multica.invalid']:
     args = args[2:]
-if args[:2] == ['--workspace-id', 'workspace-id']:
+if args[:2] == ['--workspace-id', '00000000-0000-4000-8000-000000000001']:
     args = args[2:]
 assert args[-2:] == ['--output', 'json']
 args = args[:-2]
 command = tuple(args[:2])
 agents = state['agents']
-workspace = 'workspace-id'
+workspace = '00000000-0000-4000-8000-000000000001'
 runtime = '00000000-0000-4000-8003-000000000001'
 response = None
 if command == ('workspace', 'list'):

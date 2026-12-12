@@ -6,14 +6,14 @@ from urllib.parse import quote
 from uuid import UUID
 
 from commands.verify import REPO, merge_evidence, read_candidate
-from lib.cli import CommandError, Multica, add_connection_options, run_json, select
+from lib.cli import CommandError, Multica, add_connection_options, in_task_context, run_json, select
 from lib.config import CONFIG, load_json
 
 FIELDS = ('repository', 'base', 'review')
 
 
 def configure(args):
-    if os.environ.get('MULTICA_TASK_ID'):
+    if in_task_context():
         raise CommandError('工单字段由管理员发布')
     client = Multica(args)
     config = load_json(CONFIG / 'delivery.json')

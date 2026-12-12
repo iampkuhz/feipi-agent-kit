@@ -1,12 +1,11 @@
 """发布并回读 Kit 声明的完整 Multica Skill 文本包。"""
-import os
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
-from lib.cli import CommandError, Multica, add_connection_options, select
+from lib.cli import CommandError, Multica, add_connection_options, in_task_context, select
 from lib.config import CONFIG, load_json
 
 KIT = CONFIG.parents[3]
@@ -41,7 +40,7 @@ def remote_files(row):
 
 
 def apply(args):
-    if os.environ.get('MULTICA_TASK_ID') or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'):
+    if in_task_context():
         raise CommandError('工作区 Skill 应在管理员终端发布')
     config = load_json(CONFIG / 'workspace-skills.json')
     names = args.skill or sorted(config)

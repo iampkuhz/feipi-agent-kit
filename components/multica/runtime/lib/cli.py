@@ -15,6 +15,12 @@ class CommandError(ValueError):
     pass
 
 
+def in_task_context():
+    # 池化 Run 的任务令牌由原生 CLI 在每次调用时加载。
+    return bool(os.environ.get('MULTICA_TASK_ID') or os.environ.get('MULTICA_TASK_ENV_FILE')
+                or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'))
+
+
 def run_json(command, *, data=None, output=True):
     result = subprocess.run(command, input=data, capture_output=True, text=True, timeout=90)
     if result.returncode:
@@ -47,9 +53,10 @@ class Multica:
         self.server = args.server_url
         if self.server:
             self.command.extend(('--server-url', self.server))
-        if os.environ.get('MULTICA_TASK_ID'):
+        if in_task_context():
             workspace = os.environ.get('MULTICA_WORKSPACE_ID')
-            if not workspace or args.workspace != workspace or self.profile or self.server:
+            if (not workspace or args.workspace != workspace or self.profile or self.server
+                    or (args.cli and args.cli != os.environ.get('MULTICA_CLI_PATH'))):
                 raise CommandError('后台必须使用本轮注入的工作区及认证')
             self.workspace = str(UUID(workspace))
         else:
@@ -71,7 +78,8 @@ class Multica:
         url = urlsplit(self.server or '')
         if url.scheme != 'https' or not url.hostname or url.username or url.path not in ('', '/') or url.query or url.fragment:
             raise CommandError('管理本机 Skill 需要显式指定 HTTPS --server-url')
-        if any(os.environ.get(key) for key in ('MULTICA_TOKEN', 'MULTICA_TASK_ID', 'MULTICA_AGENT_ID', 'MULTICA_DAEMON_PORT')):
+        if in_task_context() or any(os.environ.get(key) for key in (
+                'MULTICA_TOKEN', 'MULTICA_AGENT_ID', 'MULTICA_DAEMON_PORT')):
             raise CommandError('配置发布须在管理员终端运行')
         token = os.environ.get('MULTICA_ADMIN_TOKEN')
         if not token and self.profile and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]*', self.profile):
@@ -125,7 +133,7 @@ class Multica:
 
 
 def add_connection_options(parser):
-    workspace = os.environ.get('MULTICA_WORKSPACE_ID') if os.environ.get('MULTICA_TASK_ID') else None
+    workspace = os.environ.get('MULTICA_WORKSPACE_ID') if in_task_context() else None
     parser.add_argument('--workspace', required=not workspace, default=workspace, help='工作区名称、slug 或 UUID')
     parser.add_argument('--profile', help='原生 CLI 登录 profile')
     parser.add_argument('--cli', help='原生 Multica CLI 路径')

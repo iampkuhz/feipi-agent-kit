@@ -1,12 +1,11 @@
 """workbench multica workflow。"""
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from lib.agents import resolve_agents
-from lib.cli import CommandError, Multica, add_target_options, select
+from lib.cli import CommandError, Multica, add_target_options, in_task_context, select
 from lib.config import agent_configs, workflow_steps
 
 
@@ -43,7 +42,7 @@ def resolve_statuses(client, steps, preview):
 
 
 def run(args):
-    if os.environ.get('MULTICA_TASK_ID') or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'):
+    if in_task_context():
         raise CommandError('Workflow 配置应在管理员终端发布')
     name = args.name.strip()
     if not name or name.casefold() == 'default':

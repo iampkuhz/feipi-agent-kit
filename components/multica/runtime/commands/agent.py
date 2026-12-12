@@ -1,13 +1,12 @@
 """workbench multica agent。"""
-import os
 
 from lib.agents import apply_agents, bindings, resolve_agents
-from lib.cli import CommandError, Multica, add_target_options
+from lib.cli import CommandError, Multica, add_target_options, in_task_context
 from lib.config import agent_configs
 
 
 def run(args):
-    if os.environ.get('MULTICA_TASK_ID') or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'):
+    if in_task_context():
         raise CommandError('Agent 配置应在管理员终端发布')
     client = Multica(args)
     roles = agent_configs(client.runtime['provider'], args.name_prefix)
