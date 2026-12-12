@@ -70,7 +70,7 @@ multica issue create --project "$project_id" --title "$title" --status backlog -
 
 等待单一时间点时可用 `multica issue wakeup create "$issue_id" --kind at --at "$resume_at" --instruction-file ./resume.md`，其中 `resume_at` 使用 RFC3339 时间。
 
-工程卡等待关联 PR 合入时，先按 Skill 根的 `references/engineering-delivery.md`「等待后续合入」核对关联，再用 `multica issue wakeup create "$issue_id" --until-pr merged` 登记单卡续接。触发后仍须重新核对卡片和实际合入证据。项目级巡检及定期补派由项目单独定义和授权。
+工程卡等待关联 PR 合入时，先按 Skill 根的 `references/engineering-delivery.md`「等待后续合入」核对关联，再用 `multica issue wakeup create "$issue_id" --until-pr merged --instruction-file ./resume.md` 登记单卡续接。触发后仍须重新核对卡片和实际合入证据。项目级巡检及定期补派由项目单独定义和授权。
 
 ## 恢复结果未知的操作
 
