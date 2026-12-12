@@ -1,17 +1,48 @@
 """workbench multica workflow。"""
 import json
-import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from lib.agents import resolve_agents
-from lib.cli import CommandError, Multica, add_target_options, select
+from lib.cli import CommandError, Multica, add_target_options, in_task_context, select
 from lib.config import agent_configs, workflow_steps
 
 
+def resolve_statuses(client, steps, preview):
+    custom = [step for step in steps if step.get('new_status')]
+    if not custom:
+        return
+    catalog = client('issue-status', 'list')
+    aliases = {}
+    for step in custom:
+        status = step.pop('new_status')
+        key, name, category = status['key'], status['name'], status['category']
+        matches = [row for row in catalog if row.get('name') == name and not row.get('archived_at')]
+        allowed_categories = {category, 'in_progress'} if category == 'started' else {category}
+        if len(matches) > 1 or (matches and matches[0]['category'] not in allowed_categories):
+            raise CommandError(f'状态目录中的名称或类别冲突：{name}')
+        if matches:
+            actual = matches[0]['key']
+        else:
+            if any(row['key'] == key for row in catalog):
+                raise CommandError(f'状态目录中已使用此状态键：{key}')
+            print(f'创建工作区状态：{name}（{key}）')
+            actual = key
+            if not preview:
+                created = client('issue-status', 'create', '--name', name, '--key', key,
+                                 '--category', category, '--color', status['color'])
+                actual = created['key']
+        aliases[key] = actual
+        step['status_key'] = actual
+    for step in steps:
+        for field in ('next_status_key', 'back_status_key'):
+            if step.get(field) in aliases:
+                step[field] = aliases[step[field]]
+
+
 def run(args):
-    if os.environ.get('MULTICA_TASK_ID') or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'):
+    if in_task_context():
         raise CommandError('Workflow 配置应在管理员终端发布')
     name = args.name.strip()
     if not name or name.casefold() == 'default':
@@ -41,6 +72,7 @@ def run(args):
     print(f'{"更新" if current else "创建"}工程 Workflow：{name}')
     if project:
         print(f'绑定项目：{project}')
+    resolve_statuses(client, steps, args.preview)
     if args.preview:
         return
     with TemporaryDirectory(prefix='multica-workflow-') as directory:

@@ -4,14 +4,14 @@ import os
 import subprocess
 import sys
 
-from commands import agent, feitato, verify, workflow
+from commands import agent, feitato, issue, skill, verify, workflow
 
 
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='./workbench multica', description='安装 Multica 工程配置并执行工单辅助命令')
     commands = parser.add_subparsers(dest='command', required=True)
-    for module in (agent, workflow, verify, feitato):
+    for module in (skill, agent, workflow, issue, verify, feitato):
         module.register(commands)
     args = parser.parse_args()
     try:

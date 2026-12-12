@@ -1,0 +1,6 @@
+{
+  "repository": {"name": "工程交付仓库", "type": "text", "description": "工单确认的 GitHub OWNER/REPO"},
+  "base": {"name": "工程交付分支", "type": "text", "description": "实际 PR 目标分支。未指定时由建卡入口解析仓库默认分支"},
+  "review": {"name": "工程独立验收回执", "type": "text", "description": "独立验证席记录的仓库、PR、目标分支与完整 head"},
+  "ready_status_name": "待合入"
+}

@@ -9,6 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).with_name('fixtures') / 'native_cli.py'
+WORKSPACE = '00000000-0000-4000-8000-000000000001'
 PROJECT = '00000000-0000-4000-8002-000000000001'
 HEAD, MERGE, TIP = ('1'*40, '2'*40, '3'*40)
 
@@ -124,6 +125,56 @@ class WorkbenchMultica(unittest.TestCase):
         self.save(state)
         self.invoke(*args, expected=1)
         self.assertEqual(self.state(), state)
+
+    def test_issue_is_created_with_default_or_explicit_branch_and_only_verified_pr_closes_it(self):
+        description = self.directory / 'issue.md'
+        description.write_text('## 验收\n核对候选提交。', encoding='utf-8')
+        target = ['--workspace', '试点', '--cli', str(self.cli)]
+        create = ['issue', 'create', *target, '--project', PROJECT, '--repo', 'owner/repo',
+                  '--title', '试验代码卡', '--description-file', str(description)]
+        self.assertEqual(json.loads(self.invoke(*create))['base'], 'main')
+        self.assertEqual(json.loads(self.invoke(*create, '--base', 'develop'))['base'], 'develop')
+        state = self.state()
+        state['issue']['status'] = 'in_review'
+        self.save(state)
+        delivery = [*target, 'T-1', '--repo', 'owner/repo', '--pr', '9', '--head', HEAD]
+        self.invoke('issue', 'review', *delivery, expected=1)
+        self.assertEqual(self.state(), state)
+        state['pr']['base']['ref'] = 'develop'
+        state['pr']['state'] = 'open'
+        state['pr']['merged'] = False
+        self.save(state)
+        self.assertEqual(json.loads(self.invoke('issue', 'review', *delivery))['status'], 'started_2')
+        state = self.state()
+        close = ['issue', 'close', *delivery]
+        self.invoke(*close, expected=1)
+        self.assertEqual(self.state(), state)
+        state['pr']['merged'] = True
+        receipt = state['issue']['properties'].pop('工程独立验收回执')
+        self.save(state)
+        self.invoke(*close, expected=1)
+        self.assertEqual(self.state(), state)
+        state['issue']['properties']['工程独立验收回执'] = receipt
+        self.save(state)
+        self.assertEqual(json.loads(self.invoke(*close))['status'], 'done')
+        self.assertEqual(self.state()['issue']['status'], 'done')
+
+    def test_pooled_run_uses_native_identity_and_cannot_apply_configuration(self):
+        agent = '00000000-0000-4000-8003-000000000001'
+        state = self.state()
+        state['issue'] = {'id': 'issue-id', 'workspace_id': WORKSPACE, 'project_id': PROJECT,
+                          'status': 'in_review', 'assignee_id': agent, 'properties': {'工程交付分支': 'main'}}
+        self.save(state)
+        overlay = self.directory / 'run-env.json'
+        overlay.write_text('{"active":true,"env":{"MULTICA_TASK_ID":"current-run"}}', encoding='utf-8')
+        self.env.update(MULTICA_TASK_ENV_FILE=str(overlay), MULTICA_CLI_PATH=str(self.cli),
+                        MULTICA_WORKSPACE_ID=WORKSPACE, MULTICA_AGENT_ID=agent)
+        delivery = ['issue', 'review', 'T-1', '--repo', 'owner/repo', '--pr', '9', '--head', HEAD]
+        self.invoke(*delivery, '--profile', 'personal', expected=1)
+        self.invoke(*delivery, '--cli', '/wrong-cli', expected=1)
+        self.invoke('issue', 'configure', expected=1)
+        self.assertEqual(self.state(), state)
+        self.assertEqual(json.loads(self.invoke(*delivery))['status'], 'started_2')
 
     def test_verify_merge_checks_expected_head_base_and_actual_landing(self):
         args = ['verify', 'merge', '--repo', 'owner/repo', '--pr', '9', '--head', HEAD]

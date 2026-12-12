@@ -2,6 +2,8 @@
 
 ## 2026-12-12
 
+- workbench multica：发布工作区 Skill，配置原生工单字段，并先由验证席记录候选，再按实际合入结卡
+
 - workbench multica：显式列出工程角色全部配置字段，并提供工单状态图
 
 - workbench multica：逐角色声明 Skill 入口与禁用名单，默认工程席关闭 Feitato Mode 启动和本机 Skill 继承
