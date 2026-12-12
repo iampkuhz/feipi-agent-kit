@@ -30,4 +30,4 @@ python3 "$SKILL_DIR/scripts/delivery.py" close --issue "$issue"
 
 ## 等待后续合入
 
-目标 PR 仍开放且本轮无法继续时，保留待合入。先用 `multica issue pull-requests` 核对本卡只关联这一条工程交付 PR，再用 `multica issue wakeup list` 查看有没有本席承担的待合入续接。缺失时用 `multica issue wakeup create "$issue" --until-pr merged` 登记原生唤醒，并用 `--instruction` 指定收到事件后依「核实合入」再次运行脚本。没有可确认的关联或唤醒失败时，在回执说明缺项及恢复条件。
+目标 PR 仍开放且本轮无法继续时，保留待合入。先用 `multica issue pull-requests` 核对本卡只关联这一条工程交付 PR，再按 `references/operations.md`「单卡唤醒与续接」核对已有规则、等待窗口和回复线程。没有匹配规则时用 `multica issue wakeup create "$issue" --until-pr merged` 登记原生唤醒，并用 `--instruction` 指定收到事件后依「核实合入」再次运行脚本。没有可确认的关联或唤醒失败时，在回执说明缺项及恢复条件。

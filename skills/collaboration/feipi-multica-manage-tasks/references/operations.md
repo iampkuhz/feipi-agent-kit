@@ -66,9 +66,9 @@ multica issue create --project "$project_id" --title "$title" --status backlog -
 
 ## 单卡唤醒与续接
 
-有已授权的等待条件且确需续接时，用 `multica issue wakeup list "$issue_id" --output json` 核对该卡的现有规则。匹配同一用途、条件和接手目标时复用。新增前按当前 CLI 帮助核对目标身份、条件与有效期。事件或时间触发后要做的检查写进唤醒指令，登记后读回规则并记录恢复点。
+有已授权的等待条件且确需续接时，用 `multica issue wakeup list "$issue_id" --output json` 核对该卡的现有规则。同一用途、条件和接手目标已有启用且未结束的规则时复用。交互式设置时传已核实的 `--agent-id`；后台为本 Agent 续接时可沿用注入身份。需要在原线程交付时传本轮真实的 `--parent`。事件等待按实际窗口用 `--expires-in` 或 `--expires-at`。在指令写清触发后要检查什么，登记后读回规则并记录恢复点。
 
-等待单一时间点时可用 `multica issue wakeup create "$issue_id" --at "$resume_at" --instruction-file ./resume.md`，其中 `resume_at` 使用 RFC3339 时间。
+等待单一时间点时可用 `multica issue wakeup create "$issue_id" --kind at --at "$resume_at" --instruction-file ./resume.md`，其中 `resume_at` 使用 RFC3339 时间。
 
 工程卡等待关联 PR 合入时，先按 Skill 根的 `references/engineering-delivery.md`「等待后续合入」核对关联，再用 `multica issue wakeup create "$issue_id" --until-pr merged` 登记单卡续接。触发后仍须重新核对卡片和实际合入证据。项目级巡检及定期补派由项目单独定义和授权。
 
