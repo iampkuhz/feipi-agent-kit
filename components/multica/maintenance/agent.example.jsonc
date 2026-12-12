@@ -2,10 +2,10 @@
 // 安装器只读 runtime/config/agents/<角色键>/agent.json 和同目录的 instructions.md。
 // 可选字段填 null 会省略该字段。新建时使用平台或 runtime 默认，更新时保留当前值。
 {
-  // 必填。填写非空显示名。同一目标工作区按名称精确匹配，--name-prefix 可添加项目前缀。
-  "name": "Feitato Verifier",
+  // 必填。填写非空显示名。Kit 的装配角色使用固定名称，在当前工作区精确匹配。
+  "name": "Kit Feitato Verifier",
 
-  // 必填。平台 provider 键，须与 --runtime 所选执行器的 provider 一致，例如 codex 或 claude。
+  // 必填。平台 provider 键，须与当前执行器的 provider 一致。当前工程角色为 codex。
   "provider": "codex",
 
   // 可选。Agent 列表和资料中的简介，例如 "独立验证代码候选与验收证据"。角色行为写入 instructions.md。

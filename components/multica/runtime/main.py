@@ -1,24 +1,57 @@
-"""Multica 组件命令。"""
+"""装配当前 Multica 工作区的工程配置。"""
 import argparse
 import os
 import subprocess
 import sys
 
-from commands import agent, feitato, issue, skill, verify, workflow
+from lib.agents import apply_agents, resolve_agents
+from lib.cli import CommandError, Multica, select
+from lib.config import CONFIG, agent_configs, load_json
+from lib.skills import apply_skills
+from lib.workflow import apply_workflow
+
+
+def apply_fields(client):
+    kit = CONFIG.parents[3]
+    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-manage-tasks']
+    definition = load_json(skill / 'assets/engineering-fields.json')
+    properties = client('property', 'list', '--include-archived')
+    for field in definition['fields'].values():
+        name = field['name']
+        matches = [item for item in properties if item['name'].casefold() == name.casefold()]
+        if matches:
+            item = select(matches, name, ('name',), '工单字段')
+            if item.get('archived') or item.get('archived_at') or item['type'] != field['type']:
+                raise CommandError(f'工单字段冲突：{name}')
+        else:
+            client('property', 'create', '--name', name, '--type', field['type'],
+                   '--description', field['description'])
+            print(f'工单字段已创建：{name}')
 
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(prog='./workbench multica', description='安装 Multica 工程配置并执行工单辅助命令')
-    commands = parser.add_subparsers(dest='command', required=True)
-    for module in (skill, agent, workflow, issue, verify, feitato):
-        module.register(commands)
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
+    actions = parser.add_subparsers(dest='action', required=True)
+    actions.add_parser('apply', help='发布工程配置')
+    parser.parse_args()
     try:
-        return args.run(args)
+        client = Multica()
+        roles = agent_configs(client.runtime['provider'])
+        current = resolve_agents(client, roles)
+        workflows = client('workflow', 'list')
+        runtime_skills = client.runtime_skills()
+        if any(item.get('provider') != client.runtime['provider'] or item.get('can_disable') is not True
+               for item in runtime_skills):
+            raise CommandError('当前 runtime 返回了无法按角色禁用的本机 Skill')
+        apply_fields(client)
+        apply_skills(client)
+        agents = apply_agents(client, roles, current, runtime_skills)
+        apply_workflow(client, agents, workflows)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f'Multica 命令失败：{error}', file=sys.stderr)
+        print(f'Multica 配置发布失败：{error}', file=sys.stderr)
         return 1
+    return 0
 
 
 if __name__ == '__main__':
