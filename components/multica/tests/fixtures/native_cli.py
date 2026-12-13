@@ -93,6 +93,8 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
     options = {flag[2:].replace('-', '_'): value for flag, value in zip(pairs[::2], pairs[1::2], strict=True)}
     if 'max_concurrent_tasks' in options:
         options['max_concurrent_tasks'] = int(options['max_concurrent_tasks'])
+    if 'custom_args' in options:
+        options['custom_args'] = json.loads(options['custom_args'])
     agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
     if command[1] == 'create':
         agents[agent_id] = {'id': agent_id, 'workspace_id': workspace, 'runtime_id': runtime}

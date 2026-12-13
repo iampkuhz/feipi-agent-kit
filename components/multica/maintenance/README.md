@@ -32,6 +32,10 @@ Agent 配置 v3 由四席各自显式读取独立入口。派工、换列和接�
 
 Workflow 的 `key` 是持久身份，改显示名称时保留它。平台描述最后一行保存 `[workbench workflow key: kit-engineering]`，供发布脚本在选中的工作区找到并更新对应 UUID。迁移旧版时会识别原标准名称并补上标记。工作区尚无这条流程时首次创建，此后沿用回执中的 UUID。项目绑定使用该工作区的 UUID。
 
+### Codex 插件配置
+
+四个工程角色在各自的 `agent.json` 中用一条 Codex `-c plugins=…` 参数按完整插件 ID 管理整包能力，见[协调席示例](../runtime/config/agents/feitato-coordinator/agent.json)。Codex 0.171.0 需要 `_default.enabled=true` 才会采用显式的插件开关。当前关闭 `cloudflare@created-by-me-remote`，需要调整时在同一个 TOML 表里增删插件 ID。线上已发布过的自定义参数用 `[]` 清除。
+
 ### 工程 Squad
 
 - 保留稳定的 `key`，用 `name` 管显示名称。默认 `id: null`，发布先按 key 查找，同一工作区唯一的无标记同名小队可接管并保留 UUID。首次部署到没有该小队的工作区时由平台分配 UUID。只有声明确实限定到特定小队时才填 `id`。key、名称或 UUID 冲突时停止发布。
