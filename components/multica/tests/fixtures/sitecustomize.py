@@ -17,22 +17,25 @@ class FixtureResponse(io.BytesIO):
 class FixtureOpener:
     def open(self, request, timeout):
         url = urlsplit(request.full_url)
-        assert url.scheme == 'https' and url.hostname == 'multica.invalid'
-        assert request.get_header('Authorization') == 'Bearer test-admin'
         path = Path(os.environ['MULTICA_FIXTURE'])
         state = json.loads(path.read_text())
+        assert url.scheme == 'https' and url.hostname == state.get('expected_host', 'multica.invalid')
+        assert request.get_header('Authorization') == 'Bearer ' + state.get('expected_token', 'test-admin')
+        workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
+        assert request.get_header('X-workspace-id') == workspace
+        runtime = state.get('expected_runtime', RUNTIME)
         method = request.get_method()
-        endpoint = f'/api/runtimes/{RUNTIME}/local-skills'
+        endpoint = f'/api/runtimes/{runtime}/local-skills'
         if method == 'POST' and url.path == endpoint:
-            result = {'id': REQUEST, 'runtime_id': RUNTIME, 'status': 'pending'}
+            result = {'id': REQUEST, 'runtime_id': runtime, 'status': 'pending'}
         elif method == 'GET' and url.path == f'{endpoint}/{REQUEST}':
-            result = {'id': REQUEST, 'runtime_id': RUNTIME,
+            result = {'id': REQUEST, 'runtime_id': runtime,
                       'status': 'failed' if state.get('fail_inventory') else 'completed',
                       'supported': True, 'skills': state['runtime_skills']}
         elif method == 'PUT' and url.path.endswith('/runtime-skills/enabled'):
             agent_id = url.path.split('/')[3]
             item = json.loads(request.data)
-            assert item['runtime_id'] == RUNTIME
+            assert item['runtime_id'] == runtime
             agent = state['agents'][agent_id]
             stored = agent.setdefault('disabled_runtime_skills', [])
             assert item.pop('enabled') is False
