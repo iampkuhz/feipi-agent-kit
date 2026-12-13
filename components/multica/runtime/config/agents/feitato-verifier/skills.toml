@@ -9,7 +9,7 @@ feitato-verify-benchmarks = "仅当验收含性能指标或 benchmark 主张时�
 feitato-control-cli = "通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。"
 feitato-control-ui = "通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。"
 principle-test-behavior-not-implementation = "通过公共入口测行为。"
-feitato-statechart = "验证已有状态模型。"
+feitato-statechart = "涉及 TLA+ 状态模型且具备已核实的 TLC 入口时，在独立副本复跑并核对模型与实际行为。"
 principle-explain-the-number = "解释数字是否支持决策。"
 feitato-assess-blast-radius = "只读沿调用、数据和运行入口核对影响。广泛竞案交协调角色，回执注明未覆盖范围。"
 feitato-trace-design-rationale = "需要验证兼容性或既有行为时，只读追溯有依据的设计意图，并从真实入口检验候选。"
@@ -20,7 +20,7 @@ principle-never-block-on-the-human = "在当前角色的授权内继续可回退
 
 # 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
 [specialty]
-feitato-review-code-comments = "在限定 diff 内只读审查注释和约束落点，需改结构时把证据交实现席。"
+feitato-review-code-comments = "获准开展专项且有可用的只读审阅者时，核查限定 diff 的注释和约束，结构修改交实现席。"
 
 # 此角色明确禁止调用的能力。
 [forbidden]
