@@ -1,37 +1,33 @@
-# 按角色绑定工作区 Skill。
-inherit_runtime_skills = false
-disabled_runtime_skills = []
+# 工作区挂载与执行机本机 Skill 策略。
+inherit_runtime_skills = true
 
-# 日常工程 Run 的挂载及调用场景。
-[allowed]
-feipi-multica-manage-tasks = "确认候选、已审目标和独立验收身份，回写结果并移交待合入或退回实现。"
-feitato-verify-benchmarks = "仅当验收含性能指标或 benchmark 主张时使用。在独立副本复跑并报告数字与证据，再回工单。"
-feitato-control-cli = "通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。"
-feitato-control-ui = "通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。"
-principle-test-behavior-not-implementation = "通过公共入口测行为。"
-feitato-statechart = "涉及 TLA+ 状态模型且具备已核实的 TLC 入口时，在独立副本复跑并核对模型与实际行为。"
-principle-explain-the-number = "解释数字是否支持决策。"
-feitato-assess-blast-radius = "只读沿调用、数据和运行入口核对影响。广泛竞案交协调角色，回执注明未覆盖范围。"
-feitato-trace-design-rationale = "需要验证兼容性或既有行为时，只读追溯有依据的设计意图，并从真实入口检验候选。"
-feitato-challenge-design-changes = "对照工单已审候选，在独立 checkout 只读取证并复跑反例。没有获准评审者时按单会话路径报告覆盖。"
-principle-prove-it-works = "从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。"
-principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
-principle-never-block-on-the-human = "在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。"
+allowed = [
+  "feipi-interaction-review-output", # 核验用户实际能否打开、阅读和操作交付产物。
+  "feipi-skill-govern", # 验收对象为 Skill 时，独立核对触发条件与实跑结果。
+  "feipi-multica-manage-tasks", # 确认候选、已审目标和独立验收身份，回写结果并移交待合入或退回实现。
+  "feitato-mode", # 本席显式读取的共享工程协作入口。
+  "feitato-verify-benchmarks", # 仅当验收含性能指标或 benchmark 主张时使用。在独立副本复跑并报告数字与证据，再回工单。
+  "feitato-control-cli", # 通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。
+  "feitato-control-ui", # 通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。
+  "principle-test-behavior-not-implementation", # 通过公共入口测行为。
+  "feitato-statechart", # 涉及 TLA+ 状态模型且具备已核实的 TLC 入口时，在独立副本复跑并核对模型与实际行为。
+  "principle-explain-the-number", # 解释数字是否支持决策。
+  "feitato-assess-blast-radius", # 只读沿调用、数据和运行入口核对影响。广泛竞案交协调角色，回执注明未覆盖范围。
+  "feitato-trace-design-rationale", # 需要验证兼容性或既有行为时，只读追溯有依据的设计意图，并从真实入口检验候选。
+  "feitato-challenge-design-changes", # 对照工单已审候选，在独立 checkout 只读取证并复跑反例。没有获准评审者时按单会话路径报告覆盖。
+  "principle-prove-it-works", # 从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。
+  "principle-guard-the-context-window", # 限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。
+  "principle-never-block-on-the-human", # 在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。
+]
 
-# 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
-[specialty]
-feitato-review-code-comments = "获准开展专项且有可用的只读审阅者时，核查限定 diff 的注释和约束，结构修改交实现席。"
-
-# 此角色明确禁止调用的能力。
-[forbidden]
-out_of_scope = [
-  "feitato-mode",
-  "feitato-run-complex-workflow",
-  "skill-creator",
-  "skill-installer",
-  "feitato-verify-bug-fix-with-tdd",
-  "feitato-design-code-structure",
-  "feitato-compare-candidates",
-  "feitato-create-verification-skill",
-  "feitato-remove-ai-patterns",
+# 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
+forbidden = [
+  "feipi-techreport-ppt-skill", # 管理汇报 PPT 另行派发。
+  "feipi-xiaohongshu-read-note", # 小红书笔记取证另行派发。
+  "feitato-run-complex-workflow", # 编排完整工程流程。本席执行已分派的阶段。
+  "feitato-verify-bug-fix-with-tdd", # 用失败测试驱动代码修复，由实现席承接。
+  "feitato-design-code-structure", # 设计代码类型和模块边界，由实现席承接。
+  "feitato-compare-candidates", # 组织候选比较，由协调席安排专项。
+  "feitato-create-verification-skill", # 新增项目验收入口，由实现席承接。
+  "feitato-remove-ai-patterns", # 校订交付文稿。本席对候选保留独立验证。
 ]

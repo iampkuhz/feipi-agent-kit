@@ -2,6 +2,9 @@
 // 安装器只读 runtime/config/agents/<角色键>/agent.json 和同目录的 instructions.md。
 // 可选字段填 null 会省略该字段。新建时使用平台或 runtime 默认，更新时保留当前值。
 {
+  // 必填。本地 Agent 配置版本，发布预览可查。
+  "version": 2,
+
   // 必填。填写非空显示名。Kit 的装配角色使用固定名称，在当前工作区精确匹配。
   "name": "Kit Feitato Verifier",
 

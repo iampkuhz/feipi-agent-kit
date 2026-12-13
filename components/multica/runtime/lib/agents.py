@@ -65,13 +65,9 @@ def agent_flags(desired, current, runtime):
 
 
 def runtime_skill_changes(client, desired, current, runtime_skills):
-    disable_inheritance = desired.get('inherit_runtime_skills') is False
-    if not disable_inheritance and 'disabled_runtime_skills' not in desired:
-        return []
+    disable_inheritance = not desired['inherit_runtime_skills']
+    forbidden = set(desired['forbidden'])
     runtime = client.runtime
-    if runtime.get('runtime_mode') != 'local' or runtime.get('provider') not in ('codex', 'claude'):
-        raise CommandError('本机 Skill 控制要求本地 Codex 或 Claude runtime')
-    client.admin_token()
 
     def identity(item):
         root, key, plugin = item.get('root'), item.get('key'), item.get('plugin', '')
@@ -83,23 +79,21 @@ def runtime_skill_changes(client, desired, current, runtime_skills):
             raise CommandError('本机 Skill 标识须使用有效的 root、相对 key 和适用的 plugin')
         return root, key, plugin
 
-    wanted = {identity(item): item.get('name', '') for item in desired.get('disabled_runtime_skills', [])}
+    wanted = {}
+    for item in runtime_skills:
+        name = item.get('name', '')
+        if not disable_inheritance and name not in forbidden:
+            continue
+        root, key, plugin = identity(item)
+        wanted[root, key, plugin] = name
+        if runtime['provider'] == 'codex':
+            # Multica inventory deduplicates equal keys across both Codex roots.
+            other_root = 'universal' if root == 'provider' else 'provider'
+            wanted[other_root, key, plugin] = name
+
     stored = {identity(item) for item in (current or {}).get('disabled_runtime_skills') or []
               if item.get('runtime_id') == runtime['id'] and item.get('provider') == runtime['provider']}
-    if disable_inheritance:
-        for item in runtime_skills:
-            if item.get('provider') != runtime['provider'] or item.get('can_disable') is not True:
-                raise CommandError('目标 runtime 返回了无法按角色禁用的本机 Skill')
-            root, key, plugin = identity(item)
-            name = item.get('name', '')
-            wanted[root, key, plugin] = name
-            if runtime['provider'] == 'codex':
-                # Multica inventory deduplicates equal keys across both Codex roots.
-                other_root = 'universal' if root == 'provider' else 'provider'
-                wanted[other_root, key, plugin] = name
-        changed = wanted.keys() - stored
-    else:
-        changed = wanted.keys() ^ stored
+    changed = wanted.keys() - stored if disable_inheritance else wanted.keys() ^ stored
     return [{'runtime_id': runtime['id'], 'root': root, 'key': key, 'plugin': plugin,
              'name': wanted.get((root, key, plugin), ''), 'enabled': (root, key, plugin) in stored}
             for root, key, plugin in sorted(changed)]
@@ -130,7 +124,7 @@ def apply_agents(client, roles, current, runtime_skills, skills):
     for key, desired in roles.items():
         existing = current[key]
         flags = agent_flags(desired, existing, client.runtime['id'])
-        skill_ids = named_ids(skills, desired['workspace_skills'], 'Skill') if 'workspace_skills' in desired else None
+        skill_ids = named_ids(skills, desired['workspace_skills'], 'Skill')
         mcp_ids = named_ids(servers, desired['mcp_servers'], 'MCP server') if 'mcp_servers' in desired else None
         policy = runtime_skill_changes(client, desired, existing, runtime_skills)
         plan.append((key, desired['name'], existing, flags, skill_ids, mcp_ids, policy, environment(desired)))
@@ -145,16 +139,15 @@ def apply_agents(client, roles, current, runtime_skills, skills):
         else:
             agent_id = str(UUID(client('agent', 'create', *flags)['id']))
         applied[key] = agent_id
-        if skill_ids is not None:
-            attached = (existing or {}).get('skills')
-            if attached is None:
-                attached = client('agent', 'skills', 'list', agent_id)
+        attached = (existing or {}).get('skills')
+        if attached is None:
+            attached = client('agent', 'skills', 'list', agent_id)
+        if not skill_bindings_match(attached, skill_ids):
+            client('agent', 'skills', 'set', agent_id, f'--skill-ids={",".join(skill_ids)}', output=False)
+            attached = client('agent', 'skills', 'list', agent_id)
             if not skill_bindings_match(attached, skill_ids):
-                client('agent', 'skills', 'set', agent_id, f'--skill-ids={",".join(skill_ids)}', output=False)
-                attached = client('agent', 'skills', 'list', agent_id)
-                if not skill_bindings_match(attached, skill_ids):
-                    raise CommandError(f'{name} 的工作区 Skill 绑定读回不一致')
-                changed = True
+                raise CommandError(f'{name} 的工作区 Skill 绑定读回不一致')
+            changed = True
         if mcp_ids is not None:
             attached = {row['id']: row for row in client('agent', 'mcp', 'list', agent_id)}
             for mcp_id in mcp_ids:

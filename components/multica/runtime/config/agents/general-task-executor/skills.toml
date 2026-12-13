@@ -1,0 +1,12 @@
+# 工作区挂载与执行机本机 Skill 策略。
+inherit_runtime_skills = false
+
+allowed = [
+  "feipi-multica-manage-tasks",
+  "feipi-writing-refine-text",
+  "feipi-interaction-review-output",
+  "feipi-mermaid-generate-diagram",
+  "feitato-record-task-progress",
+]
+
+forbidden = []

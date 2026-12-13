@@ -52,8 +52,7 @@ def main():
         sources = workspace_skill_sources(roles)
         versions = skill_versions(sources)
         if args.preview:
-            fields = ('name', 'workspace_skills', 'specialty_skills', 'forbidden_skills',
-                      'inherit_runtime_skills', 'disabled_runtime_skills')
+            fields = ('version', 'name', 'workspace_skills', 'inherit_runtime_skills', 'forbidden')
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
                              ensure_ascii=False, indent=2))
             return 0

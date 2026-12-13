@@ -1,35 +1,30 @@
-# 按角色绑定工作区 Skill。
-inherit_runtime_skills = false
-disabled_runtime_skills = []
+# 工作区挂载与执行机本机 Skill 策略。
+inherit_runtime_skills = true
 
-# 日常工程 Run 的挂载及调用场景。
-[allowed]
-feipi-multica-manage-tasks = "核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。"
-feitato-sharpen-task = "受托深化需求时，依据已确认的范围和授权补清验收，写明待确认项，再回工单交接。"
-feitato-reframe-problem = "梳理需求中的现象、术语和假设，明确要审查的产品或工程问题。"
-feitato-remove-ai-patterns = "按需校订工单正文和交接稿，保留范围、条件、授权和证据。"
-principle-experience-first = "从真实使用者的核心操作和错误态制定需求及验收标准。原型实现交实现角色。"
-feitato-teach-code = "只读讲解已查证的代码和设计动机。需要独立代码走读时申请专项承接。"
-feitato-trace-design-rationale = "只读查提交和 PR 中记载的设计动机。机制有疑问时查实际入口，需独立走读则交专项。"
-principle-model-the-domain = "核对状态、数据形状及跨文件假定。动手建模沿本角色权限。"
-principle-outcome-oriented-execution = "按可验收终态推进。"
-principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
-principle-never-block-on-the-human = "在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。"
+allowed = [
+  "feipi-writing-refine-text", # 整理较长的中文需求与讨论稿，保留原范围、授权和待定事项。
+  "feipi-mermaid-generate-diagram", # 任务需要流程图或状态图澄清行为及验收时使用。
+  "feipi-video-read-url", # 从工单明确提供的非小红书视频提取有时间锚点的需求证据。
+  "feipi-multica-manage-tasks", # 核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。
+  "feitato-mode", # 本席显式读取的共享工程协作入口。
+  "feitato-sharpen-task", # 受托深化需求时，依据已确认的范围和授权补清验收，写明待确认项，再回工单交接。
+  "feitato-reframe-problem", # 梳理需求中的现象、术语和假设，明确要审查的产品或工程问题。
+  "feitato-remove-ai-patterns", # 按需校订工单正文和交接稿，保留范围、条件、授权和证据。
+  "principle-experience-first", # 从真实使用者的核心操作和错误态制定需求及验收标准。原型实现交实现角色。
+  "feitato-teach-code", # 只读讲解已查证的代码和设计动机。需要独立代码走读时申请专项承接。
+  "feitato-trace-design-rationale", # 只读查提交和 PR 中记载的设计动机。机制有疑问时查实际入口，需独立走读则交专项。
+  "principle-model-the-domain", # 核对状态、数据形状及跨文件假定。动手建模沿本角色权限。
+  "principle-outcome-oriented-execution", # 按可验收终态推进。
+  "principle-guard-the-context-window", # 限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。
+  "principle-never-block-on-the-human", # 在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。
+]
 
-# 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
-[specialty]
-feitato-explain-code-flow = "获准开展源码专项调查且有可用的只读执行者时，梳理需求涉及的实际运行路径。"
-feitato-recall-work-context = "获准查阅历史时，提取仍有效的需求决定和来源。接管旧会话交协调席。"
-principle-exhaust-the-design-space = "用同条件对比备选方案。"
-
-# 此角色明确禁止调用的能力。
-[forbidden]
-out_of_scope = [
-  "feitato-mode",
-  "feitato-run-complex-workflow",
-  "skill-creator",
-  "skill-installer",
-  "feitato-verify-bug-fix-with-tdd",
-  "feitato-design-code-structure",
-  "feitato-compare-candidates",
+# 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
+forbidden = [
+  "feipi-techreport-ppt-skill", # 管理汇报 PPT 另行派发。
+  "feipi-xiaohongshu-read-note", # 小红书笔记取证另行派发。
+  "feitato-run-complex-workflow", # 编排完整工程流程。本席执行已分派的阶段。
+  "feitato-verify-bug-fix-with-tdd", # 用失败测试驱动代码修复，由实现席承接。
+  "feitato-design-code-structure", # 设计代码类型和模块边界，由实现席承接。
+  "feitato-compare-candidates", # 组织候选比较，由协调席安排专项。
 ]

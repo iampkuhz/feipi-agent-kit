@@ -13,6 +13,7 @@ Feiteto Mode 按项目级安装。已迁入的 Investigation 从 `playbooks/inve
 - 核对 22 条路线与实际文件一一对应。对照 PR 跟进、已授权合入和只读调查，分别核验 Babysit、Shipping 和 Investigation 的终点。
 - 核对 24 条原则及 TypeScript 实践随包安装且可按路径读取。升级旧安装时检查入口退役、已安装引用和宿主列表。用命中和未命中的任务核对读链、缺失条件及回执。
 - 复跑入口到 Prototype、普通 worker 和 Eval 盲评的分流，核对首读边界与回执。用能实际运行的 CLI Bug fix 检查最终报告是否带验证证据。
+- 已指定 Multica 工程阶段时，从当前步骤接手。用各席不同的 Skill 挂载配置核对同一个总入口、角色参考和交接停点，并在实机 Run 验证读取的实际包。
 
 ## 包内引用核查
 
