@@ -117,9 +117,11 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('已分派的 Multica 工程阶段', skills['feitato-mode']['content'])
         role_root = ROOT / 'components/multica/runtime/config/agents'
         for declaration in role_root.glob('*/agent.json'):
-            name = json.loads(declaration.read_text(encoding='utf-8'))['name']
+            settings = json.loads(declaration.read_text(encoding='utf-8'))
+            name = settings['name']
             expected = declaration.with_name('instructions.md').read_text(encoding='utf-8').strip()
             self.assertEqual(agents[name]['instructions'], expected, name)
+            self.assertEqual(agents[name].get('custom_args'), settings.get('custom_args'), name)
             if name != GENERAL_EXECUTOR:
                 mode = ROLE_MODES[declaration.parent.name]
                 self.assertIn(f'`${mode}`', agents[name]['instructions'], name)
