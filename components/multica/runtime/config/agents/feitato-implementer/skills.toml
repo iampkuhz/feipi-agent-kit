@@ -9,6 +9,13 @@ allowed = [
   "feipi-skill-govern", # 任务明确涉及 Skill 创建、重构或维护时使用。
   "feipi-multica-manage-tasks", # 读取已审需求与线程，发布候选、验证结果和 PR，向验证席交接。
   "feitato-mode-implementer", # 本席显式读取的工程入口。
+  "feitato-worker-contract", # 四席共享的受派、派工回接和暂停续接规约。
+  "principle-build-the-lever", # 为复杂执行构建可复跑的证据入口。
+  "principle-encode-lessons-in-structure", # 把反复纠偏涉及的约束写到实际消费者。
+  "principle-exhaust-the-design-space", # 按同一口径实证比较待定方案。
+  "principle-explain-the-number", # 采信绩效数字前核指标、口径及可比性。
+  "principle-migrate-callers-then-delete-legacy-apis", # 迁移实际调用者并退役旧入口。
+  "principle-redesign-from-first-principles", # 接入变化时复核结构与原始不变量。
   "feitato-verify-bug-fix-with-tdd", # 用户要求 TDD，或缺陷可低成本复现时使用。先复现，再修复和复验，带证据回工单。
   "principle-model-the-domain", # 核对状态、数据形状及跨文件假定。动手建模沿本角色权限。
   "principle-attack-the-premise", # 检验重复失败的共同前提。

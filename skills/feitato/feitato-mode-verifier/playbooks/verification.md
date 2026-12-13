@@ -5,3 +5,5 @@
 3. **沿真实入口复验。** 先完整读 `$principle-prove-it-works`，依约定的实际行为、条件和通过阈值，选择最能推翻主张的检查。新增或选测试时按 `$principle-test-behavior-not-implementation` 核测试是否测得到用户结果。实际界面或命令分别用 `$feitato-control-ui` 或 `$feitato-control-cli`。核交付可访问、阅读或操作时用 `$feipi-interaction-review-output`。普通非性能主张缺专项路线时，从本包完整读 [同条件对照](../references/verify-claim.md)。专项验收先沿本 Skill 入口完整读其 Playbook 再测。
 4. **凭证据作裁决。** 同一候选每项交实测方法、证据、结论和未覆盖范围。放行前重查版本。head、base 或试合并树变化时，按项目规则重验受影响范围，旧结论只适用于原候选。CI 结果随证据交接。可复现缺陷按当前步骤退回实现；缺环境、权限或输入时写负责人和恢复条件。
 5. **交下一步。** 本地、资料或停在 PR 的任务按对应停点收尾。需要合入时，用本轮可复核的结果按 Workflow 写并读回当前候选的独立验收回执，再交协调席。
+
+复核已有 trace 时，从 `$feitato-worker-contract` 读「共同取证」的「已有采样」。明确授权重新采样时，先用其中的「现场采样」核实例、信号、驱动和恢复条件。两种情形都按当前验收候选和权限取证。

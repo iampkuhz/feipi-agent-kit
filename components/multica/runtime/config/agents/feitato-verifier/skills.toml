@@ -6,6 +6,7 @@ allowed = [
   "feipi-skill-govern", # 验收对象为 Skill 时，独立核对触发条件与实跑结果。
   "feipi-multica-manage-tasks", # 确认候选、已审目标和独立验收身份，回写结果并移交待合入或退回实现。
   "feitato-mode-verifier", # 本席显式读取的工程入口。
+  "feitato-worker-contract", # 四席共享的受派、派工回接和暂停续接规约。
   "feitato-verify-benchmarks", # 仅当验收含性能指标或 benchmark 主张时使用。在独立副本复跑并报告数字与证据，再回工单。
   "feitato-control-cli", # 通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。
   "feitato-control-ui", # 通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。

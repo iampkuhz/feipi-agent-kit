@@ -17,6 +17,7 @@ skills:
   - skills/feitato/feitato-mode-coordinator
   - skills/feitato/feitato-mode-implementer
   - skills/feitato/feitato-mode-verifier
+  - skills/feitato/feitato-worker-contract
   - skills/feitato/feitato-statechart
   - skills/health/feipi-health-maintain-family-records
   - skills/media/feipi-image-localize-text

@@ -1,4 +1,4 @@
-version: 2
+version: 3
 interface:
   display_name: "Feitato Mode · 独立验证"
   short_description: "固定精确候选，从真实入口独立复验并裁决。"

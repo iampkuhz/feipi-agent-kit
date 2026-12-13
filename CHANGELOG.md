@@ -1,5 +1,14 @@
 # 变更记录
 
+## 2026-12-14
+
+- workbench multica：四席共享 Worker 并补齐原 Mode 路线归属
+- feitato-worker-contract v1：统一受派、回接、暂停与续接
+- feitato-mode-analyst v3：接通已有采样诊断及原则索引
+- feitato-mode-coordinator v3：接通计划、整批交付和持续实验
+- feitato-mode-implementer v3：接通原型、现场诊断及单轮实验
+- feitato-mode-verifier v3：接通共同取证及原则索引
+
 ## 2026-12-13
 
 - workbench multica：切换四席专属工程入口

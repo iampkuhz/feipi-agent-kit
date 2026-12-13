@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Feitato Worker · 派工与回接"
+  short_description: "按实际授权接手或派出任务，并在暂停、续接时核实当前证据。"
+  default_prompt: "请按 $feitato-worker-contract 核对本次派工、回执或续接。"
+policy:
+  allow_implicit_invocation: false

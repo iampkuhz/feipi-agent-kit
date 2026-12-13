@@ -7,6 +7,8 @@ allowed = [
   "feipi-video-read-url", # 从工单明确提供的非小红书视频提取有时间锚点的需求证据。
   "feipi-multica-manage-tasks", # 核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。
   "feitato-mode-analyst", # 本席显式读取的工程入口。
+  "feitato-worker-contract", # 四席共享的受派、派工回接和暂停续接规约。
+  "principle-prove-it-works", # 从已获准的实际材料核对行为结论。
   "feitato-sharpen-task", # 受托深化需求时，依据已确认的范围和授权补清验收，写明待确认项，再回工单交接。
   "feitato-reframe-problem", # 梳理需求中的现象、术语和假设，明确要审查的产品或工程问题。
   "feitato-remove-ai-patterns", # 按需校订工单正文和交接稿，保留范围、条件、授权和证据。
