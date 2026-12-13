@@ -35,6 +35,10 @@ def validate_plan(root, manifest, plan):
         raise ValueError("at_most_five_extra_frames")
     texts = {key: data.decode("utf-8") for key, data in transcript_sources(root, manifest).items()}
     duration = manifest.get("metadata", {}).get("duration_seconds")
+    visual_sampling = plan.get("mode") == "visual_sampling"
+    if visual_sampling and (any(text.strip() for text in texts.values()) or
+                            not isinstance(duration, (int, float)) or not math.isfinite(duration) or duration <= 0):
+        raise ValueError("visual_sampling_requires_duration_and_no_transcript")
     seen = set()
     for row in rows:
         if not isinstance(row, dict):
@@ -47,6 +51,10 @@ def validate_plan(root, manifest, plan):
         seen.add(second)
         if any(not isinstance(row.get(k), str) or not row[k].strip() for k in ("title", "reason")):
             raise ValueError("frame_title_and_reason_required")
+        if visual_sampling:
+            if "evidence" in row:
+                raise ValueError("visual_sampling_must_not_claim_transcript_evidence")
+            continue
         evidence = row.get("evidence")
         if not isinstance(evidence, dict):
             raise ValueError("frame_subtitle_evidence_required")
@@ -113,7 +121,11 @@ def build(root, selections_path):
     if previous!=packet:raise ValueError('frame_sources_changed_prepare_again')
     choice=json.loads(Path(selections_path).read_text());rows=[]
     if not isinstance(choice.get('frames'),list) or len(choice['frames'])>MAX_EXTRA:raise ValueError('at_most_five_extra_frames')
+    visual_sampling = choice.get("mode") == "visual_sampling"
     for item in choice['frames']:
+        if visual_sampling:
+            rows.append(item)
+            continue
         source=packet['segments'].get(item.get('source_id'))
         if not source:raise ValueError('unknown_frame_source_id')
         key=item.get('key_text')
@@ -122,6 +134,8 @@ def build(root, selections_path):
         rows.append({'seconds':source['seconds'],'title':item['title'],'reason':item['question'],
                      'evidence':{'artifact_id':source['artifact_id'],'quote':source['quote']}})
     plan={'schema':'feipi-frame-plan-v1','transcript_sha256':packet['transcript_sha256'],'decision':choice.get('decision'),'frames':rows}
+    if visual_sampling:
+        plan["mode"] = "visual_sampling"
     validate_plan(root,manifest,plan)
     path=root/'frame_plan.json';path.write_text(json.dumps(plan,ensure_ascii=False,indent=2)+'\n')
     return {'plan_path':str(path),'selected_times':[x['seconds'] for x in rows]}

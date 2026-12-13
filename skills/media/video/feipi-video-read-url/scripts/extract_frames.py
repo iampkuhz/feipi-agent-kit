@@ -99,7 +99,7 @@ def ffmpeg_args(media, headers, second, path):
 
 
 def extract_frames(url, root, manifest, scripts, info=None, times=None, plan=None):
-    # 在发起媒体请求前拒绝无字幕依据的补帧和超预算请求。
+    # 在发起媒体请求前校验选帧计划与累计预算。
     if times is not None and any(finite_seconds(t) != 0 for t in times):
         raise ValueError("use_transcript_frame_plan_instead_of_raw_times")
     selected = validate_plan(root, manifest, plan) if plan is not None else []
@@ -126,6 +126,8 @@ def extract_frames(url, root, manifest, scripts, info=None, times=None, plan=Non
                 "selections": list(choices.values()), "failures": failures}
     if plan is not None:
         sampling["transcript_sha256"] = plan["transcript_sha256"]
+        if plan.get("mode") == "visual_sampling":
+            sampling["selection_mode"] = "visual_sampling"
     try:
         duration = manifest.get("metadata", {}).get("duration_seconds")
         if sample:
