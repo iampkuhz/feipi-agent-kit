@@ -2,6 +2,7 @@
 
 ## 2026-12-14
 
+- feipi-video-read-url v28：无字幕视频支持有界视觉采样
 - workbench multica：四席共享 Worker 并补齐原 Mode 路线归属
 - feitato-worker-contract v1：统一受派、回接、暂停与续接
 - feitato-mode-analyst v3：接通已有采样诊断及原则索引

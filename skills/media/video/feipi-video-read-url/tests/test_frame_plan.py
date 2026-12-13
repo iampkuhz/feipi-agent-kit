@@ -36,6 +36,19 @@ class FramePlanTests(unittest.TestCase):
                 {"seconds": t, "title": "尺寸图", "reason": "核对画面上的尺寸", "evidence": {
                     "artifact_id": "asr", "quote": self.lines[int(t)//10]}} for t in times]}
 
+    def test_visual_sampling_requires_missing_transcript_and_keeps_budget(self):
+        plan = {"schema": "feipi-frame-plan-v1", "mode": "visual_sampling",
+                "transcript_sha256": source_hashes(self.root, self.m), "decision": "查看各段可见内容",
+                "frames": [{"seconds": 40, "title": "画面", "reason": "查看导览中段"}]}
+        with self.assertRaisesRegex(ValueError, "visual_sampling_requires_duration_and_no_transcript"):
+            validate_plan(self.root, self.m, plan)
+        self.m["artifacts"] = [item for item in self.m["artifacts"] if item["kind"] != "asr"]
+        plan["transcript_sha256"] = {}
+        self.assertEqual(validate_plan(self.root, self.m, plan), plan["frames"])
+        plan["frames"][0]["seconds"] = 80
+        with self.assertRaisesRegex(ValueError, "duplicate_or_outside_frame_time"):
+            validate_plan(self.root, self.m, plan)
+
     def test_empty_plan_reuses_opening_without_network(self):
         with patch.object(frames, "resolve_media", side_effect=AssertionError("must not request")):
             self.assertEqual(frames.extract_frames("url", self.root, self.m, SCRIPTS, plan=self.plan([])), [])
