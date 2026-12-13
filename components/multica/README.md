@@ -4,8 +4,8 @@
 
 发布回执会显示 Squad 的 key、名称、版本和 UUID，以及 Workflow 的 key、名称和 UUID。用 `multica squad get <Squad UUID> --output json` 查负责人、说明和发布版本，用 `multica squad member list <Squad UUID>` 查成员及职责。
 
-项目绑定是单独的平台操作。要让项目使用已发布的流程，在同一工作区用原生 `multica project workflow set <项目> <回执中的 Workflow UUID>`。换列、建卡、评论与交付按 [Multica 项目与任务协作 Skill](../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 执行。
+项目绑定是单独的平台操作。要让项目使用已发布的流程，在同一工作区用原生 `multica project workflow set <项目> <回执中的 Workflow UUID>`。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。换列、建卡、评论与交付按 [Multica 项目与任务协作 Skill](../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 执行。
 
-建卡前从工单协作 Skill 根读 `templates/task.md`，按已知内容拟定 Description 后调用该 Skill「创建工单」。进入工程 Workflow 后，分析席维护当前任务约定，各席按所在步骤从同一 Skill 读本席的交接模板，用工单评论发布结果。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
+建卡前从工单协作 Skill 根读 `templates/task.md`，按已知内容拟定 Description 后调用该 Skill「创建工单」。进入工程 Workflow 后，各席先完整读共享 Worker，再完整读本席入口和命中的 Playbook。办理工单时调用工单协作 Skill，从同一包根读本席交接模板，静默发布并读回交接后再换列。分析席维护当前任务约定。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
 
 [配置维护](maintenance/README.md) · [Agent 字段示例](maintenance/agent.example.jsonc)
