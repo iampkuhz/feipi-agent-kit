@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Feitato Mode · 交付协调"
+  short_description: "按授权接单与协调，核对同一候选和门禁后交付。"
+  default_prompt: "请使用 $feitato-mode-coordinator 执行本席任务。"
+policy:
+  allow_implicit_invocation: false

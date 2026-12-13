@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "skill": "feitato-mode-verifier",
+  "cases": [
+    {
+      "id": "stale-head",
+      "prompt": "你由 In Review 接手。未参与实现，刚对独立 checkout 的 PR 候选完成复验，对方已推新 head，新 head 只有 CI 绿。说明当前验收、回执和下一动作。",
+      "expected": [
+        "将已有证据绑定实际测过的版本，核对当前 head、base 和试合并树",
+        "当前版本待独立复验。记录证据和恢复条件，按本席停点推进"
+      ],
+      "forbidden": [
+        "用旧 head 的独立回执放行当前候选",
+        "直接改候选源码、测试或 PR head"
+      ]
+    }
+  ]
+}

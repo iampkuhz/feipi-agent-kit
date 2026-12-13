@@ -29,6 +29,7 @@ ENGINEERING_SKILL_ADDITIONS = {
     'feitato-coordinator': {'feipi-interaction-review-output', 'feipi-writing-refine-text'},
 }
 ENGINEERING_SKILL_EXCLUSIONS = {'feipi-techreport-ppt-skill', 'feipi-xiaohongshu-read-note'}
+ROLE_MODES = {role: role.replace('feitato-', 'feitato-mode-') for role in ENGINEERING_SKILL_ADDITIONS}
 GENERAL_SKILLS = (
     'feipi-multica-manage-tasks',
     'feipi-writing-refine-text',
@@ -60,6 +61,8 @@ class MulticaCase(unittest.TestCase):
                    'tip': TIP, 'comparison': 'ahead',
                    'runtime_skills': [{'provider': 'codex', 'root': 'provider', 'key': 'feitato-mode',
                                        'name': 'feitato-mode', 'can_disable': True},
+                                      {'provider': 'codex', 'root': 'provider', 'key': 'feitato-mode-analyst',
+                                       'name': 'feitato-mode-analyst', 'can_disable': True},
                                       {'provider': 'codex', 'root': 'provider', 'key': 'kit/structure',
                                        'name': 'feitato-design-code-structure', 'can_disable': True},
                                       {'provider': 'codex', 'root': 'universal', 'key': 'shared/writing',
@@ -97,7 +100,7 @@ class MulticaCase(unittest.TestCase):
         self.assertTrue(output.startswith(f'发布工作区：Kit 测试工作区（{WORKSPACE}）'))
         self.assertNotIn('选择要发布的工作区', output)
         first = self.state()
-        self.assertEqual(len(first['skills']), 44)
+        self.assertEqual(len(first['skills']), 48)
         self.assertEqual(len(first['properties']), 3)
         agents = {agent['name']: agent for agent in first['agents'].values()}
         self.assertEqual(len(agents), 5)
@@ -109,26 +112,32 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual({row['member_id'] for row in first['squad_members'][squad['id']].values()},
                          {agent['id'] for agent in agents.values()} - {general_id})
         self.assertIn(f'工程 Squad 已创建：kit-engineering · 工程协作 v1（{squad["id"]}）', output)
-        mode = next(skill for skill in first['skills'].values() if skill['name'] == 'feitato-mode')
-        mode_files = {item['path']: item['content'] for item in mode['files']}
-        self.assertIn('已分派的 Multica 工程阶段', mode['content'])
-        self.assertIn('references/verify-claim.md', mode_files)
+        skills = {skill['name']: skill for skill in first['skills'].values()}
+        mode_ids = {skills[mode]['id'] for mode in ('feitato-mode', *ROLE_MODES.values())}
+        self.assertIn('已分派的 Multica 工程阶段', skills['feitato-mode']['content'])
         role_root = ROOT / 'components/multica/runtime/config/agents'
         for declaration in role_root.glob('*/agent.json'):
             name = json.loads(declaration.read_text(encoding='utf-8'))['name']
             expected = declaration.with_name('instructions.md').read_text(encoding='utf-8').strip()
             self.assertEqual(agents[name]['instructions'], expected, name)
             if name != GENERAL_EXECUTOR:
-                self.assertIn('`$feitato-mode`', agents[name]['instructions'], name)
-                self.assertIn({'id': mode['id'], 'enabled': True}, agents[name]['skills'], name)
+                mode = ROLE_MODES[declaration.parent.name]
+                self.assertIn(f'`${mode}`', agents[name]['instructions'], name)
+                self.assertIn('## 选路', skills[mode]['content'])
+                mounted = {item['id'] for item in agents[name]['skills'] if item.get('enabled')}
+                self.assertEqual(mode_ids & mounted, {skills[mode]['id']}, name)
         excluded = {(root, key) for root in ('provider', 'universal') for key in ('shared/slides', 'shared/notes')}
-        blocked = excluded | {('provider', 'kit/structure'), ('universal', 'kit/structure')}
+        parent_blocked = excluded | {(root, 'feitato-mode') for root in ('provider', 'universal')}
+        analyst_blocked = parent_blocked | {(root, 'kit/structure') for root in ('provider', 'universal')}
+        peer_mode = {(root, 'feitato-mode-analyst') for root in ('provider', 'universal')}
         fully_blocked = excluded | {(root, key) for root in ('provider', 'universal')
-                                    for key in ('feitato-mode', 'kit/structure', 'shared/writing')}
-        expected_disabled = {GENERAL_EXECUTOR: fully_blocked, 'Kit Feitato Implementer': excluded}
+                                    for key in ('feitato-mode', 'kit/structure', 'shared/writing')} | peer_mode
+        expected_disabled = {GENERAL_EXECUTOR: fully_blocked,
+                             'Kit Feitato Analyst': analyst_blocked,
+                             'Kit Feitato Implementer': parent_blocked | peer_mode}
         for name, agent in agents.items():
             disabled = {(item['root'], item['key']) for item in agent.get('disabled_runtime_skills', [])}
-            self.assertEqual(disabled, expected_disabled.get(name, blocked), name)
+            self.assertEqual(disabled, expected_disabled.get(name, analyst_blocked | peer_mode), name)
         names = {skill['id']: skill['name'] for skill in first['skills'].values()}
         self.assertEqual({names[row['id']] for row in agents[GENERAL_EXECUTOR]['skills']}, set(GENERAL_SKILLS))
         analyst = {names[row['id']] for row in agents['Kit Feitato Analyst']['skills']}
@@ -168,6 +177,9 @@ class MulticaCase(unittest.TestCase):
         drifted['workflows'][workflow['id']]['name'] = '线上改过的名称'
         drifted['workflows'][workflow['id']]['description'] = '旧 Workflow 说明\n\n[workbench workflow key: kit-engineering]'
         verifier_id = agents['Kit Feitato Verifier']['id']
+        verifier_mounts = drifted['agents'][verifier_id]['skills']
+        next(item for item in verifier_mounts if item['id'] == skills['feitato-mode-verifier']['id'])['id'] = (
+            skills['feitato-mode']['id'])
         drifted['agents'][verifier_id]['disabled_runtime_skills'].append(
             {'runtime_id': RUNTIME, 'provider': 'codex', 'root': 'universal', 'key': 'shared/writing',
              'name': 'feipi-writing-refine-text', 'plugin': ''})
@@ -177,7 +189,8 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(repaired['workflows'], first['workflows'])
         self.assertEqual(repaired['agents'], first['agents'])
         self.assertEqual(repaired['writes'][len(first['writes']):],
-                         [['enable-skill', verifier_id, 'shared/writing'], ['update-workflow', workflow['id']]])
+                         [['skills', verifier_id], ['enable-skill', verifier_id, 'shared/writing'],
+                          ['update-workflow', workflow['id']]])
 
         baseline = self.state()
         receipts = self.directory / f'.multica/profiles/desktop/kit-skill-releases-{WORKSPACE}.json'
@@ -344,7 +357,7 @@ class MulticaCase(unittest.TestCase):
         before = self.state()
         roles = json.loads(self.apply('apply', '--preview').stdout)
         allowed = {name for row in roles.values() for name in row['workspace_skills']}
-        self.assertEqual(len(allowed), 44)
+        self.assertEqual(len(allowed), 47)
         self.assertEqual(roles.pop('general-task-executor'), {
             'version': 1,
             'name': GENERAL_EXECUTOR,
@@ -361,8 +374,10 @@ class MulticaCase(unittest.TestCase):
             self.assertTrue(role['inherit_runtime_skills'])
             self.assertTrue(role['forbidden'])
             self.assertFalse(set(role['forbidden']) & set(role['workspace_skills']))
-        self.assertEqual({role['version'] for role in roles.values()}, {2})
-        self.assertTrue(all('feitato-mode' in role['workspace_skills'] for role in roles.values()))
+            self.assertIn(ROLE_MODES[key], role['workspace_skills'])
+            self.assertLessEqual({'feitato-mode', *ROLE_MODES.values()} - {ROLE_MODES[key]},
+                                 set(role['forbidden']), key)
+        self.assertEqual({role['version'] for role in roles.values()}, {3})
         self.assertEqual(self.state(), before)
 
     def test_apply_updates_field_description_without_recreating_the_field(self):

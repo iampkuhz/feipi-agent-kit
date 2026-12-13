@@ -6,7 +6,7 @@ allowed = [
   "feipi-mermaid-generate-diagram", # 任务需要流程图或状态图澄清行为及验收时使用。
   "feipi-video-read-url", # 从工单明确提供的非小红书视频提取有时间锚点的需求证据。
   "feipi-multica-manage-tasks", # 核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。
-  "feitato-mode", # 本席显式读取的共享工程协作入口。
+  "feitato-mode-analyst", # 本席显式读取的工程入口。
   "feitato-sharpen-task", # 受托深化需求时，依据已确认的范围和授权补清验收，写明待确认项，再回工单交接。
   "feitato-reframe-problem", # 梳理需求中的现象、术语和假设，明确要审查的产品或工程问题。
   "feitato-remove-ai-patterns", # 按需校订工单正文和交接稿，保留范围、条件、授权和证据。
@@ -21,6 +21,11 @@ allowed = [
 
 # 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
 forbidden = [
+  # 保持本席为唯一工程模式入口，包括执行机上可能继承的同系列 Skill。
+  "feitato-mode",
+  "feitato-mode-coordinator",
+  "feitato-mode-implementer",
+  "feitato-mode-verifier",
   "feipi-techreport-ppt-skill", # 管理汇报 PPT 另行派发。
   "feipi-xiaohongshu-read-note", # 小红书笔记取证另行派发。
   "feitato-run-complex-workflow", # 编排完整工程流程。本席执行已分派的阶段。

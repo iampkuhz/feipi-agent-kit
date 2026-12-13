@@ -8,7 +8,7 @@ allowed = [
   "feipi-image-localize-text", # 本期交付明确包含图中文字本地化时使用。
   "feipi-skill-govern", # 任务明确涉及 Skill 创建、重构或维护时使用。
   "feipi-multica-manage-tasks", # 读取已审需求与线程，发布候选、验证结果和 PR，向验证席交接。
-  "feitato-mode", # 本席显式读取的共享工程协作入口。
+  "feitato-mode-implementer", # 本席显式读取的工程入口。
   "feitato-verify-bug-fix-with-tdd", # 用户要求 TDD，或缺陷可低成本复现时使用。先复现，再修复和复验，带证据回工单。
   "principle-model-the-domain", # 核对状态、数据形状及跨文件假定。动手建模沿本角色权限。
   "principle-attack-the-premise", # 检验重复失败的共同前提。
@@ -40,6 +40,11 @@ allowed = [
 
 # 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
 forbidden = [
+  # 保持本席为唯一工程模式入口，包括执行机上可能继承的同系列 Skill。
+  "feitato-mode",
+  "feitato-mode-analyst",
+  "feitato-mode-coordinator",
+  "feitato-mode-verifier",
   "feipi-techreport-ppt-skill", # 管理汇报 PPT 另行派发。
   "feipi-xiaohongshu-read-note", # 小红书笔记取证另行派发。
   "feitato-run-complex-workflow", # 编排完整工程流程。本席执行已分派的阶段。
