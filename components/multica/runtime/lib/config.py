@@ -2,6 +2,7 @@
 import json
 from pathlib import Path
 import re
+from uuid import UUID
 
 from lib.cli import CommandError
 
@@ -97,6 +98,38 @@ def agent_configs(provider):
     if len({item['name'].casefold() for item in roles.values()}) != len(roles):
         raise CommandError('Agent 声明名称重复')
     return roles
+
+
+def squad_config(roles):
+    path = CONFIG / 'squads' / 'engineering' / 'squad.json'
+    definition = load_json(path)
+    fields = {'key', 'id', 'name', 'description', 'version', 'leader', 'handoff_mode', 'members'}
+    if (not isinstance(definition, dict) or set(definition) != fields
+            or type(definition['version']) is not int or definition['version'] < 1):
+        raise CommandError('squad.json 字段或 version 有误')
+    for field in ('key', 'name', 'description', 'leader', 'handoff_mode'):
+        value = definition[field]
+        if not isinstance(value, str) or not value.strip():
+            raise CommandError(f'squad.json 缺少有效的 {field}')
+        definition[field] = value.strip()
+    if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', definition['key']):
+        raise CommandError('squad.json 的 key 须使用小写字母、数字和连字符')
+    if definition['id'] is not None:
+        if not isinstance(definition['id'], str):
+            raise CommandError('squad.json 的 id 须为 Squad UUID 或 null')
+        definition['id'] = str(UUID(definition['id']))
+    members = definition['members']
+    if (not isinstance(members, dict) or definition['leader'] not in members
+            or set(members) - roles.keys()
+            or any(not isinstance(role, str) or not role.strip() for role in members.values())):
+        raise CommandError('squad.json 的成员须引用已声明的 Agent 角色，并包含小队负责人及各自职责')
+    if definition['handoff_mode'] not in ('leader', 'direct'):
+        raise CommandError('squad.json 的 handoff_mode 须为 leader 或 direct')
+    definition['members'] = {key: role.strip() for key, role in members.items()}
+    definition['instructions'] = path.with_name('instructions.md').read_text(encoding='utf-8').strip()
+    if not definition['instructions']:
+        raise CommandError('工程 Squad 缺少协作指令')
+    return definition
 
 
 def workflow_config(roles):
