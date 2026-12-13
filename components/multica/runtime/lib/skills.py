@@ -64,9 +64,6 @@ def workspace_skill_sources(roles):
         missing = set(policy['workspace_skills']) - sources.keys()
         if missing:
             raise CommandError(f'{role} 的挂载未登记到工作区：{", ".join(sorted(missing))}')
-        for name in policy['specialty_skills']:
-            if not (KIT / 'skills' / 'feitato' / name / 'SKILL.md').is_file():
-                raise CommandError(f'{role} 的专项 Skill 找不到正式入口：{name}')
     return sources
 
 

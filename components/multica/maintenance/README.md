@@ -3,8 +3,7 @@
 | 声明 | 用途 |
 | --- | --- |
 | `runtime/config/workspace-skills.json` | 要发布的工作区 Skill 及 Kit 源路径。 |
-| `runtime/config/agents/` | 每个角色的 `agent.json` 和 `instructions.md` 管原生字段与职责，`skills.toml` 管 Skill。JSON 可选字段填 `null` 时沿用平台默认或现有值。 |
-| `runtime/config/collaboration.md` | 四席共用的本轮身份、仓库定位和交接约定。 |
+| `runtime/config/agents/` | 每个角色的 `agent.json` 记录本地版本和平台字段，`instructions.md` 是该角色发布到平台的完整指令，`skills.toml` 管 Skill。JSON 可选字段填 `null` 时沿用平台默认或现有值。 |
 | `runtime/config/squads/engineering/` | `squad.json` 声明小队身份、版本、负责人、交接模式和成员职责。`instructions.md` 声明小队指令。 |
 | `runtime/config/workflows/engineering.json` | Workflow 的稳定 `key`、显示名称、描述、`schema_version` 和步骤。发布时角色键解析为选中工作区的 Agent ID。 |
 
@@ -12,11 +11,13 @@
 
 ### 角色 Skill 配置
 
-- `[allowed]` 的键为要挂载的工作区 Skill ID，值为调用场景。发布时从同一张表生成原生挂载与角色指令。
-- `[specialty]` 记录专项归属和触发条件。需要实际执行时，为获准的专项任务单独准备角色对应的 Skill 入口与直接依赖。四个日常工程 Agent 只挂载 `[allowed]`。
-- `[forbidden]` 按原因列出明确禁止的 Skill。共享能力按角色显式登记。`inherit_runtime_skills = false` 时，按当前 runtime 的清单禁用本机 Skills，`disabled_runtime_skills` 用于追加平台 `root` 和相对 `key` 标识。
+Agent 配置 v2 的四席都在 `instructions.md` 中显式读取同一个 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md)。各席指令给出本阶段职责、关键参考和交接停点。工作区登记 Skill 来源，各角色通过 `allowed` 挂载该包。已分派的 Run 使用 Mode 的「已分派的 Multica 工程阶段」，工单动作和接力按原生 Workflow 执行。参见 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
 
-`./workbench multica apply --preview` 从同一套声明预览允许、专项和禁止名单。实际本机禁用范围由部署时的 runtime 清单决定。
+- `allowed` 列出要直接挂载的工作区 Skill ID。发布时按这份列表同步原生挂载。同一个 ID 在一个角色内只能出现一次。
+- `inherit_runtime_skills = true` 保留执行机上的通用 Skill。`forbidden` 枚举该角色需要禁用的本机 Skill ID。发布从 runtime 清单按完整 ID 匹配，用 Multica 原生接口按实际路径设置禁用，并启用不在当前禁用范围内的既有禁用项。`inherit_runtime_skills = false` 会禁用执行机清单中的全部本机 Skill。
+- 仓库内的 `.agents/skills/` 由 Codex 从实际 checkout 发现，沿用项目自己的维护方式。TOML 的行尾注释用于评审，调用说明维护在对应 Skill 的 `SKILL.md`。
+
+`./workbench multica apply --preview` 从同一套声明预览 Agent 配置版本、工作区挂载和本机 Skill 策略。实际本机禁用范围由部署时的 runtime 清单决定。
 
 工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。版本一致直接跳过，线上版本较低或缺少版本时发布本地版本，线上版本较高时报告冲突。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。Agent 继续按实际指令、配置和 Skill 挂载逐项比较。
 

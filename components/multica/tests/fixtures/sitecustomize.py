@@ -38,9 +38,13 @@ class FixtureOpener:
             assert item['runtime_id'] == runtime
             agent = state['agents'][agent_id]
             stored = agent.setdefault('disabled_runtime_skills', [])
-            assert item.pop('enabled') is False
-            stored.append({**item, 'provider': 'codex'})
-            state['writes'].append(['disable-skill', agent_id, item['key']])
+            enabled = item.pop('enabled')
+            item['provider'] = 'codex'
+            identity = ('runtime_id', 'provider', 'root', 'key', 'plugin')
+            stored[:] = [row for row in stored if any(row[key] != item[key] for key in identity)]
+            if not enabled:
+                stored.append(item)
+            state['writes'].append(['enable-skill' if enabled else 'disable-skill', agent_id, item['key']])
             path.write_text(json.dumps(state), encoding='utf-8')
             response = FixtureResponse()
             response.status = 204

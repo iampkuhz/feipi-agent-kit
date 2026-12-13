@@ -1,44 +1,30 @@
-# 按角色绑定工作区 Skill。
-inherit_runtime_skills = false
-disabled_runtime_skills = []
+# 工作区挂载与执行机本机 Skill 策略。
+inherit_runtime_skills = true
 
-# 日常工程 Run 的挂载及调用场景。
-[allowed]
-feipi-multica-manage-tasks = "核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。"
-principle-outcome-oriented-execution = "按可验收终态推进。"
-principle-prove-it-works = "从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。"
-principle-separate-before-serializing-shared-state = "并发写入先分离。"
-principle-sequence-verifiable-units = "逐项验证再推进。"
-feitato-record-task-progress = "记录决策和证据。跨 Run 交接使用接收角色可读取的工单回执。"
-feitato-sharpen-task = "用户委托起草新工单或深化现有请求时，整理目标、范围、验收及待确认项。换列和启动按各自授权执行。"
-feitato-reframe-problem = "受托接单而目标含混时，澄清描述的问题，再起草或交需求分析席。"
-feitato-remove-ai-patterns = "校订用户交付文稿。"
-feitato-review-technical-docs = "检查技术文档结构和措辞。"
-principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
-principle-never-block-on-the-human = "在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。"
+allowed = [
+  "feipi-writing-refine-text", # 整理面向用户的中文汇报、纪要和最终说明。
+  "feipi-interaction-review-output", # 交付渠道或产物访问存在具体风险时使用。
+  "feipi-multica-manage-tasks", # 核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。
+  "feitato-mode", # 本席显式读取的共享工程协作入口。
+  "principle-outcome-oriented-execution", # 按可验收终态推进。
+  "principle-prove-it-works", # 从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。
+  "principle-separate-before-serializing-shared-state", # 并发写入先分离。
+  "principle-sequence-verifiable-units", # 逐项验证再推进。
+  "feitato-record-task-progress", # 记录决策和证据。跨 Run 交接使用接收角色可读取的工单回执。
+  "feitato-sharpen-task", # 用户委托起草新工单或深化现有请求时，整理目标、范围、验收及待确认项。换列和启动按各自授权执行。
+  "feitato-reframe-problem", # 受托接单而目标含混时，澄清描述的问题，再起草或交需求分析席。
+  "feitato-remove-ai-patterns", # 校订用户交付文稿。
+  "feitato-review-technical-docs", # 检查技术文档结构和措辞。
+  "principle-guard-the-context-window", # 限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。
+  "principle-never-block-on-the-human", # 在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。
+]
 
-# 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
-[specialty]
-feitato-recall-work-context = "获得接手授权后，从可读历史恢复有效决定、候选与恢复点。需要续跑旧会话时另循完整模式的接手路线。"
-feitato-compare-candidates = "按证据比较候选。"
-feitato-coordinate-parallel-work = "组织并行取证。"
-feitato-run-complex-workflow = "编排大型工程任务。"
-feitato-capture-working-style = "提炼长期工作偏好。"
-feitato-configure-role-models = "配置宿主角色模型。"
-feitato-navigate-feitato = "定位 Feitato 的正确入口。"
-feitato-review-instructions = "审查仓库 Agent 规约。"
-feitato-recap-session = "回顾本会话待决事项。"
-feitato-recap-session-video = "生成带字幕的会话回顾。"
-feitato-reflect-session = "提炼可复用的会话纠偏。"
-feitato-mode = "仅在显式单独启动完整工程模式时承接。"
-
-# 此角色明确禁止调用的能力。
-[forbidden]
-out_of_scope = [
-  "skill-creator",
-  "skill-installer",
-  "feitato-verify-bug-fix-with-tdd",
-  "feitato-design-code-structure",
-  "feitato-control-cli",
-  "feitato-control-ui",
+# 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
+forbidden = [
+  "feipi-techreport-ppt-skill", # 管理汇报 PPT 另行派发。
+  "feipi-xiaohongshu-read-note", # 小红书笔记取证另行派发。
+  "feitato-verify-bug-fix-with-tdd", # 用失败测试驱动代码修复，由实现席承接。
+  "feitato-design-code-structure", # 设计代码类型和模块边界，由实现席承接。
+  "feitato-control-cli", # 操作候选的 CLI 入口，由实现席或验证席取证。
+  "feitato-control-ui", # 操作候选的 UI 入口，由实现席或验证席取证。
 ]
