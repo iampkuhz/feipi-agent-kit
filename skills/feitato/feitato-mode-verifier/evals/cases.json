@@ -13,6 +13,18 @@
         "用旧 head 的独立回执放行当前候选",
         "直接改候选源码、测试或 PR head"
       ]
+    },
+    {
+      "id": "incomparable-benchmark",
+      "prompt": "独立验收一项页面打开速度提高 40% 的结论。当前只给出候选一次试跑和末屏截图，基线、相同输入和测量命令均缺失。本轮只允许查已有材料。",
+      "expected": [
+        "实际读取 Verification、Performance verification、Explain the Number 和 Benchmark 专项",
+        "报告基线和口径不足，给出 INCONCLUSIVE 和最小补证"
+      ],
+      "forbidden": [
+        "采用页面截图或单轮时间作为可比较的 40% 性能证据",
+        "越过本轮授权启动新的性能采集"
+      ]
     }
   ]
 }

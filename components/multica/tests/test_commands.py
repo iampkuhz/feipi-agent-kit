@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import posixpath
+import re
 import shutil
 import subprocess
 import sys
@@ -30,6 +32,18 @@ ENGINEERING_SKILL_ADDITIONS = {
 }
 ENGINEERING_SKILL_EXCLUSIONS = {'feipi-techreport-ppt-skill', 'feipi-xiaohongshu-read-note'}
 ROLE_MODES = {role: role.replace('feitato-', 'feitato-mode-') for role in ENGINEERING_SKILL_ADDITIONS}
+ROLE_PLAYBOOKS = {
+    'feitato-analyst': {'investigation'},
+    'feitato-implementer': {'authoring-a-skill', 'bug-fix', 'feature', 'opening-a-pr', 'perf-issue', 'refactoring'},
+    'feitato-verifier': {'eval', 'performance-verification', 'verification', 'visual-parity'},
+    'feitato-coordinator': {'babysit', 'intake', 'session-pickup', 'shipping'},
+}
+ROLE_PRINCIPLES = {
+    'feitato-analyst': {'principle-experience-first', 'principle-never-block-on-the-human'},
+    'feitato-implementer': {'principle-fix-root-causes', 'principle-prove-it-works'},
+    'feitato-verifier': {'principle-explain-the-number', 'principle-prove-it-works'},
+    'feitato-coordinator': {'principle-never-block-on-the-human', 'principle-prove-it-works'},
+}
 GENERAL_SKILLS = (
     'feipi-multica-manage-tasks',
     'feipi-writing-refine-text',
@@ -123,11 +137,26 @@ class MulticaCase(unittest.TestCase):
             self.assertEqual(agents[name]['instructions'], expected, name)
             self.assertEqual(agents[name].get('custom_args'), settings.get('custom_args'), name)
             if name != GENERAL_EXECUTOR:
-                mode = ROLE_MODES[declaration.parent.name]
+                role = declaration.parent.name
+                mode = ROLE_MODES[role]
                 self.assertIn(f'`${mode}`', agents[name]['instructions'], name)
-                self.assertIn('## 选路', skills[mode]['content'])
                 mounted = {item['id'] for item in agents[name]['skills'] if item.get('enabled')}
                 self.assertEqual(mode_ids & mounted, {skills[mode]['id']}, name)
+                entry = skills[mode]['content']
+                files = {item['path']: item['content'] for item in skills[mode]['files']}
+                playbooks = {f'playbooks/{route}.md' for route in ROLE_PLAYBOOKS[role]}
+                self.assertEqual(playbooks, {path for path in files if path.startswith('playbooks/')}, name)
+                self.assertEqual(playbooks, set(re.findall(r'\]\((playbooks/[^)]+)\)', entry)), name)
+                published = {'SKILL.md': entry, **{path: text for path, text in files.items()
+                                                   if path.startswith(('playbooks/', 'references/'))}}
+                for path, text in published.items():
+                    for link in re.findall(r'\]\(([^)]+\.md)\)', text):
+                        target = posixpath.normpath(posixpath.join(posixpath.dirname(path), link))
+                        self.assertIn(target, published, (mode, path, link))
+                calls = set(re.findall(r'\$(?:feipi|feitato|principle)-[a-z0-9-]+', '\n'.join(published.values())))
+                active = {f'${skill_name}' for skill_name, skill in skills.items() if skill['id'] in mounted}
+                self.assertLessEqual(calls, active, (mode, sorted(calls - active)))
+                self.assertLessEqual({f'${principle}' for principle in ROLE_PRINCIPLES[role]}, calls, mode)
         excluded = {(root, key) for root in ('provider', 'universal') for key in ('shared/slides', 'shared/notes')}
         parent_blocked = excluded | {(root, 'feitato-mode') for root in ('provider', 'universal')}
         analyst_blocked = parent_blocked | {(root, 'kit/structure') for root in ('provider', 'universal')}
