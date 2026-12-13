@@ -119,8 +119,12 @@ def environment(desired):
     return values
 
 
-def apply_agents(client, roles, current, runtime_skills):
-    skills = client('skill', 'list') if any('workspace_skills' in row for row in roles.values()) else []
+def skill_bindings_match(attached, desired_ids):
+    return ({skill['id'] for skill in attached} == set(desired_ids)
+            and all(skill.get('enabled') is not False for skill in attached))
+
+
+def apply_agents(client, roles, current, runtime_skills, skills):
     servers = client('workspace', 'mcp', 'list') if any('mcp_servers' in row for row in roles.values()) else []
     plan = []
     for key, desired in roles.items():
@@ -133,7 +137,7 @@ def apply_agents(client, roles, current, runtime_skills):
 
     applied = {}
     for key, name, existing, flags, skill_ids, mcp_ids, policy, env in plan:
-        print(f'{key}：{"更新" if existing else "创建"} {name}')
+        changed = bool(flags or policy or env is not None)
         if existing:
             agent_id = existing['id']
             if flags:
@@ -142,25 +146,31 @@ def apply_agents(client, roles, current, runtime_skills):
             agent_id = str(UUID(client('agent', 'create', *flags)['id']))
         applied[key] = agent_id
         if skill_ids is not None:
-            attached = client('agent', 'skills', 'list', agent_id)
-            if {skill['id'] for skill in attached} != set(skill_ids) or any(
-                    skill.get('enabled') is False for skill in attached):
+            attached = (existing or {}).get('skills')
+            if attached is None:
+                attached = client('agent', 'skills', 'list', agent_id)
+            if not skill_bindings_match(attached, skill_ids):
                 client('agent', 'skills', 'set', agent_id, f'--skill-ids={",".join(skill_ids)}', output=False)
                 attached = client('agent', 'skills', 'list', agent_id)
-                if ({skill['id'] for skill in attached} != set(skill_ids) or
-                        any(skill.get('enabled') is False for skill in attached)):
+                if not skill_bindings_match(attached, skill_ids):
                     raise CommandError(f'{name} 的工作区 Skill 绑定读回不一致')
+                changed = True
         if mcp_ids is not None:
             attached = {row['id']: row for row in client('agent', 'mcp', 'list', agent_id)}
             for mcp_id in mcp_ids:
                 if mcp_id not in attached:
                     client('agent', 'mcp', 'add', agent_id, mcp_id, output=False)
+                    changed = True
                 elif attached[mcp_id].get('enabled') is False:
                     client('agent', 'mcp', 'enable', agent_id, mcp_id, output=False)
+                    changed = True
             for mcp_id in sorted(attached.keys() - set(mcp_ids)):
                 client('agent', 'mcp', 'remove', agent_id, mcp_id, output=False)
+                changed = True
         for change in policy:
             client.set_runtime_skill(agent_id, change)
         if env is not None:
             client('agent', 'env', 'set', agent_id, '--custom-env-stdin', data=json.dumps(env), output=False)
+        action = ('更新' if changed else '已同步') if existing else '创建'
+        print(f'{key}：{action} {name}')
     return applied

@@ -58,14 +58,17 @@ elif command == ('runtime', 'list'):
     response = [{'id': runtime, 'provider': 'codex', 'runtime_mode': 'local',
                  'workspace_id': workspace, 'status': 'online'}]
 elif command == ('skill', 'list'):
-    response = [{'id': row['id'], 'name': row['name']} for row in state['skills'].values()]
+    response = [{key: row[key] for key in ('id', 'name', 'updated_at')} for row in state['skills'].values()]
 elif command == ('skill', 'get'):
+    assert not state.get('forbid_skill_details'), '同版本重复发布应复用 Skill 列表'
     response = state['skills'][args[2]]
 elif command == ('skill', 'import'):
     with ZipFile(args[args.index('--file') + 1]) as archive:
         name = Path(archive.filename).stem
         skill_id = name
-        row = {'id': skill_id, 'name': name, 'content': archive.read('SKILL.md').decode(),
+        revision = state['skills'].get(skill_id, {}).get('revision', 0) + 1
+        row = {'id': skill_id, 'name': name, 'workspace_id': workspace,
+               'revision': revision, 'updated_at': str(revision), 'content': archive.read('SKILL.md').decode(),
                'files': [{'path': path, 'content': archive.read(path).decode()} for path in archive.namelist()
                          if path != 'SKILL.md']}
     state['skills'][skill_id] = row
@@ -97,6 +100,7 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
     state['writes'].append([command[1], agent_id])
     response = agents[agent_id]
 elif args[:3] == ['agent', 'skills', 'list']:
+    assert not state.get('forbid_agent_skill_details'), '已同步 Agent 应复用列表中的 Skill 挂载'
     response = agents[args[3]].get('skills', [])
 elif args[:3] == ['agent', 'skills', 'set']:
     agents[args[3]]['skills'] = [{'id': value, 'enabled': True}

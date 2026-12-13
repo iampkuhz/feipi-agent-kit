@@ -8,7 +8,7 @@ import sys
 from lib.agents import apply_agents, resolve_agents
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, workflow_config
-from lib.skills import apply_skills, workspace_skill_sources
+from lib.skills import apply_skills, skill_versions, workspace_skill_sources
 from lib.workflow import apply_workflow, resolve_workflow
 
 
@@ -48,6 +48,7 @@ def main():
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
         sources = workspace_skill_sources(roles)
+        versions = skill_versions(sources)
         if args.preview:
             fields = ('name', 'workspace_skills', 'specialty_skills', 'forbidden_skills',
                       'inherit_runtime_skills', 'disabled_runtime_skills')
@@ -62,8 +63,8 @@ def main():
                for item in runtime_skills):
             raise CommandError('当前 runtime 返回了无法按角色禁用的本机 Skill')
         apply_fields(client)
-        apply_skills(client, sources)
-        agents = apply_agents(client, roles, current, runtime_skills)
+        skills = apply_skills(client, sources, versions)
+        agents = apply_agents(client, roles, current, runtime_skills, skills)
         apply_workflow(client, agents, workflow, current_workflow)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f'Multica 配置发布失败：{error}', file=sys.stderr)

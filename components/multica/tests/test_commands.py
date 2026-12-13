@@ -107,8 +107,11 @@ class MulticaCase(unittest.TestCase):
         merge = next(step for step in workflow['steps'] if step['status_key'] == 'started_2')
         self.assertIn('--until-pr checks --mode once', merge['instructions'])
         self.assertIn('原生子任务完成事件', merge['instructions'])
+        steady = {**first, 'forbid_skill_details': True, 'forbid_agent_skill_details': True}
+        self.save(steady)
         self.apply('apply')
-        self.assertEqual(self.state(), first)
+        self.assertEqual(self.state(), steady)
+        self.save(first)
 
         drifted = self.state()
         drifted['workflows'][workflow['id']]['name'] = '线上改过的名称'
@@ -117,6 +120,12 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply')
         self.assertEqual(self.state()['workflows'], first['workflows'])
         self.assertEqual(self.state()['writes'][len(first['writes']):], [['update-workflow', workflow['id']]])
+
+        baseline = self.state()
+        receipts = self.directory / f'.multica/profiles/desktop/kit-skill-releases-{WORKSPACE}.json'
+        receipts.unlink()
+        self.apply('apply')
+        self.assertEqual(self.state(), baseline)
 
     def test_apply_adopts_legacy_uuid_even_when_declaration_is_renamed(self):
         runtime = self.directory / 'components/multica/runtime'
@@ -147,6 +156,26 @@ class MulticaCase(unittest.TestCase):
         self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
         self.assertEqual(set(self.state()['workflows']), {legacy_id})
         self.assertEqual(self.state()['workflows'][legacy_id]['name'], definition['name'])
+
+        before = self.state()
+        skill = 'feipi-multica-manage-tasks'
+        source = self.directory / f'skills/collaboration/{skill}'
+        metadata = source / 'agents/openai.yaml'
+        header, _, rest = metadata.read_text(encoding='utf-8').partition('\n')
+        version = int(header.split(':', 1)[1]) + 1
+        metadata.write_text(f'version: {version}\n{rest}', encoding='utf-8')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        after = self.state()
+        self.assertEqual(after['writes'][len(before['writes']):], [['import', skill]])
+        self.assertEqual(after['skills'][skill]['revision'], before['skills'][skill]['revision'] + 1)
+        published = next(item['content'] for item in after['skills'][skill]['files']
+                         if item['path'] == 'agents/openai.yaml')
+        self.assertTrue(published.startswith(f'version: {version}\n'))
+
+        with (source / 'SKILL.md').open('a', encoding='utf-8') as file:
+            file.write('\n测试正文变化，发布版本保持原样。\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        self.assertEqual(self.state(), after)
 
         before = self.state()
         definition['schema_version'] = 2
