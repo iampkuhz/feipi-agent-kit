@@ -10,6 +10,8 @@ principle-prove-it-works = "从角色可操作的真实交付入口验证结果�
 principle-separate-before-serializing-shared-state = "并发写入先分离。"
 principle-sequence-verifiable-units = "逐项验证再推进。"
 feitato-record-task-progress = "记录决策和证据。跨 Run 交接使用接收角色可读取的工单回执。"
+feitato-sharpen-task = "用户委托起草新工单或深化现有请求时，整理目标、范围、验收及待确认项。换列和启动按各自授权执行。"
+feitato-reframe-problem = "受托接单而目标含混时，澄清描述的问题，再起草或交需求分析席。"
 feitato-remove-ai-patterns = "校订用户交付文稿。"
 feitato-review-technical-docs = "检查技术文档结构和措辞。"
 principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
@@ -17,6 +19,7 @@ principle-never-block-on-the-human = "在当前角色的授权内继续可回退
 
 # 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
 [specialty]
+feitato-recall-work-context = "获得接手授权后，从可读历史恢复有效决定、候选与恢复点。需要续跑旧会话时另循完整模式的接手路线。"
 feitato-compare-candidates = "按证据比较候选。"
 feitato-coordinate-parallel-work = "组织并行取证。"
 feitato-run-complex-workflow = "编排大型工程任务。"

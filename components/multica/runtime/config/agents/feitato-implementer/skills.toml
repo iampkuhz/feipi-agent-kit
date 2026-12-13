@@ -17,6 +17,11 @@ principle-minimize-reader-load = "简化代码阅读路径。"
 principle-subtract-before-you-add = "先清理再建设。"
 principle-type-system-discipline = "用类型保障边界约束。"
 feitato-design-code-structure = "比较任务范围内的类型、签名和模块边界。大型或有争议的设计交协调角色组织专项竞案。"
+feitato-assess-blast-radius = "在交验证前，沿候选变更核对调用、数据和运行入口，交接实际影响和未测边界。"
+feitato-verify-benchmarks = "仅当验收含性能指标或 benchmark 主张时，用同一口径测基线和候选，保存可供独立重跑的材料。"
+feitato-trace-design-rationale = "要改动既有设计时，追溯相关提交和 PR，注明须保留的契约和证据。"
+feitato-remove-ai-patterns = "按需校订本席编写的文档和 PR 正文，保留技术条件和验证事实。"
+feitato-review-technical-docs = "任务涉及技术文档、README 或需要实质审读的 PR 正文时，按材料用途检查结构、操作和术语。"
 feitato-control-cli = "通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。"
 feitato-control-ui = "通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。"
 principle-test-behavior-not-implementation = "通过公共入口测行为。"
@@ -29,6 +34,7 @@ principle-never-block-on-the-human = "在当前角色的授权内继续可回退
 
 # 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
 [specialty]
+feitato-explain-code-flow = "获准开展独立源码走读且有可用的只读执行者时，确认复杂改动涉及的真实运行路径。"
 feitato-create-verification-skill = "建立项目实物验收入口。"
 feitato-maintain-verification-skill = "维护项目验收地图。"
 feitato-create-formal-verification-skill = "建立形式验证入口。"
@@ -47,6 +53,5 @@ out_of_scope = [
   "skill-creator",
   "skill-installer",
   "feitato-sharpen-task",
-  "feitato-verify-benchmarks",
   "feitato-compare-candidates",
 ]

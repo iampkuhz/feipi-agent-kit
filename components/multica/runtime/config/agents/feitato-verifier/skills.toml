@@ -12,6 +12,7 @@ principle-test-behavior-not-implementation = "通过公共入口测行为。"
 feitato-statechart = "验证已有状态模型。"
 principle-explain-the-number = "解释数字是否支持决策。"
 feitato-assess-blast-radius = "只读沿调用、数据和运行入口核对影响。广泛竞案交协调角色，回执注明未覆盖范围。"
+feitato-trace-design-rationale = "需要验证兼容性或既有行为时，只读追溯有依据的设计意图，并从真实入口检验候选。"
 feitato-challenge-design-changes = "对照工单已审候选，在独立 checkout 只读取证并复跑反例。没有获准评审者时按单会话路径报告覆盖。"
 principle-prove-it-works = "从角色可操作的真实交付入口验证结果，注明证据和未覆盖范围。"
 principle-guard-the-context-window = "限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。"
@@ -19,7 +20,7 @@ principle-never-block-on-the-human = "在当前角色的授权内继续可回退
 
 # 由本角色在明确授权的独立任务中承接。既有 Workflow 不自动挂载。
 [specialty]
-feitato-review-code-comments = "审查注释与约束落点。"
+feitato-review-code-comments = "在限定 diff 内只读审查注释和约束落点，需改结构时把证据交实现席。"
 
 # 此角色明确禁止调用的能力。
 [forbidden]
