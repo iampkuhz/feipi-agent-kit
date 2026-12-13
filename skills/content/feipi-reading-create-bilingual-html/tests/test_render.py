@@ -240,6 +240,32 @@ class ReadingPageTests(unittest.TestCase):
                 self.assertIn(diagnostic or '>全文 · ', page)
                 self.assertEqual('部分内容' in page, bool(diagnostic))
 
+    def test_missing_source_block_keeps_page_and_valid_references(self):
+        units = [{'id': f'source-{i}', 'text': word} for i, word in enumerate(('First.', 'Missing.', 'Last.'))]
+        (self.root / 'source.json').write_text(json.dumps(units), encoding='utf-8')
+        self.document['source_snapshot'] = 'source.json'
+        self.document['blocks'] = [
+            {'type': 'paragraph', 'id': anchor, 'en': unit['text'], 'zh': '译文', 'source_ids': [unit['id']]}
+            for anchor, unit in (('first', units[0]), ('last', units[2]))
+        ]
+        self.document['sections'] = [{'target': 'middle', 'label': '缺失目录'}, {'target': 'last', 'label': '末段'}]
+        self.document['guide'] = {'summary': '阅读导读。', 'points': [
+            {'target': 'first', 'label': '首段'}, {'target': 'middle', 'label': '缺失重点'},
+        ]}
+        self.document['background'] = [
+            {'target': 'middle', 'term': '缺失术语', 'kind': 'unverified', 'note': '待核实。'},
+            {'target': 'last', 'term': '末段术语', 'kind': 'unverified', 'note': '待核实。'},
+        ]
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.output.read_text(encoding='utf-8')
+        for expected in ('部分内容', '源段覆盖 2/3', '缺少源段 source-1', '阅读导读',
+                         'href="#block-first">首段', 'href="#block-last">末段',
+                         'href="#block-last">末段术语', 'href="#block-last">返回原段'):
+            self.assertIn(expected, page)
+        for stale in ('#block-middle', '缺失目录', '缺失重点', '缺失术语'):
+            self.assertNotIn(stale, page)
+
     def test_grouped_subtitle_coverage_enforces_actual_end_precision(self):
         self.document['source'] = {'kind': 'video', 'scope': 'full', 'label': 'video.mp4', 'text_origin': '语音转写'}
         source = [{'id': 'a', 'text': 'One.', 'start_ms': 1000, 'end_ms': 2050},

@@ -269,36 +269,41 @@ def link_list(links):
     return "<ul>" + "".join(f"<li>{link}</li>" for link in links) + "</ul>"
 
 
-def resolve(item, targets):
+def resolve(item, targets, omit_missing):
     key = identifier(item["target"])
-    if key not in targets:
+    target = targets.get(key)
+    if target is None and not omit_missing:
         raise ValueError(f"找不到原译块 {key}")
-    return targets[key]
+    return target
 
 
-def navigation(document, targets, blocks, kind):
+def navigation(document, targets, blocks, kind, omit_missing):
     links = []
     if "sections" in document:
         for item in array(document["sections"]):
             fields(item, "target label")
-            anchor, block = resolve(item, targets)
+            target = resolve(item, targets, omit_missing)
+            if target is None:
+                continue
+            anchor, block = target
             label = plain(item["label"])
             if block["type"] == "transcript":
                 label = f'{timestamp(block["start_ms"])} · {label}'
             links.append(link_to(anchor, label))
-    elif kind == "video":
-        links = [link_to(anchor, timestamp(block["start_ms"])) for anchor, block in blocks
-                 if block["type"] == "transcript"]
-    else:
-        headings = [(anchor, block) for anchor, block in blocks if block["type"] == "heading"]
-        if headings:
-            level = min(block["level"] for _, block in headings)
-            links = [link_to(anchor, plain(block["zh"])) for anchor, block in headings if block["level"] == level]
+    if not links:
+        if kind == "video":
+            links = [link_to(anchor, timestamp(block["start_ms"])) for anchor, block in blocks
+                     if block["type"] == "transcript"]
+        else:
+            headings = [(anchor, block) for anchor, block in blocks if block["type"] == "heading"]
+            if headings:
+                level = min(block["level"] for _, block in headings)
+                links = [link_to(anchor, plain(block["zh"])) for anchor, block in headings if block["level"] == level]
     label = "视频主题与页内时间" if kind == "video" else "章节"
     return f'<nav aria-label="{label}"><h2>{label}</h2>{link_list(links)}</nav>' if links else ""
 
 
-def introduction(document, targets):
+def introduction(document, targets, omit_missing):
     if "guide" not in document:
         return ""
     guide = fields(document["guide"], "summary", "points")
@@ -306,17 +311,21 @@ def introduction(document, targets):
     if "points" in guide:
         for item in array(guide["points"]):
             fields(item, "target label")
-            anchor, _ = resolve(item, targets)
-            links.append(link_to(anchor, plain(item["label"])))
+            target = resolve(item, targets, omit_missing)
+            if target is not None:
+                links.append(link_to(target[0], plain(item["label"])))
     points = link_list(links) if links else ""
     return f'<section class="guide"><h2>导读</h2><p>{inline(guide["summary"])}</p>{points}</section>'
 
 
-def background_notes(document, targets):
+def background_notes(document, targets, omit_missing):
     notes, links = {}, []
     for item in array(document["background"]) if "background" in document else []:
         fields(item, "target term kind note", "sources")
-        anchor, _ = resolve(item, targets)
+        target = resolve(item, targets, omit_missing)
+        if target is None:
+            continue
+        anchor, _ = target
         term = plain(item["term"])
         kind = item["kind"]
         if kind not in (*BACKGROUND_KINDS, "unverified"):
@@ -387,7 +396,7 @@ def coverage(document, root, blocks, kind, scope):
         if any("source_ids" in block for _, block in blocks):
             raise ValueError("source_ids 需要 source_snapshot")
         unverified = "完整性待核对" if scope == "full" else ""
-        return SCOPES.get(scope, unverified), ""
+        return SCOPES.get(scope, unverified), "", False
 
     units = read_snapshot(root, document["source_snapshot"])
     used, verified, issues = [], set(), []
@@ -440,7 +449,7 @@ def coverage(document, root, blocks, kind, scope):
         summary = f'<details class="coverage"><summary>{summary} · 有缺口</summary><ul>{details}</ul></details>'
     else:
         summary = f'<p class="source-note">{summary}</p>'
-    return label, summary
+    return label, summary, any(not counts[key] for key in units)
 
 
 def render(document, root):
@@ -498,8 +507,8 @@ def render(document, root):
                (block["type"] == "code" and "explanation" in block) for _, block in blocks):
         raise ValueError("需要含有英文与中文的正文块")
 
-    scope_label, coverage_note = coverage(document, root, blocks, kind, scope)
-    notes, note_index = background_notes(document, targets)
+    scope_label, coverage_note, missing_source = coverage(document, root, blocks, kind, scope)
+    notes, note_index = background_notes(document, targets, missing_source)
     reader = []
     for index, ((anchor, block), fragment) in enumerate(zip(blocks, content)):
         previous = blocks[index - 1][1] if index else None
@@ -512,8 +521,8 @@ def render(document, root):
             reader.append((fragment, notes.get(anchor, [])))
     template = Template((ASSETS / "reading.html").read_text(encoding="utf-8"))
     return template.substitute(en=en, zh=zh, metadata=" · ".join([scope_label, *metadata]), note=note,
-                               coverage=coverage_note, guide=introduction(document, targets),
-                               nav=navigation(document, targets, blocks, kind), note_index=note_index,
+                               coverage=coverage_note, guide=introduction(document, targets, missing_source),
+                               nav=navigation(document, targets, blocks, kind, missing_source), note_index=note_index,
                                content="\n".join(fragment + "".join(items) for fragment, items in reader))
 
 
