@@ -1,0 +1,15 @@
+{
+  "key": "kit-engineering",
+  "id": null,
+  "name": "工程协作",
+  "description": "协调范围待澄清或涉及多个角色的工程任务，按项目规约和现有证据安排分析、实现、独立验证与交付。",
+  "version": 1,
+  "leader": "feitato-coordinator",
+  "handoff_mode": "leader",
+  "members": {
+    "feitato-coordinator": "协调任务、依赖和交付，按证据选择下一位负责人。",
+    "feitato-analyst": "澄清需求、范围、授权和可复验的验收条件。",
+    "feitato-implementer": "按项目规约实现和自测，交接可取回的候选。",
+    "feitato-verifier": "独立复验候选、作者身份和适用的验收门禁。"
+  }
+}

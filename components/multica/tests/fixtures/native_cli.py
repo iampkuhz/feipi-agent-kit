@@ -124,6 +124,53 @@ elif args[:3] == ['project', 'workflow', 'get']:
                                        {'status_key': 'started_2', 'next_status_key': 'done'}]}}
 elif command == ('issue-status', 'list'):
     response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}]
+elif command[0] == 'squad':
+    squads = state['squads']
+    if command == ('squad', 'list'):
+        response = list(squads.values())
+    elif command == ('squad', 'get'):
+        response = squads[args[2]]
+    elif command in (('squad', 'create'), ('squad', 'update')):
+        verb = command[1]
+        pairs = args[2:] if verb == 'create' else args[3:]
+        fields = {flag[2:].replace('-', '_'): value for flag, value in zip(pairs[::2], pairs[1::2], strict=True)}
+        leader = fields.pop('leader', None)
+        if verb == 'create':
+            squad_id = f'00000000-0000-4000-8004-{len(squads)+1:012}'
+            squads[squad_id] = {'id': squad_id, 'workspace_id': workspace, 'handoff_mode': 'leader'}
+        else:
+            squad_id = args[2]
+        response = squads[squad_id]
+        response.update(fields)
+        if leader:
+            assert leader in agents
+            response['leader_id'] = leader
+            state['squad_members'].setdefault(squad_id, {}).setdefault(
+                f'agent:{leader}', {'squad_id': squad_id, 'member_id': leader, 'member_type': 'agent', 'role': 'leader'})
+        state['writes'].append([verb + '-squad', squad_id])
+    elif command == ('squad', 'member'):
+        action, squad_id = args[2:4]
+        members = state['squad_members'][squad_id]
+        if action == 'list':
+            response = list(members.values())
+        else:
+            if state.get('fail_squad_member') == action:
+                sys.exit(3)
+            member_id = args[args.index('--member-id') + 1]
+            type_flag = '--member-type' if action == 'set-role' else '--type'
+            member_type = args[args.index(type_flag) + 1]
+            identity = f'{member_type}:{member_id}'
+            if action == 'remove':
+                assert member_type != 'agent' or member_id != squads[squad_id]['leader_id']
+                del members[identity]
+            else:
+                role = args[args.index('--role') + 1]
+                assert (identity in members) == (action == 'set-role')
+                response = {'squad_id': squad_id, 'member_id': member_id, 'member_type': member_type, 'role': role}
+                members[identity] = response
+            state['writes'].append([action + '-squad-member', member_id])
+    else:
+        sys.exit(f'Fixture 不支持 Squad 命令：{args[:3]}')
 elif command == ('workflow', 'get'):
     response = state['workflows'][args[2]]
 elif command == ('workflow', 'list'):

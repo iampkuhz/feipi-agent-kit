@@ -37,7 +37,8 @@ class MulticaCase(unittest.TestCase):
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('MULTICA_')}
         self.env.update(HOME=str(self.directory), MULTICA_FIXTURE=str(self.path), MULTICA_FIXTURE_API='1',
                         PYTHONPATH=str(FIXTURE.parent), PATH=str(self.directory) + os.pathsep + os.environ['PATH'])
-        self.save({'agents': {}, 'skills': {}, 'properties': {}, 'workflows': {}, 'writes': [],
+        self.save({'agents': {}, 'skills': {}, 'properties': {}, 'workflows': {},
+                   'squads': {}, 'squad_members': {}, 'writes': [],
                    'tip': TIP, 'comparison': 'ahead',
                    'runtime_skills': [{'provider': 'codex', 'root': 'provider', 'key': 'feitato-mode',
                                        'name': 'feitato-mode', 'can_disable': True}],
@@ -74,6 +75,13 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(len(first['properties']), 3)
         agents = {agent['name']: agent for agent in first['agents'].values()}
         self.assertEqual(len(agents), 4)
+        squad, = first['squads'].values()
+        self.assertEqual(squad['name'], '工程协作')
+        self.assertEqual(squad['leader_id'], agents['Kit Feitato Coordinator']['id'])
+        self.assertRegex(squad['description'], r'\[workbench squad key: kit-engineering\]\n\[workbench squad version: 1\]$')
+        self.assertEqual({row['member_id'] for row in first['squad_members'][squad['id']].values()},
+                         {agent['id'] for agent in agents.values()})
+        self.assertIn(f'工程 Squad 已创建：kit-engineering · 工程协作 v1（{squad["id"]}）', output)
         for agent in agents.values():
             instructions = agent['instructions']
             self.assertIn('工作区 Skill `$feipi-multica-manage-tasks`', instructions)
@@ -109,7 +117,7 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('原生子任务完成事件', merge['instructions'])
         steady = {**first, 'forbid_skill_details': True, 'forbid_agent_skill_details': True}
         self.save(steady)
-        self.apply('apply')
+        self.assertIn('工程 Squad 已同步', self.apply('apply').stdout)
         self.assertEqual(self.state(), steady)
         self.save(first)
 
@@ -126,6 +134,50 @@ class MulticaCase(unittest.TestCase):
         receipts.unlink()
         self.apply('apply')
         self.assertEqual(self.state(), baseline)
+
+    def test_apply_adopts_existing_squad_then_repairs_drift_by_key(self):
+        initial = self.state()
+        squad_id = '00000000-0000-4000-8004-000000000009'
+        initial['squads'][squad_id] = {'id': squad_id, 'workspace_id': WORKSPACE, 'name': '工程协作',
+                                        'description': '旧小队', 'leader_id': AGENT, 'handoff_mode': 'direct'}
+        initial['squad_members'][squad_id] = {
+            f'agent:{AGENT}': {'squad_id': squad_id, 'member_id': AGENT, 'member_type': 'agent', 'role': 'leader'},
+        }
+        initial['fail_squad_member'] = 'add'
+        self.save(initial)
+        self.assertIn('squad member 失败', self.apply('apply', status=1).stderr)
+        partial = self.state()
+        self.assertNotEqual(partial['squads'][squad_id]['leader_id'], AGENT)
+        self.assertEqual(partial['squads'][squad_id]['description'], '旧小队')
+        self.assertIn(f'agent:{AGENT}', partial['squad_members'][squad_id])
+        del partial['fail_squad_member']
+        self.save(partial)
+        self.assertIn(f'工程 Squad 已更新：kit-engineering · 工程协作 v1（{squad_id}）', self.apply('apply').stdout)
+        applied = self.state()
+        self.assertEqual(list(applied['squads']), [squad_id])
+        self.assertEqual(applied['squads'][squad_id]['handoff_mode'], 'leader')
+        self.assertEqual(len(applied['squad_members'][squad_id]), 4)
+        self.assertNotIn(f'agent:{AGENT}', applied['squad_members'][squad_id])
+        self.assertLess(applied['writes'].index(['update-squad', squad_id]),
+                        applied['writes'].index(['remove-squad-member', AGENT]))
+
+        drifted = self.state()
+        drifted['squads'][squad_id]['name'] = '线上临时名称'
+        member = next(iter(drifted['squad_members'][squad_id].values()))
+        member['role'] = '过期职责'
+        self.save(drifted)
+        self.apply('apply')
+        repaired = self.state()
+        self.assertEqual(repaired['squads'], applied['squads'])
+        self.assertEqual(repaired['squad_members'], applied['squad_members'])
+        self.assertEqual(repaired['writes'][len(applied['writes']):],
+                         [['set-role-squad-member', member['member_id']], ['update-squad', squad_id]])
+
+        repaired['squads'][squad_id]['description'] = repaired['squads'][squad_id]['description'].replace(
+            '[workbench squad version: 1]', '[workbench squad version: 2]')
+        self.save(repaired)
+        self.assertIn('已发布 v2', self.apply('apply', status=1).stderr)
+        self.assertEqual(self.state(), repaired)
 
     def test_apply_adopts_legacy_uuid_even_when_declaration_is_renamed(self):
         runtime = self.directory / 'components/multica/runtime'

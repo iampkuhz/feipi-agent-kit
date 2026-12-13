@@ -7,8 +7,9 @@ import sys
 
 from lib.agents import apply_agents, resolve_agents
 from lib.cli import CommandError, Multica, select
-from lib.config import CONFIG, agent_configs, load_json, workflow_config
+from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
 from lib.skills import apply_skills, skill_versions, workspace_skill_sources
+from lib.squads import apply_squad, resolve_squad
 from lib.workflow import apply_workflow, resolve_workflow
 
 
@@ -47,6 +48,7 @@ def main():
     try:
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
+        squad = squad_config(roles)
         sources = workspace_skill_sources(roles)
         versions = skill_versions(sources)
         if args.preview:
@@ -58,6 +60,7 @@ def main():
         client = Multica()
         current = resolve_agents(client, roles)
         current_workflow = resolve_workflow(client, workflow)
+        current_squad = resolve_squad(client, squad)
         runtime_skills = client.runtime_skills()
         if any(item.get('provider') != client.runtime['provider'] or item.get('can_disable') is not True
                for item in runtime_skills):
@@ -65,6 +68,7 @@ def main():
         apply_fields(client)
         skills = apply_skills(client, sources, versions)
         agents = apply_agents(client, roles, current, runtime_skills, skills)
+        apply_squad(client, agents, squad, current_squad)
         apply_workflow(client, agents, workflow, current_workflow)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f'Multica 配置发布失败：{error}', file=sys.stderr)
