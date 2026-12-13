@@ -64,32 +64,65 @@ def daemon_cli(daemon, discovery_cli):
     return discovery_cli
 
 
+def workspace_names(command):
+    try:
+        rows = run_json([*command, 'workspace', 'list', '--output', 'json'])
+    except (ValueError, OSError, subprocess.SubprocessError):
+        # 名称只用于展示。可选范围始终以 daemon 报告的 UUID 为准。
+        return {}
+    return {row['id']: row.get('name') or row.get('slug') for row in rows or []}
+
+
+def choose_workspace(labels):
+    if len(labels) == 1:
+        return 0
+    print('本机已连接多个 Multica 工作区：')
+    for number, label in enumerate(labels, 1):
+        print(f'  {number}. {label}')
+    choices = {str(number) for number in range(1, len(labels) + 1)}
+    while True:
+        try:
+            choice = input(f'选择要发布的工作区（1-{len(labels)}）：').strip()
+        except (EOFError, KeyboardInterrupt):
+            raise CommandError('未选择工作区，发布已取消') from None
+        if choice in choices:
+            return int(choice) - 1
+        print(f'请输入 1 到 {len(labels)} 之间的序号。')
+
+
 class Multica:
     def __init__(self):
         if in_task_context() or os.environ.get('MULTICA_DAEMON_PORT'):
             raise CommandError('在运行 Multica daemon 的管理员终端发布配置')
         cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
         root = Path.home() / '.multica'
-        sessions = []
+        connections = []
         for profile in ('', *(p.parent.name for p in sorted((root / 'profiles').glob('*/config.json')))):
             command = [cli, '--profile', profile] if profile else [cli]
             daemon = run_json([*command, 'daemon', 'status', '--output', 'json'])
-            if daemon.get('status') == 'running':
-                sessions.append((command, daemon,
-                                 root / 'profiles' / profile / 'config.json' if profile else root / 'config.json'))
-        if len(sessions) != 1:
-            raise CommandError('需要唯一正在运行的本机 Multica daemon')
-        self.command, daemon, self.config_path = sessions[0]
-        self.command[0] = daemon_cli(daemon, cli)
-        self.server = daemon['server_url'].rstrip('/')
-        workspaces = daemon['workspaces']
-        if len(workspaces) != 1:
-            raise CommandError('当前 daemon 没有唯一的工作区')
-        workspace = workspaces[0]
+            if daemon.get('status') != 'running' or not daemon.get('workspaces'):
+                continue
+            command[0] = daemon_cli(daemon, cli)
+            server = daemon['server_url'].rstrip('/')
+            command.extend(('--server-url', server))
+            config_dir = root / 'profiles' / profile if profile else root
+            names = workspace_names(command)
+            for workspace in daemon['workspaces']:
+                workspace_id = str(UUID(workspace['id']))
+                name = names.get(workspace_id)
+                label = f'{name}（{workspace_id}）' if name else workspace_id
+                label = f'{label} · profile {profile or "default"}'
+                connections.append((command, config_dir / 'config.json', server, workspace, label))
+        if not connections:
+            raise CommandError('本机正在运行的 Multica daemon 未连接任何工作区')
+        index = choose_workspace([connection[-1] for connection in connections])
+        command, self.config_path, self.server, workspace, label = connections[index]
         self.workspace = str(UUID(workspace['id']))
-        self.command.extend(('--workspace-id', self.workspace))
+        self.command = [*command, '--workspace-id', self.workspace]
+        print(f'发布工作区：{label}', flush=True)
         runtimes = [row for row in self('runtime', 'list')
-                    if row['id'] in workspace['runtimes'] and row.get('provider') == 'codex'
+                    if row['id'] in workspace['runtimes'] and row.get('workspace_id') == self.workspace
+                    and row.get('provider') == 'codex'
                     and row.get('runtime_mode') == 'local' and row.get('status') == 'online']
         if len(runtimes) != 1:
             raise CommandError('当前 daemon 没有唯一在线的本地 Codex runtime')

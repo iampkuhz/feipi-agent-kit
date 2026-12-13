@@ -99,5 +99,51 @@ def agent_configs(provider):
     return roles
 
 
-def workflow_steps():
-    return load_json(CONFIG / 'workflows' / 'engineering.json')
+def workflow_config(roles):
+    definition = load_json(CONFIG / 'workflows' / 'engineering.json')
+    fields = {'key', 'name', 'description', 'schema_version', 'steps'}
+    if (not isinstance(definition, dict) or set(definition) != fields
+            or type(definition['schema_version']) is not int or definition['schema_version'] != 1):
+        raise CommandError('engineering.json 字段或 schema_version 有误')
+    for field in ('key', 'name', 'description'):
+        value = definition[field]
+        if not isinstance(value, str) or not value.strip():
+            raise CommandError(f'engineering.json 缺少有效的 {field}')
+        definition[field] = value.strip()
+    if not re.fullmatch(r'[a-z0-9]+(?:-[a-z0-9]+)*', definition['key']):
+        raise CommandError('engineering.json 的 key 须使用小写字母、数字和连字符')
+
+    steps = definition['steps']
+    if not isinstance(steps, list) or not steps:
+        raise CommandError('engineering.json 的 steps 须为非空数组')
+    step_fields = {'status_key', 'new_status', 'handler', 'instructions', 'next_status_key', 'back_status_key'}
+    keys = set()
+    for step in steps:
+        if not isinstance(step, dict) or set(step) - step_fields:
+            raise CommandError('Workflow 步骤有未知字段或类型有误')
+        if ('status_key' in step) == ('new_status' in step):
+            raise CommandError('Workflow 步骤须指定 status_key 或 new_status')
+        if 'new_status' in step:
+            custom = step['new_status']
+            if (not isinstance(custom, dict) or set(custom) != {'key', 'name', 'category', 'color'}
+                    or any(not isinstance(value, str) or not value.strip() for value in custom.values())):
+                raise CommandError('Workflow 的 new_status 字段有误')
+            key = custom['key']
+        else:
+            key = step['status_key']
+        if not isinstance(key, str) or not key.strip() or key in keys:
+            raise CommandError(f'Workflow 状态键无效或重复：{key}')
+        keys.add(key)
+        handler = step.get('handler')
+        if handler is not None and (
+            not isinstance(handler, dict) or set(handler) != {'type', 'id'} or handler['type'] != 'agent'
+            or not isinstance(handler.get('id'), str) or handler['id'] not in roles
+        ):
+            raise CommandError(f'Workflow 状态 {key} 引用了未声明的 Agent 角色')
+        if 'instructions' in step and not isinstance(step['instructions'], str):
+            raise CommandError(f'Workflow 状态 {key} 的 instructions 须为文本')
+    for step in steps:
+        for field in ('next_status_key', 'back_status_key'):
+            if field in step and (not isinstance(step[field], str) or step[field] not in keys):
+                raise CommandError(f'Workflow 的 {field} 须引用本流程的状态键')
+    return definition

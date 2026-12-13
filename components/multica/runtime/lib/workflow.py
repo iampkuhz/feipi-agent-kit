@@ -4,8 +4,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
-from lib.cli import CommandError, select
-from lib.config import workflow_steps
+from lib.cli import CommandError
+
+WORKFLOW_KEY_PREFIX = '[workbench workflow key: '
+LEGACY_NAMES = {'kit-engineering': 'Feipi Agent Kit · 原生审查与交付'}
 
 
 def resolve_statuses(client, steps):
@@ -44,36 +46,66 @@ def step_settings(steps):
              step.get('next_status_key') or '', step.get('back_status_key') or '') for step in steps]
 
 
-def apply_workflow(client, agents, workflows):
-    name = 'Feipi Agent Kit · 原生审查与交付'
-    description = 'Kit 工程四席通过原生状态接力，按工单协作 Skill 核实交付目标和合入证据。'
-    steps = workflow_steps()
+def workflow_marker(definition):
+    return f'{WORKFLOW_KEY_PREFIX}{definition["key"]}]'
+
+
+def last_description_line(workflow):
+    lines = (workflow.get('description') or '').rstrip().splitlines()
+    return lines[-1] if lines else ''
+
+
+def resolve_workflow(client, definition):
+    workflows = client('workflow', 'list')
+    marker = workflow_marker(definition)
+    matches = [row for row in workflows if last_description_line(row) == marker]
+    legacy_name = LEGACY_NAMES.get(definition['key'], '').casefold()
+    if not matches and legacy_name:
+        # 迁移旧版 apply 发布的对象，首次改声明名称时也沿用原 UUID。
+        matches = [row for row in workflows if row['name'].casefold() == legacy_name
+                   and not last_description_line(row).startswith(WORKFLOW_KEY_PREFIX)]
+    if len(matches) > 1:
+        raise CommandError(f'工作区中有多个 Workflow 对应 {definition["key"]}')
+    workflow_id = str(UUID(matches[0]['id'])) if matches else None
+    if any(row['name'].casefold() == definition['name'].casefold() and row['id'] != workflow_id
+           for row in workflows):
+        raise CommandError(f'工作区已有同名 Workflow：{definition["name"]}')
+    if workflow_id is None:
+        return None
+    saved = client('workflow', 'get', workflow_id)
+    if (saved.get('id') != workflow_id or saved.get('workspace_id') != client.workspace
+            or saved.get('is_default')):
+        raise CommandError(f'无法核实此工作区的工程 Workflow：{workflow_id}')
+    return saved
+
+
+def apply_workflow(client, agents, definition, current):
+    name = definition['name']
+    description = f'{definition["description"]}\n\n{workflow_marker(definition)}'
+    steps = definition['steps']
     for step in steps:
         if handler := step.get('handler'):
             handler['id'] = agents[handler['id']]
     resolve_statuses(client, steps)
-    rows = [row for row in workflows if row['name'].casefold() == name.casefold()]
-    current = select(rows, name, ('name',), 'Workflow') if rows else None
-    if current and current.get('is_default'):
-        raise CommandError('工程 Workflow 不得覆盖平台 Default')
-    if current:
-        saved = client('workflow', 'get', current['id'])
-        if saved.get('description') == description and step_settings(saved['steps']) == step_settings(steps):
-            print(f'工程 Workflow 已同步：{name}（{current["id"]}）')
-            return
+    label = f'{definition["key"]} · {name}'
+    if (current and current['name'] == name and current.get('description') == description
+            and step_settings(current['steps']) == step_settings(steps)):
+        print(f'工程 Workflow 已同步：{label}（{current["id"]}）')
+        return
     with TemporaryDirectory(prefix='multica-workflow-') as directory:
         path = Path(directory) / 'steps.json'
         path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
         if current:
             workflow_id = current['id']
-            client('workflow', 'update', workflow_id, '--description', description,
+            client('workflow', 'update', workflow_id, '--name', name, '--description', description,
                    '--steps-file', str(path), output=False)
         else:
             created = client('workflow', 'create', '--name', name, '--description', description,
                              '--steps-file', str(path))
             workflow_id = str(UUID(created['id']))
     saved = client('workflow', 'get', workflow_id)
-    if (saved['workspace_id'] != client.workspace or saved.get('description') != description
+    if (saved.get('id') != workflow_id or saved['workspace_id'] != client.workspace
+            or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError('工程 Workflow 读回结果与声明不符')
-    print(f'工程 Workflow 已应用：{name}（{workflow_id}）')
+    print(f'工程 Workflow 已应用：{label}（{workflow_id}）')

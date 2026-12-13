@@ -27,20 +27,33 @@ profile = None
 if args[:1] == ['--profile']:
     profile = args[1]
     args = args[2:]
-if args[:2] == ['--workspace-id', '00000000-0000-4000-8000-000000000001']:
+server = state.get('daemon_servers', {}).get(profile, 'https://multica.invalid')
+if args[:1] == ['--server-url']:
+    assert args[1] == server
+    args = args[2:]
+requested_workspace = os.environ.get('MULTICA_WORKSPACE_ID')
+if args[:1] == ['--workspace-id']:
+    requested_workspace = args[1]
     args = args[2:]
 assert args[-2:] == ['--output', 'json']
 args = args[:-2]
 command = tuple(args[:2])
+if command[0] == 'project':
+    assert os.environ.get('MULTICA_TASK_ENV_FILE'), '工作区发布不应读取或绑定项目'
 agents = state['agents']
-workspace = '00000000-0000-4000-8000-000000000001'
-runtime = '00000000-0000-4000-8003-000000000001'
+workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
+runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
+if command not in (('daemon', 'status'), ('workspace', 'list')):
+    assert requested_workspace == workspace, (command, requested_workspace, workspace)
+    assert profile == state.get('expected_profile', profile)
 response = None
 if command == ('daemon', 'status'):
-    running = profile == 'desktop' and not state.get('stopped')
-    reported = [{'id': workspace, 'runtimes': [runtime]}]
-    response = {'status': 'running' if running else 'stopped', 'server_url': 'https://multica.invalid',
+    reported = state.get('daemon_workspaces', {'desktop': [{'id': workspace, 'runtimes': [runtime]}]}).get(profile, [])
+    running = bool(reported) and not state.get('stopped')
+    response = {'status': 'running' if running else 'stopped', 'server_url': server,
                 'workspaces': reported if running else []}
+elif command == ('workspace', 'list'):
+    response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
 elif command == ('runtime', 'list'):
     response = [{'id': runtime, 'provider': 'codex', 'runtime_mode': 'local',
                  'workspace_id': workspace, 'status': 'online'}]
@@ -114,9 +127,14 @@ elif command == ('workflow', 'list'):
 elif command in (('workflow', 'create'), ('workflow', 'update')):
     if state.get('fail_workflow'):
         sys.exit(3)
-    workflow_id = ('00000000-0000-4000-8001-000000000001' if command[1] == 'create' else args[2])
-    response = state['workflows'].setdefault(workflow_id, {'id': workflow_id, 'workspace_id': workspace})
     if command[1] == 'create':
+        workflow_id = f'00000000-0000-4000-8001-{len(state["workflows"])+1:012}'
+        response = {'id': workflow_id, 'workspace_id': workspace}
+        state['workflows'][workflow_id] = response
+    else:
+        workflow_id = args[2]
+        response = state['workflows'][workflow_id]
+    if '--name' in args:
         response['name'] = args[args.index('--name')+1]
     response['description'] = args[args.index('--description') + 1]
     response['steps'] = json.loads(Path(args[args.index('--steps-file')+1]).read_text())

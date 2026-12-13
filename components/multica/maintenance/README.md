@@ -5,7 +5,7 @@
 | `runtime/config/workspace-skills.json` | 要发布的工作区 Skill 及 Kit 源路径。 |
 | `runtime/config/agents/` | 每个角色的 `agent.json` 和 `instructions.md` 管原生字段与职责，`skills.toml` 管 Skill。JSON 可选字段填 `null` 时沿用平台默认或现有值。 |
 | `runtime/config/collaboration.md` | 四席共用的本轮身份、仓库定位和交接约定。 |
-| `runtime/config/workflows/engineering.json` | 工程状态、处理角色及推进和退回条件。安装时角色键解析为当前工作区的 Agent ID。 |
+| `runtime/config/workflows/engineering.json` | Workflow 的稳定 `key`、显示名称、描述、`schema_version` 和步骤。发布时角色键解析为选中工作区的 Agent ID。 |
 
 用 [agent.example.jsonc](agent.example.jsonc) 核对字段含义。发布命令使用 Python 3.11 或更新版本读取 TOML。工作区的原生字段定义随 [工单协作 Skill](../../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 管理。
 
@@ -17,6 +17,8 @@
 
 `./workbench multica apply --preview` 从同一套声明预览允许、专项和禁止名单。实际本机禁用范围由部署时的 runtime 清单决定。
 
-运行 `./workbench multica apply` 更新当前 daemon 上唯一工作区的工程配置。需要同一工作区内唯一在线的本地 Codex runtime，以及有权管理 Agent 和 Workflow 的登录身份。工程角色以声明中的 Kit 名称精确匹配。更新工作区 Workflow 会作用于已选择该 Workflow 的项目，新增项目通过原生 CLI 绑定。
+运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令在发布前显示工作区名称（可查询时）、UUID 和 profile。本机连接多个工作区时需输入序号，取消或结束输入会取消本次发布。选中的连接须有唯一在线的本地 Codex runtime，以及有权管理 Agent 和 Workflow 的登录身份。工程角色以声明中的 Kit 名称精确匹配。更新工作区 Workflow 会作用于已选择该 Workflow 的项目，新增项目通过原生 CLI 绑定。
+
+Workflow 的 `key` 是持久身份，改显示名称时保留它。平台描述最后一行保存 `[workbench workflow key: kit-engineering]`，供发布脚本在选中的工作区找到并更新对应 UUID。迁移旧版时会识别原标准名称并补上标记。工作区尚无这条流程时首次创建，此后沿用回执中的 UUID。项目绑定使用该工作区的 UUID。
 
 运行 `python3 -m unittest discover -s components/multica/tests` 验证装配及交付契约。

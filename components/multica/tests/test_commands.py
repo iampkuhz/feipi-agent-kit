@@ -12,6 +12,9 @@ ROOT = Path(__file__).resolve().parents[3]
 FIXTURE = Path(__file__).with_name('fixtures') / 'native_cli.py'
 DELIVERY = ROOT / 'skills/collaboration/feipi-multica-manage-tasks/scripts/delivery.py'
 WORKSPACE = '00000000-0000-4000-8000-000000000001'
+SECOND_WORKSPACE = '00000000-0000-4000-8000-000000000002'
+RUNTIME = '00000000-0000-4000-8003-000000000001'
+SECOND_RUNTIME = '00000000-0000-4000-8003-000000000002'
 PROJECT = '00000000-0000-4000-8002-000000000001'
 AGENT = '00000000-0000-4000-8000-000000000009'
 HEAD, MERGE, TIP = ('1' * 40, '2' * 40, '3' * 40)
@@ -50,19 +53,22 @@ class MulticaCase(unittest.TestCase):
     def state(self):
         return json.loads(self.path.read_text(encoding='utf-8'))
 
-    def run_cli(self, *args, status=0):
-        result = subprocess.run(args, cwd=self.directory, env=self.env, capture_output=True, text=True, timeout=40)
+    def run_cli(self, *args, status=0, stdin=''):
+        result = subprocess.run(args, cwd=self.directory, env=self.env, input=stdin,
+                                capture_output=True, text=True, timeout=40)
         self.assertEqual(result.returncode, status, result.stderr)
         return result
 
-    def apply(self, *args, status=0):
-        return self.run_cli(str(ROOT / 'workbench'), 'multica', *args, status=status)
+    def apply(self, *args, status=0, stdin=''):
+        return self.run_cli(str(ROOT / 'workbench'), 'multica', *args, status=status, stdin=stdin)
 
     def gate(self, *args, status=0):
         return self.run_cli(sys.executable, str(DELIVERY), *args, '--issue', 'T-1', status=status)
 
     def test_apply_publishes_one_workspace_workflow_without_project_binding(self):
-        self.apply('apply')
+        output = self.apply('apply').stdout
+        self.assertTrue(output.startswith(f'发布工作区：Kit 测试工作区（{WORKSPACE}）'))
+        self.assertNotIn('选择要发布的工作区', output)
         first = self.state()
         self.assertEqual(len(first['skills']), 35)
         self.assertEqual(len(first['properties']), 3)
@@ -84,6 +90,7 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('principle-guard-the-context-window', analyst & verifier)
         workflow, = first['workflows'].values()
         self.assertNotIn('project_ids', workflow)
+        self.assertTrue(workflow['description'].endswith('\n\n[workbench workflow key: kit-engineering]'))
         task_skill = next(skill for skill in first['skills'].values()
                           if skill['name'] == 'feipi-multica-manage-tasks')
         for status, role in (('todo', 'analyst'), ('in_progress', 'implementer'),
@@ -97,14 +104,110 @@ class MulticaCase(unittest.TestCase):
         review = next(step for step in workflow['steps'] if step['status_key'] == 'in_review')
         self.assertEqual(review['handler']['id'], agents['Kit Feitato Verifier']['id'])
         self.assertEqual(review['next_status_key'], 'started_2')
+        merge = next(step for step in workflow['steps'] if step['status_key'] == 'started_2')
+        self.assertIn('--until-pr checks --mode once', merge['instructions'])
+        self.assertIn('原生子任务完成事件', merge['instructions'])
         self.apply('apply')
         self.assertEqual(self.state(), first)
 
         drifted = self.state()
-        drifted['workflows'][workflow['id']]['description'] = '旧 Workflow 说明'
+        drifted['workflows'][workflow['id']]['name'] = '线上改过的名称'
+        drifted['workflows'][workflow['id']]['description'] = '旧 Workflow 说明\n\n[workbench workflow key: kit-engineering]'
         self.save(drifted)
         self.apply('apply')
         self.assertEqual(self.state()['workflows'], first['workflows'])
+        self.assertEqual(self.state()['writes'][len(first['writes']):], [['update-workflow', workflow['id']]])
+
+    def test_apply_adopts_legacy_uuid_even_when_declaration_is_renamed(self):
+        runtime = self.directory / 'components/multica/runtime'
+        shutil.copytree(ROOT / 'components/multica/runtime', runtime)
+        for relative in ('skills', 'assets/skill-icons'):
+            shutil.copytree(ROOT / relative, self.directory / relative, symlinks=True)
+        (self.directory / 'scripts').mkdir()
+        for relative in ('workbench', 'scripts/package_skill.py', 'LICENSE', 'THIRD-PARTY-NOTICES'):
+            shutil.copyfile(ROOT / relative, self.directory / relative)
+        path = runtime / 'config/workflows/engineering.json'
+        definition = json.loads(path.read_text(encoding='utf-8'))
+        legacy_id = '00000000-0000-4000-8001-000000000009'
+        initial = self.state()
+        initial['workflows'][legacy_id] = {
+            'id': legacy_id, 'workspace_id': WORKSPACE,
+            'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [],
+        }
+        self.save(initial)
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        configured = self.state()
+        self.assertEqual(set(configured['workflows']), {legacy_id})
+        self.assertEqual(configured['workflows'][legacy_id]['name'], definition['name'])
+        self.assertEqual([entry for entry in configured['writes'] if entry[0].endswith('-workflow')],
+                         [['update-workflow', legacy_id]])
+
+        definition['name'] = '再次改名'
+        path.write_text(json.dumps(definition), encoding='utf-8')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        self.assertEqual(set(self.state()['workflows']), {legacy_id})
+        self.assertEqual(self.state()['workflows'][legacy_id]['name'], definition['name'])
+
+        before = self.state()
+        definition['schema_version'] = 2
+        path.write_text(json.dumps(definition), encoding='utf-8')
+        result = self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', status=1)
+        self.assertIn('schema_version 有误', result.stderr)
+        self.assertNotIn('发布工作区', result.stdout)
+        self.assertEqual(self.state(), before)
+
+    def test_apply_uses_only_the_selected_workspace(self):
+        first = {'id': WORKSPACE, 'runtimes': [RUNTIME]}
+        second = {'id': SECOND_WORKSPACE, 'runtimes': [SECOND_RUNTIME]}
+        initial = self.state()
+        initial.update(
+            daemon_workspaces={'desktop': [first, second]},
+            workspace_names=[{'id': WORKSPACE, 'name': '个人工作区'},
+                             {'id': SECOND_WORKSPACE, 'name': '研发工作区'},
+                             {'id': '00000000-0000-4000-8000-000000000003', 'name': '未连接工作区'}],
+            expected_workspace=SECOND_WORKSPACE,
+            expected_runtime=SECOND_RUNTIME,
+            expected_profile='desktop',
+        )
+        self.save(initial)
+        cancelled = self.apply('apply', status=1)
+        self.assertIn('未选择工作区，发布已取消', cancelled.stderr)
+        self.assertEqual(self.state(), initial)
+
+        output = self.apply('apply', stdin='9\n2\n').stdout
+        self.assertIn('1. 个人工作区', output)
+        self.assertIn('2. 研发工作区', output)
+        self.assertNotIn('未连接工作区', output)
+        self.assertIn('请输入 1 到 2 之间的序号', output)
+        self.assertIn(f'发布工作区：研发工作区（{SECOND_WORKSPACE}）', output)
+        state = self.state()
+        workflow, = state['workflows'].values()
+        self.assertEqual(workflow['workspace_id'], SECOND_WORKSPACE)
+        self.assertEqual({agent['runtime_id'] for agent in state['agents'].values()}, {SECOND_RUNTIME})
+
+    def test_apply_uses_the_selected_profiles_credentials(self):
+        profile = self.directory / '.multica/profiles/team'
+        profile.mkdir()
+        (profile / 'config.json').write_text(
+            json.dumps({'server_url': 'https://team.multica.invalid', 'token': 'team-admin'}), encoding='utf-8')
+        initial = self.state()
+        initial.update(
+            daemon_workspaces={'desktop': [{'id': WORKSPACE, 'runtimes': [RUNTIME]}],
+                               'team': [{'id': SECOND_WORKSPACE, 'runtimes': [SECOND_RUNTIME]}]},
+            daemon_servers={'team': 'https://team.multica.invalid'},
+            expected_workspace=SECOND_WORKSPACE,
+            expected_runtime=SECOND_RUNTIME,
+            expected_profile='team',
+            expected_host='team.multica.invalid',
+            expected_token='team-admin',
+            fail_inventory=True,
+        )
+        self.save(initial)
+        result = self.apply('apply', stdin='2\n', status=1)
+        self.assertIn('profile desktop', result.stdout)
+        self.assertIn(f'发布工作区：Kit 测试工作区（{SECOND_WORKSPACE}）', result.stdout)
+        self.assertIn('无法取得目标 runtime 的本机 Skill 清单', result.stderr)
+        self.assertEqual(self.state(), initial)
 
     def test_preview_uses_local_mount_list_without_platform_writes(self):
         before = self.state()
