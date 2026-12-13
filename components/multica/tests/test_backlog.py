@@ -81,6 +81,113 @@ class BacklogTest(unittest.TestCase):
         self.save()
         return self.cli('scan', '--at', at, status=status)
 
+    def receipt_probe(self):
+        card = issue(1, status='todo', revision=2)
+        self.fixture['issues'] = [card]
+        intent = {'issue_id': card['id'], 'marker': 'operation-123', 'version': 'a' * 64,
+                  'expected_revision': 1, 'prepared_at': AT}
+        run = {'id': str(UUID(int=301)), 'workspace_id': WORKSPACE, 'issue_id': card['id'],
+               'agent_id': ANALYST, 'kind': 'direct', 'attempt': 1, 'status': 'completed',
+               'created_at': '2026-12-14T16:00:00Z', 'handoff_note': intent['marker'],
+               'attribution': {'precise': True, 'evidence': {'kind': 'issue_assignment', 'ref_id': card['id']}}}
+        transition = {'id': str(UUID(int=302)), 'action': 'status_changed',
+                      'details': {'from': 'backlog', 'to': 'todo', 'handoff_run': 'true',
+                                  'handoff_to_id': ANALYST}}
+        self.fixture['timeline'] = {card['id']: [transition]}
+        self.fixture['runs'] = {card['id']: [run]}
+        return card, intent, run
+
+    def intent_args(self, intent):
+        self.save()
+        path = self.directory / 'intent.json'
+        path.write_text(json.dumps(intent), encoding='utf-8')
+        return '--intent', str(path)
+
+    def test_reconcile_recovers_original_run_after_read_failure_and_restart(self):
+        card, intent, original = self.receipt_probe()
+        self.fixture['fail_runs'] = card['id']
+        first = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(first['status'], 'read_unavailable')
+        self.assertIsNone(first['dispatch_run_id'])
+        self.assertEqual(self.cli('records', '--receipts'), [first])
+        self.assertEqual(self.cli('records'), [])
+
+        del self.fixture['fail_runs']
+        others = [
+            dict(original, id=str(UUID(int=410)), attempt=2),
+            dict(original, id=str(UUID(int=411)), rerun_of_task_id=original['id']),
+            dict(original, id=str(UUID(int=412)), handoff_note='prefix-' + intent['marker']),
+            dict(original, id=str(UUID(int=413)), kind='comment'),
+            dict(original, id=str(UUID(int=414)), agent_id=WORKFLOW),
+            dict(original, id=str(UUID(int=415)), issue_id=issue(2)['id']),
+            dict(original, id=str(UUID(int=416)), created_at='2026-12-14T14:00:00Z'),
+            dict(original, id=str(UUID(int=417)), attribution={
+                'precise': True, 'evidence': {'kind': 'issue_wakeup', 'ref_id': card['id']}}),
+        ]
+        self.fixture['runs'][card['id']] = [*others, original]
+        result = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(result['status'], 'run_confirmed')
+        self.assertEqual(result['dispatch_run_id'], original['id'])
+        self.assertEqual(result['recorded_at'], first['recorded_at'])
+        self.assertEqual(result['version'], intent['version'])
+        self.assertEqual(result['expected_revision'], 1)
+        calls = self.calls.read_text()
+        self.assertEqual(self.cli('reconcile', *self.intent_args(intent)), result)
+        self.assertEqual(self.calls.read_text(), calls)
+        self.assertEqual(self.cli('records', '--receipts'), [result])
+        self.assertIn('已绑定', self.cli('reconcile', *self.intent_args(dict(intent, version='b' * 64)), status=1))
+
+    def test_reconcile_does_not_infer_rejection_or_dispatch_from_card_state(self):
+        card, intent, original = self.receipt_probe()
+        card.update(status='backlog', revision=1)
+        timeline = self.fixture.pop('timeline')
+        self.fixture['runs'][card['id']] = []
+        unknown = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(unknown['status'], 'outcome_unknown')
+        self.assertEqual(self.cli('reconcile', *self.intent_args(intent)), unknown)
+        card['revision'] = 2
+        changed = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(changed['status'], 'issue_changed')
+        card['status'] = 'todo'
+        todo = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(todo['status'], 'todo_without_confirmed_run')
+        self.fixture['timeline'] = timeline
+        self.fixture['runs'][card['id']] = [original, dict(original, id=str(UUID(int=501)))]
+        ambiguous = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(ambiguous['status'], 'ambiguous')
+        self.assertIsNone(ambiguous['dispatch_run_id'])
+        self.assertEqual(self.cli('records', '--receipts'), [ambiguous])
+
+    def test_reconcile_stops_after_project_change(self):
+        card, intent, _ = self.receipt_probe()
+        card['project_id'] = str(UUID(int=90))
+        result = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(result['status'], 'scope_changed')
+        self.assertIsNone(result['dispatch_run_id'])
+        self.assertEqual([json.loads(line) for line in self.calls.read_text().splitlines()],
+                         [['workspace', 'get'], ['issue', 'get', card['id']]])
+
+    def test_reconcile_requires_workflow_handoff_and_converges_in_parallel(self):
+        card, intent, original = self.receipt_probe()
+        self.fixture['timeline'][card['id']][0]['details']['handoff_run'] = 'false'
+        pending = self.cli('reconcile', *self.intent_args(intent))
+        self.assertEqual(pending['status'], 'todo_without_confirmed_run')
+        self.assertIsNone(pending['dispatch_run_id'])
+        self.fixture['timeline'][card['id']][0]['details']['handoff_run'] = 'true'
+        command = self.command('reconcile', *self.intent_args(intent))
+        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as first:
+            with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True) as second:
+                results = []
+                for process in (first, second):
+                    output, error = process.communicate(timeout=20)
+                    self.assertEqual(process.returncode, 0, error)
+                    results.append(json.loads(output))
+        self.assertEqual(results[0], results[1])
+        self.assertEqual(results[0]['dispatch_run_id'], original['id'])
+        self.assertEqual(self.cli('records', '--receipts'), [results[0]])
+
     def test_disabled_and_stop_leave_platform_and_preserve_records(self):
         self.fixture['issues'] = [issue(1)]
         self.assertEqual(self.scan(), {'status': 'disabled'})

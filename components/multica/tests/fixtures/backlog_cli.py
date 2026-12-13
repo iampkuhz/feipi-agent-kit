@@ -36,6 +36,12 @@ elif args[:2] == ['issue', 'get'] and len(args) == 3:
     result = next(row for row in fixture['issues'] if row['id'] == args[2])
 elif args[:2] == ['issue', 'runs'] and args[3:] == ['--active']:
     result = fixture['active'].get(args[2], [])
+elif args[:2] == ['issue', 'runs'] and len(args) == 3:
+    if args[2] == fixture.get('fail_runs'):
+        sys.exit(1)
+    result = fixture.get('runs', {}).get(args[2], [])
+elif args[:2] == ['issue', 'timeline'] and args[3:6] == ['--action', 'status_changed', '--since']:
+    result = fixture.get('timeline', {}).get(args[2], [])
 else:
     sys.exit('只读替身拒绝未知命令')
 print(json.dumps(result))

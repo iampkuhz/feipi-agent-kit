@@ -14,6 +14,7 @@ import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from lib.backlog_receipts import Intent, receipts, reconcile
 from lib.cli import CommandError, run_json
 
 
@@ -34,7 +35,7 @@ RECOVERY = {
     'assigned': '由现负责人交还卡片并重新确认授权。',
     'active_run': '等待已有 Run 结束，再读回状态与授权。',
     'workflow_mismatch': '由项目负责人核对项目绑定和 Todo 的分析席。',
-    WRITE_GATE: '待 Multica 提供原子条件换列和可按操作键核对的派发回执，再通过隔离验收。',
+    WRITE_GATE: '待 Multica 提供提交时阻止在途工作和资格变化的条件换列，再通过隔离验收。',
 }
 
 
@@ -236,6 +237,8 @@ def records(path, data):
         return []
     workspace_id, project_id = uuid(data['workspace_id']), uuid(data['project_id'])
     with closing(sqlite3.connect(state.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'observations'").fetchone():
+            return []
         db.row_factory = sqlite3.Row
         rows = db.execute('''SELECT * FROM observations WHERE workspace_id = ? AND project_id = ?
             ORDER BY recorded_at, issue_id, version, reason''', (workspace_id, project_id))
@@ -244,12 +247,15 @@ def records(path, data):
 
 
 def add_backlog_command(actions):
-    backlog = actions.add_parser('backlog', help='只读发现项目 Backlog 候选和查看记录')
+    backlog = actions.add_parser('backlog', help='只读发现 Backlog 候选并核对派发回执')
     commands = backlog.add_subparsers(dest='backlog_action', required=True)
     scan_parser = commands.add_parser('scan', help='扫描一轮，报告本轮新增记录')
     scan_parser.add_argument('--at', type=timestamp, help='用所给时间复验资格边界')
     inspect = commands.add_parser('records', help='读取本项目的持久记录')
-    for command in (scan_parser, inspect):
+    inspect.add_argument('--receipts', action='store_true', help='查看已登记的派发核对记录')
+    reconcile_parser = commands.add_parser('reconcile', help='按已有意图只读核对原始 Run')
+    reconcile_parser.add_argument('--intent', type=Path, required=True, help='已知派发意图的 JSON 文件')
+    for command in (scan_parser, inspect, reconcile_parser):
         command.add_argument('--config', type=Path, required=True, help='项目 JSON 配置')
 
 
@@ -258,8 +264,15 @@ def run_backlog(args):
         data = json.loads(args.config.read_text(encoding='utf-8'))
         require(isinstance(data, dict) and type(data.get('enabled', False)) is bool,
                 '配置需为 JSON 对象，enabled 需为布尔值')
-        if args.backlog_action == 'records':
+        if args.backlog_action == 'records' and args.receipts:
+            output = receipts(args.config.parent / data['state_file'], uuid(data['workspace_id']),
+                              uuid(data['project_id']))
+        elif args.backlog_action == 'records':
             output = records(args.config, data)
+        elif args.backlog_action == 'reconcile':
+            project = Project.load(args.config, data)
+            intent = Intent.from_json(json.loads(args.intent.read_text(encoding='utf-8')))
+            output = reconcile(project, BacklogReads(project), intent, datetime.now(timezone.utc))
         elif data.get('enabled', False):
             output = scan(Project.load(args.config, data), args.at or datetime.now(timezone.utc))
         else:
