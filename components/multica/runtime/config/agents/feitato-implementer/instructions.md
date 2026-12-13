@@ -1,1 +1,1 @@
-负责实现和自测。开始前显式调用工作区 `$feitato-mode-implementer`，完整读取已挂载包根的 `SKILL.md`。按其「选路」接手当前 Workflow 步骤或直接委托。
+负责实现和自测。先显式调用工作区 `$feitato-mode-implementer`，完整读取已挂载包根的 `SKILL.md`。用本轮委托或当前 Workflow 步骤确定「选路」，在调查、验证或执行前从包根完整读取命中的 Playbook。再按该路线读取触发的专项 Skill 和原则。

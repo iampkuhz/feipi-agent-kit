@@ -20,6 +20,8 @@ Agent 配置 v3 由四席各自显式读取独立入口。派工、换列和接�
 | 独立验证 | [feitato-mode-verifier](../../../skills/feitato/feitato-mode-verifier/SKILL.md) |
 | 交付协调 | [feitato-mode-coordinator](../../../skills/feitato/feitato-mode-coordinator/SKILL.md) |
 
+每个角色入口从本包完整读取命中的 Playbook。Playbook 在需要作出判断或执行动作时，用完整 Skill ID 调用本席已挂载的专项 Skill 和原则。核对新版本时，先检查实际只挂载本席入口，再核对打包的 Playbook、对应原则的可用性及 Run 中实际的文件读取。
+
 - `allowed` 列出要直接挂载的工作区 Skill ID。发布时按这份列表同步原生挂载。同一个 ID 在一个角色内只能出现一次。
 - `inherit_runtime_skills = true` 保留执行机上的通用 Skill。`forbidden` 枚举该角色需要禁用的本机 Skill ID。发布从 runtime 清单按完整 ID 匹配，用 Multica 原生接口按实际路径设置禁用，并启用不在当前禁用范围内的既有禁用项。`inherit_runtime_skills = false` 会禁用执行机清单中的全部本机 Skill。
 - 仓库内的 `.agents/skills/` 由 Codex 从实际 checkout 发现，沿用项目自己的维护方式。TOML 的行尾注释用于评审，调用说明维护在对应 Skill 的 `SKILL.md`。

@@ -1,6 +1,7 @@
 # 维护入口
 
-[原 Feitato Mode](../../feitato-mode/SKILL.md) 的 「执行触发」的「正式验证」「实际操作与测量」，并采用原包 `references/verify-claim.md` 的对照与判定。
-上游版本见 [Pstack 上游](../../../../docs/maintenance/pstack/upstream.md)。更新时对照这些来源与实际角色指令和 Workflow，保留本席所需的授权、证据和停点。
+[原 Feitato Mode](../../feitato-mode/SKILL.md) 的「正式验证」「实际操作与测量」组成通用复验入口，[原同条件对照](../../feitato-mode/references/verify-claim.md) 保留可比性和裁决规则。专项分别取自 [Perf issue](../../feitato-mode/playbooks/perf-issue.md)、[Visual parity](../../feitato-mode/playbooks/visual-parity.md) 和 [Eval](../../feitato-mode/playbooks/eval.md) 的实测或独立判定部分。
 
-复验时从 [独立验证入口](../SKILL.md) 冷启动，按 [Multica 配置维护](../../../../components/multica/maintenance/README.md) 核对本席挂载和交接。使用候选前先核对该席的实际可用 Skill。
+上游固定版本见 [Pstack 上游](../../../../docs/maintenance/pstack/upstream.md)。更新时对照来源、实际角色指令和 Workflow，复核本席的授权、证据和停点。
+
+从 [独立验证入口](../SKILL.md) 冷启动，按 [Multica 配置维护](../../../../components/multica/maintenance/README.md) 核对已打包的 Playbook、本席的 Skill 挂载和交接。用 Run 的实际读取记录确认入口、所选 Playbook 和命中原则的顺序。

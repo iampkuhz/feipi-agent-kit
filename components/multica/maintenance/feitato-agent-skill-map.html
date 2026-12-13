@@ -391,10 +391,12 @@ const skillRows = rows.map(row => ({
 
 // 源码引用和使用建议分别显示。连线使用角色 TOML 的挂载关系。
 const principleReferences = {
-  "feitato-mode-analyst": ["experience-first"],
-  "feitato-mode-coordinator": ["never-block-on-the-human"],
-  "feitato-mode-implementer": ["prove-it-works"],
-  "feitato-mode-verifier": ["prove-it-works"],
+  "feitato-mode-analyst": ["experience-first", "model-the-domain", "guard-the-context-window", "never-block-on-the-human"],
+  "feitato-mode-coordinator": ["never-block-on-the-human", "separate-before-serializing-shared-state", "prove-it-works", "guard-the-context-window"],
+  "feitato-mode-implementer": ["prove-it-works", "foundational-thinking", "model-the-domain",
+    "separate-before-serializing-shared-state", "sequence-verifiable-units", "test-behavior-not-implementation",
+    "fix-root-causes", "attack-the-premise", "subtract-before-you-add", "laziness-protocol", "minimize-reader-load"],
+  "feitato-mode-verifier": ["prove-it-works", "test-behavior-not-implementation", "explain-the-number"],
 };
 const principleSuggestions = {
   "feitato-sharpen-task": ["experience-first", "outcome-oriented-execution"],
