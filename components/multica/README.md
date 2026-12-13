@@ -8,4 +8,6 @@
 
 建卡前从工单协作 Skill 根读 `templates/task.md`，按已知内容拟定 Description 后调用该 Skill「创建工单」。进入工程 Workflow 后，分析席维护当前任务约定，各席按所在步骤从同一 Skill 读本席的交接模板，用工单评论发布结果。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
 
+[按项目扫描 Backlog](backlog/README.md)提供默认关闭的配置样例、定时入口和只读记录。
+
 [配置维护](maintenance/README.md) · [Agent 字段示例](maintenance/agent.example.jsonc)

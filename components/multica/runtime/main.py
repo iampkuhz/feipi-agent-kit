@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from lib.agents import apply_agents, resolve_agents
+from lib.backlog import add_backlog_command, run_backlog
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
 from lib.skills import apply_skills, skill_versions, workspace_skill_sources
@@ -40,11 +41,14 @@ def apply_fields(client):
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
+    parser = argparse.ArgumentParser(prog='./workbench multica', description='管理 Multica 工程配置与 Backlog 扫描')
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工程配置')
     apply.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
+    add_backlog_command(actions)
     args = parser.parse_args()
+    if args.action == 'backlog':
+        return run_backlog(args)
     try:
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
