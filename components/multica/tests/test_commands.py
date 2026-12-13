@@ -32,11 +32,19 @@ ENGINEERING_SKILL_ADDITIONS = {
 }
 ENGINEERING_SKILL_EXCLUSIONS = {'feipi-techreport-ppt-skill', 'feipi-xiaohongshu-read-note'}
 ROLE_MODES = {role: role.replace('feitato-', 'feitato-mode-') for role in ENGINEERING_SKILL_ADDITIONS}
+WORKER_CONTRACT = 'feitato-worker-contract'
+WORKER_PLAYBOOKS = {'pause-safely', 'session-pickup'}
 ROLE_PLAYBOOKS = {
-    'feitato-analyst': {'investigation'},
-    'feitato-implementer': {'authoring-a-skill', 'bug-fix', 'feature', 'opening-a-pr', 'perf-issue', 'refactoring'},
+    'feitato-analyst': {'investigation', 'trace-forensics'},
+    'feitato-implementer': {
+        'authoring-a-skill', 'bug-fix', 'feature', 'hillclimb-trial', 'opening-a-pr', 'perf-issue',
+        'prototype', 'refactoring', 'runtime-forensics',
+    },
     'feitato-verifier': {'eval', 'performance-verification', 'verification', 'visual-parity'},
-    'feitato-coordinator': {'babysit', 'intake', 'session-pickup', 'shipping'},
+    'feitato-coordinator': {
+        'autonomous-run', 'autopilot-full', 'autopilot-stack', 'babysit', 'hillclimb', 'intake',
+        'multi-phase-plan', 'shipping',
+    },
 }
 ROLE_PRINCIPLES = {
     'feitato-analyst': {'principle-experience-first', 'principle-never-block-on-the-human'},
@@ -114,7 +122,7 @@ class MulticaCase(unittest.TestCase):
         self.assertTrue(output.startswith(f'发布工作区：Kit 测试工作区（{WORKSPACE}）'))
         self.assertNotIn('选择要发布的工作区', output)
         first = self.state()
-        self.assertEqual(len(first['skills']), 48)
+        self.assertEqual(len(first['skills']), 54)
         self.assertEqual(len(first['properties']), 3)
         agents = {agent['name']: agent for agent in first['agents'].values()}
         self.assertEqual(len(agents), 5)
@@ -128,6 +136,13 @@ class MulticaCase(unittest.TestCase):
         self.assertIn(f'工程 Squad 已创建：kit-engineering · 工程协作 v1（{squad["id"]}）', output)
         skills = {skill['name']: skill for skill in first['skills'].values()}
         mode_ids = {skills[mode]['id'] for mode in ('feitato-mode', *ROLE_MODES.values())}
+        shared = skills[WORKER_CONTRACT]
+        shared_files = {entry['path']: entry['content'] for entry in shared['files']}
+        self.assertEqual({path for path in shared_files if path.startswith('playbooks/')},
+                         {f'playbooks/{route}.md' for route in WORKER_PLAYBOOKS})
+        for path in ('worker.md', 'references/project-tool-boundary.md', 'references/delegation.md',
+                     'references/execution-triggers.md', 'references/forensics.md'):
+            self.assertIn(path, shared_files)
         self.assertIn('已分派的 Multica 工程阶段', skills['feitato-mode']['content'])
         role_root = ROOT / 'components/multica/runtime/config/agents'
         for declaration in role_root.glob('*/agent.json'):
@@ -142,6 +157,7 @@ class MulticaCase(unittest.TestCase):
                 self.assertIn(f'`${mode}`', agents[name]['instructions'], name)
                 mounted = {item['id'] for item in agents[name]['skills'] if item.get('enabled')}
                 self.assertEqual(mode_ids & mounted, {skills[mode]['id']}, name)
+                self.assertIn(shared['id'], mounted, name)
                 entry = skills[mode]['content']
                 files = {item['path']: item['content'] for item in skills[mode]['files']}
                 playbooks = {f'playbooks/{route}.md' for route in ROLE_PLAYBOOKS[role]}
@@ -388,7 +404,7 @@ class MulticaCase(unittest.TestCase):
         before = self.state()
         roles = json.loads(self.apply('apply', '--preview').stdout)
         allowed = {name for row in roles.values() for name in row['workspace_skills']}
-        self.assertEqual(len(allowed), 47)
+        self.assertEqual(len(allowed), 53)
         self.assertEqual(roles.pop('general-task-executor'), {
             'version': 1,
             'name': GENERAL_EXECUTOR,
@@ -408,8 +424,41 @@ class MulticaCase(unittest.TestCase):
             self.assertIn(ROLE_MODES[key], role['workspace_skills'])
             self.assertLessEqual({'feitato-mode', *ROLE_MODES.values()} - {ROLE_MODES[key]},
                                  set(role['forbidden']), key)
-        self.assertEqual({role['version'] for role in roles.values()}, {3})
+        self.assertEqual({role['version'] for role in roles.values()}, {4})
         self.assertEqual(self.state(), before)
+
+    def test_role_playbooks_cover_the_parent_routes_and_worker_contract(self):
+        root = ROOT / 'skills/feitato'
+        parent = root / 'feitato-mode'
+        parent_routes = {path.stem for path in (parent / 'playbooks').glob('*.md')}
+        remaining_in_parent = {'worktree-cleanup'}
+        mapped = set.union(*ROLE_PLAYBOOKS.values()) | WORKER_PLAYBOOKS | remaining_in_parent
+        self.assertEqual(parent_routes - mapped, set())
+        migration = (ROOT / 'components/multica/maintenance/feitato-mode-migration.md').read_text(encoding='utf-8')
+        self.assertEqual(parent_routes, set(re.findall(r'^\| ([a-z][a-z-]*) \|', migration, re.M)))
+
+        skill_id = r'\$((?:feipi|feitato|principle)-[a-z0-9-]+)'
+        original_index = (parent / 'SKILL.md').read_text(encoding='utf-8').split('## 原则索引', 1)[1]
+        original_principles = set(re.findall(skill_id, original_index.split('## 派工与回接', 1)[0]))
+        worker = root / WORKER_CONTRACT
+        shared_docs = [worker / 'SKILL.md', worker / 'worker.md', *worker.glob('playbooks/*.md'),
+                       *worker.glob('references/*.md')]
+        shared_calls = set(re.findall(skill_id, '\n'.join(path.read_text(encoding='utf-8')
+                                                        for path in shared_docs)))
+        routed = set(shared_calls)
+        roles = json.loads(self.apply('apply', '--preview').stdout)
+        for role, mode in ROLE_MODES.items():
+            role_skills = set(roles[role]['workspace_skills'])
+            self.assertLessEqual(shared_calls | {WORKER_CONTRACT}, role_skills, role)
+            entry = (root / mode / 'SKILL.md').read_text(encoding='utf-8')
+            index = entry.split('## 本席原则索引', 1)[1]
+            calls = set(re.findall(skill_id, index))
+            self.assertLessEqual(calls, role_skills, role)
+            routed.update(calls)
+            instructions = ROOT / 'components/multica/runtime/config/agents' / role / 'instructions.md'
+            instructions = instructions.read_text(encoding='utf-8')
+            self.assertLess(instructions.index(WORKER_CONTRACT), instructions.index(mode), role)
+        self.assertLessEqual(original_principles, routed)
 
     def test_apply_updates_field_description_without_recreating_the_field(self):
         state = self.state()

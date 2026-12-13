@@ -78,7 +78,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
 <body><main>
 <header>
   <h1>Multica Agent 与 Feitato Skill 关联图</h1>
-  <p id="skill-count"><strong>Agent 配置 v3</strong> · 默认查看能力 Skill</p>
+  <p id="skill-count"><strong>Agent 配置 v4</strong> · 默认查看能力 Skill</p>
 </header>
 <ul class="entry-points" aria-label="需求撰写和工单操作入口">
   <li>
@@ -117,7 +117,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
   <div class="canvas">
     <svg class="links" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"></svg>
     <section class="left" aria-labelledby="groups-heading">
-      <h2 class="column-title" id="groups-heading">日常挂载 · 47 项</h2>
+      <h2 class="column-title" id="groups-heading">日常挂载 · 53 项</h2>
 
   <details class="group exclusive" id="group-a"
            data-roles="a" style="--accent:#24704d;--fill:#e6f3e9">
@@ -156,9 +156,9 @@ circle.junction{stroke:#fff;stroke-width:1.2}
     <summary>
       <span class="card-copy">
         <span class="group-name">实现与自测</span>
-        <span class="preview">实现入口 · 先失败再修复复验 · 检验重复失败的共同前提 · 另 12 项</span>
+        <span class="preview">实现入口 · 先失败再修复复验 · 原型与现场诊断 · 另 17 项</span>
       </span>
-      <span class="count">15</span>
+      <span class="count">19</span>
       <span class="chevron" aria-hidden="true"></span>
     </summary>
     <ul class="skill-list">
@@ -173,6 +173,10 @@ circle.junction{stroke:#fff;stroke-width:1.2}
       <li class="subcard" data-skill="principle-minimize-reader-load"><code>principle-minimize-reader-load</code><span>简化代码阅读路径</span></li>
       <li class="subcard" data-skill="principle-subtract-before-you-add"><code>principle-subtract-before-you-add</code><span>先清理再建设</span></li>
       <li class="subcard" data-skill="principle-type-system-discipline"><code>principle-type-system-discipline</code><span>用类型保障边界约束</span></li>
+      <li class="subcard" data-skill="principle-encode-lessons-in-structure"><code>principle-encode-lessons-in-structure</code><span>将反复纠偏沉淀到实际结构</span></li>
+      <li class="subcard" data-skill="principle-exhaust-the-design-space"><code>principle-exhaust-the-design-space</code><span>实证比较候选方案</span></li>
+      <li class="subcard" data-skill="principle-migrate-callers-then-delete-legacy-apis"><code>principle-migrate-callers-then-delete-legacy-apis</code><span>迁移调用方再退役旧入口</span></li>
+      <li class="subcard" data-skill="principle-redesign-from-first-principles"><code>principle-redesign-from-first-principles</code><span>按原始约束重核设计</span></li>
       <li class="subcard" data-skill="feitato-design-code-structure"><code>feitato-design-code-structure</code><span>比较代码结构取舍</span></li>
       <li class="subcard" data-skill="feipi-drawio-generate-diagram"><code>feipi-drawio-generate-diagram</code><span>交付可编辑的 draw.io 源图</span></li>
       <li class="subcard" data-skill="feipi-plantuml-generate-diagram"><code>feipi-plantuml-generate-diagram</code><span>交付 PlantUML 工程图</span></li>
@@ -184,15 +188,16 @@ circle.junction{stroke:#fff;stroke-width:1.2}
     <summary>
       <span class="card-copy">
         <span class="group-name">实现 ＋ 独立验证</span>
-        <span class="preview">驱动真实 CLI 或 TUI · 驱动真实 UI 并回读 · 通过公共入口测行为 · 另 4 项</span>
+        <span class="preview">驱动真实 CLI 或 TUI · 驱动真实 UI 并回读 · 通过公共入口测行为 · 另 5 项</span>
       </span>
-      <span class="count">7</span>
+      <span class="count">8</span>
       <span class="chevron" aria-hidden="true"></span>
     </summary>
     <ul class="skill-list">
       <li class="subcard" data-skill="feitato-control-cli"><code>feitato-control-cli</code><span>驱动真实 CLI 或 TUI</span></li>
       <li class="subcard" data-skill="feitato-control-ui"><code>feitato-control-ui</code><span>驱动真实 UI 并回读</span></li>
       <li class="subcard" data-skill="principle-test-behavior-not-implementation"><code>principle-test-behavior-not-implementation</code><span>通过公共入口测行为</span></li>
+      <li class="subcard" data-skill="principle-explain-the-number"><code>principle-explain-the-number</code><span>解释数字是否支持决策</span></li>
       <li class="subcard" data-skill="feitato-statechart"><code>feitato-statechart</code><span>验证已有状态模型</span></li>
       <li class="subcard" data-skill="feitato-verify-benchmarks"><code>feitato-verify-benchmarks</code><span>核验性能测量证据</span></li>
       <li class="subcard" data-skill="feitato-assess-blast-radius"><code>feitato-assess-blast-radius</code><span>核查变更影响范围</span></li>
@@ -204,14 +209,13 @@ circle.junction{stroke:#fff;stroke-width:1.2}
     <summary>
       <span class="card-copy">
         <span class="group-name">独立验证与影响审查</span>
-        <span class="preview">独立验证入口 · 解释数字是否支持决策 · 寻找真实设计反证</span>
+        <span class="preview">独立验证入口 · 寻找真实设计反证</span>
       </span>
-      <span class="count">3</span>
+      <span class="count">2</span>
       <span class="chevron" aria-hidden="true"></span>
     </summary>
     <ul class="skill-list">
       <li class="subcard" data-skill="feitato-mode-verifier"><code>feitato-mode-verifier</code><span>独立复验精确候选并作出裁决</span></li>
-      <li class="subcard" data-skill="principle-explain-the-number"><code>principle-explain-the-number</code><span>解释数字是否支持决策</span></li>
       <li class="subcard" data-skill="feitato-challenge-design-changes"><code>feitato-challenge-design-changes</code><span>寻找真实设计反证</span></li>
     </ul>
   </details>
@@ -232,31 +236,20 @@ circle.junction{stroke:#fff;stroke-width:1.2}
       <li class="subcard" data-skill="feipi-writing-refine-text"><code>feipi-writing-refine-text</code><span>整理中文需求与交付文稿</span></li>
     </ul>
   </details>
-  <details class="group" id="group-ivc"
-           data-roles="i v c" style="--accent:#536f7b;--fill:#f6fafb">
-    <summary>
-      <span class="card-copy">
-        <span class="group-name">实现 ＋ 独立验证 ＋ 交付协调</span>
-        <span class="preview">按真实产物验结果</span>
-      </span>
-      <span class="count">1</span>
-      <span class="chevron" aria-hidden="true"></span>
-    </summary>
-    <ul class="skill-list"><li class="subcard" data-skill="principle-prove-it-works"><code>principle-prove-it-works</code><span>按真实产物验结果</span></li></ul>
-  </details>
   <details class="group" id="group-ic"
            data-roles="i c" style="--accent:#536f7b;--fill:#f6fafb">
     <summary>
       <span class="card-copy">
         <span class="group-name">实现 ＋ 交付协调</span>
-        <span class="preview">并发写入先分离 · 逐项验证再推进 · 记录可接续的决策证据 · 另 1 项</span>
+        <span class="preview">并发写入先分离 · 逐项验证再推进 · 记录可接续的决策证据 · 另 2 项</span>
       </span>
-      <span class="count">4</span>
+      <span class="count">5</span>
       <span class="chevron" aria-hidden="true"></span>
     </summary>
     <ul class="skill-list">
       <li class="subcard" data-skill="principle-separate-before-serializing-shared-state"><code>principle-separate-before-serializing-shared-state</code><span>并发写入先分离</span></li>
       <li class="subcard" data-skill="principle-sequence-verifiable-units"><code>principle-sequence-verifiable-units</code><span>逐项验证再推进</span></li>
+      <li class="subcard" data-skill="principle-build-the-lever"><code>principle-build-the-lever</code><span>建立可复跑的证据入口</span></li>
       <li class="subcard" data-skill="feitato-record-task-progress"><code>feitato-record-task-progress</code><span>记录可接续的决策证据</span></li>
       <li class="subcard" data-skill="feitato-review-technical-docs"><code>feitato-review-technical-docs</code><span>检查技术文档结构和措辞</span></li>
     </ul>
@@ -321,14 +314,16 @@ circle.junction{stroke:#fff;stroke-width:1.2}
            data-roles="a i v c" style="--accent:#536f7b;--fill:#f6fafb">
     <summary>
       <span class="card-copy">
-        <span class="group-name">工单协作 · 四席共用</span>
-        <span class="preview">工单协作 · 控制证据读取与派工量 · 推进已授权的可逆动作</span>
+        <span class="group-name">Worker 与工单协作 · 四席共用</span>
+        <span class="preview">派工回接 · 暂停续接 · 工单协作 · 核真实证据</span>
       </span>
-      <span class="count">3</span>
+      <span class="count">5</span>
       <span class="chevron" aria-hidden="true"></span>
     </summary>
     <ul class="skill-list">
+      <li class="subcard" data-skill="feitato-worker-contract"><code>feitato-worker-contract</code><span>共享 Worker、派工回接和暂停续接</span></li>
       <li class="subcard" data-skill="feipi-multica-manage-tasks"><code>feipi-multica-manage-tasks</code><span>按已定动作读写工单、执行接力并读回</span></li>
+      <li class="subcard" data-skill="principle-prove-it-works"><code>principle-prove-it-works</code><span>按真实产物验结果</span></li>
       <li class="subcard" data-skill="principle-guard-the-context-window"><code>principle-guard-the-context-window</code><span>控制证据读取与派工量</span></li>
       <li class="subcard" data-skill="principle-never-block-on-the-human"><code>principle-never-block-on-the-human</code><span>推进已授权的可逆动作</span></li>
     </ul>
@@ -341,25 +336,25 @@ circle.junction{stroke:#fff;stroke-width:1.2}
         style="--accent:#24704d;--fill:#e6f3e9">
   <strong>需求分析 Agent</strong>
   <span class="agent-name" lang="en">Kit Feitato Analyst</span>
-  <span class="agent-count">挂载 15 项</span>
+  <span class="agent-count">挂载 17 项</span>
 </button>
 <button type="button" class="agent" data-role="i" aria-pressed="false"
         style="--accent:#285c9b;--fill:#e6eef9">
   <strong>实现 Agent</strong>
   <span class="agent-name" lang="en">Kit Feitato Implementer</span>
-  <span class="agent-count">挂载 34 项</span>
+  <span class="agent-count">挂载 41 项</span>
 </button>
 <button type="button" class="agent" data-role="v" aria-pressed="false"
         style="--accent:#694899;--fill:#efe8f8">
   <strong>独立验证 Agent</strong>
   <span class="agent-name" lang="en">Kit Feitato Verifier</span>
-  <span class="agent-count">挂载 16 项</span>
+  <span class="agent-count">挂载 17 项</span>
 </button>
 <button type="button" class="agent" data-role="c" aria-pressed="false"
         style="--accent:#85541e;--fill:#f8eddb">
   <strong>交付协调 Agent</strong>
   <span class="agent-name" lang="en">Kit Feitato Coordinator</span>
-  <span class="agent-count">挂载 15 项</span>
+  <span class="agent-count">挂载 17 项</span>
 </button></div>
     </section>
   </div>
@@ -391,11 +386,15 @@ const skillRows = rows.map(row => ({
 
 // 源码引用和使用建议分别显示。连线使用角色 TOML 的挂载关系。
 const principleReferences = {
-  "feitato-mode-analyst": ["experience-first", "model-the-domain", "guard-the-context-window", "never-block-on-the-human"],
-  "feitato-mode-coordinator": ["never-block-on-the-human", "separate-before-serializing-shared-state", "prove-it-works", "guard-the-context-window"],
+  "feitato-worker-contract": ["never-block-on-the-human", "guard-the-context-window"],
+  "feitato-mode-analyst": ["experience-first", "model-the-domain", "guard-the-context-window", "never-block-on-the-human", "outcome-oriented-execution", "prove-it-works"],
+  "feitato-mode-coordinator": ["never-block-on-the-human", "separate-before-serializing-shared-state", "prove-it-works", "outcome-oriented-execution", "sequence-verifiable-units", "build-the-lever"],
   "feitato-mode-implementer": ["prove-it-works", "foundational-thinking", "model-the-domain",
     "separate-before-serializing-shared-state", "sequence-verifiable-units", "test-behavior-not-implementation",
-    "fix-root-causes", "attack-the-premise", "subtract-before-you-add", "laziness-protocol", "minimize-reader-load"],
+    "fix-root-causes", "attack-the-premise", "subtract-before-you-add", "laziness-protocol", "minimize-reader-load",
+    "boundary-discipline", "make-operations-idempotent", "type-system-discipline", "redesign-from-first-principles",
+    "migrate-callers-then-delete-legacy-apis", "exhaust-the-design-space", "build-the-lever",
+    "encode-lessons-in-structure", "explain-the-number", "guard-the-context-window"],
   "feitato-mode-verifier": ["prove-it-works", "test-behavior-not-implementation", "explain-the-number"],
 };
 const principleSuggestions = {
@@ -558,7 +557,7 @@ function filterSkills() {
   if (!term) expandedBeforeSearch = null;
   heading.textContent = `日常挂载 · ${total} 项`;
   heading.hidden = total === 0;
-  skillCount.textContent = `Agent 配置 v3 · 显示 ${total} 项 · ${showPrinciples ? "含 Principle" : "能力 Skill"}`;
+  skillCount.textContent = `Agent 配置 v4 · 显示 ${total} 项 · ${showPrinciples ? "含 Principle" : "能力 Skill"}`;
   searchResult.textContent = term ? (total ? `找到 ${total} 项` : "当前视图没有匹配的 Skill") : "";
   updateExpandButton();
   schedule();
