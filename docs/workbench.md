@@ -80,9 +80,9 @@ receipt=$(mktemp)
 
 在本项目 checkout 先运行 `./workbench project init .`、`./workbench install feitato .`，再用对应的 `project doctor` 和 `doctor feitato` 核对绑定、套件和角色。Kit 的两个项目角色与套件模板使用同一份内容，修改模板时同步项目角色。
 
-在任务简报里记录按 `AGENTS.md`「Git 提交与远端同步」确定的远端和目标分支，以及 PR 范围和用户验收条件。已有 PR 按 Feitato 的 `Shipping` 推进，从开发到合入的一批独立 PR 走 `Autopilot-full`。由同一负责人维护 PR 和已核验的 head，进入下一轮前在现有任务记录留下 PR、head、验证结果和待办。接手时沿 `Session pickup` 继续。
+先按 `AGENTS.md`「Git 提交与远端同步」锁定本轮交付目标和停点。默认交付到 `origin/main`。明确只做本地运行、提交或合并时，按要求记录实际 checkout、分支或产物、验证命令与结果，在该停点验收。需要跨 Run 验收时，交接可取回的候选。远端主干交付还要记录仓库、目标分支、PR 范围和用户验收条件。已有 PR 按 Feitato 的 `Shipping` 推进，从开发到合入的一批独立 PR 走 `Autopilot-full`。由同一负责人维护 PR 和已核验的 head，进入下一轮前在现有任务记录留下 PR、head、验证结果和待办。接手时沿 `Session pickup` 继续。
 
-合入前核对 PR 目标为 Kit 的 `main`、当前 head 与独立验证一致，并核对 `Kit verification` 和项目门禁。默认创建 Merge commit，保留已验 head 和原提交的祖先关系。在 GitHub 网页选择 **Create a merge commit**。CLI 显式传合并方式和已验 head。
+合入前核对 PR 目标为 Kit 的 `main`，并确认当前 base、head 及试合并树与独立验证相符。发现候选变化时先复验受影响范围，再核对 `Kit verification` 和适用项目门禁。默认创建 Merge commit，保留已验 head 和原提交的祖先关系。在 GitHub 网页选择 **Create a merge commit**。CLI 显式传合并方式和已验 head。
 
 ```bash
 gh pr merge "$pr" --repo iampkuhz/feipi-agent-kit --merge --match-head-commit "$reviewed_head"
