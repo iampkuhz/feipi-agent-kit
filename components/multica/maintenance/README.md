@@ -11,7 +11,14 @@
 
 ### 角色 Skill 配置
 
-Agent 配置 v2 的四席都在 `instructions.md` 中显式读取同一个 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md)。各席指令给出本阶段职责、关键参考和交接停点。工作区登记 Skill 来源，各角色通过 `allowed` 挂载该包。已分派的 Run 使用 Mode 的「已分派的 Multica 工程阶段」，工单动作和接力按原生 Workflow 执行。参见 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
+Agent 配置 v3 由四席各自显式读取独立入口。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者和后续维护对照。四席的 `allowed` 各挂本席入口，`forbidden` 禁用执行机可能继承的总入口与其他席的入口。参见 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
+
+| 工程席 | 入口 |
+| --- | --- |
+| 需求分析 | [feitato-mode-analyst](../../../skills/feitato/feitato-mode-analyst/SKILL.md) |
+| 实现 | [feitato-mode-implementer](../../../skills/feitato/feitato-mode-implementer/SKILL.md) |
+| 独立验证 | [feitato-mode-verifier](../../../skills/feitato/feitato-mode-verifier/SKILL.md) |
+| 交付协调 | [feitato-mode-coordinator](../../../skills/feitato/feitato-mode-coordinator/SKILL.md) |
 
 - `allowed` 列出要直接挂载的工作区 Skill ID。发布时按这份列表同步原生挂载。同一个 ID 在一个角色内只能出现一次。
 - `inherit_runtime_skills = true` 保留执行机上的通用 Skill。`forbidden` 枚举该角色需要禁用的本机 Skill ID。发布从 runtime 清单按完整 ID 匹配，用 Multica 原生接口按实际路径设置禁用，并启用不在当前禁用范围内的既有禁用项。`inherit_runtime_skills = false` 会禁用执行机清单中的全部本机 Skill。
