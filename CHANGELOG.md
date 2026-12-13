@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- feipi-reading-create-bilingual-html v3：补源段覆盖、离线导航和按需背景
 - workbench multica：升级四席 Agent 配置 v2，共用 Feitato Mode
 - feitato-mode v9：增加已分派的 Multica 工程阶段
 - feipi-multica-manage-tasks v11：明确任务正文及四席交接模板
