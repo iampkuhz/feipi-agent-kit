@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- 按 ../runtime/config/agents/*/skills.toml 的 allowed 与 specialty 更新关系。 -->
+<!-- 角色连线来自 ../runtime/config/agents/*/skills.toml 的 allowed 与 specialty。
+     卡内的 Principle 关联只描述 Skill 源码的引用或具体场景的建议。 -->
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Multica Agent 与 Feitato Skill 关联图</title><style>
@@ -10,6 +11,11 @@ main{width:min(100% - 38px,1400px);margin:29px auto}
 h1{margin:0;line-height:1.18;font-size:clamp(29px,4.1vw,44px);letter-spacing:-.038em}
 header p{margin:6px 0;color:var(--muted)}
 header strong{color:var(--ink)}
+.entry-points{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;list-style:none;padding:0;margin:17px 0 12px}
+.entry-points li{min-width:0;padding:10px 13px;background:var(--paper);border:1px solid var(--stroke);border-radius:9px}
+.entry-points strong,.entry-points code{display:block;overflow-wrap:anywhere}
+.entry-points code{color:#275d52;margin:2px 0 4px}
+.entry-points p{font-size:13px;color:var(--muted);margin:0}
 .tools{display:flex;gap:6px 10px;align-items:center;justify-content:space-between;flex-wrap:wrap;margin:15px 0 9px}
 .tools .hint{font-size:13px;color:var(--muted)}
 .search{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:12px 0;color:var(--muted)}
@@ -20,6 +26,8 @@ header strong{color:var(--ink)}
 button{cursor:pointer;font:inherit}
 .controls button{color:#264a46;background:white;border:1px solid #b7cfc8;border-radius:7px;min-height:32px;padding:4px 9px;font-size:13px}
 .controls button:hover{background:#e4f0e9}
+.controls button[aria-pressed=true]{color:white;background:#275d52;border-color:#275d52}
+.controls button:disabled{opacity:.5;cursor:default}
 button:focus-visible,summary:focus-visible{outline:2px solid #1b6c56;outline-offset:2px}
 .stage{overflow:auto;overscroll-behavior:contain;border:1px solid var(--stroke);border-radius:14px;background:var(--paper)}
 .frame{position:relative;overflow:hidden}
@@ -52,6 +60,11 @@ circle.junction{stroke:#fff;stroke-width:1.2}
 .subcard code,.subcard span{display:block;overflow-wrap:anywhere}
 .subcard code{color:#275d52;font:12px/1.45 ui-monospace,"SFMono-Regular",Consolas,monospace}
 .subcard span{font-size:13px;color:#304f45}
+.related-principles{margin-top:5px;font-size:12px;color:var(--muted)}
+.related-principles>summary{display:list-item;min-height:0;padding:3px 0}
+.related-principles ul{margin:2px 0 0;padding-left:16px}
+.related-principles code{display:inline}
+.related-principles button{padding:0;background:none;border:0;text-align:left;text-decoration:underline;overflow-wrap:anywhere}
 .right .agent-list{display:flex;flex-direction:column;justify-content:space-around;height:693px}
 .agent{text-align:left;border:1.4px solid var(--accent);background:var(--fill);color:var(--accent);border-radius:12px;padding:13px 14px;width:100%;min-height:84px}
 .agent strong,.agent span{display:block}
@@ -62,23 +75,41 @@ circle.junction{stroke:#fff;stroke-width:1.2}
 .links .dim{opacity:.11}
 .links .active{opacity:1;stroke-width:3}
 [hidden]{display:none!important}
-@media(max-width:670px){main{width:calc(100% - 18px);margin:18px auto}.stage{max-height:calc(100svh - 183px);min-height:310px}}
+@media(max-width:670px){main{width:calc(100% - 18px);margin:18px auto}.entry-points{grid-template-columns:1fr}.stage{max-height:calc(100svh - 183px);min-height:310px}}
 </style></head>
 <body><main>
 <header>
   <h1>Multica Agent 与 Feitato Skill 关联图</h1>
-  <p><strong>59 项</strong> · 日常挂载 35 项，专项承接 24 项</p>
+  <p id="skill-count"><strong>现行角色配置</strong> · 默认查看能力 Skill</p>
 </header>
+<ul class="entry-points" aria-label="需求撰写和工单操作入口">
+  <li>
+    <strong>需求分析 · 深化任务</strong>
+    <code>feitato-sharpen-task</code>
+    <p>按用户请求深化目标、范围和验收。分析席负责产出可交接的正文。</p>
+  </li>
+  <li>
+    <strong>四席共用 · 工单操作</strong>
+    <code>feipi-multica-manage-tasks</code>
+    <p>接收已定的正文和动作，查询、写入、换列或派发，再核对状态和 Run。</p>
+  </li>
+  <li>
+    <strong>平台内置 · 随 Run 下发</strong>
+    <code><a href="https://github.com/multica-ai/multica/blob/main/server/internal/service/builtin_skills/multica-platform/SKILL.md">multica-platform</a></code>
+    <p>查询官方平台约定。由 Multica 提供，角色挂载图记录 Kit 配置。</p>
+  </li>
+</ul>
 <div class="search">
   <label for="skill-search">查找 Skill</label>
   <input id="skill-search" type="search" placeholder="输入名称或关键词" autocomplete="off">
   <output id="search-result" for="skill-search" role="status"></output>
 </div>
 <div class="tools">
-  <span class="hint">点分组展开或折叠，点 Agent 高亮。实线为单角色挂载，虚线为共享挂载，点线为专项承接。</span>
+  <span class="hint">点击 Agent 高亮角色。实线为单角色挂载，虚线为共享挂载，点线为专项承接。打开 Principle 后可从能力卡查找相关原则。</span>
   <div class="controls" role="group" aria-label="画板操作">
+    <button id="show-principles" type="button" aria-pressed="false">显示 Principle</button>
+    <button id="expand-groups" type="button">展开全部</button>
     <button id="clear" type="button" hidden>清除高亮</button>
-    <button id="collapse" type="button">折叠全部</button>
     <button id="zoom-out" type="button" aria-label="缩小">−</button>
     <button id="zoom-in" type="button" aria-label="放大">+</button>
     <button id="fit" type="button">适合窗口</button>
@@ -94,7 +125,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
            data-roles="a" style="--accent:#24704d;--fill:#e6f3e9">
     <summary>
       <span class="card-copy">
-        <span class="group-name">只给需求分析</span>
+        <span class="group-name">需求分析与任务撰写</span>
         <span class="preview">核术语并重述问题 · 深化范围和验收 · 教会读者理解子系统 · 另 2 项</span>
       </span>
       <span class="count">5</span>
@@ -118,7 +149,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
            data-roles="i" style="--accent:#285c9b;--fill:#e6eef9">
     <summary>
       <span class="card-copy">
-        <span class="group-name">只给实现</span>
+        <span class="group-name">实现与自测</span>
         <span class="preview">先失败再修复复验 · 检验重复失败的共同前提 · 比较代码结构取舍 · 另 8 项</span>
       </span>
       <span class="count">11</span>
@@ -142,7 +173,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
            data-roles="v" style="--accent:#694899;--fill:#efe8f8">
     <summary>
       <span class="card-copy">
-        <span class="group-name">只给独立验证</span>
+        <span class="group-name">独立验证与影响审查</span>
         <span class="preview">验证已有状态模型 · 核验性能测量证据 · 核查变更影响范围 · 另 2 项</span>
       </span>
       <span class="count">5</span>
@@ -190,7 +221,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
            data-roles="c" style="--accent:#85541e;--fill:#f8eddb">
     <summary>
       <span class="card-copy">
-        <span class="group-name">只给交付协调</span>
+        <span class="group-name">交付文稿审阅</span>
         <span class="preview">校订用户交付文稿 · 检查技术文档结构和措辞</span>
       </span>
       <span class="count">2</span>
@@ -202,14 +233,14 @@ circle.junction{stroke:#fff;stroke-width:1.2}
            data-roles="a i v c" style="--accent:#536f7b;--fill:#f6fafb">
     <summary>
       <span class="card-copy">
-        <span class="group-name">四个 Agent 共用</span>
+        <span class="group-name">Multica 工单操作 · 四席共用</span>
         <span class="preview">工单协作 · 控制证据读取与派工量 · 推进已授权的可逆动作</span>
       </span>
       <span class="count">3</span>
       <span class="chevron" aria-hidden="true"></span>
     </summary>
     <ul class="skill-list">
-      <li class="subcard" data-skill="feipi-multica-manage-tasks"><code>feipi-multica-manage-tasks</code><span>推进 Multica 工单与角色交接</span></li>
+      <li class="subcard" data-skill="feipi-multica-manage-tasks"><code>feipi-multica-manage-tasks</code><span>按已定动作读写工单、执行接力并读回</span></li>
       <li class="subcard" data-skill="principle-guard-the-context-window"><code>principle-guard-the-context-window</code><span>控制证据读取与派工量</span></li>
       <li class="subcard" data-skill="principle-never-block-on-the-human"><code>principle-never-block-on-the-human</code><span>推进已授权的可逆动作</span></li>
     </ul>
@@ -379,13 +410,92 @@ const buttons = [...canvas.querySelectorAll("[data-role]")];
 const rows = [...canvas.querySelectorAll("details.group")];
 const search = document.querySelector("#skill-search");
 const searchResult = document.querySelector("#search-result");
+const heading = document.querySelector("#groups-heading");
 const specialtiesHeading = document.querySelector("#specialties-heading");
-const skillRows = rows.map(row => ({ row, skills: [...row.querySelectorAll("[data-skill]")] }));
+const skillCount = document.querySelector("#skill-count");
+const principleButton = document.querySelector("#show-principles");
+const expandButton = document.querySelector("#expand-groups");
+const skillRows = rows.map(row => ({
+  row,
+  roles: row.dataset.roles.split(" "),
+  specialty: row.hasAttribute("data-specialty"),
+  skills: [...row.querySelectorAll("[data-skill]")].map(element => ({
+    element,
+    name: element.dataset.skill,
+    label: element.querySelector("span").textContent,
+    searchText: element.textContent.toLowerCase(),
+    principle: element.dataset.skill.startsWith("principle-"),
+  })),
+}));
+
+// 源码引用和使用建议分别显示。连线使用角色 TOML 的挂载关系。
+const principleReferences = {
+  "feitato-compare-candidates": [
+    "separate-before-serializing-shared-state", "laziness-protocol",
+    "redesign-from-first-principles", "prove-it-works",
+  ],
+  "feitato-review-code-comments": ["fix-root-causes", "redesign-from-first-principles"],
+  "feitato-review-instructions": ["encode-lessons-in-structure"],
+  "feitato-run-complex-workflow": [
+    "prove-it-works", "never-block-on-the-human", "foundational-thinking",
+    "laziness-protocol", "separate-before-serializing-shared-state",
+    "sequence-verifiable-units", "encode-lessons-in-structure",
+  ],
+};
+const principleSuggestions = {
+  "feitato-sharpen-task": ["experience-first", "outcome-oriented-execution"],
+  "feitato-design-code-structure": ["model-the-domain", "boundary-discipline", "type-system-discipline"],
+  "feitato-verify-bug-fix-with-tdd": ["fix-root-causes", "test-behavior-not-implementation", "prove-it-works"],
+  "feitato-verify-benchmarks": ["explain-the-number", "prove-it-works"],
+  "feitato-control-cli": ["test-behavior-not-implementation", "prove-it-works"],
+  "feitato-control-ui": ["test-behavior-not-implementation", "prove-it-works"],
+  "feitato-record-task-progress": ["sequence-verifiable-units", "guard-the-context-window"],
+  "feitato-coordinate-parallel-work": ["separate-before-serializing-shared-state", "sequence-verifiable-units"],
+  "feitato-prevent-recurring-mistakes": ["fix-root-causes", "encode-lessons-in-structure"],
+};
+const principles = skillRows.flatMap(({ skills }) => skills.filter(skill => skill.principle));
+principleReferences["feitato-mode"] = principles.map(({ name }) => name.slice("principle-".length));
+
+function addPrinciples(skill) {
+  const references = principleReferences[skill.name];
+  const names = references ?? principleSuggestions[skill.name];
+  if (!names) return;
+
+  const related = document.createElement("details");
+  related.className = "related-principles";
+  const summary = document.createElement("summary");
+  summary.textContent = references ? "源码引用的 Principle" : "建议配合的 Principle";
+  const list = document.createElement("ul");
+  for (const name of names) {
+    const item = document.createElement("li");
+    const lookup = document.createElement("button");
+    lookup.type = "button";
+    const code = document.createElement("code");
+    code.textContent = "principle-" + name;
+    lookup.append(code);
+    lookup.addEventListener("click", () => {
+      search.value = code.textContent;
+      filterSkills();
+      search.focus();
+    });
+    item.append(lookup);
+    list.append(item);
+  }
+  related.append(summary, list);
+  related.addEventListener("toggle", schedule);
+  skill.element.append(related);
+  skill.related = related;
+}
+
+for (const { skills } of skillRows) {
+  for (const skill of skills) addPrinciples(skill);
+}
 const boardWidth = 1220;
 let selected = "";
 let zoom = 1;
 let pending = false;
 let expandedBeforeSearch = null;
+let showPrinciples = false;
 const roleMap = new Map(buttons.map(button => [button.dataset.role, button]));
 const fit = () => Math.min(1.14, (stage.clientWidth - 1) / boardWidth);
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -458,40 +568,81 @@ function highlight(role) {
   document.querySelector("#clear").hidden = !selected;
   schedule();
 }
+function updateExpandButton() {
+  const visible = rows.filter(row => !row.hidden);
+  expandButton.disabled = visible.length === 0;
+  expandButton.textContent = visible.length && visible.every(row => row.open) ? "折叠全部" : "展开全部";
+}
+
 function filterSkills() {
   const term = search.value.trim().toLowerCase();
   if (term && !expandedBeforeSearch) {
     expandedBeforeSearch = new Set(rows.filter(row => row.open));
   }
-  let count = 0;
-  let hasSpecialties = false;
-  for (const { row, skills } of skillRows) {
-    for (const skill of skills) {
-      skill.hidden = !skill.textContent.toLowerCase().includes(term);
+  let dailyCount = 0;
+  let specialtyCount = 0;
+  const roleCounts = new Map(buttons.map(button => [button.dataset.role, { daily: 0, specialty: 0 }]));
+  for (const { row, roles, specialty, skills } of skillRows) {
+    const visible = [];
+    for (const { element, principle, searchText, related, label } of skills) {
+      element.hidden = (principle && !showPrinciples) || !searchText.includes(term);
+      if (related) related.hidden = !showPrinciples;
+      if (!element.hidden) visible.push(label);
     }
-    const matches = skills.filter(skill => !skill.hidden).length;
-    count += matches;
+    const matches = visible.length;
+    if (specialty) specialtyCount += matches;
+    else dailyCount += matches;
+    for (const role of roles) {
+      roleCounts.get(role)[specialty ? "specialty" : "daily"] += matches;
+    }
+    row.querySelector(".count").textContent = matches;
+    const preview = visible.slice(0, 3);
+    if (matches > 3) preview.push(`另 ${matches - 3} 项`);
+    row.querySelector(".preview").textContent = preview.join(" · ");
     row.hidden = matches === 0;
     if (term) row.open = !row.hidden;
     if (!term && expandedBeforeSearch) row.open = expandedBeforeSearch.has(row);
-    if (matches && row.hasAttribute("data-specialty")) hasSpecialties = true;
+  }
+  for (const button of buttons) {
+    const { daily, specialty } = roleCounts.get(button.dataset.role);
+    button.querySelector("span").textContent = `日常挂载 ${daily} 项 · 专项 ${specialty} 项`;
   }
   if (!term) expandedBeforeSearch = null;
-  specialtiesHeading.hidden = !hasSpecialties;
-  searchResult.textContent = term ? (count ? `找到 ${count} 项` : "没有匹配的 Skill") : "";
+  const total = dailyCount + specialtyCount;
+  heading.textContent = `日常挂载 · ${dailyCount} 项`;
+  heading.hidden = dailyCount === 0;
+  specialtiesHeading.textContent = `专项承接 · ${specialtyCount} 项`;
+  specialtiesHeading.hidden = specialtyCount === 0;
+  skillCount.textContent = `现行角色配置 · 显示 ${total} 项 · ${showPrinciples ? "含 Principle" : "能力 Skill"}`;
+  searchResult.textContent = term ? (total ? `找到 ${total} 项` : "当前视图没有匹配的 Skill") : "";
+  updateExpandButton();
   schedule();
 }
 search.addEventListener("input", filterSkills);
+principleButton.addEventListener("click", () => {
+  showPrinciples = !showPrinciples;
+  principleButton.setAttribute("aria-pressed", String(showPrinciples));
+  filterSkills();
+});
 for (const button of buttons) button.addEventListener("click", () => highlight(button.dataset.role));
-for (const row of rows) row.addEventListener("toggle", draw);
-document.querySelector("#collapse").addEventListener("click", () => {
-  for (const row of rows) row.open = false;
-  draw();
+for (const row of rows) {
+  row.addEventListener("toggle", () => {
+    updateExpandButton();
+    schedule();
+  });
+}
+expandButton.addEventListener("click", () => {
+  const visible = rows.filter(row => !row.hidden);
+  const expand = visible.some(row => !row.open);
+  for (const row of visible) row.open = expand;
+  updateExpandButton();
+  schedule();
 });
 document.querySelector("#clear").addEventListener("click", () => highlight(""));
 document.querySelector("#zoom-out").addEventListener("click", () => setZoom(zoom / 1.24));
 document.querySelector("#zoom-in").addEventListener("click", () => setZoom(zoom * 1.24));
 document.querySelector("#fit").addEventListener("click", () => setZoom(fit()));
 new ResizeObserver(schedule).observe(canvas);
+filterSkills();
 setZoom(Math.max(.82, fit()));
 </script></body></html>
