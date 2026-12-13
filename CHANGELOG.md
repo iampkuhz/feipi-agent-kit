@@ -3,7 +3,7 @@
 ## 2026-12-13
 
 - workbench multica：升级四席 Agent 配置 v2，共用 Feitato Mode
-- feitato-mode v9：增加已分派的 Multica 工程阶段
+- feitato-mode v10：增加 Multica 工程阶段入口，明确交付范围
 - feipi-multica-manage-tasks v11：明确任务正文及四席交接模板
 - feipi-interaction-review-output v4：收紧触发并补齐诊断与复审
 - feipi-skill-govern v21：校验业务 Skill 发布记录与安装版本。
