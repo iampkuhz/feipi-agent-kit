@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Feitato Mode · 实现"
+  short_description: "按已审验收产出可取回的候选及自测证据。"
+  default_prompt: "请使用 $feitato-mode-implementer 执行本席任务。"
+policy:
+  allow_implicit_invocation: false

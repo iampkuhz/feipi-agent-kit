@@ -13,6 +13,10 @@ skills:
   - skills/feitato/feitato-control-cli
   - skills/feitato/feitato-control-ui
   - skills/feitato/feitato-mode
+  - skills/feitato/feitato-mode-analyst
+  - skills/feitato/feitato-mode-coordinator
+  - skills/feitato/feitato-mode-implementer
+  - skills/feitato/feitato-mode-verifier
   - skills/feitato/feitato-statechart
   - skills/health/feipi-health-maintain-family-records
   - skills/media/feipi-image-localize-text

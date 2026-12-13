@@ -1,0 +1,7 @@
+version: 1
+interface:
+  display_name: "Feitato Mode · 需求分析"
+  short_description: "从工单和原始材料核清目标、范围、验收和授权。"
+  default_prompt: "请使用 $feitato-mode-analyst 执行本席任务。"
+policy:
+  allow_implicit_invocation: false

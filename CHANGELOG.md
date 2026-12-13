@@ -2,6 +2,12 @@
 
 ## 2026-12-13
 
+- workbench multica：切换四席专属工程入口
+- feitato-mode-analyst v1：按授权核清需求范围和验收
+- feitato-mode-coordinator v1：明确接单协调和放行职责
+- feitato-mode-implementer v1：交付已审需求的实现和自测
+- feitato-mode-verifier v1：复验精确候选并按证据裁决
+
 - feipi-reading-create-bilingual-html v3：补源段覆盖、漏段出页、离线导航和背景
 - workbench multica：升级四席 Agent 配置 v2，共用 Feitato Mode
 - feitato-mode v9：增加已分派的 Multica 工程阶段
