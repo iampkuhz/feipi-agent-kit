@@ -73,7 +73,7 @@ class ReadingPageTests(unittest.TestCase):
         result = self.render()
         self.assertEqual(result.returncode, 0, result.stderr)
         page = self.output.read_text(encoding="utf-8")
-        self.assertIn('href="https://example.org/watch?t=80">01:20.125–01:23', page)
+        self.assertIn('01:20.125–01:23 · <a href="https://example.org/watch?t=80">原视频播放', page)
         self.assertIn("01:20.500", page)
         self.assertIn("只取得前两分钟。", page)
         self.assertIn('<dt lang="en">Input</dt><dd>输入</dd>', page)
@@ -183,3 +183,101 @@ class ReadingPageTests(unittest.TestCase):
         self.assertIn("blocks[1]", result.stderr)
         self.assertIn("按起点排序", result.stderr)
         self.assertFalse(self.output.exists())
+
+    def test_navigation_and_folded_background_link_to_original_blocks(self):
+        self.document['blocks'][0]['id'] = 'intro'
+        self.document['sections'] = [{'target': 'intro', 'label': '研究方法'}]
+        self.document['guide'] = {'summary': '介绍研究方法。', 'points': [
+            {'target': 'intro', 'label': '看原段'},
+        ]}
+        self.document['background'] = [{
+            'target': 'intro', 'term': '术语 <A>', 'kind': 'fact', 'note': '解释 <A>。',
+            'sources': [{'label': '数据手册', 'url': 'https://example.org/manual', 'relation': '定义这个术语。'}],
+        }]
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.output.read_text(encoding='utf-8')
+        self.assertIn('id="block-intro"', page)
+        for label in ('研究方法', '看原段', '术语 &lt;A&gt;', '返回原段'):
+            self.assertIn(f'href="#block-intro">{label}', page)
+        self.assertIn('<details class="background-note">', page)
+        self.assertIn('补充事实', page)
+        self.assertIn('href="https://example.org/manual">数据手册', page)
+        self.document['background'][0]['target'] = 'absent'
+        self.assertIn('absent', self.render().stderr)
+
+    def test_video_topic_label_uses_source_time_and_links_inside_page(self):
+        self.document['source'] = {'kind': 'video', 'scope': 'full', 'label': 'video.mp4', 'text_origin': '字幕'}
+        self.document['blocks'] = [
+            {'type': 'transcript', 'id': 'cause', 'en': 'The cause.', 'zh': '原因。', 'start_ms': 8125},
+        ]
+        self.document['sections'] = [{'target': 'cause', 'label': '原因'}]
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.output.read_text(encoding='utf-8')
+        self.assertIn('href="#block-cause">00:08.125 · 原因', page)
+        self.assertNotIn('原视频播放', page)
+
+    def test_coverage_detects_removed_middle_changed_text_and_forged_ids(self):
+        source = [{'id': str(index), 'text': value} for index, value in enumerate(('First.', '5 L/min.', 'Last.'))]
+        (self.root / 'source.json').write_text(json.dumps(source), encoding='utf-8')
+        self.document['source_snapshot'] = 'source.json'
+        blocks = [{'type': 'paragraph', 'en': unit['text'], 'zh': '译文', 'source_ids': [unit['id']]}
+                  for unit in source]
+        for name, variant, count, diagnostic in (
+            ('covered', blocks, 3, ''),
+            ('middle missing', [blocks[0], blocks[2]], 2, '缺少源段 1'),
+            ('altered', [blocks[0], {**blocks[1], 'en': '5 gal/min.'}, blocks[2]], 2, '原文与源段不符 1'),
+            ('reused id', [blocks[0], {**blocks[1], 'source_ids': ['0']}, blocks[2]], 1, '源段重复 0'),
+            ('reordered', blocks[::-1], 3, '源段顺序与来源不一致'),
+        ):
+            with self.subTest(name=name):
+                self.document['blocks'] = variant
+                result = self.render()
+                self.assertEqual(result.returncode, 0, result.stderr)
+                page = self.output.read_text(encoding='utf-8')
+                self.assertIn(f'源段覆盖 {count}/3', page)
+                self.assertIn(diagnostic or '>全文 · ', page)
+                self.assertEqual('部分内容' in page, bool(diagnostic))
+
+    def test_missing_source_block_keeps_page_and_valid_references(self):
+        units = [{'id': f'source-{i}', 'text': word} for i, word in enumerate(('First.', 'Missing.', 'Last.'))]
+        (self.root / 'source.json').write_text(json.dumps(units), encoding='utf-8')
+        self.document['source_snapshot'] = 'source.json'
+        self.document['blocks'] = [
+            {'type': 'paragraph', 'id': anchor, 'en': unit['text'], 'zh': '译文', 'source_ids': [unit['id']]}
+            for anchor, unit in (('first', units[0]), ('last', units[2]))
+        ]
+        self.document['sections'] = [{'target': 'middle', 'label': '缺失目录'}, {'target': 'last', 'label': '末段'}]
+        self.document['guide'] = {'summary': '阅读导读。', 'points': [
+            {'target': 'first', 'label': '首段'}, {'target': 'middle', 'label': '缺失重点'},
+        ]}
+        self.document['background'] = [
+            {'target': 'middle', 'term': '缺失术语', 'kind': 'unverified', 'note': '待核实。'},
+            {'target': 'last', 'term': '末段术语', 'kind': 'unverified', 'note': '待核实。'},
+        ]
+        result = self.render()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        page = self.output.read_text(encoding='utf-8')
+        for expected in ('部分内容', '源段覆盖 2/3', '缺少源段 source-1', '阅读导读',
+                         'href="#block-first">首段', 'href="#block-last">末段',
+                         'href="#block-last">末段术语', 'href="#block-last">返回原段'):
+            self.assertIn(expected, page)
+        for stale in ('#block-middle', '缺失目录', '缺失重点', '缺失术语'):
+            self.assertNotIn(stale, page)
+
+    def test_grouped_subtitle_coverage_enforces_actual_end_precision(self):
+        self.document['source'] = {'kind': 'video', 'scope': 'full', 'label': 'video.mp4', 'text_origin': '语音转写'}
+        source = [{'id': 'a', 'text': 'One.', 'start_ms': 1000, 'end_ms': 2050},
+                  {'id': 'b', 'text': 'Two.', 'start_ms': 2050, 'end_ms': 3200}]
+        (self.root / 'source.json').write_text(json.dumps(source), encoding='utf-8')
+        self.document['source_snapshot'] = 'source.json'
+        self.document['blocks'] = [{'type': 'transcript', 'en': 'One. Two.', 'zh': '一。二。',
+                                    'start_ms': 1000, 'end_ms': 3200, 'source_ids': ['a', 'b']}]
+        self.assertEqual(self.render().returncode, 0)
+        self.assertIn('源段覆盖 2/2', self.output.read_text(encoding='utf-8'))
+        self.document['blocks'][0]['end_ms'] = 3150
+        self.assertEqual(self.render().returncode, 0)
+        page = self.output.read_text(encoding='utf-8')
+        self.assertIn('部分内容', page)
+        self.assertIn('时标与源段不符 a、b', page)

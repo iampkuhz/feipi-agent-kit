@@ -8,6 +8,7 @@
 - feitato-mode-implementer v1：交付已审需求的实现和自测
 - feitato-mode-verifier v1：复验精确候选并按证据裁决
 
+- feipi-reading-create-bilingual-html v3：补源段覆盖、漏段出页、离线导航和背景
 - workbench multica：升级四席 Agent 配置 v2，共用 Feitato Mode
 - feitato-mode v9：增加已分派的 Multica 工程阶段
 - feipi-multica-manage-tasks v11：明确任务正文及四席交接模板
