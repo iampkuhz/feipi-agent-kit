@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- 角色连线来自 ../runtime/config/agents/*/skills.toml 的 allowed 与 specialty。
+<!-- Agent 名称来自 ../runtime/config/agents/*/agent.json 的 name。
+     角色连线来自同目录 skills.toml 的 allowed 与 specialty。
      卡内的 Principle 关联只描述 Skill 源码的引用或具体场景的建议。 -->
 <html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
@@ -70,6 +71,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
 .agent strong,.agent span{display:block}
 .agent strong{font-size:19px}
 .agent span{font-size:13px;font-weight:700}
+.agent .agent-name{font-weight:500}
 .agent:hover,.agent[aria-pressed=true]{box-shadow:0 0 0 2px var(--accent)}
 .dim{opacity:.21}
 .links .dim{opacity:.11}
@@ -381,22 +383,26 @@ circle.junction{stroke:#fff;stroke-width:1.2}
 <button type="button" class="agent" data-role="a" aria-pressed="false"
         style="--accent:#24704d;--fill:#e6f3e9">
   <strong>需求分析 Agent</strong>
-  <span>日常挂载 10 项 · 专项 3 项</span>
+  <span class="agent-name" lang="en">Kit Feitato Analyst</span>
+  <span class="agent-count">日常挂载 10 项 · 专项 3 项</span>
 </button>
 <button type="button" class="agent" data-role="i" aria-pressed="false"
         style="--accent:#285c9b;--fill:#e6eef9">
   <strong>实现 Agent</strong>
-  <span>日常挂载 22 项 · 专项 9 项</span>
+  <span class="agent-name" lang="en">Kit Feitato Implementer</span>
+  <span class="agent-count">日常挂载 22 项 · 专项 9 项</span>
 </button>
 <button type="button" class="agent" data-role="v" aria-pressed="false"
         style="--accent:#694899;--fill:#efe8f8">
   <strong>独立验证 Agent</strong>
-  <span>日常挂载 12 项 · 专项 1 项</span>
+  <span class="agent-name" lang="en">Kit Feitato Verifier</span>
+  <span class="agent-count">日常挂载 12 项 · 专项 1 项</span>
 </button>
 <button type="button" class="agent" data-role="c" aria-pressed="false"
         style="--accent:#85541e;--fill:#f8eddb">
   <strong>交付协调 Agent</strong>
-  <span>日常挂载 10 项 · 专项 11 项</span>
+  <span class="agent-name" lang="en">Kit Feitato Coordinator</span>
+  <span class="agent-count">日常挂载 10 项 · 专项 11 项</span>
 </button></div>
     </section>
   </div>
@@ -605,7 +611,7 @@ function filterSkills() {
   }
   for (const button of buttons) {
     const { daily, specialty } = roleCounts.get(button.dataset.role);
-    button.querySelector("span").textContent = `日常挂载 ${daily} 项 · 专项 ${specialty} 项`;
+    button.querySelector(".agent-count").textContent = `日常挂载 ${daily} 项 · 专项 ${specialty} 项`;
   }
   if (!term) expandedBeforeSearch = null;
   const total = dailyCount + specialtyCount;
