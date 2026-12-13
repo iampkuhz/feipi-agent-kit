@@ -2,6 +2,7 @@
 
 ## 2026-12-13
 
+- feipi-multica-manage-tasks v11：明确任务正文及四席交接模板
 - feipi-interaction-review-output v4：收紧触发并补齐诊断与复审
 - feipi-skill-govern v21：校验业务 Skill 发布记录与安装版本。
 

@@ -84,6 +84,16 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('principle-guard-the-context-window', analyst & verifier)
         workflow, = first['workflows'].values()
         self.assertNotIn('project_ids', workflow)
+        task_skill = next(skill for skill in first['skills'].values()
+                          if skill['name'] == 'feipi-multica-manage-tasks')
+        for status, role in (('todo', 'analyst'), ('in_progress', 'implementer'),
+                             ('in_review', 'verifier'), ('started_2', 'coordinator')):
+            step = next(step for step in workflow['steps'] if step['status_key'] == status)
+            template = f'templates/{role}-handoff.md'
+            self.assertIn(template, {item['path'] for item in task_skill['files']})
+            self.assertIn(template, step['instructions'])
+            self.assertIn('$feipi-multica-manage-tasks', step['instructions'])
+            self.assertIn('回复与发布材料', step['instructions'])
         review = next(step for step in workflow['steps'] if step['status_key'] == 'in_review')
         self.assertEqual(review['handler']['id'], agents['Kit Feitato Verifier']['id'])
         self.assertEqual(review['next_status_key'], 'started_2')

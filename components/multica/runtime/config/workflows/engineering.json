@@ -8,7 +8,7 @@
       "type": "agent",
       "id": "feitato-analyst"
     },
-    "instructions": "先按项目要求审清问题、范围和可复验的验收条件，可用 feipi-multica-manage-tasks 的 templates/task.md 组织已审内容。代码卡按该 Skill 的 references/engineering-delivery.md「锁定交付目标」写入实际仓库和目标分支，关闭单卡的 PR 自动结卡。需求、验收及授权明确后按 next_status_key 交实现席。负责人明确延期时按 back_status_key 退到 backlog。尚待澄清且未决定延期时留在 todo，记录缺项。",
+    "instructions": "接手时显式调用工作区 Skill `$feipi-multica-manage-tasks`，读其 SKILL.md，从同一包根读 `templates/task.md` 和 `templates/analyst-handoff.md`，按查询路线核对本卡 Description 和已有交接。审清目标、来源、范围、可复验验收和授权，已约定的交付物写用途，尚未产出时省略链接。分析席维护当前任务约定，变更时用 Skill 的「静默更新工单」写回 Description 并读回。代码卡按该 Skill 的 `references/engineering-delivery.md`「锁定交付目标」写入实际仓库和目标分支，关闭单卡的 PR 自动结卡。交接必填结论、依据和下一席动作，待确认或延期时写负责人与恢复条件。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回，再按「推进与退回」换列。需求、验收及授权明确后按 next_status_key 交实现席。明确延期按 back_status_key 退到 backlog，尚待澄清留在 todo。",
     "next_status_key": "in_progress",
     "back_status_key": "backlog"
   },
@@ -18,7 +18,7 @@
       "type": "agent",
       "id": "feitato-implementer"
     },
-    "instructions": "按已审需求实现和自测。代码交付要有可取回的候选和项目授权的 PR，记录验证并释放写域后按 next_status_key 交验证席。发现范围或验收条件需要重新确认时，说明待决事项，按 back_status_key 退回分析席。外部依赖挡住继续时，记录原因并进入 blocked。",
+    "instructions": "接手时显式调用工作区 Skill `$feipi-multica-manage-tasks`，读其 SKILL.md，从同一包根读 `templates/implementer-handoff.md`，按查询路线核对当前 Description 和分析交接。按已审需求实现和自测。交接必填阶段结论、已形成候选的可取回入口和版本、自测结果及下一席复验点。代码交付提供项目授权的 PR 和完整候选 SHA。资料形成后在交接中发布链接或附件。必需材料缺失时写负责人、恢复条件和停点，可选材料省略空项。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回，再用「推进与退回」换列。释放写域且候选可取回后按 next_status_key 交验证席。范围或验收待重定时带问题按 back_status_key 退回分析，外部依赖阻塞时进入 blocked。",
     "next_status_key": "in_review",
     "back_status_key": "todo"
   },
@@ -28,7 +28,7 @@
       "type": "agent",
       "id": "feitato-verifier"
     },
-    "instructions": "独立验证实际候选和目标分支。缺陷按 back_status_key 退回实现，缺外部条件进入 blocked。代码复验通过后，按 feipi-multica-manage-tasks 的 references/engineering-delivery.md「记录验收」执行工程复合动作：记录独立验收回执并推进待合入。只读工单依项目定义的验收及收尾路径办理。",
+    "instructions": "接手时显式调用工作区 Skill `$feipi-multica-manage-tasks`，读其 SKILL.md，从同一包根读 `templates/verifier-handoff.md`，按查询路线核对当前 Description、实现交接和实际候选。独立复验。交接必填结论、实测对象和版本、逐项方法与证据、下一席动作。代码卡记录 PR、实际 base 和完整 head。候选或必需证据缺失时写影响、负责人和恢复条件，保留待验证。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回。缺陷按「推进与退回」的 back_status_key 退回实现，缺外部条件进入 blocked。代码复验通过后再按该 Skill 的 `references/engineering-delivery.md`「记录验收」写结构化回执并推进待合入。只读或资料工单依项目授权的验收及收尾路径办理。",
     "next_status_key": "engineering_merge_ready",
     "back_status_key": "in_progress"
   },
@@ -43,7 +43,7 @@
       "type": "agent",
       "id": "feitato-coordinator"
     },
-    "instructions": "按项目授权推进原 PR 的审批、CI 和合入。用 feipi-multica-manage-tasks 的 references/engineering-delivery.md「核实合入」运行包内交付脚本。已验候选变化时按 back_status_key 退回重验。等待外部审批或尚未合入时保持待合入，并依「等待后续合入」安排原生唤醒。",
+    "instructions": "接手时显式调用工作区 Skill `$feipi-multica-manage-tasks`，读其 SKILL.md，从同一包根读 `templates/coordinator-handoff.md`，按查询路线核对当前 Description、独立验证交接和回执。按项目授权推进原 PR 审批、CI 和合入。收尾必填核实结果、其对应版本和证据、接收方的最终入口及下一步。必需材料未就绪时写负责人和恢复条件，可选空项省略。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回。代码卡核实门禁后按该 Skill 的 `references/engineering-delivery.md`「核实合入」结卡。已验候选变化时按 back_status_key 退回重验。外部审批或合入待定时留在待合入，并依「等待后续合入」安排原生唤醒。只读或资料工单按项目授权的收尾路径办理。",
     "next_status_key": "done",
     "back_status_key": "in_review"
   },
