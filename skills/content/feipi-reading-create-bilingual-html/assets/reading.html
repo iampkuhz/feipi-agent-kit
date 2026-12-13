@@ -33,8 +33,14 @@ h1 { margin: 0; font: 700 clamp(1.9rem, 5vw, 3.25rem)/1.22 var(--serif); }
 .source-note { margin-top: 6px; }
 a { color: var(--accent); text-underline-offset: .2em; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-nav ul { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0 0 22px; padding: 0; list-style: none; }
-nav a { font-size: .9rem; }
+nav, .guide { margin: 0 0 20px; }
+nav h2, .guide h2 { margin: 0 0 5px; font: 700 1rem/1.4 var(--sans); }
+nav ul, .guide ul { display: flex; flex-wrap: wrap; gap: 6px 20px; margin: 0; padding: 0; list-style: none; }
+nav a, .guide li, .coverage { font-size: .9rem; }
+.guide { padding: 12px 16px; border-left: 3px solid var(--accent); }
+.guide p { margin: 0 0 4px; max-width: 64ch; }
+.coverage { margin-top: 6px; color: var(--muted); }
+.coverage summary, .background-note summary { cursor: pointer; }
 .reader { background: var(--surface); border: 1px solid var(--line); }
 .columns, .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .columns {
@@ -51,7 +57,12 @@ nav a { font-size: .9rem; }
 .columns span + span, .translation { border-left: 1px solid var(--line); }
 .pair, .shared-code, .reading-figure, .timed-illustration { border-bottom: 1px solid var(--line); }
 .reader > :last-child { border-bottom: 0; }
-.pair { scroll-margin-top: 65px; }
+.reader [id] { scroll-margin-top: 65px; }
+.reader :target { outline: 2px solid var(--accent); outline-offset: -2px; }
+.background-note { padding: 6px clamp(15px, 2.7vw, 32px); border-bottom: 1px solid var(--line); }
+.background-note summary { color: var(--accent); font-weight: 600; }
+.background-note p, .background-note ul { margin-block: .4em; }
+nav[aria-label="术语与背景索引"] { margin-top: 20px; }
 .original { font-family: var(--serif); font-size: 1.05rem; }
 .original > p { max-width: 65ch; }
 .translation > p { max-width: 36ic; }
@@ -130,12 +141,13 @@ code { font: .9em/1.6 ui-monospace, Menlo, Consolas, monospace; }
   .timed-illustration:has(.figure-controls[open]) { grid-template-columns: minmax(0, 1fr); }
   .reader:has(> .timed-illustration) > .columns { position: static; }
   .reader:has(> .columns + .timed-illustration) > .columns { grid-template-columns: 35% 35% 1fr; }
-  .reader:has(> .timed-illustration) .pair { scroll-margin-top: 14px; }
+  .reader:has(> .timed-illustration) [id] { scroll-margin-top: 14px; }
 }
 @media (max-width: 680px) {
   main { width: calc(100% - 24px); margin: 24px auto 45px; }
   .columns { display: none; }
-  .pair { grid-template-columns: minmax(0, 1fr); scroll-margin-top: 10px; }
+  .reader [id] { scroll-margin-top: 10px; }
+  .pair { grid-template-columns: minmax(0, 1fr); }
   .translation { border-left: 0; border-top: 1px dashed var(--line); background: #f0f4ef; }
   .figure-images img { max-height: min(15rem, 43svh); }
 }
@@ -159,12 +171,15 @@ code { font: .9em/1.6 ui-monospace, Menlo, Consolas, monospace; }
     <p class="source-title" lang="en">$en</p>
     <p class="meta">$metadata</p>
     $note
+    $coverage
   </header>
+  $guide
   $nav
   <article class="reader" aria-label="中英对照正文">
     <div class="columns"><span lang="en">English original</span><span>简体中文译文</span></div>
     $content
   </article>
+  $note_index
 </main>
 </body>
 </html>
