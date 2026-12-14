@@ -75,6 +75,16 @@ def workspace_labels(command):
     return {row['id']: (row.get('name'), row.get('slug')) for row in rows or []}
 
 
+def workspace_label(command, workspace_id):
+    try:
+        row = run_json([*command, 'workspace', 'get', workspace_id, '--output', 'json'])
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None, None
+    if not isinstance(row, dict) or row.get('id') != workspace_id:
+        return None, None
+    return row.get('name'), row.get('slug')
+
+
 @dataclass
 class WorkspaceConnection:
     command: list[str]
@@ -123,6 +133,8 @@ class Multica:
             for workspace in daemon['workspaces']:
                 workspace_id = str(UUID(workspace['id']))
                 name, slug = labels.get(workspace_id, (None, None))
+                if not (name or slug):
+                    name, slug = workspace_label(command, workspace_id)
                 connection = WorkspaceConnection(
                     [*command, '--workspace-id', workspace_id], config_dir / 'config.json',
                     profile or 'default', name, slug, set(workspace['runtimes']))
@@ -139,8 +151,17 @@ class Multica:
         totals = Counter(labels)
         labels = [f'{name}（{slug}）' if totals[name] > 1 and slug and slug != name else name
                   for name, slug in zip(labels, slugs)]
-        options = [f'{label} · CLI profile {", ".join(connection.profile for connection in connections)}'
-                   for label, connections in zip(labels, workspaces.values())]
+        profiles = [', '.join(connection.profile for connection in connections)
+                    for connections in workspaces.values()]
+        totals = Counter(zip(labels, profiles))
+        labels = [f'{label} · {urlsplit(server).netloc.rsplit("@", 1)[-1]}' if totals[label, profile] > 1 else label
+                  for label, profile, (server, _) in zip(labels, profiles, workspaces)]
+        totals = Counter(zip(labels, profiles))
+        labels = [f'{label} · 标识末尾 {workspace_id[-8:]}' if totals[label, profile] > 1 else label
+                  for label, profile, (_, workspace_id) in zip(labels, profiles, workspaces)]
+        options = [f'{label} · CLI profile {profile}' for label, profile in zip(labels, profiles)]
+        if len(set(options)) != len(options):
+            raise CommandError('无法区分同名工作区，请在 Multica 核对工作区名称或 slug')
         index = choose_numbered(options, heading='本机已连接多个 Multica 工作区：',
                                 prompt='选择要发布的工作区', cancelled='未选择工作区，发布已取消')
         self.server, self.workspace = list(workspaces)[index]

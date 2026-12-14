@@ -446,6 +446,37 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('2. 研发（release）', result.stdout)
         self.assertNotIn(SECOND_WORKSPACE, result.stdout)
 
+    def test_apply_disambiguates_workspaces_when_the_list_has_no_names(self):
+        initial = self.state()
+        initial.update(daemon_workspaces={'desktop': [
+            {'id': WORKSPACE, 'runtimes': [RUNTIME]},
+            {'id': SECOND_WORKSPACE, 'runtimes': [SECOND_RUNTIME]},
+        ]}, workspace_names=[], workspace_details={
+            WORKSPACE: {'id': WORKSPACE, 'name': '研发工作区', 'slug': 'dev'},
+            SECOND_WORKSPACE: {'id': SECOND_WORKSPACE, 'name': '发布工作区', 'slug': 'release'},
+        }, expected_workspace=SECOND_WORKSPACE)
+        self.save(initial)
+        picks = '2\n1\nnone\nnone\nnone\nn\n'
+        output = self.apply('apply', stdin=picks).stdout
+        self.assertIn('1. 研发工作区 · CLI profile desktop', output)
+        self.assertIn('发布工作区：发布工作区 · CLI profile desktop', output)
+        self.assertNotIn(SECOND_WORKSPACE, output)
+        self.assertEqual(self.state(), initial)
+
+        initial['workspace_details'] = {}
+        self.save(initial)
+        output = self.apply('apply', stdin=picks).stdout
+        self.assertIn('1. 工作区名称未取得 · multica.invalid · 标识末尾 00000001', output)
+        self.assertIn('发布工作区：工作区名称未取得 · multica.invalid · 标识末尾 00000002', output)
+        self.assertNotIn(SECOND_WORKSPACE, output)
+        self.assertEqual(self.state(), initial)
+
+        initial['daemon_workspaces']['desktop'][1]['id'] = '00000001-0000-4000-8000-000000000001'
+        self.save(initial)
+        result = self.apply('apply', status=1, stdin='')
+        self.assertIn('无法区分同名工作区', result.stderr)
+        self.assertEqual(self.state(), initial)
+
     def test_apply_merges_duplicate_profiles_for_one_workspace_and_runtime(self):
         self.add_profile('team', token='team-admin')
         connected = [{'id': WORKSPACE, 'runtimes': [RUNTIME]}]
