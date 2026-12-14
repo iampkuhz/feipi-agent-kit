@@ -539,6 +539,21 @@ class MulticaCase(unittest.TestCase):
         mounted = {item['id'] for agent in saved['agents'].values() for item in agent['skills']}
         self.assertEqual(set(saved['skills']), mounted)
 
+    def test_apply_blocks_squad_and_workflow_from_reusing_unregistered_agents(self):
+        initial = self.state()
+        for number, role in enumerate(('Analyst', 'Coordinator', 'Implementer', 'Verifier'), 10):
+            agent_id = f'00000000-0000-4000-8000-{number:012}'
+            initial['agents'][agent_id] = {
+                'id': agent_id, 'name': f'Kit Feitato {role}', 'workspace_id': WORKSPACE,
+                'runtime_id': RUNTIME, 'instructions': '外部同名角色',
+            }
+        initial.update(runtime_rows=[], admin_requests=[])
+        self.save(initial)
+        output = self.apply('apply', stdin='none\nnone\nall\nall\ny\n').stdout
+        self.assertEqual(output.count('缺少已登记且可用的 Agent'), 2)
+        self.assertIn('没有选中的变更', output)
+        self.assertEqual(self.state(), initial)
+
     def test_apply_keeps_agent_runtime_on_upgrade_then_supports_rebind_only(self):
         initial = self.state()
         initial['agents'][AGENT] = {

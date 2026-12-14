@@ -155,11 +155,17 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
     for change, required in ((squads[squad['key']], squad_roles), (workflows[workflow['key']], workflow_roles)):
         if not change.selected:
             continue
-        missing = [agents[key].name for key in sorted(required) if not (
-            agents[key].selected or agents[key].action == '新建' or
-            (agents[key].current and not agents[key].current.get('archived_at')))]
+        missing = []
+        for key in sorted(required):
+            dependency = agents[key]
+            if dependency.selected or dependency.action == '新建':
+                continue
+            current = dependency.current or {}
+            role, version = agent_identity(current)
+            if role != key or version is None or current.get('archived_at'):
+                missing.append(dependency.name)
         if missing:
-            change.block(f'缺少可用的 Agent：{", ".join(missing)}')
+            change.block(f'缺少已登记且可用的 Agent，请先选择新建、登记或恢复：{", ".join(missing)}')
             print(change.brief())
             continue
         for key in sorted(required):
