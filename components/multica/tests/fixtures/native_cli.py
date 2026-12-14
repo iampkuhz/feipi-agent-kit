@@ -47,6 +47,8 @@ if command not in (('daemon', 'status'), ('workspace', 'list')):
     assert requested_workspace == workspace, (command, requested_workspace, workspace)
     if command == ('runtime', 'list'):
         assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
+    elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad'):
+        assert profile in state.get('workspace_read_profiles', [state.get('expected_profile', profile)])
     else:
         assert profile == state.get('expected_profile', profile)
 response = None

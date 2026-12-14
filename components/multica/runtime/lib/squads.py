@@ -31,13 +31,11 @@ def resolve_squad(client, definition):
     if not candidates:
         return None
     current = candidates[0]
-    current_key, version = squad_identity(current)
+    current_key, _ = squad_identity(current)
     if (any(row['id'] != current['id'] for row in (*keyed, *named))
             or current_key not in (None, key) or current['workspace_id'] != client.workspace
             or current.get('archived_at')):
         raise CommandError(f'Squad 的 key、UUID、名称或工作区冲突：{key} · {name}')
-    if version is not None and version > definition['version']:
-        raise CommandError(f'Squad {key} 已发布 v{version}，高于声明的 v{definition["version"]}')
     return current
 
 

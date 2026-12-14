@@ -2,9 +2,11 @@
 
 在运行本机 Multica daemon 的管理员终端执行 `./workbench multica apply`。同一 Multica 服务上的同一个 Workspace ID 只显示一行，可见工作区名称和连接它的 CLI profile。只有一个工作区候选时直接使用，多个时按序号选择。
 
-命令在所选工作区及其连接的 daemon 中筛选在线的本地 Codex runtime，同一个 runtime ID 只出现一次。只有一个候选时直接使用，多个时按名称和完整 runtime ID 列出并请用户选择，零候选时退出。命令显示实际采用的 CLI profile，并以该登录身份同步工程字段、工作区 Skill、Agent、工程 Squad 和 Workflow。
+选定工作区后，命令列出工作区 Skill、Agent、Squad 和 Workflow 的候选、线上版本和处理原因。每类回车接受默认选择，新建和升级默认勾选。输入 `all` 选中该类所有可选项，`none` 清空，也可以用空格或逗号分隔序号。同版本或线上版本较新的对象会跳过，用户也可以取消某项升级。旧的同名 Agent 缺少 Kit 标记时，手动选「登记并升级」来接管其 UUID。已归档的 Agent 需要手动选择恢复。
 
-工作区内已有同名 Agent 时，命令逐个询问是否替换。输入 `y` 或 `yes` 会沿用原 UUID 更新配置，并在需要时切换到选定的 runtime、恢复归档的 Agent。直接回车、输入 `n` 或结束输入会取消该 Agent 的替换。其他 Agent 继续处理，本轮跳过仅供已取消角色使用的 Skill，以及引用这些角色的 Squad 或 Workflow。若有多个同名记录，命令会在写入前报错。
+已登记的 Agent 和已存在的工作区 Skill 可以供选中的配置复用。Squad 和 Workflow 引用同名但未登记的旧 Agent 时，先在 Agent 列表选择「登记并升级」。发布计划会列出由 Agent、Squad 或 Workflow 引入的新建依赖。只有新建 Agent 或在 Agent 区域手动选择「切换 Runtime」时才选择目标 Runtime。本批选中的新建和换绑共用这个目标。升级已有 Agent 会沿用原绑定，并按该绑定同步本机 Skill 策略。只发布工作区 Skill、Squad 或 Workflow 时无需选择 Runtime。
+
+核对最终计划，输入 `y` 或 `yes` 后开始写入。回车或输入 `n` 会取消发布。运行 `./workbench multica apply --preview` 可以离线查看角色声明和 Skill 策略。
 
 发布回执会显示 Squad 的 key、名称、版本和 UUID，以及 Workflow 的 key、名称和 UUID。用 `multica squad get <Squad UUID> --output json` 查负责人、说明和发布版本，用 `multica squad member list <Squad UUID>` 查成员及职责。
 
