@@ -1,5 +1,6 @@
 """Multica 原生命令与显式授权的管理 API。"""
 from collections import Counter
+from copy import copy
 from dataclasses import dataclass
 import json
 import os
@@ -218,7 +219,7 @@ class Multica:
             self.runtime_labels[runtime_id] = f'名称未取得的执行机（{unknown + 1}）'
         return self.runtime_labels[runtime_id]
 
-    def choose_runtime(self):
+    def choose_runtime(self, *, agent=None, current=None):
         self.load_runtimes()
         if not self.runtime_candidates:
             if self.runtime_lookup_error is not None:
@@ -226,13 +227,23 @@ class Multica:
             raise CommandError('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime')
         candidates = list(self.runtime_candidates)
         labels = [self.runtime_name(runtime_id) for runtime_id in candidates]
-        index = choose_numbered(labels, heading='Agent 可用的 Runtime：',
-                                prompt='选择 Agent 的目标 Runtime', cancelled='未选择 Runtime，发布已取消')
+        subject = agent or 'Agent'
+        heading = (f'{agent} 当前 Runtime：{self.runtime_name(current)}' if agent
+                   else 'Agent 可用的 Runtime：')
+        index = choose_numbered(labels, heading=heading, prompt=f'选择 {subject} 的目标 Runtime',
+                                cancelled='未选择 Runtime，发布已取消')
         runtime_id = candidates[index]
         connection = self.runtime_candidates[runtime_id]
-        self.use_connection(connection)
-        print(f'Agent 目标 Runtime：{labels[index]} · CLI profile {connection.profile}')
+        print(f'{subject} 目标 Runtime：{labels[index]} · CLI profile {connection.profile}')
         return runtime_id
+
+    def for_runtime(self, runtime_id):
+        connection = (self.runtime_candidates or {}).get(runtime_id)
+        if connection is None:
+            return self
+        scoped = copy(self)
+        scoped.use_connection(connection)
+        return scoped
 
     def __call__(self, *args, data=None, output=True):
         try:

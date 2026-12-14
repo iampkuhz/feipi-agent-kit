@@ -12,7 +12,7 @@ from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect
                       print_agent_plan, print_group_plan, read_selection)
 from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
 from lib.squads import apply_squad, resolve_squad
-from lib.terminal import action_label
+from lib.terminal import action_line
 from lib.workflow import apply_workflow, resolve_workflow
 
 
@@ -60,13 +60,16 @@ def publish(client, roles, sources, versions, squad, workflow):
         print('已取消发布。')
         return
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
-    target = client.choose_runtime() if rebind or any(change.current is None for change in agent_changes.values()) else None
-    targets = agent_targets(agent_changes, rebind, target)
+    targets = agent_targets(client, agent_changes, rebind)
+    explicit_runtimes = {targets[key] for key, change in agent_changes.items() if key in rebind or change.current is None}
+    if len(explicit_runtimes) == 1:
+        client = client.for_runtime(explicit_runtimes.pop())
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
     workflow_change = workflows[workflow['key']]
     for change in blocked:
-        print(f'  {action_label(change.action)}  {change.name} · {change.reason}')
+        detail = f'{change.name} · {change.reason}'
+        print(f'  {action_line(change.action, detail)}')
     if not (skill_changes or agent_changes or squad_change.selected or workflow_change.selected):
         print('没有选中的变更。')
         return
@@ -114,11 +117,12 @@ def publish(client, roles, sources, versions, squad, workflow):
     agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
     if squad_change.selected:
         apply_squad(client, agent_ids, squad, squad_change.current)
-        print(f'Squad  {action_label(squad_change.action)}  {squad_change.name} · {squad_change.version_label()}')
+        detail = f'{squad_change.name} · {squad_change.version_label()}'
+        print(f'Squad  {action_line(squad_change.action, detail)}')
     if workflow_change.selected:
         apply_workflow(client, agent_ids, workflow, workflow_change.current)
-        print(f'Workflow  {action_label(workflow_change.action)}  '
-              f'{workflow_change.name} · {workflow_change.version_label()}')
+        detail = f'{workflow_change.name} · {workflow_change.version_label()}'
+        print(f'Workflow  {action_line(workflow_change.action, detail)}')
 
 
 def main():

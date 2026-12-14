@@ -607,16 +607,16 @@ class MulticaCase(unittest.TestCase):
 
     def test_action_colors_distinguish_skip_upgrade_and_rebind(self):
         terminal = ROOT / 'components/multica/runtime/lib/terminal.py'
-        action_label = runpy.run_path(str(terminal))['action_label']
+        action_line = runpy.run_path(str(terminal))['action_line']
         with patch.dict(os.environ, {'TERM': 'xterm-256color'}, clear=True), patch('sys.stdout') as stdout:
             stdout.isatty.return_value = True
-            self.assertEqual(action_label('跳过'), '\033[90m跳过\033[0m')
-            self.assertEqual(action_label('升级'), '\033[32m升级\033[0m')
-            self.assertEqual(action_label('覆盖'), '\033[35m覆盖\033[0m')
+            self.assertEqual(action_line('跳过', '工作区 Skill · v1'), '\033[90m跳过  工作区 Skill · v1\033[0m')
+            self.assertEqual(action_line('升级', 'v1 → v2'), '\033[32m升级  v1 → v2\033[0m')
+            self.assertEqual(action_line('覆盖', '旧执行机 → 新执行机'), '\033[35m覆盖  旧执行机 → 新执行机\033[0m')
             with patch.dict(os.environ, {'NO_COLOR': '1'}):
-                self.assertEqual(action_label('覆盖'), '覆盖')
+                self.assertEqual(action_line('覆盖', '新执行机'), '覆盖  新执行机')
             stdout.isatty.return_value = False
-            self.assertEqual(action_label('升级'), '升级')
+            self.assertEqual(action_line('升级', 'v2'), '升级  v2')
 
     def test_apply_workflow_includes_only_its_missing_agents_and_skills(self):
         output = self.apply('apply', stdin='none\nnone\nall\nnone\ny\n').stdout
@@ -671,7 +671,7 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
         self.assertRegex(current_group, rf'(?m)^  5\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v1 · Runtime 旧执行机')
-        self.assertIn('覆盖 Runtime 绑定 · 可选 Agent 序号 5', current_group)
+        self.assertIn('覆盖  Runtime 绑定 · 可选 Agent 序号 5', current_group)
         self.assertNotIn('\nWorkflow\n', current_group)
         self.assertNotRegex(output, r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
         plan = output.split('发布计划\n', 1)[1].split('确认发布', 1)[0]
@@ -682,6 +682,56 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(rebound['runtime_id'], RUNTIME)
         for field in ('description', 'instructions', 'skills'):
             self.assertEqual(rebound[field], agent[field])
+
+    def test_apply_chooses_and_uses_a_separate_runtime_for_each_agent_rebind(self):
+        self.add_profile('team', token='team-admin')
+        initial = self.state()
+        coordinator = '00000000-0000-4000-8000-000000000010'
+        implementer = '00000000-0000-4000-8000-000000000011'
+        previous = '00000000-0000-4000-8003-000000000003'
+        for agent_id, role in ((AGENT, 'Analyst'), (coordinator, 'Coordinator')):
+            initial['agents'][agent_id] = {
+                'id': agent_id, 'name': f'Kit Feitato {role}', 'workspace_id': WORKSPACE,
+                'runtime_id': previous, 'description': f'[workbench agent key: feitato-{role.lower()} version: 4]',
+            }
+        initial['agents'][implementer] = {
+            'id': implementer, 'name': 'Kit Feitato Implementer', 'workspace_id': WORKSPACE,
+            'runtime_id': SECOND_RUNTIME, 'description': '[workbench agent key: feitato-implementer version: 3]',
+        }
+        runtime = {'workspace_id': WORKSPACE, 'provider': 'codex', 'runtime_mode': 'local', 'status': 'online'}
+        initial.update(
+            daemon_workspaces={'desktop': [{'id': WORKSPACE, 'runtimes': [RUNTIME]}],
+                               'team': [{'id': WORKSPACE, 'runtimes': [SECOND_RUNTIME]}]},
+            runtime_rows=[dict(runtime, id=RUNTIME, name='执行机 A'), dict(runtime, id=SECOND_RUNTIME, name='执行机 B'),
+                          dict(runtime, id=previous, name='旧执行机', status='offline')],
+            expected_profile='desktop', runtime_list_profiles=['desktop', 'team'],
+            expected_runtime_profiles={RUNTIME: 'desktop', SECOND_RUNTIME: 'team'},
+            expected_runtime_tokens={RUNTIME: 'test-admin', SECOND_RUNTIME: 'team-admin'},
+            admin_requests=[],
+        )
+        self.save(initial)
+        selections = 'none\n' * 3 + '1\n4,5\n'
+        cancelled = self.apply('apply', stdin=selections + '1\n', status=1)
+        self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', cancelled.stdout)
+        self.assertEqual(self.state(), initial)
+
+        self.env.update(MULTICA_FIXTURE_TTY='1', TERM='xterm-256color')
+        self.env.pop('NO_COLOR', None)
+        output = self.apply('apply', stdin=selections + '1\n2\ny\n').stdout
+        self.assertIn('选择 Kit Feitato Analyst 的目标 Runtime', output)
+        self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', output)
+        self.assertRegex(output, r'\033\[90m跳过 +Kit Feitato Analyst · v4 · Runtime 旧执行机 · 版本相同，可复用\033\[0m')
+        plan = output.split('发布计划\n', 1)[1].split('确认发布', 1)[0]
+        for role, target in (('Analyst', '执行机 A'), ('Coordinator', '执行机 B')):
+            self.assertIn(f'Kit Feitato {role}\n      \033[35m覆盖  Runtime 旧执行机 → {target}\033[0m', plan)
+        self.assertIn('Kit Feitato Implementer\n      \033[32m升级  v3 → v4\033[0m\n      Runtime  执行机 B', plan)
+        saved = self.state()
+        self.assertEqual({agent_id: agent['runtime_id'] for agent_id, agent in saved['agents'].items()},
+                         {AGENT: RUNTIME, coordinator: SECOND_RUNTIME, implementer: SECOND_RUNTIME})
+        self.assertIn('feitato-implementer version: 4]', saved['agents'][implementer]['description'])
+        inventory = [path for method, path in saved['admin_requests'] if method == 'POST']
+        self.assertEqual(inventory, [f'/api/runtimes/{runtime_id}/local-skills'
+                                     for runtime_id in (RUNTIME, SECOND_RUNTIME)])
 
     def test_apply_upgrades_a_registered_agent_using_its_existing_runtime(self):
         initial = self.state()

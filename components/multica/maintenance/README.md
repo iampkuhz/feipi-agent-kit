@@ -32,7 +32,7 @@ Agent 配置 v4 由四席各自显式读取独立入口，并共用 [Worker 规�
 
 运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 
-新建和显式换绑的目标 Runtime 由所选工作区已连接的 daemon 报告，候选限定为在线的本地 Codex，按 UUID 去重。只有一项时直接使用，多项时按名称和序号选择。普通 Agent 升级直接使用该 Agent 的现有绑定读取本机 Skill 清单。工作区 Skill、Squad 和 Workflow 的发布只使用工作区连接。
+新建和显式换绑的目标 Runtime 由所选工作区已连接的 daemon 报告，候选限定为在线的本地 Codex，按 UUID 去重。新建 Agent 共用一个目标，每个换绑 Agent 单独选择。只有一项候选时直接使用，多项时按名称和序号选择。命令使用目标 Runtime 对应的 CLI profile 写入 Agent 和本机 Skill 策略。普通 Agent 升级继续按其现有绑定读取本机 Skill 清单。
 
 Agent 平台描述的尾行记录 Kit 角色键与已发布版本。旧记录可以用声明名称匹配，比较时忽略大小写。计划会列出同名旧对象，手动选择后按原 UUID 登记。Agent 的发布版本在配置、工作区挂载和本机 Skill 策略同步完成后登记。只选切换 Runtime 时，命令按对应角色版本同步目标机的本机 Skill 策略；已有版本需能和仓库角色声明对应，或者与本次升级一同选择。
 

@@ -9,7 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from lib.cli import CommandError, select
 from lib.config import CONFIG, load_json
-from lib.terminal import action_label
+from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
 VERSION_PATH = 'agents/openai.yaml'
@@ -126,7 +126,8 @@ def apply_skills(client, changes, sources, path, receipts, ids):
                 raise CommandError(f'工作区 Skill 发布版本读回不一致：{name}')
             receipts[name] = receipt
             results[name] = published['id']
-            print(f'工作区 Skill  {action_label(change.action)}  {name} · {change.version_label()}')
+            detail = f'{name} · {change.version_label()}'
+            print(f'工作区 Skill  {action_line(change.action, detail)}')
     if receipts:
         save_skill_receipts(client, path, receipts)
     return results

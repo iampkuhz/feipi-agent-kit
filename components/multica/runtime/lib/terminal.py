@@ -13,10 +13,11 @@ ACTION_COLORS = {
 }
 
 
-def action_label(action, *, align=False):
+def action_line(action, detail, *, align=False):
     label = action
-    if sys.stdout.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
-        label = f'\033[{ACTION_COLORS[action]}m{action}\033[0m'
     if align:
         label += '  ' * (len('登记并升级') - len(action))
-    return label
+    line = f'{label}  {detail}'
+    if sys.stdout.isatty() and not os.environ.get('NO_COLOR') and os.environ.get('TERM') != 'dumb':
+        return f'\033[{ACTION_COLORS[action]}m{line}\033[0m'
+    return line

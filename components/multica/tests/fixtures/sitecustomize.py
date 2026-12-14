@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import sys
 from urllib.parse import urlsplit
 import urllib.request
 
@@ -24,10 +25,14 @@ class FixtureOpener:
             state['admin_requests'].append([method, url.path])
             path.write_text(json.dumps(state), encoding='utf-8')
         assert url.scheme == 'https' and url.hostname == state.get('expected_host', 'multica.invalid')
-        assert request.get_header('Authorization') == 'Bearer ' + state.get('expected_token', 'test-admin')
         workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
         assert request.get_header('X-workspace-id') == workspace
         runtime = state.get('expected_runtime', RUNTIME)
+        runtime_tokens = state.get('expected_runtime_tokens', {})
+        if runtime_tokens:
+            runtime = json.loads(request.data)['runtime_id'] if method == 'PUT' else url.path.split('/')[3]
+        token = runtime_tokens[runtime] if runtime_tokens else state.get('expected_token', 'test-admin')
+        assert request.get_header('Authorization') == 'Bearer ' + token
         endpoint = f'/api/runtimes/{runtime}/local-skills'
         if method == 'POST' and url.path == endpoint:
             if agent_id := state.get('change_agent_during_inventory'):
@@ -43,6 +48,7 @@ class FixtureOpener:
             item = json.loads(request.data)
             assert item['runtime_id'] == runtime
             agent = state['agents'][agent_id]
+            assert agent['runtime_id'] == runtime
             stored = agent.setdefault('disabled_runtime_skills', [])
             enabled = item.pop('enabled')
             item['provider'] = 'codex'
@@ -62,3 +68,5 @@ class FixtureOpener:
 
 if os.environ.get('MULTICA_FIXTURE_API') == '1':
     urllib.request.build_opener = lambda *handlers: FixtureOpener()
+    if os.environ.get('MULTICA_FIXTURE_TTY') == '1':
+        sys.stdout.isatty = lambda: True
