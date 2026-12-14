@@ -5,7 +5,7 @@ import os
 import subprocess
 import sys
 
-from lib.agents import apply_agents, resolve_agents
+from lib.agents import apply_agents, confirm_agents, recheck_agents
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
 from lib.skills import apply_skills, skill_versions, workspace_skill_sources
@@ -57,18 +57,34 @@ def main():
                              ensure_ascii=False, indent=2))
             return 0
         client = Multica()
-        current = resolve_agents(client, roles)
-        current_workflow = resolve_workflow(client, workflow)
-        current_squad = resolve_squad(client, squad)
+        confirmed = confirm_agents(client, roles)
+        publish_squad = squad['members'].keys() <= confirmed.keys()
+        publish_workflow = all(step['handler']['id'] in confirmed for step in workflow['steps'] if step.get('handler'))
+        if not publish_squad:
+            print('工程 Squad 已跳过，所需的 Agent 替换已取消。')
+        if not publish_workflow:
+            print('工程 Workflow 已跳过，所需的 Agent 替换已取消。')
+        if not confirmed:
+            return 0
+        selected_roles = {key: roles[key] for key in confirmed}
+        selected_skills = {name for role in selected_roles.values() for name in role['workspace_skills']}
+        declined_skills = {name for key in roles.keys() - confirmed.keys() for name in roles[key]['workspace_skills']}
+        skipped_skills = declined_skills - selected_skills
+        sources = {name: source for name, source in sources.items() if name not in skipped_skills}
+        current_workflow = resolve_workflow(client, workflow) if publish_workflow else None
+        current_squad = resolve_squad(client, squad) if publish_squad else None
         runtime_skills = client.runtime_skills()
         if any(item.get('provider') != client.runtime['provider'] or item.get('can_disable') is not True
                for item in runtime_skills):
             raise CommandError('当前 runtime 返回了无法按角色禁用的本机 Skill')
+        recheck_agents(client, selected_roles, confirmed)
         apply_fields(client)
         skills = apply_skills(client, sources, versions)
-        agents = apply_agents(client, roles, current, runtime_skills, skills)
-        apply_squad(client, agents, squad, current_squad)
-        apply_workflow(client, agents, workflow, current_workflow)
+        agents = apply_agents(client, selected_roles, confirmed, runtime_skills, skills)
+        if publish_squad:
+            apply_squad(client, agents, squad, current_squad)
+        if publish_workflow:
+            apply_workflow(client, agents, workflow, current_workflow)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
         print(f'Multica 配置发布失败：{error}', file=sys.stderr)
         return 1

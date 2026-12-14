@@ -102,12 +102,19 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
     if 'custom_args' in options:
         options['custom_args'] = json.loads(options['custom_args'])
     agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
+    if 'runtime_id' in options:
+        assert options['runtime_id'] == runtime
     if command[1] == 'create':
-        assert options.get('runtime_id') == runtime
+        assert 'runtime_id' in options
         agents[agent_id] = {'id': agent_id, 'workspace_id': workspace}
     agents[agent_id].update(options)
     state['writes'].append([command[1], agent_id])
     response = agents[agent_id]
+elif command == ('agent', 'restore'):
+    response = agents[args[2]]
+    assert response['archived_at']
+    response['archived_at'] = None
+    state['writes'].append(['restore', args[2]])
 elif args[:3] == ['agent', 'skills', 'list']:
     assert not state.get('forbid_agent_skill_details'), '已同步 Agent 应复用列表中的 Skill 挂载'
     response = agents[args[3]].get('skills', [])

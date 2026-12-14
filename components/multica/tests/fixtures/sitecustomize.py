@@ -30,6 +30,9 @@ class FixtureOpener:
         runtime = state.get('expected_runtime', RUNTIME)
         endpoint = f'/api/runtimes/{runtime}/local-skills'
         if method == 'POST' and url.path == endpoint:
+            if agent_id := state.get('change_agent_during_inventory'):
+                state['agents'][agent_id]['updated_at'] = '清单查询期间更新'
+                path.write_text(json.dumps(state), encoding='utf-8')
             result = {'id': REQUEST, 'runtime_id': runtime, 'status': 'pending'}
         elif method == 'GET' and url.path == f'{endpoint}/{REQUEST}':
             result = {'id': REQUEST, 'runtime_id': runtime,

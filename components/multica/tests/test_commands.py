@@ -32,6 +32,7 @@ ENGINEERING_SKILL_ADDITIONS = {
 }
 ENGINEERING_SKILL_EXCLUSIONS = {'feipi-techreport-ppt-skill', 'feipi-xiaohongshu-read-note'}
 ROLE_MODES = {role: role.replace('feitato-', 'feitato-mode-') for role in ENGINEERING_SKILL_ADDITIONS}
+CONFIRM_EXISTING_AGENTS = 'y\n' * (len(ROLE_MODES) + 1)
 WORKER_CONTRACT = 'feitato-worker-contract'
 WORKER_PLAYBOOKS = {'pause-safely', 'session-pickup'}
 ROLE_PLAYBOOKS = {
@@ -260,7 +261,10 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('原生子任务完成事件', merge['instructions'])
         steady = {**first, 'forbid_skill_details': True, 'forbid_agent_skill_details': True}
         self.save(steady)
-        self.assertIn('工程 Squad 已同步', self.apply('apply').stdout)
+        declined = self.apply('apply').stdout
+        self.assertEqual(declined.count('已取消替换 Agent'), len(agents))
+        self.assertEqual(self.state(), steady)
+        self.assertIn('工程 Squad 已同步', self.apply('apply', stdin=CONFIRM_EXISTING_AGENTS).stdout)
         self.assertEqual(self.state(), steady)
         self.save(first)
 
@@ -275,7 +279,7 @@ class MulticaCase(unittest.TestCase):
             {'runtime_id': RUNTIME, 'provider': 'codex', 'root': 'universal', 'key': 'shared/writing',
              'name': 'feipi-writing-refine-text', 'plugin': ''})
         self.save(drifted)
-        self.apply('apply')
+        self.apply('apply', stdin=CONFIRM_EXISTING_AGENTS)
         repaired = self.state()
         self.assertEqual(repaired['workflows'], first['workflows'])
         self.assertEqual(repaired['agents'], first['agents'])
@@ -286,7 +290,7 @@ class MulticaCase(unittest.TestCase):
         baseline = self.state()
         receipts = self.directory / f'.multica/profiles/desktop/kit-skill-releases-{WORKSPACE}.json'
         receipts.unlink()
-        self.apply('apply')
+        self.apply('apply', stdin=CONFIRM_EXISTING_AGENTS)
         self.assertEqual(self.state(), baseline)
 
     def test_apply_adopts_existing_squad_then_repairs_drift_by_key(self):
@@ -306,7 +310,8 @@ class MulticaCase(unittest.TestCase):
         self.assertIn(f'agent:{AGENT}', partial['squad_members'][squad_id])
         del partial['fail_squad_member']
         self.save(partial)
-        self.assertIn(f'工程 Squad 已更新：kit-engineering · 工程协作 v1（{squad_id}）', self.apply('apply').stdout)
+        output = self.apply('apply', stdin=CONFIRM_EXISTING_AGENTS).stdout
+        self.assertIn(f'工程 Squad 已更新：kit-engineering · 工程协作 v1（{squad_id}）', output)
         applied = self.state()
         self.assertEqual(list(applied['squads']), [squad_id])
         self.assertEqual(applied['squads'][squad_id]['handoff_mode'], 'leader')
@@ -320,7 +325,7 @@ class MulticaCase(unittest.TestCase):
         member = next(iter(drifted['squad_members'][squad_id].values()))
         member['role'] = '过期职责'
         self.save(drifted)
-        self.apply('apply')
+        self.apply('apply', stdin=CONFIRM_EXISTING_AGENTS)
         repaired = self.state()
         self.assertEqual(repaired['squads'], applied['squads'])
         self.assertEqual(repaired['squad_members'], applied['squad_members'])
@@ -330,7 +335,7 @@ class MulticaCase(unittest.TestCase):
         repaired['squads'][squad_id]['description'] = repaired['squads'][squad_id]['description'].replace(
             '[workbench squad version: 1]', '[workbench squad version: 2]')
         self.save(repaired)
-        self.assertIn('已发布 v2', self.apply('apply', status=1).stderr)
+        self.assertIn('已发布 v2', self.apply('apply', status=1, stdin=CONFIRM_EXISTING_AGENTS).stderr)
         self.assertEqual(self.state(), repaired)
 
     def test_apply_adopts_legacy_uuid_even_when_declaration_is_renamed(self):
@@ -359,7 +364,7 @@ class MulticaCase(unittest.TestCase):
 
         definition['name'] = '再次改名'
         path.write_text(json.dumps(definition), encoding='utf-8')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin=CONFIRM_EXISTING_AGENTS)
         self.assertEqual(set(self.state()['workflows']), {legacy_id})
         self.assertEqual(self.state()['workflows'][legacy_id]['name'], definition['name'])
 
@@ -370,7 +375,7 @@ class MulticaCase(unittest.TestCase):
         header, _, rest = metadata.read_text(encoding='utf-8').partition('\n')
         version = int(header.split(':', 1)[1]) + 1
         metadata.write_text(f'version: {version}\n{rest}', encoding='utf-8')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin=CONFIRM_EXISTING_AGENTS)
         after = self.state()
         self.assertEqual(after['writes'][len(before['writes']):], [['import', skill]])
         self.assertEqual(after['skills'][skill]['revision'], before['skills'][skill]['revision'] + 1)
@@ -380,7 +385,7 @@ class MulticaCase(unittest.TestCase):
 
         with (source / 'SKILL.md').open('a', encoding='utf-8') as file:
             file.write('\n测试正文变化，发布版本保持原样。\n')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin=CONFIRM_EXISTING_AGENTS)
         self.assertEqual(self.state(), after)
 
         before = self.state()
@@ -526,14 +531,74 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime', result.stderr)
         self.assertEqual(self.state(), initial)
 
-    def test_apply_rejects_an_existing_agent_bound_to_another_runtime(self):
+    def test_apply_confirms_same_name_agents_individually_and_rebinds_the_accepted_agent(self):
         initial = self.state()
-        initial['agents'][AGENT] = {'id': AGENT, 'name': GENERAL_EXECUTOR,
-                                    'workspace_id': WORKSPACE, 'runtime_id': SECOND_RUNTIME}
-        initial['admin_requests'] = []
+        analyst_id = '00000000-0000-4000-8000-000000000010'
+        coordinator_id = '00000000-0000-4000-8000-000000000011'
+        for agent_id, name in ((analyst_id, 'Kit Feitato Analyst'), (coordinator_id, 'Kit Feitato Coordinator'),
+                               (AGENT, GENERAL_EXECUTOR.lower())):
+            initial['agents'][agent_id] = {'id': agent_id, 'name': name, 'workspace_id': WORKSPACE,
+                                           'runtime_id': SECOND_RUNTIME, 'instructions': '原有配置'}
+        for agent_id, skill, version in ((analyst_id, ROLE_MODES['feitato-analyst'], 999),
+                                         (coordinator_id, ROLE_MODES['feitato-coordinator'], 1)):
+            initial['skills'][skill] = {'id': skill, 'name': skill, 'workspace_id': WORKSPACE, 'updated_at': '1',
+                                        'files': [{'path': 'agents/openai.yaml', 'content': f'version: {version}\n'}]}
+            initial['agents'][agent_id]['skills'] = [{'id': skill, 'enabled': True}]
         self.save(initial)
-        result = self.apply('apply', status=1)
-        self.assertIn(f'{GENERAL_EXECUTOR} 未绑定到当前 runtime', result.stderr)
+        output = self.apply('apply', stdin='\nn\nYES\n').stdout
+        self.assertEqual(output.count('替换配置？[y/N]'), 3)
+        self.assertIn(f'切换 runtime {SECOND_RUNTIME} → {RUNTIME}', output)
+        self.assertIn('工程 Squad 已跳过', output)
+        self.assertIn('工程 Workflow 已跳过', output)
+
+        saved = self.state()
+        for agent_id in (analyst_id, coordinator_id):
+            self.assertEqual(saved['agents'][agent_id], initial['agents'][agent_id])
+        for skill in initial['skills']:
+            self.assertEqual(saved['skills'][skill], initial['skills'][skill])
+        self.assertEqual(len(saved['agents']), 5)
+        self.assertEqual(saved['agents'][AGENT]['name'], GENERAL_EXECUTOR)
+        self.assertEqual(saved['agents'][AGENT]['runtime_id'], RUNTIME)
+        self.assertNotEqual(saved['agents'][AGENT]['instructions'], '原有配置')
+        self.assertIn(['update', AGENT], saved['writes'])
+        self.assertFalse(saved['squads'])
+        self.assertFalse(saved['workflows'])
+
+    def test_apply_rechecks_confirmed_agents_before_workspace_writes(self):
+        initial = self.state()
+        initial['agents'][AGENT] = {'id': AGENT, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE,
+                                    'runtime_id': RUNTIME, 'instructions': '原有配置', 'updated_at': '确认前'}
+        initial['change_agent_during_inventory'] = AGENT
+        self.save(initial)
+        result = self.apply('apply', status=1, stdin='y\n')
+        self.assertIn(f'Agent 在确认后发生变化，请重新运行 apply：{GENERAL_EXECUTOR}', result.stderr)
+        initial['agents'][AGENT]['updated_at'] = '清单查询期间更新'
+        self.assertEqual(self.state(), initial)
+
+    def test_apply_restores_an_archived_agent_after_updating_its_configuration(self):
+        initial = self.state()
+        initial['agents'][AGENT] = {
+            'id': AGENT, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE,
+            'runtime_id': RUNTIME, 'instructions': '归档前的配置', 'archived_at': '2026-01-01',
+        }
+        self.save(initial)
+        output = self.apply('apply', stdin='y\n').stdout
+        self.assertIn('已归档，替换后恢复', output)
+        saved = self.state()
+        self.assertIsNone(saved['agents'][AGENT]['archived_at'])
+        self.assertNotEqual(saved['agents'][AGENT]['instructions'], '归档前的配置')
+        self.assertLess(saved['writes'].index(['skills', AGENT]), saved['writes'].index(['restore', AGENT]))
+
+    def test_apply_rejects_ambiguous_same_name_agents_before_writing(self):
+        initial = self.state()
+        for number in (9, 10):
+            agent_id = f'00000000-0000-4000-8000-{number:012}'
+            initial['agents'][agent_id] = {'id': agent_id, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE,
+                                           'runtime_id': RUNTIME}
+        self.save(initial)
+        result = self.apply('apply', status=1, stdin='y\n')
+        self.assertIn(f'无法确定替换对象：{GENERAL_EXECUTOR}', result.stderr)
+        self.assertNotIn('替换配置？', result.stdout)
         self.assertEqual(self.state(), initial)
 
     def test_preview_uses_local_mount_list_without_platform_writes(self):
