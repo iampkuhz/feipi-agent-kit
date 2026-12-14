@@ -1,4 +1,4 @@
-version: 3
+version: 4
 interface:
   display_name: "Feitato Mode · 交付协调"
   short_description: "按授权接单与协调，核对同一候选和门禁后交付。"
