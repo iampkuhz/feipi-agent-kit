@@ -6,6 +6,7 @@ from lib.agents import agent_identity, resolve_agent
 from lib.cli import CommandError
 from lib.skills import resolve_skill
 from lib.squads import resolve_squad, squad_identity
+from lib.terminal import action_label
 from lib.workflow import resolve_workflow, workflow_version
 
 
@@ -19,6 +20,7 @@ class Change:
     action: str = ''
     reason: str = ''
     selected: bool = False
+    required: bool = False
 
     @property
     def selectable(self):
@@ -31,31 +33,30 @@ class Change:
     def assess(self, current, installed, *, managed=True, archived=False):
         self.current, self.installed = current, installed
         if current is None:
-            self.action, self.reason = '新建', '工作区尚无此对象'
+            self.action = '新建'
         elif installed is not None and installed > self.version:
-            self.action, self.reason = '跳过', '线上版本较新'
+            self.action, self.reason = '跳过', f'已高于 v{self.version}'
         elif archived:
-            self.action, self.reason = '登记并升级', '已归档，选择后会恢复原 UUID'
+            self.action, self.reason = '登记并升级', '已归档，选择后恢复'
         elif installed == self.version:
             self.action, self.reason = '跳过', '版本相同，可复用'
         elif managed:
             self.action = '升级'
-            self.reason = '版本可升级' if installed is not None else '为现有 Kit 对象登记发布版本'
+            if installed is None:
+                self.reason = '为现有 Kit 对象登记发布版本'
         else:
             self.action, self.reason = '登记并升级', '同名旧对象缺少 Kit 发布标记，需手动选择'
 
     def block(self, reason):
         self.action, self.reason, self.selected = '受阻', reason, False
 
-    def brief(self):
-        if self.current and self.installed is None:
-            version = f'线上版本未登记 → v{self.version}'
-        elif self.current:
-            version = f'线上 v{self.installed} · 仓库 v{self.version}'
-        else:
-            version = f'仓库 v{self.version}'
-        identity = f' · {self.current["id"]}' if self.current else ''
-        return f'{self.name} · {self.action} · {version}{identity} · {self.reason}'
+    def version_label(self):
+        if not self.current:
+            return f'v{self.version}'
+        previous = f'v{self.installed}' if self.installed is not None else '未登记'
+        if self.action in ('升级', '登记并升级') and self.installed != self.version:
+            return f'{previous} → v{self.version}'
+        return previous
 
 
 def inspect_workspace(client, roles, versions, previous, squad, workflow):
@@ -126,21 +127,33 @@ def choose_items(options, defaults, label):
         numbers = re.split(r'[\s,，]+', choice)
         if all(number in options for number in numbers):
             return set(numbers)
-        print('请输入列表中的序号，多个序号用空格或逗号分隔。')
+        print('请输入可选序号，多个序号用空格或逗号分隔。')
 
 
-def choose_group(label, changes):
+def numbered_changes(changes):
+    ordered = sorted(changes.values(), key=lambda change: not change.selectable)
+    return enumerate(ordered, 1)
+
+
+def choose_group(label, changes, *, runtime_name=None):
     print(f'\n{label}')
     options, defaults = {}, set()
-    for change in changes.values():
+    width = len(str(len(changes)))
+    for number, change in numbered_changes(changes):
         if change.selectable:
-            number = str(len(options) + 1)
-            options[number] = change
+            options[str(number)] = change
             if change.automatic:
-                defaults.add(number)
-            print(f'  {number}. [{"x" if change.automatic else " "}] {change.brief()}')
-        else:
-            print(f'     {change.brief()}')
+                defaults.add(str(number))
+        mark = 'x' if change.automatic else ' ' if change.selectable else '-'
+        action = action_label(change.action, align=True)
+        binding = ''
+        if runtime_name:
+            if change.current:
+                binding = f' · Runtime {runtime_name(change.current.get("runtime_id"))}'
+            elif change.action == '新建':
+                binding = ' · Runtime 待选'
+        reason = f' · {change.reason}' if change.reason else ''
+        print(f'  {number:>{width}}. [{mark}] {action}  {change.name} · {change.version_label()}{binding}{reason}')
     chosen = choose_items(options, defaults, f'选择 {label}')
     if chosen is None:
         return False
@@ -150,6 +163,7 @@ def choose_group(label, changes):
 
 
 def include_dependencies(skills, agents, roles, squads, squad, workflows, workflow):
+    blocked = []
     squad_roles = set(squad['members'])
     workflow_roles = {step['handler']['id'] for step in workflow['steps'] if step.get('handler')}
     for change, required in ((squads[squad['key']], squad_roles), (workflows[workflow['key']], workflow_roles)):
@@ -166,38 +180,66 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
                 missing.append(dependency.name)
         if missing:
             change.block(f'缺少已登记且可用的 Agent，请先选择新建、登记或恢复：{", ".join(missing)}')
-            print(change.brief())
+            blocked.append(change)
             continue
         for key in sorted(required):
             dependency = agents[key]
             if dependency.action == '新建' and not dependency.selected:
-                dependency.selected = True
-                print(f'依赖 {change.name} → 新建 Agent {dependency.name}')
-            elif not dependency.selected:
-                print(f'依赖 {change.name} → 复用 Agent {dependency.name}（{dependency.current["id"]}）')
+                dependency.selected = dependency.required = True
     for key, change in agents.items():
         if not change.selected:
             continue
         for name in roles[key]['workspace_skills']:
             dependency = skills[name]
             if dependency.action == '新建' and not dependency.selected:
-                dependency.selected = True
-                print(f'依赖 Agent {change.name} → 新建工作区 Skill {name}')
+                dependency.selected = dependency.required = True
+    return blocked
 
 
 def choose_rebind(agents):
     options = {}
-    for key, change in agents.items():
+    for number, change in numbered_changes(agents):
         if not change.current or (change.current.get('archived_at') and not change.selected):
             continue
         if change.selected or change.installed == change.version:
-            number = str(len(options) + 1)
-            options[number] = key
+            options[str(number)] = change.key
     if not options:
         return set()
-    print('\nAgent · 切换 Runtime（独立于升级，默认不选）')
-    for number, key in options.items():
-        change = agents[key]
-        print(f'  {number}. [ ] {change.name} · 当前 Runtime {change.current.get("runtime_id") or "未绑定"}')
+    print(f'  {action_label("覆盖")} Runtime 绑定 · 可选 Agent 序号 {", ".join(options)} · 默认不选')
     chosen = choose_items(options, (), '选择要切换 Runtime 的 Agent')
     return {options[number] for number in chosen} if chosen is not None else None
+
+
+def print_group_plan(label, changes):
+    selected = [change for change in changes.values() if change.selected]
+    if not selected:
+        return
+    print(f'  {label}（{len(selected)} 项）')
+    for change in selected:
+        required = ' · 依赖' if change.required else ''
+        print(f'    {action_label(change.action, align=True)}  {change.name} · {change.version_label()}{required}')
+
+
+def print_agent_plan(changes, roles, rebind, targets, runtime_name):
+    if not changes:
+        return
+    print(f'  Agent（{len(changes)} 项）')
+    for key, change in changes.items():
+        role = roles[key]
+        print(f'    {change.name}')
+        if change.selected:
+            detail = ' · 依赖' if change.required else ''
+            if (change.current or {}).get('archived_at'):
+                detail += ' · 恢复归档'
+            print(f'      {action_label(change.action)}  {change.version_label()}{detail}')
+        current = (change.current or {}).get('runtime_id')
+        target = targets[key]
+        if key in rebind and current != target:
+            print(f'      {action_label("覆盖")}  Runtime {runtime_name(current)} → {runtime_name(target)}')
+        elif key in rebind:
+            print(f'      Runtime  {runtime_name(target)} · 重新同步本机 Skill')
+        else:
+            print(f'      Runtime  {runtime_name(target)}')
+        inherited = f'继承，禁用 {len(role["forbidden"])} 项' if role['inherit_runtime_skills'] else '全部禁用'
+        mounts = f'工作区 Skill {len(role["workspace_skills"])} 项 · ' if change.selected else ''
+        print(f'      {mounts}本机 Skill {inherited}')

@@ -26,7 +26,7 @@ def resolve_squad(client, definition):
     if len(keyed) > 1 or len(named) > 1:
         raise CommandError(f'工作区中有重复的 Squad key 或名称：{key} · {name}')
     if pinned_id and not pinned:
-        raise CommandError(f'当前工作区找不到声明的 Squad：{pinned_id}')
+        raise CommandError(f'当前工作区找不到声明的 Squad：{name}')
     candidates = pinned or keyed or named
     if not candidates:
         return None
@@ -96,5 +96,3 @@ def apply_squad(client, agents, definition, current):
                 or any(saved.get(field) != value for field, value in desired.items())
                 or squad_members(client, squad_id) != desired_members):
             raise CommandError(f'Squad {key} 的发布结果与声明不符')
-    action = '已创建' if created else '已更新' if changed else '已同步'
-    print(f'工程 Squad {action}：{key} · {name} v{version}（{squad_id}）')

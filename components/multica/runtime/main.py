@@ -8,9 +8,11 @@ import sys
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
-from lib.plan import choose_group, choose_rebind, include_dependencies, inspect_workspace, read_selection
+from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
+                      print_agent_plan, print_group_plan, read_selection)
 from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
 from lib.squads import apply_squad, resolve_squad
+from lib.terminal import action_label
 from lib.workflow import apply_workflow, resolve_workflow
 
 
@@ -43,12 +45,15 @@ def publish(client, roles, sources, versions, squad, workflow):
     path, previous = skill_receipts(client)
     skills, agents, squads, workflows, receipts = inspect_workspace(
         client, roles, versions, previous, squad, workflow)
-    groups = (('工作区 Skill', skills), ('Agent', agents), ('Squad', squads), ('Workflow', workflows))
+    groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     for label, changes in groups:
         if not choose_group(label, changes):
             print('已取消发布。')
             return
-    include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+    if not choose_group('Agent', agents, runtime_name=client.runtime_name):
+        print('已取消发布。')
+        return
+    blocked = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
 
     rebind = choose_rebind(agents)
     if rebind is None:
@@ -60,28 +65,17 @@ def publish(client, roles, sources, versions, squad, workflow):
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
     workflow_change = workflows[workflow['key']]
+    for change in blocked:
+        print(f'  {action_label(change.action)}  {change.name} · {change.reason}')
     if not (skill_changes or agent_changes or squad_change.selected or workflow_change.selected):
         print('没有选中的变更。')
         return
 
     print('\n发布计划')
     for label, changes in groups:
-        for key, change in changes.items():
-            if change.selected:
-                print(f'  {label} · {change.brief()}')
-            if label == 'Agent' and key in agent_changes:
-                current = (change.current or {}).get('runtime_id') or '未绑定'
-                action = '切换 Runtime' if key in rebind else 'Runtime'
-                route = f'{current} → {targets[key]}' if key in rebind else targets[key]
-                print(f'  Agent · {change.name} · {action} {route}')
-                if change.selected:
-                    print(f'    挂载工作区 Skill · {", ".join(roles[key]["workspace_skills"])}')
-                if roles[key]['inherit_runtime_skills']:
-                    excluded = ', '.join(roles[key]['forbidden']) or '无'
-                    print(f'    继承本机 Skill · 禁用 {excluded}')
-                else:
-                    print('    禁用本机继承的全部 Skill')
-    if read_selection('确认发布以上变更？[y/N] ') not in ('y', 'yes'):
+        print_group_plan(label, changes)
+    print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
+    if read_selection('\n确认发布以上变更？[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
         return
 
@@ -120,8 +114,11 @@ def publish(client, roles, sources, versions, squad, workflow):
     agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
     if squad_change.selected:
         apply_squad(client, agent_ids, squad, squad_change.current)
+        print(f'Squad  {action_label(squad_change.action)}  {squad_change.name} · {squad_change.version_label()}')
     if workflow_change.selected:
         apply_workflow(client, agent_ids, workflow, workflow_change.current)
+        print(f'Workflow  {action_label(workflow_change.action)}  '
+              f'{workflow_change.name} · {workflow_change.version_label()}')
 
 
 def main():

@@ -32,7 +32,7 @@ Agent 配置 v4 由四席各自显式读取独立入口，并共用 [Worker 规�
 
 运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 
-新建和显式换绑的目标 Runtime 由所选工作区已连接的 daemon 报告，候选限定为在线的本地 Codex，按 UUID 去重。只有一项时直接使用，多项时列出名称和完整 UUID。普通 Agent 升级直接使用该 Agent 的现有绑定读取本机 Skill 清单。工作区 Skill、Squad 和 Workflow 的发布只使用工作区连接。
+新建和显式换绑的目标 Runtime 由所选工作区已连接的 daemon 报告，候选限定为在线的本地 Codex，按 UUID 去重。只有一项时直接使用，多项时按名称和序号选择。普通 Agent 升级直接使用该 Agent 的现有绑定读取本机 Skill 清单。工作区 Skill、Squad 和 Workflow 的发布只使用工作区连接。
 
 Agent 平台描述的尾行记录 Kit 角色键与已发布版本。旧记录可以用声明名称匹配，比较时忽略大小写。计划会列出同名旧对象，手动选择后按原 UUID 登记。Agent 的发布版本在配置、工作区挂载和本机 Skill 策略同步完成后登记。只选切换 Runtime 时，命令按对应角色版本同步目标机的本机 Skill 策略；已有版本需能和仓库角色声明对应，或者与本次升级一同选择。
 
@@ -47,6 +47,6 @@ Workflow 的 `key` 是持久身份。平台描述尾部记录发布版本和 key
 - 保留稳定的 `key`，用 `name` 管显示名称。默认 `id: null`，发布先按 key 查找，同一工作区唯一的无标记同名小队可接管并保留 UUID。首次部署到没有该小队的工作区时由平台分配 UUID。只有声明确实限定到特定小队时才填 `id`。key、名称或 UUID 冲突时停止发布。
 - 平台描述末尾记录 key 和 `version`。改名、职责、成员或指令后递增版本。同版和线上较新的 Squad 会跳过，其他已选对象仍可发布。
 - `leader` 与 `members` 使用 `runtime/config/agents/` 的角色目录名。发布先取得选中工作区的 Agent UUID，再同步小队负责人、成员和职责。成员名单以声明为准，移除声明外成员前会先切换负责人。已有「工程协作」小队接管后沿用原 UUID，既有小队归属由平台保留。
-- 发布后用 `multica squad list` 找到回执中的 UUID，再用 `multica squad get <UUID> --output json` 和 `multica squad member list <UUID> --output json` 核对小队版本及成员。
+- 发布后用 `multica squad list --output json` 按回执名称查询 UUID，再用 `multica squad get <UUID> --output json` 和 `multica squad member list <UUID> --output json` 核对小队版本及成员。
 
 运行 `python3 -m unittest discover -s components/multica/tests` 验证装配及交付契约。

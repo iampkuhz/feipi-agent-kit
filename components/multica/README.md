@@ -1,16 +1,16 @@
 # Multica 工程配置
 
-在运行本机 Multica daemon 的管理员终端执行 `./workbench multica apply`。同一 Multica 服务上的同一个 Workspace ID 只显示一行，可见工作区名称和连接它的 CLI profile。只有一个工作区候选时直接使用，多个时按序号选择。
+在运行本机 Multica daemon 的管理员终端执行 `./workbench multica apply`。同一 Multica 服务上的同一个 Workspace 只显示一行，可见工作区名称和连接它的 CLI profile。只有一个候选时直接使用，多个时按序号选择。同名时用 slug 或服务地址区分，仍无法区分时补显示标识末尾。
 
-选定工作区后，命令列出工作区 Skill、Agent、Squad 和 Workflow 的候选、线上版本和处理原因。每类回车接受默认选择，新建和升级默认勾选。输入 `all` 选中该类所有可选项，`none` 清空，也可以用空格或逗号分隔序号。同版本或线上版本较新的对象会跳过，用户也可以取消某项升级。旧的同名 Agent 缺少 Kit 标记时，手动选「登记并升级」来接管其 UUID。已归档的 Agent 需要手动选择恢复。
+选定工作区后，命令依次列出工作区 Skill、Squad、Workflow 和 Agent。每类按序号对齐，可选项排在前面，`[-]` 表示跳过或受阻。每类回车接受默认选择，新建和升级默认勾选。输入 `all` 选中该类所有可选项，`none` 清空，也可以用空格或逗号分隔序号。升级显示为 `v3 → v4`，同版本或线上版本较新的对象会跳过。旧的同名 Agent 缺少 Kit 标记时，手动选「登记并升级」。已归档的 Agent 需要手动选择恢复。
 
 已登记的 Agent 和已存在的工作区 Skill 可以供选中的配置复用。Squad 和 Workflow 引用同名但未登记的旧 Agent 时，先在 Agent 列表选择「登记并升级」。发布计划会列出由 Agent、Squad 或 Workflow 引入的新建依赖。只有新建 Agent 或在 Agent 区域手动选择「切换 Runtime」时才选择目标 Runtime。本批选中的新建和换绑共用这个目标。升级已有 Agent 会沿用原绑定，并按该绑定同步本机 Skill 策略。只发布工作区 Skill、Squad 或 Workflow 时无需选择 Runtime。
 
-核对最终计划，输入 `y` 或 `yes` 后开始写入。回车或输入 `n` 会取消发布。运行 `./workbench multica apply --preview` 可以离线查看角色声明和 Skill 策略。
+Agent 列表同行显示当前 Runtime 名称，紧接着用同一组序号选择需要覆盖 Runtime 绑定的 Agent。最终计划按对象类型分组，每个 Agent 下列出版本、Runtime 变化和 Skill 数量。能显示颜色的终端用灰色标示跳过、绿色标示升级、紫色标示覆盖。用 `NO_COLOR=1` 输出纯文本。
 
-发布回执会显示 Squad 的 key、名称、版本和 UUID，以及 Workflow 的 key、名称和 UUID。用 `multica squad get <Squad UUID> --output json` 查负责人、说明和发布版本，用 `multica squad member list <Squad UUID>` 查成员及职责。
+核对最终计划，输入 `y` 或 `yes` 后开始写入。回车或输入 `n` 会取消发布。发布回执按名称显示处理结果。运行 `./workbench multica apply --preview` 可以离线查看角色声明和完整 Skill 策略。
 
-项目绑定是单独的平台操作。要让项目使用已发布的流程，在同一工作区用原生 `multica project workflow set <项目> <回执中的 Workflow UUID>`。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。换列、建卡、评论与交付按 [Multica 项目与任务协作 Skill](../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 执行。
+项目绑定是单独的平台操作。在同一工作区用 `multica workflow list --output json` 按名称查已发布的 Workflow UUID，再用 `multica project workflow set <项目> <Workflow UUID>` 绑定。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。用 `multica squad list --output json` 查 Squad UUID，随后用 `multica squad get <Squad UUID> --output json` 查负责人、说明和版本，用 `multica squad member list <Squad UUID>` 查成员及职责。换列、建卡、评论与交付按 [Multica 项目与任务协作 Skill](../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 执行。
 
 建卡和维护 Description 从工单协作 Skill 根读 `templates/task.md`，短进展读 `templates/progress.md`。进入工程 Workflow 后，各席先完整读共享 Worker，再完整读本席入口和命中的 Playbook。办理工单时调用工单协作 Skill，从同一包根读本席交接模板，静默发布并读回交接后再换列。分析席维护当前任务约定。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
 

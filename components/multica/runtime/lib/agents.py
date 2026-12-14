@@ -6,6 +6,7 @@ from uuid import UUID
 
 from lib.cli import CommandError, select
 from lib.config import AGENT_FIELDS
+from lib.terminal import action_label
 
 SKILL_ROOTS = {'provider', 'universal', 'plugin'}
 
@@ -169,7 +170,7 @@ def prepare_agents(client, roles, changes, rebind, targets):
         inventory = inventories[target]
         if any(item.get('provider') != desired['provider'] or item.get('can_disable') is not True
                for item in inventory):
-            raise CommandError(f'Runtime {target} 返回了无法按角色禁用的本机 Skill')
+            raise CommandError(f'Runtime「{client.runtime_name(target)}」返回了无法按角色禁用的本机 Skill')
         policy = runtime_skill_changes(desired, current, target, inventory)
         runtime = target if key in rebind or current is None else None
         if change.selected:
@@ -223,9 +224,11 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
         if change.selected:
             description = description_with_release(desired, existing, key, change.version)
             client('agent', 'update', agent_id, '--description', description, output=False)
-            print(f'Agent 已{change.action}：{change.name} v{change.version}（{agent_id}）')
+            print(f'Agent  {action_label(change.action)}  {change.name} · {change.version_label()}')
         if key in rebind and existing.get('runtime_id') != targets[key]:
-            print(f'Agent 已切换 Runtime：{change.name} · {existing.get("runtime_id")} → {targets[key]}')
+            before = client.runtime_name(existing.get('runtime_id'))
+            after = client.runtime_name(targets[key])
+            print(f'Agent  {action_label("覆盖")}  {change.name} · Runtime {before} → {after}')
         applied[key] = agent_id
     if applied:
         saved = {row['id']: row for row in client('agent', 'list', '--include-archived')}
@@ -235,5 +238,5 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             if (row.get('workspace_id') != client.workspace or row.get('runtime_id') != targets[key]
                     or row.get('archived_at')
                     or (change.selected and agent_identity(row) != (key, change.version))):
-                raise CommandError(f'Agent 发布读回与计划不符：{change.name}（{agent_id}）')
+                raise CommandError(f'Agent 发布读回与计划不符：{change.name}')
     return applied
