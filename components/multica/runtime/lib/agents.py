@@ -10,18 +10,45 @@ from lib.config import AGENT_FIELDS
 SKILL_ROOTS = {'provider', 'universal', 'plugin'}
 
 
-def resolve_agents(client, roles):
+def find_agents(client, roles):
     agents = client('agent', 'list', '--include-archived')
     found = {}
     for key, desired in roles.items():
         name = desired['name']
         matches = [row for row in agents if row['name'].casefold() == name.casefold()]
-        row = select(matches, name, ('name',), 'Agent') if matches else None
-        if row and (row.get('workspace_id') != client.workspace or row.get('runtime_id') != client.runtime['id']
-                    or row.get('archived_at')):
-            raise CommandError(f'{name} 未绑定到当前 runtime，或已归档')
+        if len(matches) > 1:
+            raise CommandError(f'工作区存在多个同名 Agent，无法确定替换对象：{name}')
+        row = matches[0] if matches else None
+        if row and row.get('workspace_id') != client.workspace:
+            raise CommandError(f'同名 Agent 的工作区与所选工作区不一致：{name}')
         found[key] = row
     return found
+
+
+def confirm_agents(client, roles):
+    selected = {}
+    for key, row in find_agents(client, roles).items():
+        if row is None:
+            selected[key] = None
+            continue
+        name = row['name']
+        details = [row['id']]
+        if row.get('archived_at'):
+            details.append('已归档，替换后恢复')
+        if row.get('runtime_id') != client.runtime['id']:
+            details.append(f'切换 runtime {row.get("runtime_id") or "未绑定"} → {client.runtime["id"]}')
+        try:
+            choice = input(f'Agent「{name}」已存在（{" · ".join(details)}）。替换配置？[y/N] ').strip().lower()
+        except EOFError:
+            print()
+            choice = ''
+        except KeyboardInterrupt:
+            raise CommandError('Agent 确认已中断，发布已取消') from None
+        if choice in ('y', 'yes'):
+            selected[key] = row
+        else:
+            print(f'已取消替换 Agent「{name}」。')
+    return selected
 
 
 def named_ids(rows, names, label):
@@ -41,8 +68,7 @@ def encoded(value):
 
 def agent_flags(desired, current, runtime):
     fields = {key: value for key, value in desired.items() if key in AGENT_FIELDS or key == 'instructions'}
-    if not current:
-        fields['runtime_id'] = runtime
+    fields['runtime_id'] = runtime
     flags = []
     for key, value in fields.items():
         if value != (current or {}).get(key):
@@ -118,7 +144,12 @@ def skill_bindings_match(attached, desired_ids):
             and all(skill.get('enabled') is not False for skill in attached))
 
 
-def apply_agents(client, roles, current, runtime_skills, skills):
+def apply_agents(client, roles, confirmed, runtime_skills, skills):
+    identity_fields = ('id', 'name', 'runtime_id', 'archived_at', 'updated_at')
+    current = find_agents(client, roles)
+    for key, row in current.items():
+        if any((row or {}).get(field) != (confirmed[key] or {}).get(field) for field in identity_fields):
+            raise CommandError(f'Agent 在确认后发生变化，请重新运行 apply：{roles[key]["name"]}')
     servers = client('workspace', 'mcp', 'list') if any('mcp_servers' in row for row in roles.values()) else []
     plan = []
     for key, desired in roles.items():
@@ -164,6 +195,9 @@ def apply_agents(client, roles, current, runtime_skills, skills):
             client.set_runtime_skill(agent_id, change)
         if env is not None:
             client('agent', 'env', 'set', agent_id, '--custom-env-stdin', data=json.dumps(env), output=False)
+        if existing and existing.get('archived_at'):
+            client('agent', 'restore', agent_id, output=False)
+            changed = True
         action = ('更新' if changed else '已同步') if existing else '创建'
         print(f'{key}：{action} {name}')
     return applied

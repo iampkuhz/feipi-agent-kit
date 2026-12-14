@@ -4,6 +4,8 @@
 
 命令在所选工作区及其连接的 daemon 中筛选在线的本地 Codex runtime，同一个 runtime ID 只出现一次。只有一个候选时直接使用，多个时按名称和完整 runtime ID 列出并请用户选择，零候选时退出。命令显示实际采用的 CLI profile，并以该登录身份同步工程字段、工作区 Skill、Agent、工程 Squad 和 Workflow。
 
+工作区内已有同名 Agent 时，命令逐个询问是否替换。输入 `y` 或 `yes` 会沿用原 UUID 更新配置，并在需要时切换到选定的 runtime、恢复归档的 Agent。直接回车、输入 `n` 或结束输入会取消该 Agent 的替换。其他 Agent 继续处理，依赖已取消角色的 Squad 或 Workflow 会跳过。若有多个同名记录，命令会在写入前报错。
+
 发布回执会显示 Squad 的 key、名称、版本和 UUID，以及 Workflow 的 key、名称和 UUID。用 `multica squad get <Squad UUID> --output json` 查负责人、说明和发布版本，用 `multica squad member list <Squad UUID>` 查成员及职责。
 
 项目绑定是单独的平台操作。要让项目使用已发布的流程，在同一工作区用原生 `multica project workflow set <项目> <回执中的 Workflow UUID>`。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。换列、建卡、评论与交付按 [Multica 项目与任务协作 Skill](../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 执行。

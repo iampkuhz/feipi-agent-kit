@@ -32,7 +32,9 @@ Agent 配置 v4 由四席各自显式读取独立入口，并共用 [Worker 规�
 
 运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 
-目标 runtime 必须由所选工作区连接的 daemon 报告，且属于该工作区、在线并为本地 Codex。候选按 runtime ID 去重。只有一个候选时直接使用，多个时按序号列出名称和完整 runtime ID，零候选时在查询本机 Skill 清单和写入配置前退出。取消选择或结束输入会终止发布。已有工程 Agent 仍按声明中的 Kit 名称精确匹配，并校验其 runtime 绑定。
+目标 runtime 必须由所选工作区连接的 daemon 报告，且属于该工作区、在线并为本地 Codex。候选按 runtime ID 去重。只有一个候选时直接使用，多个时按序号列出名称和完整 runtime ID，零候选时在查询本机 Skill 清单和写入配置前退出。取消工作区或 runtime 选择会终止发布。
+
+Agent 按声明名称匹配，忽略大小写。每个同名 Agent 都须单独确认替换，默认取消。确认后按声明更新原 UUID，必要时调整 runtime 绑定，并在配置同步后恢复归档记录。取消的 Agent 保留现有配置，引用该角色的 Squad 和 Workflow 跳过本轮同步。若所有角色都取消，本轮结束。工作区内有多个同名记录时，须先确定唯一的同名 Agent。
 
 命令先检查默认 CLI profile，再按名称顺序检查其他 profile，使用第一个成功列出目标 runtime 的连接发布，并在回执中显示实际采用的 profile。发布需要该登录身份有权管理 Agent、Squad 和 Workflow。更新工作区 Workflow 会作用于已选择该 Workflow 的项目，新增项目通过原生 CLI 绑定。
 
