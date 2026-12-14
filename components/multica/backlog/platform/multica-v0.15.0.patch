@@ -1,0 +1,708 @@
+diff --git a/server/cmd/multica/cmd_issue_backlog_take.go b/server/cmd/multica/cmd_issue_backlog_take.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..2799d96c4154aa79d5b0401d5f5c7559d60add68
+--- /dev/null
++++ b/server/cmd/multica/cmd_issue_backlog_take.go
+@@ -0,0 +1,62 @@
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"io"
++	"net/url"
++
++	"github.com/multica-ai/multica/server/internal/cli"
++	"github.com/spf13/cobra"
++)
++
++func init() {
++	cmd := &cobra.Command{
++		Use: "backlog-take <issue>", Short: "Probe, submit, or reconcile an atomic Backlog take",
++		Args: exactArgs(1), RunE: runIssueBacklogTake,
++	}
++	cmd.Flags().String("marker", "", "Read the receipt for this operation marker")
++	cmd.Flags().Bool("submit", false, "Submit the JSON intent from stdin")
++	cmd.Flags().String("output", "json", "Output format: json")
++	issueCmd.AddCommand(cmd)
++}
++
++func runIssueBacklogTake(cmd *cobra.Command, args []string) error {
++	marker, _ := cmd.Flags().GetString("marker")
++	submit, _ := cmd.Flags().GetBool("submit")
++	if marker != "" && submit {
++		return fmt.Errorf("--marker and --submit are mutually exclusive")
++	}
++	client, err := newAPIClient(cmd)
++	if err != nil {
++		return err
++	}
++	ctx, cancel := cli.APIContext(cmd.Context())
++	defer cancel()
++	issue, err := resolveIssueRef(ctx, client, args[0])
++	if err != nil {
++		return err
++	}
++	endpoint := "/api/issues/" + issue.ID + "/backlog-take"
++	var result map[string]any
++	if submit {
++		raw, err := io.ReadAll(io.LimitReader(cmd.InOrStdin(), 8193))
++		if err != nil {
++			return err
++		}
++		if len(raw) > 8192 || !json.Valid(raw) {
++			return fmt.Errorf("expected a JSON intent of at most 8192 bytes")
++		}
++		if err := client.PostJSON(ctx, endpoint, json.RawMessage(raw), &result); err != nil {
++			return err
++		}
++	} else {
++		if marker != "" {
++			endpoint += "?marker=" + url.QueryEscape(marker)
++		}
++		if err := client.GetJSON(ctx, endpoint, &result); err != nil {
++			return err
++		}
++	}
++	return cli.PrintJSON(cmd.OutOrStdout(), result)
++}
+diff --git a/server/cmd/server/router.go b/server/cmd/server/router.go
+index 879a8ac498e07356df0a77cfb9bc28383884fbae..99fc976e3f1dd6c9864071c9dd0655e850332459 100644
+--- a/server/cmd/server/router.go
++++ b/server/cmd/server/router.go
+@@ -2461,0 +2462,2 @@ func NewRouterWithOptions(pool *pgxpool.Pool, hub *realtime.Hub, bus *events.Bus
++					r.Get("/backlog-take", h.IssueBacklogTake)
++					r.Post("/backlog-take", h.IssueBacklogTake)
+diff --git a/server/internal/handler/issue_backlog_take.go b/server/internal/handler/issue_backlog_take.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..7a9d7e19d071b0dbc3e6d8cb0537edd3f91e9b04
+--- /dev/null
++++ b/server/internal/handler/issue_backlog_take.go
+@@ -0,0 +1,256 @@
++package handler
++
++import (
++	"encoding/json"
++	"errors"
++	"log/slog"
++	"net/http"
++	"os"
++	"regexp"
++	"time"
++
++	"github.com/go-chi/chi/v5"
++	"github.com/jackc/pgx/v5"
++	"github.com/jackc/pgx/v5/pgconn"
++	"github.com/jackc/pgx/v5/pgtype"
++	"github.com/multica-ai/multica/server/internal/service"
++	db "github.com/multica-ai/multica/server/pkg/db/generated"
++	"github.com/multica-ai/multica/server/pkg/protocol"
++)
++
++const backlogTakeProtocol = "kit-backlog-take-v1"
++
++var backlogTakeMarker = regexp.MustCompile(`^kit-backlog-v1:[0-9a-f]{32}$`)
++
++type backlogTakeRequest struct {
++	Marker           string `json:"marker"`
++	Project          string `json:"project_id"`
++	Workflow         string `json:"workflow_id"`
++	Analyst          string `json:"analyst_id"`
++	ExpectedRevision int64  `json:"expected_revision"`
++	MarkerKey        string `json:"marker_key"`
++	Rule             string `json:"rule"`
++	Source           string `json:"source"`
++	Evidence         string `json:"evidence"`
++	Timezone         string `json:"timezone"`
++}
++
++func (h *Handler) IssueBacklogTake(w http.ResponseWriter, r *http.Request) {
++	if os.Getenv("MULTICA_KIT_BACKLOG_TAKE") != "1" || h.TxStarter == nil {
++		http.NotFound(w, r)
++		return
++	}
++	issue, ok := h.loadIssueForUser(w, r, chi.URLParam(r, "id"))
++	if !ok {
++		return
++	}
++	workspace := uuidToString(issue.WorkspaceID)
++	actorType, actorID := h.resolveActor(r, requestUserID(r), workspace)
++	if actorType != "member" || !memberActorUserID(actorType, actorID).Valid {
++		writeError(w, http.StatusForbidden, "backlog take requires a member profile")
++		return
++	}
++	ctx := r.Context()
++	reject := func(result, reason string) {
++		writeJSON(w, http.StatusOK, map[string]any{"protocol": backlogTakeProtocol, "result": result, "reason": reason})
++	}
++	reply := func(marker string, run pgtype.UUID) {
++		writeJSON(w, http.StatusOK, map[string]any{"protocol": backlogTakeProtocol, "result": "dispatched",
++			"issue_id": uuidToString(issue.ID), "marker": marker, "run_id": uuidToString(run)})
++	}
++	if r.Method == http.MethodGet {
++		marker := r.URL.Query().Get("marker")
++		if marker == "" {
++			reject("ready", "")
++			return
++		}
++		if !backlogTakeMarker.MatchString(marker) {
++			writeError(w, http.StatusBadRequest, "invalid backlog take marker")
++			return
++		}
++		var run pgtype.UUID
++		err := h.DB.QueryRow(ctx, backlogReceiptSQL, issue.ID, marker).Scan(&run)
++		switch {
++		case errors.Is(err, pgx.ErrNoRows):
++			reject("unknown", "receipt_missing")
++		case err != nil:
++			writeError(w, http.StatusInternalServerError, "cannot read dispatch receipt")
++		default:
++			reply(marker, run)
++		}
++		return
++	}
++	var req backlogTakeRequest
++	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
++	decoder.DisallowUnknownFields()
++	if decoder.Decode(&req) != nil || !backlogTakeMarker.MatchString(req.Marker) ||
++		req.ExpectedRevision < 1 || req.MarkerKey == "" || req.Rule == "" || req.Source == "" || req.Evidence == "" {
++		writeError(w, http.StatusBadRequest, "invalid backlog take intent")
++		return
++	}
++	zone, err := time.LoadLocation(req.Timezone)
++	if err != nil {
++		writeError(w, http.StatusBadRequest, "invalid timezone")
++		return
++	}
++	analyst, ok := parseUUIDOrBadRequest(w, req.Analyst, "analyst_id")
++	if !ok {
++		return
++	}
++	workflow, ok := parseUUIDOrBadRequest(w, req.Workflow, "workflow_id")
++	if !ok {
++		return
++	}
++	project, ok := parseUUIDOrBadRequest(w, req.Project, "project_id")
++	if !ok {
++		return
++	}
++	ctx = withWakeupHandedTo(ctx, req.Analyst)
++	r = h.withWakeupActor(r.WithContext(ctx))
++	ctx = r.Context()
++	tx, err := h.beginWakeupWrite(ctx)
++	if err != nil {
++		writeError(w, http.StatusServiceUnavailable, "cannot start backlog transaction")
++		return
++	}
++	defer tx.Rollback(ctx)
++	fail := func(err error) {
++		var pgErr *pgconn.PgError
++		if errors.As(err, &pgErr) && (pgErr.Code == "40001" || pgErr.Code == "40P01" || pgErr.Code == "55P03") {
++			reject("retryable_not_applied", "transaction_rolled_back")
++			return
++		}
++		slog.Warn("backlog take failed", "issue_id", uuidToString(issue.ID), "err", err)
++		writeError(w, http.StatusInternalServerError, "backlog transaction failed")
++	}
++	// Follow the native enqueue lock order. Shared definition locks allow
++	// simultaneous takes of different issues while excluding routing edits.
++	var locked pgtype.UUID
++	err = tx.QueryRow(ctx, `SELECT id FROM agent WHERE id=$1 AND workspace_id=$2 FOR SHARE`, analyst, issue.WorkspaceID).Scan(&locked)
++	if err == nil {
++		err = tx.QueryRow(ctx, `SELECT p.id FROM project p JOIN issue_workflow f ON f.id=p.workflow_id
++		  WHERE p.id=$1 AND p.workspace_id=$2 AND f.id=$3 FOR SHARE OF p,f`, project, issue.WorkspaceID, workflow).Scan(&locked)
++	}
++	if errors.Is(err, pgx.ErrNoRows) {
++		reject("rejected", "workflow_changed")
++		return
++	}
++	if err != nil {
++		fail(err)
++		return
++	}
++	q := h.Queries.WithTx(tx)
++	current, err := q.LockIssueForDescriptionUpdate(ctx, db.LockIssueForDescriptionUpdateParams{
++		ID: issue.ID, WorkspaceID: issue.WorkspaceID,
++	})
++	if err != nil {
++		fail(err)
++		return
++	}
++	var saved pgtype.UUID
++	err = tx.QueryRow(ctx, backlogReceiptSQL, issue.ID, req.Marker).Scan(&saved)
++	if err == nil {
++		reply(req.Marker, saved)
++		return
++	}
++	if !errors.Is(err, pgx.ErrNoRows) {
++		fail(err)
++		return
++	}
++	if current.ProjectID != project || current.Revision != req.ExpectedRevision || current.Status != "backlog" ||
++		current.AssigneeID.Valid || current.TriageState.Valid || current.Stage.Valid ||
++		(current.StartDate.Valid && current.StartDate.Time.Format(time.DateOnly) > time.Now().In(zone).Format(time.DateOnly)) {
++		reject("rejected", "issue_changed_or_ineligible")
++		return
++	}
++	var metadata map[string]any
++	if json.Unmarshal(current.Metadata, &metadata) != nil || metadata[req.MarkerKey] != true ||
++		metadata["kit.backlog.approved"] != true || metadata["kit.backlog.parked"] == true ||
++		metadata["kit.backlog.rule"] != req.Rule || metadata["kit.backlog.source"] != req.Source ||
++		metadata["kit.backlog.evidence"] != req.Evidence {
++		reject("rejected", "authorization_changed")
++		return
++	}
++	// Graph edits lock the dependent issue before writing its edges. Lock
++	// the actual blocker rows too, so a closed blocker cannot reopen mid-take.
++	rows, err := tx.Query(ctx, `SELECT i.id FROM issue i JOIN issue_blocker b ON b.blocker_issue_id=i.id
++	  WHERE b.workspace_id=$1 AND b.issue_id=$2 ORDER BY i.id FOR SHARE OF i`, issue.WorkspaceID, issue.ID)
++	if err != nil {
++		fail(err)
++		return
++	}
++	for rows.Next() {
++	}
++	rows.Close()
++	if err = rows.Err(); err != nil {
++		fail(err)
++		return
++	}
++	var occupied bool
++	err = tx.QueryRow(ctx, `SELECT issue_has_open_blockers($1,$2)
++	  OR EXISTS(SELECT 1 FROM agent_task_queue WHERE issue_id=$2 AND status IN
++	      ('queued','dispatched','running','waiting_local_directory','deferred'))
++	  OR EXISTS(SELECT 1 FROM issue_wakeup WHERE issue_id=$2 AND workspace_id=$1 AND enabled AND system_rule IS NULL)`,
++		issue.WorkspaceID, issue.ID).Scan(&occupied)
++	if err != nil {
++		fail(err)
++		return
++	}
++	if occupied {
++		reject("rejected", "open_blocker_or_in_flight")
++		return
++	}
++	params := db.UpdateIssueParams{ID: current.ID, ProjectID: current.ProjectID, ParentIssueID: current.ParentIssueID,
++		Stage: current.Stage, StartDate: current.StartDate, DueDate: current.DueDate,
++		Status:           pgtype.Text{String: "todo", Valid: true},
++		ExpectedRevision: pgtype.Int8{Int64: current.Revision, Valid: true}}
++	handoff, err := h.applyIssueWorkflow(ctx, current, &params, true, false, false, nil)
++	if err != nil || handoff == nil || params.AssigneeType.String != "agent" || params.AssigneeID != analyst {
++		reject("rejected", "workflow_changed")
++		return
++	}
++	if backlog, found := handoff.def.Step("backlog"); !found || backlog.HandsOff() {
++		reject("rejected", "workflow_changed")
++		return
++	}
++	if code, _ := h.validateAssigneePair(ctx, r, workspace, params.AssigneeType, analyst); code != 0 {
++		reject("rejected", "invocation_not_allowed")
++		return
++	}
++	updated, err := q.UpdateIssue(ctx, params)
++	if err != nil {
++		fail(err)
++		return
++	}
++	if _, eligible := h.IssueService.WillEnqueueRun(ctx, service.IssueTriggerInput{
++		Issue: updated, PrevStatus: "backlog", AssigneeChanged: true, StatusChanged: true, EnteredHandoffStep: true,
++	}, h.issueTriggerWriteProbe(r, actorType, actorID, workspace, updated)); !eligible {
++		reject("rejected", "native_handoff_declined")
++		return
++	}
++	task, err := h.TaskService.EnqueueBacklogHandoffInTx(ctx, q, updated, req.Marker, memberActorUserID(actorType, actorID))
++	if err != nil {
++		fail(err)
++		return
++	}
++	// A failed COMMIT acknowledgement is not evidence of rollback.
++	if err = tx.Commit(ctx); err != nil {
++		writeError(w, http.StatusServiceUnavailable, "backlog transaction result unknown")
++		return
++	}
++	h.publish(protocol.EventIssueUpdated, workspace, actorType, actorID, map[string]any{
++		"issue":          issueToResponse(updated, h.getIssuePrefix(ctx, issue.WorkspaceID)),
++		"status_changed": true, "assignee_changed": true, "prev_status": "backlog",
++		"workflow_handoff": workflowHandoffPayload(updated, handoff, h.workflowHandoffBrief(ctx, updated, handoff), true),
++	})
++	h.TaskService.PublishBacklogHandoff(ctx, task)
++	reply(req.Marker, task.ID)
++}
++
++const backlogReceiptSQL = `WITH matches AS (
++ SELECT id FROM agent_task_queue WHERE issue_id=$1 AND handoff_note=$2 AND workflow_step='todo'
++   AND context ? 'workflow_handoff_revision' AND NOT is_leader_task
++   AND attempt=1 AND retry_of_task_id IS NULL AND rerun_of_task_id IS NULL
++   AND trigger_evidence_kind='issue_assignment' AND trigger_evidence_ref_id=$1
++ LIMIT 2
++) SELECT id FROM matches WHERE (SELECT count(*) FROM matches)=1`
+diff --git a/server/internal/handler/issue_backlog_take_test.go b/server/internal/handler/issue_backlog_take_test.go
+new file mode 100644
+index 0000000000000000000000000000000000000000..bd2d7c6839d4eeb86d41f76db9e304f7b2983b30
+--- /dev/null
++++ b/server/internal/handler/issue_backlog_take_test.go
+@@ -0,0 +1,335 @@
++package handler
++
++import (
++	"context"
++	"encoding/json"
++	"fmt"
++	"net/http"
++	"net/http/httptest"
++	"os"
++	"os/exec"
++	"path/filepath"
++	"strings"
++	"sync/atomic"
++	"testing"
++	"time"
++
++	"github.com/go-chi/chi/v5"
++	"github.com/multica-ai/multica/server/internal/testutil"
++)
++
++func backlogTakeFixture(t *testing.T) (backlogTakeRequest, func(string, string) string) {
++	t.Helper()
++	t.Setenv("MULTICA_KIT_BACKLOG_TAKE", "1")
++	seedTestCatalog(t)
++	agent := seededReadyAgentID(t)
++	project := createWorkflowTestProject(t, "Backlog take "+workflowTestSuffix())
++	workflow := createTestWorkflow(t, "Backlog take "+workflowTestSuffix(), "todo")
++	setProjectWorkflow(t, project, map[string]any{"workflow_id": workflow.ID}).Want(http.StatusOK)
++	setWorkflowHandoff(t, workflow.ID, "todo", handToAgent(agent, "Analyze the issue.")).Want(http.StatusOK)
++	req := backlogTakeRequest{Project: project, Workflow: workflow.ID, Analyst: agent, ExpectedRevision: 1,
++		MarkerKey: "kit.scan", Rule: "fixture", Source: "fixture", Evidence: "v1", Timezone: "UTC"}
++	return req, func(title, metadata string) string {
++		return dbfx.Issue(t, title, testutil.Cols{"project_id": project, "status": "backlog", "metadata": metadata})
++	}
++}
++
++const approvedTake = `{"kit.scan":true, "kit.backlog.approved":true, "kit.backlog.rule":"fixture",
++  "kit.backlog.source":"fixture", "kit.backlog.evidence":"v1"}`
++
++func callBacklogTake(issue string, req backlogTakeRequest) (int, map[string]any) {
++	w := httptest.NewRecorder()
++	testHandler.IssueBacklogTake(w, withURLParam(newRequest("POST", "/api/issues/"+issue+"/backlog-take", req), "id", issue))
++	var data map[string]any
++	_ = json.Unmarshal(w.Body.Bytes(), &data)
++	return w.Code, data
++}
++
++func markBacklogTake(req backlogTakeRequest, n int) backlogTakeRequest {
++	req.Marker = fmt.Sprintf("kit-backlog-v1:%032x", n)
++	return req
++}
++
++func TestBacklogTakeGuardedTransaction(t *testing.T) {
++	req, card := backlogTakeFixture(t)
++	type result struct {
++		code int
++		body map[string]any
++	}
++	eligible := card("Eligible", approvedTake)
++	got := make(chan result, 2)
++	for _, n := range []int{1, 2} {
++		go func(n int) {
++			code, data := callBacklogTake(eligible, markBacklogTake(req, n))
++			got <- result{code, data}
++		}(n)
++	}
++	var winner string
++	for i := 0; i < 2; i++ {
++		out := <-got
++		if out.code != http.StatusOK {
++			t.Fatalf("concurrent result: %+v", out)
++		}
++		if out.body["result"] == "dispatched" {
++			winner = out.body["run_id"].(string)
++			replay := req
++			replay.Marker = out.body["marker"].(string)
++			code, data := callBacklogTake(eligible, replay)
++			if code != http.StatusOK || data["run_id"] != winner {
++				t.Fatalf("submit replay: %d %+v", code, data)
++			}
++			w := httptest.NewRecorder()
++			path := "/api/issues/" + eligible + "/backlog-take?marker=" + out.body["marker"].(string)
++			testHandler.IssueBacklogTake(w, withURLParam(newRequest("GET", path, nil), "id", eligible))
++			if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), winner) {
++				t.Fatalf("receipt replay: %d %s", w.Code, w.Body.String())
++			}
++		}
++	}
++	if winner == "" || dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1 AND workflow_step='todo'", eligible) != 1 {
++		t.Fatalf("expected one native TODO run, winner=%s", winner)
++	}
++	t.Logf("backlog take concurrent winner: issue=%s run=%s", eligible, winner)
++
++	cases := []struct {
++		name    string
++		prepare func(*testing.T, string)
++	}{
++		{"approval revoked", func(t *testing.T, id string) {
++			dbfx.Exec(t, `UPDATE issue SET metadata=metadata || '{"kit.backlog.approved":false}' WHERE id=$1`, id)
++		}},
++		{"human moved", func(t *testing.T, id string) {
++			dbfx.Exec(t, "UPDATE issue SET status='blocked' WHERE id=$1", id)
++		}},
++		{"dependency reopened", func(t *testing.T, id string) {
++			blocker := dbfx.Issue(t, "Reopened blocker", testutil.Cols{"status": "done"})
++			dbfx.Exec(t, "INSERT INTO issue_blocker(workspace_id,issue_id,blocker_issue_id,created_by_type,created_by_id) VALUES($1,$2,$3,'member',$4)", testWorkspaceID, id, blocker, testUserID)
++			dbfx.Exec(t, "UPDATE issue SET status='backlog' WHERE id=$1", blocker)
++		}},
++		{"other agent queued", func(t *testing.T, id string) {
++			runtime := dbfx.Runtime(t, "backlog competing runtime")
++			other := dbfx.Agent(t, "backlog competing agent", runtime)
++			dbfx.Task(t, other, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "queued"})
++		}},
++		{"other agent deferred", func(t *testing.T, id string) {
++			runtime := dbfx.Runtime(t, "backlog delayed runtime")
++			other := dbfx.Agent(t, "backlog delayed agent", runtime)
++			dbfx.Task(t, other, testutil.Cols{"issue_id": id, "runtime_id": runtime, "status": "deferred", "fire_at": time.Now().Add(time.Hour)})
++		}},
++		{"enabled wakeup", func(t *testing.T, id string) {
++			dbfx.Exec(t, `INSERT INTO issue_wakeup(id,workspace_id,issue_id,agent_id,created_by,instruction,kind,mode)
++			 VALUES(gen_random_uuid(),$1,$2,$3,$4,'Check','at','once')`, testWorkspaceID, id, req.Analyst, testUserID)
++		}},
++		{"wakeup fired after eligibility read", func(t *testing.T, id string) {
++			var before, after int64
++			dbfx.QueryRow(t, "SELECT revision FROM issue WHERE id=$1", id).Scan(&before)
++			other := dbfx.Agent(t, "backlog wakeup verifier", testRuntimeID)
++			body := map[string]any{"agent_id": other, "kind": "at", "after_seconds": 600, "instruction": "Check"}
++			var wakeup struct {
++				ID       string `json:"id"`
++				Revision int64  `json:"revision"`
++			}
++			testutil.Call(t, testHandler.CreateIssueWakeup, withURLParam(newRequest("POST", "/", body), "id", id)).
++				Want(http.StatusCreated).JSON(&wakeup)
++			testutil.Call(t, testHandler.TriggerIssueWakeup, withURLParams(newRequest("POST", "/",
++				map[string]any{"revision": wakeup.Revision}), "id", id, "wakeupID", wakeup.ID)).
++				Want(http.StatusNoContent)
++			if dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id) != 1 {
++				t.Fatal("native wakeup did not create its run")
++			}
++			dbfx.QueryRow(t, "SELECT revision FROM issue WHERE id=$1", id).Scan(&after)
++			if before != after {
++				t.Fatalf("expected wakeup counterexample with unchanged revision, got %d to %d", before, after)
++			}
++		}},
++	}
++	for i, scenario := range cases {
++		t.Run(scenario.name, func(t *testing.T) {
++			id := card(scenario.name, approvedTake)
++			scenario.prepare(t, id)
++			n := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id)
++			code, data := callBacklogTake(id, markBacklogTake(req, i+3))
++			if code != http.StatusOK || data["result"] != "rejected" {
++				t.Fatalf("take=%d %+v", code, data)
++			}
++			if dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id) != n {
++				t.Fatal("guarded take added a task")
++			}
++			var column string
++			dbfx.QueryRow(t, "SELECT status FROM issue WHERE id=$1", id).Scan(&column)
++			expected := "backlog"
++			if scenario.name == "human moved" {
++				expected = "blocked"
++			}
++			if column != expected {
++				t.Fatalf("status=%s want %s", column, expected)
++			}
++		})
++	}
++}
++
++func TestBacklogTakeDifferentIssueWhileLocked(t *testing.T) {
++	req, card := backlogTakeFixture(t)
++	locked := card("Locked issue", approvedTake)
++	other := card("Independent issue", approvedTake)
++	ctx := context.Background()
++	tx, err := testPool.Begin(ctx)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer tx.Rollback(ctx)
++	if _, err := tx.Exec(ctx, "SELECT id FROM issue WHERE id=$1 FOR UPDATE", locked); err != nil {
++		t.Fatal(err)
++	}
++	done := make(chan map[string]any, 1)
++	go func() {
++		_, got := callBacklogTake(other, markBacklogTake(req, 99))
++		done <- got
++	}()
++	select {
++	case got := <-done:
++		if got["result"] != "dispatched" {
++			t.Fatalf("independent take: %+v", got)
++		}
++	case <-time.After(3 * time.Second):
++		t.Fatal("taking another issue waited on the first issue's lock")
++	}
++}
++
++func TestBacklogTakeRollback(t *testing.T) {
++	req, card := backlogTakeFixture(t)
++	id := card("Roll back the write on enqueue failure", approvedTake)
++	req = markBacklogTake(req, 101)
++	dbfx.Exec(t, `CREATE FUNCTION kit_backlog_fixture_abort() RETURNS trigger LANGUAGE plpgsql AS $$
++	  BEGIN RAISE EXCEPTION 'fixture abort' USING ERRCODE='40001'; END $$`)
++	t.Cleanup(func() {
++		testPool.Exec(context.Background(), `DROP TRIGGER kit_backlog_fixture_abort ON agent_task_queue`)
++		testPool.Exec(context.Background(), `DROP FUNCTION kit_backlog_fixture_abort()`)
++	})
++	dbfx.Exec(t, fmt.Sprintf(`CREATE TRIGGER kit_backlog_fixture_abort
++	  BEFORE INSERT ON agent_task_queue FOR EACH ROW WHEN (NEW.issue_id='%s' AND NEW.handoff_note='%s')
++	  EXECUTE FUNCTION kit_backlog_fixture_abort()`, id, req.Marker))
++	code, data := callBacklogTake(id, req)
++	if code != http.StatusOK || data["result"] != "retryable_not_applied" {
++		t.Fatalf("take=%d %+v", code, data)
++	}
++	var column string
++	dbfx.QueryRow(t, "SELECT status FROM issue WHERE id=$1", id).Scan(&column)
++	if column != "backlog" || dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id) != 0 {
++		t.Fatalf("partial take, status=%s", column)
++	}
++}
++
++func TestBacklogTakeTimer(t *testing.T) {
++	workbench, native := os.Getenv("KIT_TEST_WORKBENCH"), os.Getenv("KIT_TEST_MULTICA")
++	if workbench == "" || native == "" {
++		t.Skip("set KIT_TEST_WORKBENCH and KIT_TEST_MULTICA to run the isolated timer")
++	}
++	req, card := backlogTakeFixture(t)
++	eligible := card("Scheduled backlog take", approvedTake)
++	unmarked := card("Unmarked", "{}")
++	unapproved := card("Approval missing", strings.Replace(approvedTake, `"kit.backlog.approved":true`, `"kit.backlog.approved":false`, 1))
++	delayed := card("Scheduled later", approvedTake)
++	dbfx.Exec(t, "UPDATE issue SET start_date=current_date+2 WHERE id=$1", delayed)
++	active := card("Already active", approvedTake)
++	runtime := dbfx.Runtime(t, "backlog timer active runtime")
++	other := dbfx.Agent(t, "backlog timer active agent", runtime)
++	dbfx.Task(t, other, testutil.Cols{"issue_id": active, "runtime_id": runtime, "status": "queued"})
++	router := chi.NewRouter()
++	router.Use(func(next http.Handler) http.Handler {
++		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++			// Only the fixture's loopback token represents this isolated member.
++			if r.Header.Get("Authorization") != "Bearer backlog-test-profile" {
++				http.Error(w, "wrong CLI profile", http.StatusUnauthorized)
++				return
++			}
++			r.Header.Set("X-User-ID", testUserID)
++			next.ServeHTTP(w, r)
++		})
++	})
++	router.Get("/api/workspaces/{id}", testHandler.GetWorkspace)
++	router.Get("/api/projects/{id}", testHandler.GetProject)
++	router.Get("/api/issue-workflows/{id}", testHandler.GetIssueWorkflow)
++	router.Get("/api/issues", testHandler.ListIssues)
++	router.Get("/api/issues/{id}", testHandler.GetIssue)
++	router.Get("/api/issues/{id}/task-runs", testHandler.ListTasksByIssue)
++	router.Get("/api/issues/{id}/backlog-take", testHandler.IssueBacklogTake)
++	var posted atomic.Bool
++	router.Post("/api/issues/{id}/backlog-take", func(w http.ResponseWriter, r *http.Request) {
++		if !posted.Swap(true) {
++			rec := httptest.NewRecorder()
++			testHandler.IssueBacklogTake(rec, r)
++			// Commit through the real handler, then discard the HTTP acknowledgement.
++			http.Error(w, "fixture withheld acknowledgement", http.StatusServiceUnavailable)
++			return
++		}
++		testHandler.IssueBacklogTake(w, r)
++	})
++	server := httptest.NewServer(router)
++	t.Cleanup(server.Close)
++	scratch := t.TempDir()
++	write := func(path string, data any) {
++		t.Helper()
++		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
++			t.Fatal(err)
++		}
++		bytes, err := json.Marshal(data)
++		if err != nil {
++			t.Fatal(err)
++		}
++		if err := os.WriteFile(path, bytes, 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	write(filepath.Join(scratch, ".multica", "profiles", "backlog-fixture", "config.json"),
++		map[string]any{"server_url": server.URL, "token": "backlog-test-profile", "workspace_id": testWorkspaceID})
++	config := filepath.Join(scratch, "project.json")
++	projectSettings := map[string]any{"enabled": true, "dispatch_enabled": true, "cli_profile": "backlog-fixture",
++		"workspace_id": testWorkspaceID, "project_id": req.Project, "workflow_id": req.Workflow, "analyst_id": req.Analyst,
++		"owner": "isolated member", "marker_key": req.MarkerKey, "state_file": "dispatch.sqlite3",
++		"rules": map[string]any{"fixture": map[string]string{"source": "fixture", "evidence": "v1"}}}
++	write(config, projectSettings)
++	run := func(args ...string) string {
++		t.Helper()
++		cmd := exec.Command(workbench, append([]string{"multica", "backlog"}, args...)...)
++		cmd.Dir = scratch
++		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + scratch, "MULTICA_CLI_PATH=" + native}
++		out, err := cmd.CombinedOutput()
++		if err != nil {
++			t.Fatalf("CLI error: %v: %s", err, out)
++		}
++		return string(out)
++	}
++	if got := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", eligible); got != 0 {
++		t.Fatalf("before timer: %d", got)
++	}
++	<-time.NewTimer(time.Second).C
++	fired := time.Now().UTC()
++	t.Logf("timer_fired=%s first=%s", fired.Format(time.RFC3339Nano), run("scan", "--config", config))
++	if first := run("records", "--config", config, "--attempts"); !strings.Contains(first, `"status": "pending"`) {
++		t.Fatalf("lost HTTP reply did not leave an unconfirmed intent: %s", first)
++	}
++	t.Logf("restart=%s", run("scan", "--config", config))
++	var rows []map[string]any
++	out := run("records", "--config", config, "--attempts")
++	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 1 || rows[0]["status"] != "dispatched" {
++		t.Fatalf("expected one recovered dispatch: %s (%v)", out, err)
++	}
++	t.Logf("recovered=%s", out)
++	for _, id := range []string{eligible, unmarked, unapproved, delayed, active} {
++		var column string
++		dbfx.QueryRow(t, "SELECT status FROM issue WHERE id=$1", id).Scan(&column)
++		count := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id)
++		t.Logf("issue=%s column=%s runs=%d", id, column, count)
++		if id == eligible {
++			if column != "todo" || count != 1 {
++				t.Fatal("timer did not produce exactly one Todo run")
++			}
++		} else if column != "backlog" || (id == active && count != 1) || (id != active && count != 0) {
++			t.Fatal("guarded control was modified")
++		}
++	}
++	projectSettings["enabled"] = false
++	write(config, projectSettings)
++	t.Logf("stopped=%s", run("scan", "--config", config))
++}
+diff --git a/server/internal/service/task.go b/server/internal/service/task.go
+index d903dfa6c8e36431774f087a2902509b1c81cc44..267368527b00691e3181ec88746cea1c7ac52cef 100644
+--- a/server/internal/service/task.go
++++ b/server/internal/service/task.go
+@@ -1411,0 +1412,15 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
++	return s.enqueueIssueTaskInTransaction(ctx, nil, issue, triggerCommentID, coalescedCommentIDs, forceFreshSession, handoffNote, actorUserID, rerunOfTaskID, fireAt, origin, freshRerun)
++}
++
++// EnqueueBacklogHandoffInTx shares the native issue enqueue preparation. The
++// caller owns the status write, receipt and commit, then publishes the task.
++func (s *TaskService) EnqueueBacklogHandoffInTx(ctx context.Context, q *db.Queries, issue db.Issue, marker string, actor pgtype.UUID) (db.AgentTaskQueue, error) {
++	return s.enqueueIssueTaskInTransaction(ctx, q, issue, pgtype.UUID{}, nil, false, marker, actor, pgtype.UUID{}, pgtype.Timestamptz{}, OriginDerived, false)
++}
++
++func (s *TaskService) PublishBacklogHandoff(ctx context.Context, task db.AgentTaskQueue) {
++	s.broadcastTaskEvent(ctx, protocol.EventTaskQueued, task)
++	s.NotifyTaskEnqueued(ctx, task)
++}
++
++func (s *TaskService) enqueueIssueTaskInTransaction(ctx context.Context, qtx *db.Queries, issue db.Issue, triggerCommentID pgtype.UUID, coalescedCommentIDs []pgtype.UUID, forceFreshSession bool, handoffNote string, actorUserID pgtype.UUID, rerunOfTaskID pgtype.UUID, fireAt pgtype.Timestamptz, origin RunOrigin, freshRerun bool) (db.AgentTaskQueue, error) {
+@@ -1483,0 +1499,9 @@ func (s *TaskService) enqueueIssueTaskWithCommentPlan(ctx context.Context, issue
++	if qtx != nil {
++		createParams.WorkflowStep = pgtype.Text{String: issue.Status, Valid: true}
++		createParams.WorkflowHandoffRevision = pgtype.Int8{Int64: issue.Revision, Valid: true}
++		task, err := qtx.CreateAgentTask(ctx, createParams)
++		if err == nil {
++			err = qtx.AcknowledgeIssueBlockerRelease(ctx, task.ID)
++		}
++		return task, err
++	}

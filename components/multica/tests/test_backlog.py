@@ -103,6 +103,90 @@ class BacklogTest(unittest.TestCase):
         path.write_text(json.dumps(intent), encoding='utf-8')
         return '--intent', str(path)
 
+    def enable_dispatch(self, mode):
+        self.settings.update(enabled=True, dispatch_enabled=True, cli_profile='backlog-sandbox')
+        self.fixture.update(profile='backlog-sandbox', dispatch=mode, issues=[issue(1, revision=1)])
+
+    def test_named_profile_for_scanning_and_manual_reconciliation(self):
+        self.settings.update(enabled=True, cli_profile='review-profile')
+        self.fixture['profile'] = 'review-profile'
+        _, intent, original = self.receipt_probe()
+        self.assertEqual(self.scan()['status'], 'read_only')
+        self.assertEqual(self.cli('reconcile', *self.intent_args(intent))['dispatch_run_id'], original['id'])
+
+    def test_enabled_dispatch_without_native_capability_stays_read_only(self):
+        self.enable_dispatch('unsupported')
+        del self.fixture['dispatch']
+        result = self.scan()
+        self.assertEqual(result['status'], 'read_only')
+        self.assertEqual(result['new_records'], {WRITE_GATE: 1})
+        self.assertEqual(self.cli('records', '--attempts'), [])
+        self.assertNotIn('--submit', self.calls.read_text())
+
+    def test_lost_reply_reconciles_after_restart_and_todo(self):
+        self.enable_dispatch('lost')
+        self.assertEqual(self.scan()['new_attempts'], 1)
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual(pending['status'], 'pending')
+        self.fixture['issues'][0]['status'] = 'todo'
+        self.assertEqual(self.scan()['new_attempts'], 0)
+        confirmed, = self.cli('records', '--attempts')
+        self.assertEqual(confirmed['status'], 'dispatched')
+        self.assertEqual(confirmed['run_id'], '00000000-0000-0000-0000-000000000081')
+        self.assertEqual(confirmed['marker'], pending['marker'])
+
+    def test_parallel_scans_claim_one_attempt(self):
+        self.enable_dispatch('success')
+        self.save()
+        command = self.command('scan', '--at', AT)
+        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as first:
+            with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True) as second:
+                attempts = []
+                for process in (first, second):
+                    output, error = process.communicate(timeout=20)
+                    self.assertEqual(process.returncode, 0, error)
+                    attempts.append(json.loads(output)['new_attempts'])
+        self.assertEqual(sum(attempts), 1)
+        row, = self.cli('records', '--attempts')
+        self.assertEqual(row['status'], 'dispatched')
+        self.assertEqual(self.calls.read_text().count('--submit'), 1)
+
+    def test_unknown_receipt_does_not_retry_and_disabling_stops_reads(self):
+        self.enable_dispatch('unknown')
+        self.assertEqual(self.scan()['new_attempts'], 1)
+        self.assertEqual(self.scan('2026-12-15T16:00:00Z')['new_attempts'], 0)
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual(pending['status'], 'pending')
+        calls = self.calls.read_text()
+        self.settings['enabled'] = False
+        self.assertEqual(self.scan(), {'status': 'disabled'})
+        self.assertEqual(self.cli('records', '--attempts'), [pending])
+        self.assertEqual(self.calls.read_text(), calls)
+
+    def test_confirmed_failures_stop_after_three_attempts(self):
+        self.enable_dispatch('retry')
+        for instant, count in [
+            ('2026-12-14T16:00:00Z', 1), ('2026-12-14T16:14:59Z', 0),
+            ('2026-12-14T16:15:00Z', 1), ('2026-12-14T17:14:59Z', 0),
+            ('2026-12-14T17:15:00Z', 1), ('2026-12-15T17:15:00Z', 0),
+        ]:
+            self.assertEqual(self.scan(instant)['new_attempts'], count, instant)
+        rows = self.cli('records', '--attempts')
+        self.assertEqual([row['status'] for row in rows], ['retry_due', 'retry_due', 'exhausted'])
+        self.assertEqual(len({row['marker'] for row in rows}), 3)
+
+    def test_confirmed_failure_can_succeed_once_on_due_scan(self):
+        self.enable_dispatch('retry')
+        self.assertEqual(self.scan('2026-12-14T16:00:00Z')['new_attempts'], 1)
+        self.fixture['dispatch'] = 'success'
+        self.assertEqual(self.scan('2026-12-14T16:14:59Z')['new_attempts'], 0)
+        self.assertEqual(self.scan('2026-12-14T16:15:00Z')['new_attempts'], 1)
+        self.assertEqual(self.scan('2026-12-14T16:30:00Z')['new_attempts'], 0)
+        rows = self.cli('records', '--attempts')
+        self.assertEqual([row['status'] for row in rows], ['retry_due', 'dispatched'])
+
     def test_reconcile_recovers_original_run_after_read_failure_and_restart(self):
         card, intent, original = self.receipt_probe()
         self.fixture['fail_runs'] = card['id']

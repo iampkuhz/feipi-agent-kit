@@ -14,6 +14,7 @@ import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from lib.backlog_dispatch import Dispatch, PROTOCOL, local_rows
 from lib.backlog_receipts import Intent, receipts, reconcile
 from lib.cli import CommandError, run_json
 
@@ -76,6 +77,9 @@ class Project:
     batch_limit: int
     rules: dict
     issue_ids: frozenset
+    cli_profile: str | None
+    dispatch_enabled: bool
+    retry_delays: tuple
 
     @classmethod
     def load(cls, path, data):
@@ -98,17 +102,29 @@ class Project:
                 '若配置 issue_ids，至少需要一张明确授权的卡')
         state_file = data['state_file']
         require(isinstance(state_file, str) and state_file.strip(), 'state_file 需填写持久记录路径')
+        profile = data.get('cli_profile')
+        require(profile is None or isinstance(profile, str) and re.fullmatch(r'[A-Za-z0-9_][A-Za-z0-9_.-]*', profile),
+                'cli_profile 需为具名 CLI profile')
+        dispatch = data.get('dispatch_enabled', False)
+        require(type(dispatch) is bool and (not dispatch or profile),
+                'dispatch_enabled 须为布尔值，启用派发时须配置 cli_profile')
+        delays = data.get('retry_delays_minutes', [15, 60])
+        require(isinstance(delays, list) and all(type(delay) is int and 0 < delay <= 10080 for delay in delays),
+                'retry_delays_minutes 需为以分钟计的正整数列表')
         return cls(uuid(data['workspace_id']), uuid(data['project_id']), uuid(data['workflow_id']),
                    uuid(data['analyst_id']), owner, marker, path.parent / state_file,
                    ZoneInfo(data.get('timezone', 'UTC')), batch_limit, rules,
-                   frozenset(uuid(value) for value in issue_ids))
+                   frozenset(uuid(value) for value in issue_ids), profile, dispatch, tuple(delays))
 
 
 class BacklogReads:
     def __init__(self, project):
         self.project = project
         cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
-        self.command = [cli, '--workspace-id', project.workspace_id]
+        self.command = [cli]
+        if project.cli_profile:
+            self.command.extend(('--profile', project.cli_profile))
+        self.command.extend(('--workspace-id', project.workspace_id))
 
     def read(self, *args):
         try:
@@ -192,7 +208,8 @@ def classify(issue, project, platform, workflow_matches, today):
     }
 
 
-def scan(project, now):
+def scan(project, clock):
+    now = clock()
     platform = BacklogReads(project)
     workspace = platform.read('workspace', 'get')
     require(workspace['id'] == project.workspace_id, 'CLI 当前工作区与扫描配置不符')
@@ -208,6 +225,10 @@ def scan(project, now):
             recorded_at TEXT NOT NULL, recovery TEXT NOT NULL, evidence TEXT NOT NULL,
             PRIMARY KEY (workspace_id, project_id, issue_id, version, reason)
         )''')
+        dispatch = Dispatch(project, platform, db, clock) if project.dispatch_enabled else None
+        if dispatch:
+            dispatch.recover()
+            result['new_attempts'] = 0
         for issue_id in platform.issues():
             issue = platform.read('issue', 'get', issue_id)
             require(issue['id'] == issue_id and issue['workspace_id'] == project.workspace_id,
@@ -216,6 +237,17 @@ def scan(project, now):
                     or issue['metadata'].get(project.marker_key) is not True):
                 continue
             version, reason, evidence = classify(issue, project, platform, workflow_matches, today)
+            if dispatch and reason == WRITE_GATE:
+                outcome = dispatch.take(issue, version)
+                if outcome != 'unavailable':
+                    result['write_gate'] = PROTOCOL
+                if outcome == 'attempted':
+                    result['status'] = 'dispatch_checked'
+                    result['new_attempts'] += 1
+                    if result['new_attempts'] == project.batch_limit:
+                        break
+                if outcome != 'unavailable':
+                    continue
             with db:
                 written = db.execute('''INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (workspace_id, project_id, issue_id, version, reason) DO NOTHING''',
@@ -226,7 +258,7 @@ def scan(project, now):
                 reasons[reason] = reasons.get(reason, 0) + 1
                 if reason == WRITE_GATE:
                     result['new_candidates'] += 1
-                    if result['new_candidates'] == project.batch_limit:
+                    if result['new_candidates'] + result.get('new_attempts', 0) >= project.batch_limit:
                         break
     return result
 
@@ -246,13 +278,22 @@ def records(path, data):
                      next_attempt_at=None) for row in rows]
 
 
+def attempt_records(project):
+    if not project.state_file.exists():
+        return []
+    with closing(sqlite3.connect(project.state_file.resolve().as_uri() + '?mode=ro', uri=True)) as db:
+        return local_rows(project, db)
+
+
 def add_backlog_command(actions):
     backlog = actions.add_parser('backlog', help='只读发现 Backlog 候选并核对派发回执')
     commands = backlog.add_subparsers(dest='backlog_action', required=True)
     scan_parser = commands.add_parser('scan', help='扫描一轮，报告本轮新增记录')
     scan_parser.add_argument('--at', type=timestamp, help='用所给时间复验资格边界')
     inspect = commands.add_parser('records', help='读取本项目的持久记录')
-    inspect.add_argument('--receipts', action='store_true', help='查看已登记的派发核对记录')
+    record_kind = inspect.add_mutually_exclusive_group()
+    record_kind.add_argument('--receipts', action='store_true', help='查看已登记的派发核对记录')
+    record_kind.add_argument('--attempts', action='store_true', help='查看自动派发的尝试及恢复记录')
     reconcile_parser = commands.add_parser('reconcile', help='按已有意图只读核对原始 Run')
     reconcile_parser.add_argument('--intent', type=Path, required=True, help='已知派发意图的 JSON 文件')
     for command in (scan_parser, inspect, reconcile_parser):
@@ -264,7 +305,9 @@ def run_backlog(args):
         data = json.loads(args.config.read_text(encoding='utf-8'))
         require(isinstance(data, dict) and type(data.get('enabled', False)) is bool,
                 '配置需为 JSON 对象，enabled 需为布尔值')
-        if args.backlog_action == 'records' and args.receipts:
+        if args.backlog_action == 'records' and args.attempts:
+            output = attempt_records(Project.load(args.config, data))
+        elif args.backlog_action == 'records' and args.receipts:
             output = receipts(args.config.parent / data['state_file'], uuid(data['workspace_id']),
                               uuid(data['project_id']))
         elif args.backlog_action == 'records':
@@ -274,7 +317,7 @@ def run_backlog(args):
             intent = Intent.from_json(json.loads(args.intent.read_text(encoding='utf-8')))
             output = reconcile(project, BacklogReads(project), intent, datetime.now(timezone.utc))
         elif data.get('enabled', False):
-            output = scan(Project.load(args.config, data), args.at or datetime.now(timezone.utc))
+            output = scan(Project.load(args.config, data), lambda: args.at or datetime.now(timezone.utc))
         else:
             output = {'status': 'disabled'}
         print(json.dumps(output, ensure_ascii=False, indent=2))

@@ -1,6 +1,6 @@
 # 按项目扫描 Backlog
 
-`./workbench multica backlog scan` 通过原生 Multica CLI 发现具备逐卡授权的 Backlog 卡。扫描零模型调用，工单与 Run 保持原状。候选与停点保存到本机 SQLite，可用 `records` 离线查看。当前换列能力停在 `conditional_transition_unverified`。
+`./workbench multica backlog scan` 通过原生 Multica CLI 发现具备逐卡授权的 Backlog 卡。扫描零模型调用。默认只读，候选与停点保存到本机 SQLite，可用 `records` 离线查看。获准的隔离环境可试用 [原子换列适配](platform/README.md)。
 
 ## 配置与试点
 
@@ -21,7 +21,7 @@
 
 ## 启停和记录
 
-负责人将 `enabled` 改为 `true` 后，可手动执行一轮。默认每轮最多登记 5 张符合准入条件的新候选，已有记录及其他停点不消耗名额。`batch_limit` 可调。`--at` 可传带时区的 ISO 8601 时间，供隔离验收复验跨日边界。
+负责人将 `enabled` 改为 `true` 后，可手动执行一轮。默认每轮最多登记或尝试 5 张符合准入条件的卡，重试计入名额，跳过不计。`batch_limit` 可调。`--at` 可传带时区的 ISO 8601 时间，供隔离验收复验跨日和退避边界。具名 `cli_profile` 以原生 `--profile` 用于扫描、回执和派发。省略时沿用 CLI 默认，自动派发必须具名。调度进程须运行在该 profile 的授权成员环境中。 [CLI profile](https://multica.ai/docs/cli#profiles-and-configuration)
 
 ```bash
 ./workbench multica backlog scan --config /path/to/project.json
@@ -40,9 +40,11 @@
 
 Multica CLI 0.15.0 的状态命令没有 `expected_revision` 参数。原生条件更新在工单版本变化时拒绝过期请求，已在隔离卡上验证人工修改和撤权。版本条件的保护范围限于该工单行。隔离对照中，Wakeup 创建在途 Run 后版本仍相同，携带旧版本与 `suppress_run` 的请求仍将卡片移到 Todo。源码中的入队判断发生在工单更新后，对已排队任务的去重按目标分析席执行。 [状态命令源码](https://github.com/multica-ai/multica/blob/v0.15.0/server/cmd/multica/cmd_issue.go#L2354-L2391) · [条件更新与入队](https://github.com/multica-ai/multica/blob/v0.15.0/server/internal/handler/issue.go#L4575-L4635) · [派发判断](https://github.com/multica-ai/multica/blob/v0.15.0/server/internal/service/issue_trigger.go#L175-L201)
 
-接通自动换列仍需平台提供一次受支持的原子操作。它要在提交时核对 Backlog、有效版本、授权、依赖和活动 Run，按操作键去重，并返回可在请求中断后查回的结果与分析 Run。拿到入口后，须用逐卡授权的隔离卡实测并发、撤权与回执不明，成功只经 `backlog → todo` 交分析席。保持每次操作仅使用这一个 Workflow 启动入口。
+Kit Cloud 接通自动换列需要实际服务端提供原子操作。它在提交时核对 Backlog、预期版本、授权、依赖和活动 Run，按操作键去重，并返回可在请求中断后查回的结果与分析 Run。成功只经 `backlog → todo` 交分析席。
 
-启用前用逐卡授权的隔离样本验证最后一次读取后的人工启动、Wakeup、待启动或延迟 Run、依赖重新打开和撤权。每组对照须读回卡片保持 Backlog、业务 Run 新增为 0。成功路径再复验 Todo 唯一接力和进程中断后原 Run 可归因。`scan` 目前只登记候选及停点，业务尝试为 0。
+启用前用逐卡授权的隔离样本验证最后一次读取后的人工启动、Wakeup、待启动或延迟 Run、依赖重新打开和撤权。每组对照须读回没有新增业务 Run，人工换列时保留人工结果。适配由服务端在同一事务完成校验、换列和写入原生 Run 回执，按目标工单和操作标记查回。`dispatch_enabled` 默认关闭。只有配置开启且目标卡的原生能力查询成功时才会领取和提交，当前 Kit Cloud 使用只读入口。
+
+派发前 SQLite 原子登记工作区、项目、工单、有效版本和唯一操作标记。`records --attempts` 可读回状态、Run ID、尝试次数和下次时间。每轮先核对已有待定回执，再从 Backlog 发现新卡。断线、意外退出及未确认结果保留为 `pending`，后续只查询同一操作标记。服务端明确拒绝的尝试记为 `rejected`，相关资格或有效版本变化后再评估。只有服务端确认事务已回滚且故障可恢复，才安排下一轮到期重试。默认 `retry_delays_minutes` 为 `[15, 60]`，总尝试数为退避项数加一，最后一次仍失败记为 `exhausted`。
 
 ### 核对已知派发意图
 
@@ -72,7 +74,7 @@ Multica CLI 0.15.0 的状态命令没有 `expected_revision` 参数。原生条�
 | `issue_changed`、`scope_changed` | 复核人工变更、项目范围和卡片资格 |
 | `outcome_unknown`、`read_unavailable` | 保留意图，待权威回执或读权限恢复后再次核对 |
 
-`queued` 回执、缺少 Run、以及看到的 Backlog 状态都不足以确认请求未执行。业务重试待写入门禁通过后接通，届时只有确认未执行、复查合规且故障可恢复才重试。从失败确认起分别退避 15、60 分钟，默认最多尝试 3 次。停放、缺审批、外部依赖或次数用尽时等待相关输入变化或有权负责人明确重新开放。
+`queued` 回执、缺少 Run、以及看到的 Backlog 状态都不足以确认请求未执行。来源仍存疑时等待权威回执。停放、缺审批、外部依赖或次数用尽时等待相关输入变化或有权负责人明确重新开放。
 
 ## 本地复验
 
