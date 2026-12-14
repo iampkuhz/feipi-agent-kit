@@ -113,10 +113,12 @@ def squad_config(roles):
 
 def workflow_config(roles):
     definition = load_json(CONFIG / 'workflows' / 'engineering.json')
-    fields = {'key', 'name', 'description', 'schema_version', 'steps'}
+    fields = {'key', 'name', 'description', 'version', 'schema_version', 'steps'}
     if (not isinstance(definition, dict) or set(definition) != fields
             or type(definition['schema_version']) is not int or definition['schema_version'] != 1):
         raise CommandError('engineering.json 字段或 schema_version 有误')
+    if type(definition['version']) is not int or definition['version'] < 1:
+        raise CommandError('engineering.json 须指定正整数 version')
     for field in ('key', 'name', 'description'):
         value = definition[field]
         if not isinstance(value, str) or not value.strip():

@@ -3,6 +3,7 @@
   "name": "工程审查与交付",
   "description": "通过需求分析、实现、独立验证和交付协调四个阶段推进工程任务，按各项目的规约核对交付证据与完成条件。",
   "schema_version": 1,
+  "version": 1,
   "steps": [
     {
       "status_key": "backlog"

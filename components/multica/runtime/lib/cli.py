@@ -135,13 +135,20 @@ class Multica:
         index = choose_numbered(options, heading='本机已连接多个 Multica 工作区：',
                                 prompt='选择要发布的工作区', cancelled='未选择工作区，发布已取消')
         self.server, self.workspace = list(workspaces)[index]
-        connection = self.choose_runtime(workspaces[self.server, self.workspace])
+        self.connections = workspaces[self.server, self.workspace]
+        connection = self.connections[0]
+        self.use_connection(connection)
         print(f'发布工作区：{labels[index]} · CLI profile {connection.profile}', flush=True)
 
-    def choose_runtime(self, connections):
+    def use_connection(self, connection):
+        self.command = connection.command
+        self.config_path = connection.config_path
+
+    def choose_runtime(self):
         runtimes = {}
         lookup_error = None
-        for connection in connections:
+        workspace_command = self.command
+        for connection in self.connections:
             if not connection.runtime_ids.difference(runtimes):
                 continue
             self.command = connection.command
@@ -155,6 +162,7 @@ class Multica:
                         and row.get('provider') == 'codex' and row.get('runtime_mode') == 'local'
                         and row.get('status') == 'online'):
                     runtimes.setdefault(row['id'], (row, connection))
+        self.command = workspace_command
         if not runtimes:
             if lookup_error is not None:
                 raise lookup_error
@@ -163,10 +171,10 @@ class Multica:
         labels = [f'{row.get("name") or "runtime 名称未取得"}（{row["id"]}）' for row, _ in candidates]
         index = choose_numbered(labels, heading='所选工作区有多个可用的本地 Codex runtime：',
                                 prompt='选择目标 runtime', cancelled='未选择 runtime，发布已取消')
-        self.runtime, connection = candidates[index]
-        self.command = connection.command
-        self.config_path = connection.config_path
-        return connection
+        runtime, connection = candidates[index]
+        self.use_connection(connection)
+        print(f'Agent 目标 Runtime：{labels[index]} · CLI profile {connection.profile}')
+        return runtime['id']
 
     def __call__(self, *args, data=None, output=True):
         try:
@@ -202,11 +210,9 @@ class Multica:
         except (TimeoutError, URLError) as error:
             raise CommandError('无法连接 Multica Skill 管理接口') from error
 
-    def runtime_skills(self):
-        runtime_id = str(UUID(self.runtime['id']))
+    def runtime_skills(self, runtime_id):
+        runtime_id = str(UUID(runtime_id))
         endpoint = f'runtimes/{runtime_id}/local-skills'
-        if self.runtime.get('runtime_mode') != 'local' or self.runtime.get('provider') not in ('codex', 'claude'):
-            raise CommandError('禁用继承 Skill 需要本地 Codex 或 Claude runtime')
         current = self.admin_request('POST', endpoint)
         request_id = current['id']
         if not isinstance(request_id, str) or not re.fullmatch(r'[0-9a-fA-F-]{32,36}', request_id):
@@ -217,7 +223,7 @@ class Multica:
             current = self.admin_request('GET', f'{endpoint}/{request_id}')
         if (current['status'] != 'completed' or current['id'] != request_id
                 or current['runtime_id'] != runtime_id or current.get('supported') is not True):
-            raise CommandError('无法取得目标 runtime 的本机 Skill 清单，未应用 Agent 配置')
+            raise CommandError(f'无法取得 Agent Runtime {runtime_id} 的本机 Skill 清单')
         return current.get('skills') or []
 
     def set_runtime_skill(self, agent_id, payload):

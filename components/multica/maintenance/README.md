@@ -5,7 +5,7 @@
 | `runtime/config/workspace-skills.json` | 要发布的工作区 Skill 及 Kit 源路径。 |
 | `runtime/config/agents/` | 每个角色的 `agent.json` 记录本地版本和平台字段，`instructions.md` 是该角色发布到平台的完整指令，`skills.toml` 管 Skill。JSON 可选字段填 `null` 时沿用平台默认或现有值。 |
 | `runtime/config/squads/engineering/` | `squad.json` 声明小队身份、版本、负责人、交接模式和成员职责。`instructions.md` 声明小队指令。 |
-| `runtime/config/workflows/engineering.json` | Workflow 的稳定 `key`、显示名称、描述、`schema_version` 和步骤。发布时角色键解析为选中工作区的 Agent ID。 |
+| `runtime/config/workflows/engineering.json` | Workflow 的稳定 `key`、显示名称、描述、发布 `version`、声明格式 `schema_version` 和步骤。发布时角色键解析为选中工作区的 Agent ID。 |
 
 用 [agent.example.jsonc](agent.example.jsonc) 核对字段含义。发布命令使用 Python 3.11 或更新版本读取 TOML。工作区的原生字段定义随 [工单协作 Skill](../../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 管理。
 
@@ -28,17 +28,15 @@ Agent 配置 v4 由四席各自显式读取独立入口，并共用 [Worker 规�
 
 `./workbench multica apply --preview` 从同一套声明预览 Agent 配置版本、工作区挂载和本机 Skill 策略。实际本机禁用范围由部署时的 runtime 清单决定。
 
-工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。版本一致直接跳过，线上版本较低或缺少版本时发布本地版本，线上版本较高时报告冲突。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。Agent 继续按实际指令、配置和 Skill 挂载逐项比较。
+工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。版本一致或线上版本较高时跳过，线上版本较低或缺少版本时可发布仓库版本。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。
 
 运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 
-目标 runtime 必须由所选工作区连接的 daemon 报告，且属于该工作区、在线并为本地 Codex。候选按 runtime ID 去重。只有一个候选时直接使用，多个时按序号列出名称和完整 runtime ID，零候选时在查询本机 Skill 清单和写入配置前退出。取消工作区或 runtime 选择会终止发布。
+新建和显式换绑的目标 Runtime 由所选工作区已连接的 daemon 报告，候选限定为在线的本地 Codex，按 UUID 去重。只有一项时直接使用，多项时列出名称和完整 UUID。普通 Agent 升级直接使用该 Agent 的现有绑定读取本机 Skill 清单。工作区 Skill、Squad 和 Workflow 的发布只使用工作区连接。
 
-Agent 按声明名称匹配，忽略大小写。每个同名 Agent 都须单独确认替换，默认取消。确认后按声明更新原 UUID，必要时调整 runtime 绑定，并在配置同步后恢复归档记录。取消的 Agent 保留现有配置。仅由已取消角色声明挂载的工作区 Skill 跳过同步，其他角色需要的 Skill 和独立登记的工作区 Skill 继续同步。引用已取消角色的 Squad 和 Workflow 跳过本轮同步。若所有角色都取消，本轮结束。工作区内有多个同名记录时，须先确定唯一的同名 Agent。
+Agent 平台描述的尾行记录 Kit 角色键与已发布版本。旧记录可以用声明名称匹配，比较时忽略大小写。计划会列出同名旧对象，手动选择后按原 UUID 登记。Agent 的发布版本在配置、工作区挂载和本机 Skill 策略同步完成后登记。只选切换 Runtime 时，命令按对应角色版本同步目标机的本机 Skill 策略；已有版本需能和仓库角色声明对应，或者与本次升级一同选择。
 
-命令先检查默认 CLI profile，再按名称顺序检查其他 profile，使用第一个成功列出目标 runtime 的连接发布，并在回执中显示实际采用的 profile。发布需要该登录身份有权管理 Agent、Squad 和 Workflow。更新工作区 Workflow 会作用于已选择该 Workflow 的项目，新增项目通过原生 CLI 绑定。
-
-Workflow 的 `key` 是持久身份，改显示名称时保留它。平台描述最后一行保存 `[workbench workflow key: kit-engineering]`，供发布脚本在选中的工作区找到并更新对应 UUID。迁移旧版时会识别原标准名称并补上标记。工作区尚无这条流程时首次创建，此后沿用回执中的 UUID。项目绑定使用该工作区的 UUID。
+Workflow 的 `key` 是持久身份。平台描述尾部记录发布版本和 key，升级沿用对应 UUID。旧 Workflow 可用已有 key 或原标准名称登记第一个发布版本。修改步骤、接手人或说明后递增 `version`。已选择该 Workflow 的项目会使用更新后的流程，新增项目通过原生 CLI 绑定。
 
 ### Codex 插件配置
 
@@ -47,7 +45,7 @@ Workflow 的 `key` 是持久身份，改显示名称时保留它。平台描述�
 ### 工程 Squad
 
 - 保留稳定的 `key`，用 `name` 管显示名称。默认 `id: null`，发布先按 key 查找，同一工作区唯一的无标记同名小队可接管并保留 UUID。首次部署到没有该小队的工作区时由平台分配 UUID。只有声明确实限定到特定小队时才填 `id`。key、名称或 UUID 冲突时停止发布。
-- 平台描述末尾记录 key 和 `version`。改名、职责、成员或指令后递增版本。发布逐项核对实际配置，即使版本相同也会修正漂移。线上版本更高时停止。
+- 平台描述末尾记录 key 和 `version`。改名、职责、成员或指令后递增版本。同版和线上较新的 Squad 会跳过，其他已选对象仍可发布。
 - `leader` 与 `members` 使用 `runtime/config/agents/` 的角色目录名。发布先取得选中工作区的 Agent UUID，再同步小队负责人、成员和职责。成员名单以声明为准，移除声明外成员前会先切换负责人。已有「工程协作」小队接管后沿用原 UUID，既有小队归属由平台保留。
 - 发布后用 `multica squad list` 找到回执中的 UUID，再用 `multica squad get <UUID> --output json` 和 `multica squad member list <UUID> --output json` 核对小队版本及成员。
 
