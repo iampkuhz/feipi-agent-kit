@@ -6,7 +6,7 @@ from uuid import UUID
 
 from lib.cli import CommandError, select
 from lib.config import AGENT_FIELDS
-from lib.terminal import action_label
+from lib.terminal import action_line
 
 SKILL_ROOTS = {'provider', 'universal', 'plugin'}
 
@@ -149,8 +149,13 @@ def skill_bindings_match(attached, desired_ids):
             and all(skill.get('enabled') is not False for skill in attached))
 
 
-def agent_targets(changes, rebind, target):
-    return {key: target if key in rebind or change.current is None else change.current.get('runtime_id')
+def agent_targets(client, changes, rebind):
+    overrides = {}
+    for key in rebind:
+        change = changes[key]
+        overrides[key] = client.choose_runtime(agent=change.name, current=change.current.get('runtime_id'))
+    new_target = client.choose_runtime() if any(change.current is None for change in changes.values()) else None
+    return {key: overrides.get(key, change.current.get('runtime_id') if change.current else new_target)
             for key, change in changes.items()}
 
 
@@ -165,14 +170,16 @@ def prepare_agents(client, roles, changes, rebind, targets):
         current = change.current
         if not target:
             raise CommandError(f'Agent {change.name} 缺少 Runtime 绑定，请先选择切换 Runtime')
-        if target not in inventories:
-            inventories[target] = client.runtime_skills(target)
-        inventory = inventories[target]
+        runtime = target if key in rebind or current is None else None
+        agent_client = client.for_runtime(runtime) if runtime else client
+        inventory_key = (target, agent_client.config_path)
+        if inventory_key not in inventories:
+            inventories[inventory_key] = agent_client.runtime_skills(target)
+        inventory = inventories[inventory_key]
         if any(item.get('provider') != desired['provider'] or item.get('can_disable') is not True
                for item in inventory):
             raise CommandError(f'Runtime「{client.runtime_name(target)}」返回了无法按角色禁用的本机 Skill')
         policy = runtime_skill_changes(desired, current, target, inventory)
-        runtime = target if key in rebind or current is None else None
         if change.selected:
             flags = agent_flags(desired, current, runtime)
             mcp = named_ids(servers, desired['mcp_servers'], 'MCP server') if 'mcp_servers' in desired else None
@@ -180,7 +187,7 @@ def prepare_agents(client, roles, changes, rebind, targets):
         else:
             flags = ['--runtime-id', runtime] if runtime != current.get('runtime_id') else []
             mcp = env = None
-        prepared[key] = (flags, mcp, env, policy)
+        prepared[key] = (agent_client, flags, mcp, env, policy)
     return prepared
 
 
@@ -188,47 +195,49 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
     applied = {}
     for key, change in changes.items():
         desired, existing = roles[key], change.current
-        flags, mcp_ids, env, policy = prepared[key]
+        agent_client, flags, mcp_ids, env, policy = prepared[key]
         if existing:
             agent_id = existing['id']
             if flags:
-                client('agent', 'update', agent_id, *flags, output=False)
+                agent_client('agent', 'update', agent_id, *flags, output=False)
         else:
-            agent_id = str(UUID(client('agent', 'create', *flags, '--description',
-                                       description_with_release(desired, None, key))['id']))
+            agent_id = str(UUID(agent_client('agent', 'create', *flags, '--description',
+                                             description_with_release(desired, None, key))['id']))
 
         if change.selected:
             skill_ids = [skills[name] for name in desired['workspace_skills']]
             attached = (existing or {}).get('skills')
             if attached is None:
-                attached = client('agent', 'skills', 'list', agent_id)
+                attached = agent_client('agent', 'skills', 'list', agent_id)
             if not skill_bindings_match(attached, skill_ids):
-                client('agent', 'skills', 'set', agent_id, f'--skill-ids={",".join(skill_ids)}', output=False)
-                if not skill_bindings_match(client('agent', 'skills', 'list', agent_id), skill_ids):
+                agent_client('agent', 'skills', 'set', agent_id, f'--skill-ids={",".join(skill_ids)}', output=False)
+                if not skill_bindings_match(agent_client('agent', 'skills', 'list', agent_id), skill_ids):
                     raise CommandError(f'{change.name} 的工作区 Skill 绑定读回不一致')
         if mcp_ids is not None:
-            attached = {row['id']: row for row in client('agent', 'mcp', 'list', agent_id)}
+            attached = {row['id']: row for row in agent_client('agent', 'mcp', 'list', agent_id)}
             for mcp_id in mcp_ids:
                 if mcp_id not in attached:
-                    client('agent', 'mcp', 'add', agent_id, mcp_id, output=False)
+                    agent_client('agent', 'mcp', 'add', agent_id, mcp_id, output=False)
                 elif attached[mcp_id].get('enabled') is False:
-                    client('agent', 'mcp', 'enable', agent_id, mcp_id, output=False)
+                    agent_client('agent', 'mcp', 'enable', agent_id, mcp_id, output=False)
             for mcp_id in sorted(attached.keys() - set(mcp_ids)):
-                client('agent', 'mcp', 'remove', agent_id, mcp_id, output=False)
+                agent_client('agent', 'mcp', 'remove', agent_id, mcp_id, output=False)
         for item in policy:
-            client.set_runtime_skill(agent_id, item)
+            agent_client.set_runtime_skill(agent_id, item)
         if env is not None:
-            client('agent', 'env', 'set', agent_id, '--custom-env-stdin', data=json.dumps(env), output=False)
+            agent_client('agent', 'env', 'set', agent_id, '--custom-env-stdin', data=json.dumps(env), output=False)
         if existing and existing.get('archived_at'):
-            client('agent', 'restore', agent_id, output=False)
+            agent_client('agent', 'restore', agent_id, output=False)
         if change.selected:
             description = description_with_release(desired, existing, key, change.version)
-            client('agent', 'update', agent_id, '--description', description, output=False)
-            print(f'Agent  {action_label(change.action)}  {change.name} · {change.version_label()}')
+            agent_client('agent', 'update', agent_id, '--description', description, output=False)
+            detail = f'{change.name} · {change.version_label()}'
+            print(f'Agent  {action_line(change.action, detail)}')
         if key in rebind and existing.get('runtime_id') != targets[key]:
             before = client.runtime_name(existing.get('runtime_id'))
             after = client.runtime_name(targets[key])
-            print(f'Agent  {action_label("覆盖")}  {change.name} · Runtime {before} → {after}')
+            detail = f'{change.name} · Runtime {before} → {after}'
+            print(f'Agent  {action_line("覆盖", detail)}')
         applied[key] = agent_id
     if applied:
         saved = {row['id']: row for row in client('agent', 'list', '--include-archived')}

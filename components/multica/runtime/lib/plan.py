@@ -6,7 +6,7 @@ from lib.agents import agent_identity, resolve_agent
 from lib.cli import CommandError
 from lib.skills import resolve_skill
 from lib.squads import resolve_squad, squad_identity
-from lib.terminal import action_label
+from lib.terminal import action_line
 from lib.workflow import resolve_workflow, workflow_version
 
 
@@ -145,7 +145,6 @@ def choose_group(label, changes, *, runtime_name=None):
             if change.automatic:
                 defaults.add(str(number))
         mark = 'x' if change.automatic else ' ' if change.selectable else '-'
-        action = action_label(change.action, align=True)
         binding = ''
         if runtime_name:
             if change.current:
@@ -153,7 +152,8 @@ def choose_group(label, changes, *, runtime_name=None):
             elif change.action == '新建':
                 binding = ' · Runtime 待选'
         reason = f' · {change.reason}' if change.reason else ''
-        print(f'  {number:>{width}}. [{mark}] {action}  {change.name} · {change.version_label()}{binding}{reason}')
+        detail = f'{change.name} · {change.version_label()}{binding}{reason}'
+        print(f'  {number:>{width}}. [{mark}] {action_line(change.action, detail, align=True)}')
     chosen = choose_items(options, defaults, f'选择 {label}')
     if chosen is None:
         return False
@@ -204,10 +204,11 @@ def choose_rebind(agents):
         if change.selected or change.installed == change.version:
             options[str(number)] = change.key
     if not options:
-        return set()
-    print(f'  {action_label("覆盖")} Runtime 绑定 · 可选 Agent 序号 {", ".join(options)} · 默认不选')
+        return ()
+    detail = f'Runtime 绑定 · 可选 Agent 序号 {", ".join(options)} · 默认不选'
+    print(f'  {action_line("覆盖", detail)}')
     chosen = choose_items(options, (), '选择要切换 Runtime 的 Agent')
-    return {options[number] for number in chosen} if chosen is not None else None
+    return tuple(key for number, key in options.items() if number in chosen) if chosen is not None else None
 
 
 def print_group_plan(label, changes):
@@ -217,7 +218,8 @@ def print_group_plan(label, changes):
     print(f'  {label}（{len(selected)} 项）')
     for change in selected:
         required = ' · 依赖' if change.required else ''
-        print(f'    {action_label(change.action, align=True)}  {change.name} · {change.version_label()}{required}')
+        detail = f'{change.name} · {change.version_label()}{required}'
+        print(f'    {action_line(change.action, detail, align=True)}')
 
 
 def print_agent_plan(changes, roles, rebind, targets, runtime_name):
@@ -231,11 +233,12 @@ def print_agent_plan(changes, roles, rebind, targets, runtime_name):
             detail = ' · 依赖' if change.required else ''
             if (change.current or {}).get('archived_at'):
                 detail += ' · 恢复归档'
-            print(f'      {action_label(change.action)}  {change.version_label()}{detail}')
+            print(f'      {action_line(change.action, change.version_label() + detail)}')
         current = (change.current or {}).get('runtime_id')
         target = targets[key]
         if key in rebind and current != target:
-            print(f'      {action_label("覆盖")}  Runtime {runtime_name(current)} → {runtime_name(target)}')
+            detail = f'Runtime {runtime_name(current)} → {runtime_name(target)}'
+            print(f'      {action_line("覆盖", detail)}')
         elif key in rebind:
             print(f'      Runtime  {runtime_name(target)} · 重新同步本机 Skill')
         else:

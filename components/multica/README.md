@@ -4,9 +4,9 @@
 
 选定工作区后，命令依次列出工作区 Skill、Squad、Workflow 和 Agent。每类按序号对齐，可选项排在前面，`[-]` 表示跳过或受阻。每类回车接受默认选择，新建和升级默认勾选。输入 `all` 选中该类所有可选项，`none` 清空，也可以用空格或逗号分隔序号。升级显示为 `v3 → v4`，同版本或线上版本较新的对象会跳过。旧的同名 Agent 缺少 Kit 标记时，手动选「登记并升级」。已归档的 Agent 需要手动选择恢复。
 
-已登记的 Agent 和已存在的工作区 Skill 可以供选中的配置复用。Squad 和 Workflow 引用同名但未登记的旧 Agent 时，先在 Agent 列表选择「登记并升级」。发布计划会列出由 Agent、Squad 或 Workflow 引入的新建依赖。只有新建 Agent 或在 Agent 区域手动选择「切换 Runtime」时才选择目标 Runtime。本批选中的新建和换绑共用这个目标。升级已有 Agent 会沿用原绑定，并按该绑定同步本机 Skill 策略。只发布工作区 Skill、Squad 或 Workflow 时无需选择 Runtime。
+已登记的 Agent 和已存在的工作区 Skill 可以供选中的配置复用。Squad 和 Workflow 引用同名但未登记的旧 Agent 时，先在 Agent 列表选择「登记并升级」。发布计划会列出由 Agent、Squad 或 Workflow 引入的新建依赖。新建 Agent 共用一个目标 Runtime。已有 Agent 默认沿用原绑定，并按该绑定同步本机 Skill 策略。只发布工作区 Skill、Squad 或 Workflow 时无需选择 Runtime。
 
-Agent 列表同行显示当前 Runtime 名称，紧接着用同一组序号选择需要覆盖 Runtime 绑定的 Agent。最终计划按对象类型分组，每个 Agent 下列出版本、Runtime 变化和 Skill 数量。能显示颜色的终端用灰色标示跳过、绿色标示升级、紫色标示覆盖。用 `NO_COLOR=1` 输出纯文本。
+Agent 列表同行显示当前 Runtime 名称。用同一组序号选出需要覆盖绑定的 Agent 后，为每个 Agent 单独选择目标 Runtime。只有一个可用候选时直接显示该目标。最终计划列出每个 Agent 的版本、原 Runtime 到目标 Runtime 的变化和 Skill 数量，确认后才写入。能显示颜色的终端会把状态词及其右侧的整行详情一起着色，灰色表示跳过，绿色表示升级，紫色表示覆盖。用 `NO_COLOR=1` 输出纯文本。
 
 核对最终计划，输入 `y` 或 `yes` 后开始写入。回车或输入 `n` 会取消发布。发布回执按名称显示处理结果。运行 `./workbench multica apply --preview` 可以离线查看角色声明和完整 Skill 策略。
 

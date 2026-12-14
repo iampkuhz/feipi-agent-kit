@@ -43,10 +43,13 @@ if command[0] == 'project':
 agents = state['agents']
 workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
 runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
+runtime_profiles = state.get('expected_runtime_profiles', {})
 if command not in (('daemon', 'status'), ('workspace', 'list'), ('workspace', 'get')):
     assert requested_workspace == workspace, (command, requested_workspace, workspace)
     if command == ('runtime', 'list'):
         assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
+    elif command == ('agent', 'update') and '--runtime-id' in args and runtime_profiles:
+        assert profile == runtime_profiles[args[args.index('--runtime-id') + 1]]
     elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad'):
         assert profile in state.get('workspace_read_profiles', [state.get('expected_profile', profile)])
     else:
@@ -108,7 +111,7 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
     if 'custom_args' in options:
         options['custom_args'] = json.loads(options['custom_args'])
     agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
-    if 'runtime_id' in options:
+    if 'runtime_id' in options and not runtime_profiles:
         assert options['runtime_id'] == runtime
     if command[1] == 'create':
         assert 'runtime_id' in options
