@@ -19,12 +19,15 @@ class FixtureOpener:
         url = urlsplit(request.full_url)
         path = Path(os.environ['MULTICA_FIXTURE'])
         state = json.loads(path.read_text())
+        method = request.get_method()
+        if 'admin_requests' in state:
+            state['admin_requests'].append([method, url.path])
+            path.write_text(json.dumps(state), encoding='utf-8')
         assert url.scheme == 'https' and url.hostname == state.get('expected_host', 'multica.invalid')
         assert request.get_header('Authorization') == 'Bearer ' + state.get('expected_token', 'test-admin')
         workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
         assert request.get_header('X-workspace-id') == workspace
         runtime = state.get('expected_runtime', RUNTIME)
-        method = request.get_method()
         endpoint = f'/api/runtimes/{runtime}/local-skills'
         if method == 'POST' and url.path == endpoint:
             result = {'id': REQUEST, 'runtime_id': runtime, 'status': 'pending'}

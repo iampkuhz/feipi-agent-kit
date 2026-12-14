@@ -55,8 +55,9 @@ if command == ('daemon', 'status'):
 elif command == ('workspace', 'list'):
     response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
 elif command == ('runtime', 'list'):
-    response = [{'id': runtime, 'provider': 'codex', 'runtime_mode': 'local',
-                 'workspace_id': workspace, 'status': 'online'}]
+    response = state.get('runtime_rows', [{'id': runtime, 'name': 'Codex', 'provider': 'codex',
+                                           'runtime_mode': 'local', 'workspace_id': workspace,
+                                           'status': 'online'}])
 elif command == ('skill', 'list'):
     response = [{key: row[key] for key in ('id', 'name', 'updated_at')} for row in state['skills'].values()]
 elif command == ('skill', 'get'):
@@ -97,7 +98,8 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
         options['custom_args'] = json.loads(options['custom_args'])
     agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
     if command[1] == 'create':
-        agents[agent_id] = {'id': agent_id, 'workspace_id': workspace, 'runtime_id': runtime}
+        assert options.get('runtime_id') == runtime
+        agents[agent_id] = {'id': agent_id, 'workspace_id': workspace}
     agents[agent_id].update(options)
     state['writes'].append([command[1], agent_id])
     response = agents[agent_id]
