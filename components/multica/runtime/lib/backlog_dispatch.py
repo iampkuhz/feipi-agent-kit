@@ -15,6 +15,7 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS dispatch_attempts (
     version TEXT NOT NULL, attempt INTEGER NOT NULL, marker TEXT NOT NULL UNIQUE,
     expected_revision INTEGER NOT NULL, prepared_at TEXT NOT NULL, status TEXT NOT NULL,
     next_attempt_at TEXT, run_id TEXT, reason TEXT, owner TEXT NOT NULL,
+    intent_json TEXT, replay_used INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (workspace_id, project_id, issue_id, version, attempt)
 )'''
 SCOPE = 'workspace_id = ? AND project_id = ?'
@@ -24,7 +25,8 @@ def local_rows(project, db):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE name = 'dispatch_attempts'").fetchone():
         return []
     db.row_factory = sqlite3.Row
-    return [dict(row) for row in db.execute(f'''SELECT * FROM dispatch_attempts
+    return [{key: row[key] for key in row.keys() if key != 'intent_json'}
+            for row in db.execute(f'''SELECT * FROM dispatch_attempts
         WHERE {SCOPE} ORDER BY prepared_at, marker''', (project.workspace_id, project.project_id))]
 
 
@@ -35,13 +37,21 @@ class Dispatch:
         self.db = db
         self.clock = clock
         self.scope = project.workspace_id, project.project_id
+        self.replayable = set()
         db.row_factory = sqlite3.Row
-        db.execute(SCHEMA)
+        with db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute(SCHEMA)
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(dispatch_attempts)')}
+            if 'intent_json' not in columns:
+                db.execute('ALTER TABLE dispatch_attempts ADD COLUMN intent_json TEXT')
+            if 'replay_used' not in columns:
+                db.execute('ALTER TABLE dispatch_attempts ADD COLUMN replay_used INTEGER NOT NULL DEFAULT 0')
 
     def call(self, issue_id, *args, payload=None):
         try:
             row = run_json([*self.platform.command, 'issue', 'backlog-take', issue_id, *args, '--output', 'json'],
-                           data=None if payload is None else json.dumps(payload))
+                           data=payload)
             if not isinstance(row, dict) or row.get('protocol') != PROTOCOL:
                 return {}
             return row
@@ -52,20 +62,31 @@ class Dispatch:
         pending = self.db.execute(f'''SELECT * FROM dispatch_attempts
             WHERE {SCOPE} AND status = 'pending' ORDER BY prepared_at, marker''', self.scope).fetchall()
         for row in pending:
-            issue_id = row['issue_id']
-            if not self.project.issue_ids or issue_id in self.project.issue_ids:
-                result = self.call(issue_id, '--marker', row['marker'])
-                if result.get('result') != 'dispatched':
-                    intent = Intent(issue_id, row['marker'], row['version'], row['expected_revision'], row['prepared_at'])
-                    status, run_id, _ = inspect(self.project, self.platform, intent)
-                    if run_id:
-                        result = {'result': 'dispatched', 'issue_id': issue_id, 'marker': row['marker'], 'run_id': run_id}
-                    else:
-                        with self.db:
-                            self.db.execute('''UPDATE dispatch_attempts SET reason=?
-                                WHERE marker=? AND status='pending' AND reason IS NOT ?''',
-                                            (status, row['marker'], status))
-                self.finish(issue_id, row['marker'], row['attempt'], result, recovery=True)
+            issue_id, marker = row['issue_id'], row['marker']
+            if self.project.issue_ids and issue_id not in self.project.issue_ids:
+                continue
+            result = self.call(issue_id, '--marker', marker)
+            if result.get('result') == 'dispatched':
+                self.finish(issue_id, marker, row['attempt'], result, recovery=True)
+                continue
+            intent = Intent(issue_id, marker, row['version'], row['expected_revision'], row['prepared_at'])
+            status, run_id, evidence = inspect(self.project, self.platform, intent)
+            if run_id:
+                self.finish(issue_id, marker, row['attempt'],
+                            {'result': 'dispatched', 'issue_id': issue_id, 'marker': marker, 'run_id': run_id},
+                            recovery=True)
+                continue
+            if (result.get('result') == 'unknown' and result.get('reason') == 'receipt_missing'
+                    and status == 'outcome_unknown' and not evidence['matching_runs']):
+                if row['replay_used']:
+                    status = 'replay_limit_reached'
+                elif row['intent_json'] is None:
+                    status = 'original_intent_unavailable'
+                else:
+                    self.replayable.add(marker)
+            with self.db:
+                self.db.execute('''UPDATE dispatch_attempts SET reason=?
+                    WHERE marker=? AND status='pending' AND reason IS NOT ?''', (status, marker, status))
 
     def finish(self, issue_id, marker, attempt, result, *, recovery=False):
         outcome = result.get('result')
@@ -91,8 +112,10 @@ class Dispatch:
         else:
             status = 'pending'
         with self.db:
+            # 领取同键补送后，只有找到成功回执才能确定原操作的结果。
             self.db.execute('''UPDATE dispatch_attempts SET status=?, next_attempt_at=?, run_id=?, reason=?
-                WHERE marker=? AND status='pending' ''', (status, retry_at, run, reason, marker))
+                WHERE marker=? AND status='pending' AND (replay_used=0 OR ? IS NOT NULL)''',
+                            (status, retry_at, run, reason, marker, run))
 
     def take(self, issue, version):
         issue_id = issue['id']
@@ -103,32 +126,52 @@ class Dispatch:
             raise CommandError('工单读回缺少有效版本')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
-            prepared_at = self.clock().isoformat()
-            if self.db.execute(f'''SELECT 1 FROM dispatch_attempts WHERE {SCOPE}
-                AND issue_id=? AND status='pending' ''', (*self.scope, issue_id)).fetchone():
-                return 'skipped'
-            last = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
-                AND issue_id=? AND version=? ORDER BY attempt DESC LIMIT 1''',
-                                   (*self.scope, issue_id, version)).fetchone()
-            if last and last['status'] == 'retry_due' and last['attempt'] > len(self.project.retry_delays):
-                self.db.execute('''UPDATE dispatch_attempts SET status='exhausted', next_attempt_at=NULL
-                    WHERE marker=?''', (last['marker'],))
-                return 'skipped'
-            if last and (last['status'] != 'retry_due' or last['next_attempt_at'] > prepared_at):
-                return 'skipped'
-            attempt = last['attempt'] + 1 if last else 1
-            marker = 'kit-backlog-v1:' + uuid4().hex
-            self.db.execute('''INSERT INTO dispatch_attempts VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', NULL, NULL, ?, ?)''',
-                            (*self.scope, issue_id, version, attempt, marker, revision, prepared_at,
-                             'receipt_unavailable', self.project.owner))
+            pending = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
+                AND issue_id=? AND status='pending' ''', (*self.scope, issue_id)).fetchone()
+            if pending:
+                marker, attempt, payload = pending['marker'], pending['attempt'], pending['intent_json']
+                if (marker not in self.replayable or pending['replay_used'] or pending['version'] != version
+                        or payload != self.payload(issue, marker)):
+                    return 'skipped'
+                self.db.execute('UPDATE dispatch_attempts SET replay_used=1 WHERE marker=?', (marker,))
+            else:
+                claim = self.prepare(issue, version)
+                if claim is None:
+                    return 'skipped'
+                marker, attempt, payload = claim
+        result = self.call(issue_id, '--submit', payload=payload)
+        self.finish(issue_id, marker, attempt, result, recovery=pending is not None)
+        return 'replayed' if pending else 'attempted'
+
+    def prepare(self, issue, version):
+        issue_id = issue['id']
+        prepared_at = self.clock().isoformat()
+        last = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
+            AND issue_id=? AND version=? ORDER BY attempt DESC LIMIT 1''',
+                               (*self.scope, issue_id, version)).fetchone()
+        if last and last['status'] == 'retry_due' and last['attempt'] > len(self.project.retry_delays):
+            self.db.execute('''UPDATE dispatch_attempts SET status='exhausted', next_attempt_at=NULL
+                WHERE marker=?''', (last['marker'],))
+            return None
+        if last and (last['status'] != 'retry_due' or last['next_attempt_at'] > prepared_at):
+            return None
+        attempt = last['attempt'] + 1 if last else 1
+        marker = 'kit-backlog-v1:' + uuid4().hex
+        payload = self.payload(issue, marker)
+        self.db.execute('''INSERT INTO dispatch_attempts (
+            workspace_id, project_id, issue_id, version, attempt, marker, expected_revision,
+            prepared_at, status, reason, owner, intent_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)''',
+                        (*self.scope, issue_id, version, attempt, marker, issue['revision'], prepared_at,
+                         'receipt_unavailable', self.project.owner, payload))
+        return marker, attempt, payload
+
+    def payload(self, issue, marker):
         meta = issue['metadata']
-        payload = {
-            'marker': marker, 'expected_revision': revision, 'project_id': self.project.project_id,
+        return json.dumps({
+            'marker': marker, 'expected_revision': issue['revision'], 'project_id': self.project.project_id,
             'workflow_id': self.project.workflow_id, 'analyst_id': self.project.analyst_id,
             'marker_key': self.project.marker_key, 'rule': meta['kit.backlog.rule'],
             'source': meta['kit.backlog.source'], 'evidence': meta['kit.backlog.evidence'],
             'timezone': self.project.zone.key,
-        }
-        result = self.call(issue_id, '--submit', payload=payload)
-        self.finish(issue_id, marker, attempt, result)
-        return 'attempted'
+        }, sort_keys=True)

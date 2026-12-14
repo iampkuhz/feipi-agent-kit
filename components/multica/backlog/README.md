@@ -21,7 +21,7 @@
 
 ## 启停和记录
 
-负责人将 `enabled` 改为 `true` 后，可手动执行一轮。默认每轮最多登记或尝试 5 张符合准入条件的卡，重试计入名额，跳过不计。`batch_limit` 可调。`--at` 可传带时区的 ISO 8601 时间，供隔离验收复验跨日和退避边界。具名 `cli_profile` 以原生 `--profile` 用于扫描、回执和派发。省略时沿用 CLI 默认，自动派发必须具名。调度进程须运行在该 profile 的授权成员环境中。 [CLI profile](https://multica.ai/docs/cli#profiles-and-configuration)
+负责人将 `enabled` 改为 `true` 后，可手动执行一轮。只读候选、新派发尝试、到期业务重试和同键补送共享 `batch_limit` 名额，默认每轮 5 张。跳过的卡和已有回执的读回不占名额。`--at` 可传带时区的 ISO 8601 时间，供隔离验收复验跨日和退避边界。具名 `cli_profile` 以原生 `--profile` 用于扫描、回执和派发。省略时沿用 CLI 默认，自动派发必须具名。调度进程须运行在该 profile 的授权成员环境中。 [CLI profile](https://multica.ai/docs/cli#profiles-and-configuration)
 
 ```bash
 ./workbench multica backlog scan --config /path/to/project.json
@@ -44,7 +44,9 @@ Kit Cloud 接通自动换列需要实际服务端提供原子操作。它在提�
 
 启用前用逐卡授权的隔离样本验证最后一次读取后的人工启动、Wakeup、待启动或延迟 Run、依赖重新打开和撤权。每组对照须读回没有新增业务 Run，人工换列时保留人工结果。适配由服务端在同一事务完成校验、换列和写入原生 Run 回执，按目标工单和操作标记查回。`dispatch_enabled` 默认关闭。只有配置开启且目标卡的原生能力查询成功时才会领取和提交，当前 Kit Cloud 使用只读入口。
 
-派发前 SQLite 原子登记工作区、项目、工单、有效版本和唯一操作标记。`records --attempts` 可读回状态、Run ID、尝试次数和下次时间。每轮先核对已有待定回执，再从 Backlog 发现新卡。断线、意外退出及未确认结果保留为 `pending`，后续只查询同一操作标记。服务端明确拒绝的尝试记为 `rejected`，相关资格或有效版本变化后再评估。只有服务端确认事务已回滚且故障可恢复，才安排下一轮到期重试。默认 `retry_delays_minutes` 为 `[15, 60]`，总尝试数为退避项数加一，最后一次仍失败记为 `exhausted`。
+派发前 SQLite 原子登记工作区、项目、工单、有效版本、唯一操作标记和原始提交内容。`records --attempts` 可读回状态、Run ID、尝试序号、下次时间及同键补送是否已领取（`replay_used`）。每轮先核对待定回执。找到原始 Run 后直接绑定。原生接口明确返回 `receipt_missing`，且工单状态、版本、时间线、Run 和当前准入全部核对通过时，才可用原标记、原提交内容补送一次。扫描输出以 `new_replays` 单独计数，原业务尝试序号保持不变。
+
+回执或资格仍有疑问时保留 `pending`。补送额度用完或历史领取缺少原始提交内容时，之后只读回原回执，由项目负责人核对停点。服务端明确拒绝的首次提交记为 `rejected`，相关资格或有效版本变化后再评估。只有服务端确认首次提交事务已回滚且故障可恢复，才安排下一轮到期业务重试。默认 `retry_delays_minutes` 为 `[15, 60]`，总业务尝试数为退避项数加一，最后一次仍失败记为 `exhausted`。
 
 ### 核对已知派发意图
 

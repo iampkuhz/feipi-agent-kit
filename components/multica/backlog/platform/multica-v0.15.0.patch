@@ -337,16 +337,18 @@ index 0000000000000000000000000000000000000000..7a9d7e19d071b0dbc3e6d8cb0537edd3
 +) SELECT id FROM matches WHERE (SELECT count(*) FROM matches)=1`
 diff --git a/server/internal/handler/issue_backlog_take_test.go b/server/internal/handler/issue_backlog_take_test.go
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd2d7c6839d4eeb86d41f76db9e304f7b2983b30
+index 0000000000000000000000000000000000000000..6ca2fa509dd219e180023c6e86a7c78cf533e6f5
 --- /dev/null
 +++ b/server/internal/handler/issue_backlog_take_test.go
-@@ -0,0 +1,335 @@
+@@ -0,0 +1,439 @@
 +package handler
 +
 +import (
++	"bytes"
 +	"context"
 +	"encoding/json"
 +	"fmt"
++	"io"
 +	"net/http"
 +	"net/http/httptest"
 +	"os"
@@ -564,6 +566,13 @@ index 0000000000000000000000000000000000000000..bd2d7c6839d4eeb86d41f76db9e304f7
 +}
 +
 +func TestBacklogTakeTimer(t *testing.T) {
++	for _, scenario := range []string{"after_commit", "before_handler", "manual_move", "revoke_during_replay"} {
++		t.Run(scenario, func(t *testing.T) { testBacklogTakeTimer(t, scenario) })
++	}
++}
++
++func testBacklogTakeTimer(t *testing.T, scenario string) {
++	t.Helper()
 +	workbench, native := os.Getenv("KIT_TEST_WORKBENCH"), os.Getenv("KIT_TEST_MULTICA")
 +	if workbench == "" || native == "" {
 +		t.Skip("set KIT_TEST_WORKBENCH and KIT_TEST_MULTICA to run the isolated timer")
@@ -596,15 +605,37 @@ index 0000000000000000000000000000000000000000..bd2d7c6839d4eeb86d41f76db9e304f7
 +	router.Get("/api/issues", testHandler.ListIssues)
 +	router.Get("/api/issues/{id}", testHandler.GetIssue)
 +	router.Get("/api/issues/{id}/task-runs", testHandler.ListTasksByIssue)
++	router.Get("/api/issues/{id}/timeline", testHandler.ListTimeline)
 +	router.Get("/api/issues/{id}/backlog-take", testHandler.IssueBacklogTake)
-+	var posted atomic.Bool
++	var posts atomic.Int32
++	submitted := make(chan []byte, 2)
 +	router.Post("/api/issues/{id}/backlog-take", func(w http.ResponseWriter, r *http.Request) {
-+		if !posted.Swap(true) {
-+			rec := httptest.NewRecorder()
-+			testHandler.IssueBacklogTake(rec, r)
-+			// Commit through the real handler, then discard the HTTP acknowledgement.
++		body, err := io.ReadAll(r.Body)
++		if err != nil {
++			http.Error(w, err.Error(), http.StatusBadRequest)
++			return
++		}
++		_ = r.Body.Close()
++		r.Body = io.NopCloser(bytes.NewReader(body))
++		n := posts.Add(1)
++		if n <= 2 {
++			submitted <- body
++		}
++		if n == 1 {
++			if scenario == "after_commit" {
++				rec := httptest.NewRecorder()
++				testHandler.IssueBacklogTake(rec, r)
++			}
 +			http.Error(w, "fixture withheld acknowledgement", http.StatusServiceUnavailable)
 +			return
++		}
++		if scenario == "revoke_during_replay" && n == 2 {
++			if _, err := testPool.Exec(r.Context(), `UPDATE issue
++				SET metadata=metadata || '{"kit.backlog.approved":false}' WHERE id=$1`, eligible); err != nil {
++				t.Errorf("revoke approval: %v", err)
++				http.Error(w, "fixture failed to revoke approval", http.StatusInternalServerError)
++				return
++			}
 +		}
 +		testHandler.IssueBacklogTake(w, r)
 +	})
@@ -632,12 +663,15 @@ index 0000000000000000000000000000000000000000..bd2d7c6839d4eeb86d41f76db9e304f7
 +		"owner": "isolated member", "marker_key": req.MarkerKey, "state_file": "dispatch.sqlite3",
 +		"rules": map[string]any{"fixture": map[string]string{"source": "fixture", "evidence": "v1"}}}
 +	write(config, projectSettings)
-+	run := func(args ...string) string {
-+		t.Helper()
++	command := func(args ...string) *exec.Cmd {
 +		cmd := exec.Command(workbench, append([]string{"multica", "backlog"}, args...)...)
 +		cmd.Dir = scratch
 +		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + scratch, "MULTICA_CLI_PATH=" + native}
-+		out, err := cmd.CombinedOutput()
++		return cmd
++	}
++	run := func(args ...string) string {
++		t.Helper()
++		out, err := command(args...).CombinedOutput()
 +		if err != nil {
 +			t.Fatalf("CLI error: %v: %s", err, out)
 +		}
@@ -649,24 +683,94 @@ index 0000000000000000000000000000000000000000..bd2d7c6839d4eeb86d41f76db9e304f7
 +	<-time.NewTimer(time.Second).C
 +	fired := time.Now().UTC()
 +	t.Logf("timer_fired=%s first=%s", fired.Format(time.RFC3339Nano), run("scan", "--config", config))
-+	if first := run("records", "--config", config, "--attempts"); !strings.Contains(first, `"status": "pending"`) {
-+		t.Fatalf("lost HTTP reply did not leave an unconfirmed intent: %s", first)
++	attempt := func() map[string]any {
++		t.Helper()
++		var rows []map[string]any
++		out := run("records", "--config", config, "--attempts")
++		if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 1 {
++			t.Fatalf("expected one attempt: %s (%v)", out, err)
++		}
++		return rows[0]
 +	}
-+	t.Logf("restart=%s", run("scan", "--config", config))
-+	var rows []map[string]any
-+	out := run("records", "--config", config, "--attempts")
-+	if err := json.Unmarshal([]byte(out), &rows); err != nil || len(rows) != 1 || rows[0]["status"] != "dispatched" {
-+		t.Fatalf("expected one recovered dispatch: %s (%v)", out, err)
++	before := attempt()
++	if before["status"] != "pending" || posts.Load() != 1 {
++		t.Fatalf("expected one unconfirmed submission: %v, posts=%d", before, posts.Load())
 +	}
-+	t.Logf("recovered=%s", out)
++	if scenario != "after_commit" &&
++		dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", eligible) != 0 {
++		t.Fatal("interrupting before the native handler must leave zero runs")
++	}
++	if scenario == "manual_move" {
++		dbfx.Exec(t, "UPDATE issue SET status='blocked', revision=revision+1 WHERE id=$1", eligible)
++	}
++	if scenario == "before_handler" {
++		// Both processes recover against the same SQLite file and the same server.
++		first, second := command("scan", "--config", config), command("scan", "--config", config)
++		firstOutput, secondOutput := new(bytes.Buffer), new(bytes.Buffer)
++		first.Stdout, first.Stderr = firstOutput, firstOutput
++		second.Stdout, second.Stderr = secondOutput, secondOutput
++		if err := first.Start(); err != nil {
++			t.Fatal(err)
++		}
++		if err := second.Start(); err != nil {
++			_ = first.Wait()
++			t.Fatal(err)
++		}
++		err1, err2 := first.Wait(), second.Wait()
++		if err1 != nil || err2 != nil {
++			t.Fatalf("concurrent restart: %v %s / %v %s", err1, firstOutput, err2, secondOutput)
++		}
++		t.Logf("concurrent restarts: %s / %s", firstOutput, secondOutput)
++	} else {
++		t.Logf("restart=%s", run("scan", "--config", config))
++	}
++	t.Logf("scheduled again=%s", run("scan", "--config", config))
++	after := attempt()
++	wantPosts := int32(1)
++	if scenario == "before_handler" || scenario == "revoke_during_replay" {
++		wantPosts = 2
++	}
++	if posts.Load() != wantPosts || after["attempt"] != before["attempt"] ||
++		after["marker"] != before["marker"] || after["version"] != before["version"] {
++		t.Fatalf("unexpected recovery: posts=%d, before=%v, after=%v", posts.Load(), before, after)
++	}
++	if wantPosts == 2 {
++		first, replay := <-submitted, <-submitted
++		if !bytes.Equal(first, replay) {
++			t.Fatalf("replay changed the original payload: %s / %s", first, replay)
++		}
++	}
++	wantColumn, wantRuns, wantState := "todo", 1, "dispatched"
++	switch scenario {
++	case "manual_move":
++		wantColumn, wantRuns, wantState = "blocked", 0, "pending"
++	case "revoke_during_replay":
++		wantColumn, wantRuns, wantState = "backlog", 0, "pending"
++		var approved bool
++		dbfx.QueryRow(t, "SELECT (metadata->>'kit.backlog.approved')::boolean FROM issue WHERE id=$1", eligible).Scan(&approved)
++		if approved {
++			t.Fatal("human revocation was lost")
++		}
++	}
++	if after["status"] != wantState {
++		t.Fatalf("recovered status should be %s: %v", wantState, after)
++	}
++	t.Logf("recovered posts=%d attempt=%v", posts.Load(), after)
 +	for _, id := range []string{eligible, unmarked, unapproved, delayed, active} {
 +		var column string
 +		dbfx.QueryRow(t, "SELECT status FROM issue WHERE id=$1", id).Scan(&column)
 +		count := dbfx.Count(t, "SELECT count(*) FROM agent_task_queue WHERE issue_id=$1", id)
 +		t.Logf("issue=%s column=%s runs=%d", id, column, count)
 +		if id == eligible {
-+			if column != "todo" || count != 1 {
-+				t.Fatal("timer did not produce exactly one Todo run")
++			if column != wantColumn || count != wantRuns {
++				t.Fatalf("expected %s with %d runs, got %s with %d", wantColumn, wantRuns, column, count)
++			}
++			if wantRuns == 1 {
++				var runID string
++				dbfx.QueryRow(t, "SELECT id FROM agent_task_queue WHERE issue_id=$1 AND workflow_step='todo'", id).Scan(&runID)
++				if after["run_id"] != runID || runID == "" {
++					t.Fatalf("expected the exact native Todo run %s, got %v", runID, after["run_id"])
++				}
 +			}
 +		} else if column != "backlog" || (id == active && count != 1) || (id != active && count != 0) {
 +			t.Fatal("guarded control was modified")

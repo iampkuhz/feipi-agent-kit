@@ -1,9 +1,11 @@
 """经 workbench 验证扫描、分页和跨进程记录。"""
+from contextlib import closing
 from copy import deepcopy
 import json
 import os
 from pathlib import Path
 import shutil
+import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -107,6 +109,10 @@ class BacklogTest(unittest.TestCase):
         self.settings.update(enabled=True, dispatch_enabled=True, cli_profile='backlog-sandbox')
         self.fixture.update(profile='backlog-sandbox', dispatch=mode, issues=[issue(1, revision=1)])
 
+    def submissions(self):
+        log = self.directory / 'submissions.jsonl'
+        return [json.loads(line) for line in log.read_text(encoding='utf-8').splitlines()]
+
     def test_named_profile_for_scanning_and_manual_reconciliation(self):
         self.settings.update(enabled=True, cli_profile='review-profile')
         self.fixture['profile'] = 'review-profile'
@@ -134,6 +140,97 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(confirmed['status'], 'dispatched')
         self.assertEqual(confirmed['run_id'], '00000000-0000-0000-0000-000000000081')
         self.assertEqual(confirmed['marker'], pending['marker'])
+        self.assertEqual(len(self.submissions()), 1)
+
+    def test_absent_receipt_replays_original_intent_after_restart(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.assertEqual(self.scan()['new_attempts'], 1)
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual(pending['status'], 'pending')
+        self.fixture['dispatch'] = 'success'
+        result = self.scan('2026-12-14T16:15:00Z')
+        row, = self.cli('records', '--attempts')
+        self.assertEqual((row['status'], row['attempt'], row['marker']), ('dispatched', 1, pending['marker']))
+        self.assertEqual((result['new_attempts'], result['new_replays']), (0, 1))
+        first, replay = self.submissions()
+        self.assertEqual(first, replay)
+
+    def test_parallel_replay_is_spent_once_even_if_reply_is_unknown(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.assertEqual(self.scan()['new_attempts'], 1)
+        command = self.command('scan', '--at', '2026-12-14T16:15:00Z')
+        with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              text=True) as first:
+            with subprocess.Popen(command, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                  text=True) as second:
+                results = []
+                for process in (first, second):
+                    output, error = process.communicate(timeout=20)
+                    self.assertEqual(process.returncode, 0, error)
+                    results.append(json.loads(output))
+        self.assertEqual(sum(result['new_replays'] for result in results), 1)
+        self.assertEqual(self.scan('2026-12-14T17:15:00Z')['new_replays'], 0)
+        row, = self.cli('records', '--attempts')
+        self.assertEqual((row['attempt'], row['status'], row['reason']), (1, 'pending', 'replay_limit_reached'))
+        first, replay = self.submissions()
+        self.assertEqual(first, replay)
+
+    def test_repeat_eligibility_checks_before_replay(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.scan()
+        original = self.fixture['issues'][0]
+        self.fixture['dispatch'] = 'success'
+        for changes in [
+            {'revision': 2},
+            {'status': 'todo'},
+            {'metadata': dict(original['metadata'], **{'kit.backlog.approved': False})},
+            {'blocked_count': 1},
+        ]:
+            with self.subTest(changes=changes):
+                self.fixture['issues'] = [dict(original, **changes)]
+                self.assertEqual(self.scan()['new_replays'], 0)
+        self.fixture['issues'] = [original]
+        self.fixture['fail_runs'] = original['id']
+        self.assertEqual(self.scan()['new_replays'], 0)
+        row, = self.cli('records', '--attempts')
+        self.assertEqual((row['status'], row['reason'], row['replay_used']), ('pending', 'read_unavailable', 0))
+        self.assertEqual(len(self.submissions()), 1)
+
+    def test_legacy_pending_claim_without_saved_payload_is_receipt_only(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.scan()
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('ALTER TABLE dispatch_attempts DROP COLUMN intent_json')
+            db.execute('ALTER TABLE dispatch_attempts DROP COLUMN replay_used')
+        self.fixture['dispatch'] = 'success'
+        self.assertEqual(self.scan()['new_replays'], 0)
+        row, = self.cli('records', '--attempts')
+        self.assertEqual((row['status'], row['reason']), ('pending', 'original_intent_unavailable'))
+        self.assertEqual(len(self.submissions()), 1)
+
+    def test_mixed_batch_limit_covers_read_only_and_dispatch(self):
+        self.enable_dispatch('success')
+        self.fixture['issues'] = [issue(number, revision=1) for number in range(1, 7)]
+        self.fixture['unavailable'] = [self.fixture['issues'][0]['id']]
+        first = self.scan()
+        second = self.scan()
+        self.assertEqual((first['new_candidates'], first['new_attempts']), (1, 4))
+        self.assertEqual((second['new_candidates'], second['new_attempts']), (0, 1))
+
+    def test_replay_uses_a_batch_slot(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.scan()
+        self.settings['batch_limit'] = 2
+        self.fixture['issues'].extend(issue(number, revision=1) for number in (2, 3))
+        self.fixture['dispatch'] = 'success'
+        result = self.scan()
+        self.assertEqual((result['new_replays'], result['new_attempts']), (1, 1))
+        self.assertEqual(self.scan()['new_attempts'], 1)
 
     def test_parallel_scans_claim_one_attempt(self):
         self.enable_dispatch('success')

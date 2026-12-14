@@ -51,6 +51,8 @@ elif args[:2] == ['issue', 'backlog-take'] and 'dispatch' in fixture:
     receipt_file = Path(os.environ['BACKLOG_TEST_FIXTURE']).with_name('native-receipt.json')
     if args[3:] == ['--submit']:
         intent = json.load(sys.stdin)
+        with receipt_file.with_name('submissions.jsonl').open('a', encoding='utf-8') as log:
+            log.write(json.dumps(intent) + '\n')
         assert intent['expected_revision'] == 1 and intent['project_id'] == fixture['project_id']
         mode = fixture['dispatch']
         if mode in ('lost', 'success'):
@@ -67,7 +69,11 @@ elif args[:2] == ['issue', 'backlog-take'] and 'dispatch' in fixture:
         result = json.loads(receipt_file.read_text(encoding='utf-8')) if receipt_file.exists() else {}
         if result.get('marker') != args[4]:
             result = {'protocol': protocol, 'result': 'unknown'}
+            if fixture.get('receipt_missing'):
+                result['reason'] = 'receipt_missing'
     else:
+        if args[2] in fixture.get('unavailable', []):
+            sys.exit(1)
         result = {'protocol': protocol, 'result': 'ready'}
 else:
     sys.exit('只读替身拒绝未知命令')

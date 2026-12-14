@@ -229,6 +229,7 @@ def scan(project, clock):
         if dispatch:
             dispatch.recover()
             result['new_attempts'] = 0
+            result['new_replays'] = 0
         for issue_id in platform.issues():
             issue = platform.read('issue', 'get', issue_id)
             require(issue['id'] == issue_id and issue['workspace_id'] == project.workspace_id,
@@ -237,29 +238,25 @@ def scan(project, clock):
                     or issue['metadata'].get(project.marker_key) is not True):
                 continue
             version, reason, evidence = classify(issue, project, platform, workflow_matches, today)
-            if dispatch and reason == WRITE_GATE:
-                outcome = dispatch.take(issue, version)
-                if outcome != 'unavailable':
-                    result['write_gate'] = PROTOCOL
-                if outcome == 'attempted':
+            outcome = dispatch.take(issue, version) if dispatch and reason == WRITE_GATE else 'unavailable'
+            if outcome != 'unavailable':
+                result['write_gate'] = PROTOCOL
+                if outcome in ('attempted', 'replayed'):
                     result['status'] = 'dispatch_checked'
-                    result['new_attempts'] += 1
-                    if result['new_attempts'] == project.batch_limit:
-                        break
-                if outcome != 'unavailable':
-                    continue
-            with db:
-                written = db.execute('''INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT (workspace_id, project_id, issue_id, version, reason) DO NOTHING''',
-                    (project.workspace_id, project.project_id, issue_id, version, reason, project.owner,
-                     now.isoformat(), RECOVERY[reason], canonical(evidence))).rowcount
-            if written:
-                reasons = result['new_records']
-                reasons[reason] = reasons.get(reason, 0) + 1
-                if reason == WRITE_GATE:
-                    result['new_candidates'] += 1
-                    if result['new_candidates'] + result.get('new_attempts', 0) >= project.batch_limit:
-                        break
+                    result['new_attempts' if outcome == 'attempted' else 'new_replays'] += 1
+            else:
+                with db:
+                    written = db.execute('''INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        ON CONFLICT (workspace_id, project_id, issue_id, version, reason) DO NOTHING''',
+                        (project.workspace_id, project.project_id, issue_id, version, reason, project.owner,
+                         now.isoformat(), RECOVERY[reason], canonical(evidence))).rowcount
+                if written:
+                    reasons = result['new_records']
+                    reasons[reason] = reasons.get(reason, 0) + 1
+                    if reason == WRITE_GATE:
+                        result['new_candidates'] += 1
+            if sum(result.get(key, 0) for key in ('new_candidates', 'new_attempts', 'new_replays')) >= project.batch_limit:
+                break
     return result
 
 
