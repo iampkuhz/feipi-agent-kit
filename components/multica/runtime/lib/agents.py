@@ -51,6 +51,15 @@ def confirm_agents(client, roles):
     return selected
 
 
+def recheck_agents(client, roles, confirmed):
+    identity_fields = ('id', 'name', 'runtime_id', 'archived_at', 'updated_at')
+    current = find_agents(client, roles)
+    for key, row in current.items():
+        if any((row or {}).get(field) != (confirmed[key] or {}).get(field) for field in identity_fields):
+            raise CommandError(f'Agent 在确认后发生变化，请重新运行 apply：{roles[key]["name"]}')
+    return current
+
+
 def named_ids(rows, names, label):
     if any(not isinstance(name, str) or not name for name in names):
         raise CommandError(f'{label}须使用非空名称')
@@ -145,11 +154,7 @@ def skill_bindings_match(attached, desired_ids):
 
 
 def apply_agents(client, roles, confirmed, runtime_skills, skills):
-    identity_fields = ('id', 'name', 'runtime_id', 'archived_at', 'updated_at')
-    current = find_agents(client, roles)
-    for key, row in current.items():
-        if any((row or {}).get(field) != (confirmed[key] or {}).get(field) for field in identity_fields):
-            raise CommandError(f'Agent 在确认后发生变化，请重新运行 apply：{roles[key]["name"]}')
+    current = recheck_agents(client, roles, confirmed)
     servers = client('workspace', 'mcp', 'list') if any('mcp_servers' in row for row in roles.values()) else []
     plan = []
     for key, desired in roles.items():

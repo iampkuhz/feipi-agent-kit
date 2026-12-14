@@ -539,6 +539,11 @@ class MulticaCase(unittest.TestCase):
                                (AGENT, GENERAL_EXECUTOR.lower())):
             initial['agents'][agent_id] = {'id': agent_id, 'name': name, 'workspace_id': WORKSPACE,
                                            'runtime_id': SECOND_RUNTIME, 'instructions': '原有配置'}
+        for agent_id, skill, version in ((analyst_id, ROLE_MODES['feitato-analyst'], 999),
+                                         (coordinator_id, ROLE_MODES['feitato-coordinator'], 1)):
+            initial['skills'][skill] = {'id': skill, 'name': skill, 'workspace_id': WORKSPACE, 'updated_at': '1',
+                                        'files': [{'path': 'agents/openai.yaml', 'content': f'version: {version}\n'}]}
+            initial['agents'][agent_id]['skills'] = [{'id': skill, 'enabled': True}]
         self.save(initial)
         output = self.apply('apply', stdin='\nn\nYES\n').stdout
         self.assertEqual(output.count('替换配置？[y/N]'), 3)
@@ -549,6 +554,8 @@ class MulticaCase(unittest.TestCase):
         saved = self.state()
         for agent_id in (analyst_id, coordinator_id):
             self.assertEqual(saved['agents'][agent_id], initial['agents'][agent_id])
+        for skill in initial['skills']:
+            self.assertEqual(saved['skills'][skill], initial['skills'][skill])
         self.assertEqual(len(saved['agents']), 5)
         self.assertEqual(saved['agents'][AGENT]['name'], GENERAL_EXECUTOR)
         self.assertEqual(saved['agents'][AGENT]['runtime_id'], RUNTIME)
@@ -556,6 +563,17 @@ class MulticaCase(unittest.TestCase):
         self.assertIn(['update', AGENT], saved['writes'])
         self.assertFalse(saved['squads'])
         self.assertFalse(saved['workflows'])
+
+    def test_apply_rechecks_confirmed_agents_before_workspace_writes(self):
+        initial = self.state()
+        initial['agents'][AGENT] = {'id': AGENT, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE,
+                                    'runtime_id': RUNTIME, 'instructions': '原有配置', 'updated_at': '确认前'}
+        initial['change_agent_during_inventory'] = AGENT
+        self.save(initial)
+        result = self.apply('apply', status=1, stdin='y\n')
+        self.assertIn(f'Agent 在确认后发生变化，请重新运行 apply：{GENERAL_EXECUTOR}', result.stderr)
+        initial['agents'][AGENT]['updated_at'] = '清单查询期间更新'
+        self.assertEqual(self.state(), initial)
 
     def test_apply_restores_an_archived_agent_after_updating_its_configuration(self):
         initial = self.state()
