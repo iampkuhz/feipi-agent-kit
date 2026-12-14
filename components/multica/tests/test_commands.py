@@ -124,7 +124,9 @@ class MulticaCase(unittest.TestCase):
         first = self.state()
         self.assertEqual(len(first['skills']), 54)
         self.assertEqual(len(first['properties']), 3)
-        agents = {agent['name']: agent for agent in first['agents'].values()}
+        workspace_cli = ('multica', '--workspace-id', WORKSPACE)
+        published_agents = json.loads(self.run_cli(*workspace_cli, 'agent', 'list', '--output', 'json').stdout)
+        agents = {agent['name']: agent for agent in published_agents}
         self.assertEqual(len(agents), 5)
         general_id = agents[GENERAL_EXECUTOR]['id']
         squad, = first['squads'].values()
@@ -194,24 +196,63 @@ class MulticaCase(unittest.TestCase):
         self.assertNotIn('feitato-teach-code', verifier)
         self.assertNotIn('feitato-review-code-comments', verifier)
         self.assertIn('principle-guard-the-context-window', analyst & verifier)
-        workflow, = first['workflows'].values()
+        workflow_id, = first['workflows']
+        workflow = json.loads(self.run_cli(*workspace_cli, 'workflow', 'get', workflow_id, '--output', 'json').stdout)
         self.assertNotIn('project_ids', workflow)
         self.assertNotIn(general_id, {(step.get('handler') or {}).get('id') for step in workflow['steps']})
         self.assertTrue(workflow['description'].endswith('\n\n[workbench workflow key: kit-engineering]'))
-        task_skill = next(skill for skill in first['skills'].values()
-                          if skill['name'] == 'feipi-multica-manage-tasks')
-        for status, role in (('todo', 'analyst'), ('in_progress', 'implementer'),
-                             ('in_review', 'verifier'), ('started_2', 'coordinator')):
-            step = next(step for step in workflow['steps'] if step['status_key'] == status)
-            template = f'templates/{role}-handoff.md'
-            self.assertIn(template, {item['path'] for item in task_skill['files']})
-            self.assertIn(template, step['instructions'])
-            self.assertIn('$feipi-multica-manage-tasks', step['instructions'])
-            self.assertIn('回复与发布材料', step['instructions'])
-        review = next(step for step in workflow['steps'] if step['status_key'] == 'in_review')
-        self.assertEqual(review['handler']['id'], agents['Kit Feitato Verifier']['id'])
-        self.assertEqual(review['next_status_key'], 'started_2')
-        merge = next(step for step in workflow['steps'] if step['status_key'] == 'started_2')
+        task_skill = skills['feipi-multica-manage-tasks']
+        task_files = {item['path'] for item in task_skill['files']}
+        steps = {step['status_key']: step for step in workflow['steps']}
+        self.assertEqual(list(steps), ['backlog', 'todo', 'in_progress', 'in_review', 'started_2',
+                                       'blocked', 'done', 'cancelled'])
+        for status, role, next_status, back_status, playbook in (
+            ('todo', 'analyst', 'in_progress', 'backlog', 'investigation'),
+            ('in_progress', 'implementer', 'in_review', 'todo', None),
+            ('in_review', 'verifier', 'started_2', 'in_progress', 'verification'),
+            ('started_2', 'coordinator', 'done', 'in_review', 'shipping'),
+        ):
+            with self.subTest(status=status):
+                step = steps[status]
+                agent = agents[f'Kit Feitato {role.title()}']
+                self.assertEqual(step['handler'], {'type': 'agent', 'id': agent['id']})
+                self.assertEqual((step['next_status_key'], step['back_status_key']), (next_status, back_status))
+                self.assertIn(task_skill['id'], {item['id'] for item in agent['skills'] if item.get('enabled')})
+
+                instructions = step['instructions']
+                skill_call = r'`\$([a-z0-9-]+)`'
+                role_calls = re.findall(skill_call, agent['instructions'])
+                self.assertEqual(role_calls, [WORKER_CONTRACT, ROLE_MODES[f'feitato-{role}']])
+                calls = list(re.finditer(skill_call, instructions))[:3]
+                self.assertEqual([call[1] for call in calls], [*role_calls, task_skill['name']])
+                worker_call, mode_call, task_call = calls
+                worker_read = instructions[worker_call.end():mode_call.start()]
+                mode_read = instructions[mode_call.end():task_call.start()]
+                task_read = instructions[task_call.end():]
+                self.assertRegex(worker_read, r'完整读[^。]*`SKILL\.md`[^。]*`worker\.md`')
+                self.assertRegex(mode_read, r'完整读[^。]*`SKILL\.md`[^。]*完整读命中的 Playbook')
+                if playbook:
+                    route = f'playbooks/{playbook}.md'
+                    self.assertIn(route, mode_read)
+                    self.assertIn(route, {item['path'] for item in skills[role_calls[1]]['files']})
+                else:
+                    self.assertIn('按来件选路', mode_read)
+
+                templates = [f'templates/{role}-handoff.md']
+                if role == 'analyst':
+                    templates.append('templates/task.md')
+                self.assertRegex(task_read, r'完整读[^。]*`SKILL\.md`')
+                for template in templates:
+                    self.assertIn(template, task_files)
+                    self.assertIn(f'`{template}`', task_read)
+                _, publication, handoff = task_read.partition('「回复与发布材料」静默发布并读回')
+                self.assertTrue(publication, status)
+                if role == 'coordinator':
+                    self.assertIn('「核实合入」结卡', handoff)
+                    self.assertIn('按 back_status_key 退回重验', handoff)
+                else:
+                    self.assertIn('「推进与退回」', handoff)
+        merge = steps['started_2']
         self.assertIn('--until-pr checks --mode once', merge['instructions'])
         self.assertIn('原生子任务完成事件', merge['instructions'])
         steady = {**first, 'forbid_skill_details': True, 'forbid_agent_skill_details': True}
