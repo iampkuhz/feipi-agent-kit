@@ -1,4 +1,5 @@
 """Multica 原生命令与显式授权的管理 API。"""
+from collections import Counter
 from dataclasses import dataclass
 import json
 import os
@@ -65,13 +66,13 @@ def daemon_cli(daemon, discovery_cli):
     return discovery_cli
 
 
-def workspace_names(command):
+def workspace_labels(command):
     try:
         rows = run_json([*command, 'workspace', 'list', '--output', 'json'])
     except (ValueError, OSError, subprocess.SubprocessError):
         # 名称只用于展示。可选范围始终以 daemon 报告的 UUID 为准。
         return {}
-    return {row['id']: row.get('name') for row in rows or []}
+    return {row['id']: (row.get('name'), row.get('slug')) for row in rows or []}
 
 
 @dataclass
@@ -80,6 +81,7 @@ class WorkspaceConnection:
     config_path: Path
     profile: str
     name: str | None
+    slug: str | None
     runtime_ids: set[str]
 
 
@@ -87,8 +89,9 @@ def choose_numbered(labels, *, heading, prompt, cancelled):
     if len(labels) == 1:
         return 0
     print(heading)
+    width = len(str(len(labels)))
     for number, label in enumerate(labels, 1):
-        print(f'  {number}. {label}')
+        print(f'  {number:>{width}}. {label}')
     choices = {str(number) for number in range(1, len(labels) + 1)}
     while True:
         try:
@@ -116,20 +119,26 @@ class Multica:
             server = daemon['server_url'].rstrip('/')
             command.extend(('--server-url', server))
             config_dir = root / 'profiles' / profile if profile else root
-            names = workspace_names(command)
+            labels = workspace_labels(command)
             for workspace in daemon['workspaces']:
                 workspace_id = str(UUID(workspace['id']))
+                name, slug = labels.get(workspace_id, (None, None))
                 connection = WorkspaceConnection(
                     [*command, '--workspace-id', workspace_id], config_dir / 'config.json',
-                    profile or 'default', names.get(workspace_id), set(workspace['runtimes']))
+                    profile or 'default', name, slug, set(workspace['runtimes']))
                 workspaces.setdefault((server, workspace_id), []).append(connection)
         if not workspaces:
             raise CommandError('本机正在运行的 Multica daemon 未连接任何工作区')
 
-        labels = []
-        for (_, workspace_id), connections in workspaces.items():
-            name = next((connection.name for connection in connections if connection.name), '工作区名称未取得')
-            labels.append(f'{name}（{workspace_id}）')
+        labels, slugs = [], []
+        for connections in workspaces.values():
+            slug = next((connection.slug for connection in connections if connection.slug), None)
+            name = next((connection.name for connection in connections if connection.name), None)
+            labels.append(name or slug or '工作区名称未取得')
+            slugs.append(slug)
+        totals = Counter(labels)
+        labels = [f'{name}（{slug}）' if totals[name] > 1 and slug and slug != name else name
+                  for name, slug in zip(labels, slugs)]
         options = [f'{label} · CLI profile {", ".join(connection.profile for connection in connections)}'
                    for label, connections in zip(labels, workspaces.values())]
         index = choose_numbered(options, heading='本机已连接多个 Multica 工作区：',
@@ -138,43 +147,71 @@ class Multica:
         self.connections = workspaces[self.server, self.workspace]
         connection = self.connections[0]
         self.use_connection(connection)
+        self.runtime_labels = {}
+        self.runtime_candidates = None
+        self.runtime_lookup_error = None
         print(f'发布工作区：{labels[index]} · CLI profile {connection.profile}', flush=True)
 
     def use_connection(self, connection):
         self.command = connection.command
         self.config_path = connection.config_path
 
-    def choose_runtime(self):
-        runtimes = {}
-        lookup_error = None
+    def load_runtimes(self):
+        if self.runtime_candidates is not None:
+            return
+        candidates, names = {}, {}
         workspace_command = self.command
         for connection in self.connections:
-            if not connection.runtime_ids.difference(runtimes):
+            if not connection.runtime_ids.difference(candidates) and names:
                 continue
             self.command = connection.command
             try:
                 rows = self('runtime', 'list')
             except (ValueError, OSError, subprocess.SubprocessError) as error:
-                lookup_error = error
+                self.runtime_lookup_error = error
                 continue
             for row in rows:
-                if (row['id'] in connection.runtime_ids and row.get('workspace_id') == self.workspace
-                        and row.get('provider') == 'codex' and row.get('runtime_mode') == 'local'
+                if row.get('workspace_id') != self.workspace:
+                    continue
+                names.setdefault(row['id'], row.get('name') or '未命名执行机')
+                if (row['id'] in connection.runtime_ids and row.get('provider') == 'codex'
+                        and row.get('runtime_mode') == 'local'
                         and row.get('status') == 'online'):
-                    runtimes.setdefault(row['id'], (row, connection))
+                    candidates.setdefault(row['id'], connection)
         self.command = workspace_command
-        if not runtimes:
-            if lookup_error is not None:
-                raise lookup_error
+        self.runtime_candidates = candidates
+        totals = Counter(names.values())
+        counters = Counter()
+        for runtime_id, name in names.items():
+            if totals[name] > 1:
+                counters[name] += 1
+                name = f'{name}（{counters[name]}）'
+            self.runtime_labels[runtime_id] = name
+
+    def runtime_name(self, runtime_id):
+        if not runtime_id:
+            return '未绑定'
+        self.load_runtimes()
+        if runtime_id not in self.runtime_labels:
+            unknown = sum(name.startswith('名称未取得的执行机') for name in self.runtime_labels.values())
+            self.runtime_labels[runtime_id] = f'名称未取得的执行机（{unknown + 1}）'
+        return self.runtime_labels[runtime_id]
+
+    def choose_runtime(self):
+        self.load_runtimes()
+        if not self.runtime_candidates:
+            if self.runtime_lookup_error is not None:
+                raise self.runtime_lookup_error
             raise CommandError('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime')
-        candidates = list(runtimes.values())
-        labels = [f'{row.get("name") or "runtime 名称未取得"}（{row["id"]}）' for row, _ in candidates]
-        index = choose_numbered(labels, heading='所选工作区有多个可用的本地 Codex runtime：',
-                                prompt='选择目标 runtime', cancelled='未选择 runtime，发布已取消')
-        runtime, connection = candidates[index]
+        candidates = list(self.runtime_candidates)
+        labels = [self.runtime_name(runtime_id) for runtime_id in candidates]
+        index = choose_numbered(labels, heading='Agent 可用的 Runtime：',
+                                prompt='选择 Agent 的目标 Runtime', cancelled='未选择 Runtime，发布已取消')
+        runtime_id = candidates[index]
+        connection = self.runtime_candidates[runtime_id]
         self.use_connection(connection)
         print(f'Agent 目标 Runtime：{labels[index]} · CLI profile {connection.profile}')
-        return runtime['id']
+        return runtime_id
 
     def __call__(self, *args, data=None, output=True):
         try:
@@ -223,7 +260,7 @@ class Multica:
             current = self.admin_request('GET', f'{endpoint}/{request_id}')
         if (current['status'] != 'completed' or current['id'] != request_id
                 or current['runtime_id'] != runtime_id or current.get('supported') is not True):
-            raise CommandError(f'无法取得 Agent Runtime {runtime_id} 的本机 Skill 清单')
+            raise CommandError(f'无法取得 Agent Runtime「{self.runtime_name(runtime_id)}」的本机 Skill 清单')
         return current.get('skills') or []
 
     def set_runtime_skill(self, agent_id, payload):

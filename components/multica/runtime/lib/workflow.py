@@ -83,7 +83,7 @@ def resolve_workflow(client, definition):
     saved = client('workflow', 'get', workflow_id)
     if (saved.get('id') != workflow_id or saved.get('workspace_id') != client.workspace
             or saved.get('is_default')):
-        raise CommandError(f'无法核实此工作区的工程 Workflow：{workflow_id}')
+        raise CommandError(f'无法核实此工作区的工程 Workflow：{definition["name"]}')
     return saved
 
 
@@ -96,10 +96,8 @@ def apply_workflow(client, agents, definition, current):
         if handler := step.get('handler'):
             handler['id'] = agents[handler['id']]
     resolve_statuses(client, steps)
-    label = f'{definition["key"]} · {name}'
     if (current and current['name'] == name and current.get('description') == description
             and step_settings(current['steps']) == step_settings(steps)):
-        print(f'工程 Workflow 已同步：{label}（{current["id"]}）')
         return
     with TemporaryDirectory(prefix='multica-workflow-') as directory:
         path = Path(directory) / 'steps.json'
@@ -117,4 +115,3 @@ def apply_workflow(client, agents, definition, current):
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError('工程 Workflow 读回结果与声明不符')
-    print(f'工程 Workflow 已应用：{label}（{workflow_id}）')
