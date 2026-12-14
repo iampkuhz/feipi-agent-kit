@@ -57,15 +57,15 @@ status_line() {
   case "$status" in
     installed) label=新增; style='1;32' ;;
     updated) label=更新; style='1;34' ;;
-    skipped) label=跳过; style='' ;;
+    skipped) label=跳过; style=90 ;;
     warning) label=警告; style='1;33' ;;
     failed) label=失败; style='1;31' ;;
     passed) label=通过; style=32 ;;
     info) label=提示; style=36 ;;
   esac
   printf '  '
-  styled "$style" "[$label]"
-  printf ' %s\n' "$*"
+  styled "$style" "[$label] $*"
+  printf '\n'
 }
 
 heading() {
@@ -574,10 +574,10 @@ progress = os.fdopen(3, "w", encoding=sys.stdout.encoding, errors=sys.stdout.err
 
 
 def report(label, text, style=None):
-    badge = f"[{label}]"
+    detail = f"[{label}] {text}"
     if style and os.environ["FEIPI_INSTALL_COLOR"] == "true":
-        badge = f"\033[{style}m{badge}\033[0m"
-    print(f"  {badge} {text}", file=progress, flush=True)
+        detail = f"\033[{style}m{detail}\033[0m"
+    print(f"  {detail}", file=progress, flush=True)
 
 
 historical_names = historical_skill_names()

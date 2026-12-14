@@ -270,6 +270,9 @@ def validate_retired_entries(root: Path, link_root: Path, project: Path, env: di
 
     current = create_skill("feipi-current")
     retired = create_skill("feipi-retired")
+    version_path = Path("agents/openai.yaml")
+    (retired / version_path).parent.mkdir()
+    (retired / version_path).write_text("version: 1\n", encoding="utf-8")
     marker_only = create_skill("feipi-marker-only", resources=False)
     development_shared = repo / "development-only"
     development_shared.mkdir()
@@ -505,22 +508,53 @@ def validate_retired_entries(root: Path, link_root: Path, project: Path, env: di
     command, destination, _ = commands[-1]
     terminal_env = dict(env, TERM="xterm-256color")
     terminal_env.pop("NO_COLOR", None)
-    renamed_entry.write_text(renamed_entry.read_text(encoding="utf-8") + "\nterminal update\n", encoding="utf-8")
+
+    def assert_detail(output: str, detail: str, style: str = "") -> None:
+        styled = f"\x1b[{style}m{detail}\x1b[0m" if style else detail
+        if f"  {styled}" not in output.splitlines():
+            fail(f"终端明细颜色或行尾样式不符：{detail}\n{output[-1800:]!r}")
+
+    link_command, _, _ = commands[0]
+    link_skip = f"[跳过] 共享/{shared.name}（链接未变）"
+    assert_detail(run_in_terminal(link_command, repo, terminal_env), link_skip, "90")
+
+    (renamed / version_path).write_text("version: 2\n", encoding="utf-8")
+    added = create_skill("feipi-added", resources=False)
+    write_registry([moved, renamed, added])
+    retired_entry = destination / "feipi-terminal-retired"
+    retired_entry.symlink_to(source_root / "integration" / retired_entry.name)
     output = run_in_terminal(command, repo, terminal_env)
-    expected_lines = (
-        f"  [保留] {destination / unmarked_copy_name}（与仓库历史 Skill 同名，无法确认归属）",
-        f"  [跳过] {moved.name}（内容未变）",
-    )
-    if any(line not in output.splitlines() for line in expected_lines):
-        fail(f"终端中的保留或跳过明细应统一使用默认颜色：\n{output[-1200:]}")
-    if f"\x1b[1;34m[更新]\x1b[0m {renamed.name}" not in output:
-        fail("终端未高亮更新状态")
-    counts = "新增 0 · \x1b[1;34m更新 1\x1b[0m · 删除 0 · 保留 1 · 跳过 2 · 警告 0"
+    assert_detail(output, f"[更新] {renamed.name}（v1 → v2）", "1;34")
+    assert_detail(output, f"[新增] {added.name}", "1;32")
+    assert_detail(output, f"[跳过] {moved.name}（内容未变）", "90")
+    assert_detail(output, f"[删除] 已移除本仓库旧入口：{retired_entry}", "1;33")
+    assert_detail(output, f"[保留] {destination / unmarked_copy_name}（与仓库历史 Skill 同名，无法确认归属）")
+    for title in ("Skills 安装 · 预检查", "openclaw"):
+        if f"\x1b[1;36m{title}\x1b[0m" not in output.splitlines():
+            fail(f"终端分节标题样式不符：{title}\n{output[-1800:]!r}")
+    counts = ("\x1b[1;32m新增 1\x1b[0m · \x1b[1;34m更新 1\x1b[0m · "
+              "\x1b[1;33m删除 1\x1b[0m · 保留 1 · 跳过 2 · 警告 0")
     for title in ("  小计：", "总计："):
-        if f"\x1b[1m{title}\x1b[0m{counts}" not in output:
+        if f"\x1b[1m{title}\x1b[0m{counts}" not in output.splitlines():
             fail(f"终端汇总配色与状态不一致：{title}\n{output[-1200:]}")
-    if "\x1b[" in run_in_terminal(command, repo, dict(terminal_env, NO_COLOR="1")):
-        fail("NO_COLOR 未关闭终端安装配色")
+
+    linked_shared = link_root.parent / shared.name
+    linked_shared.unlink()
+    linked_shared.mkdir()
+    warning = f"[警告] 共享/{shared.name}（目标已存在且非软链接，跳过：{linked_shared}）"
+    output = run_in_terminal(link_command, repo, terminal_env)
+    assert_detail(output, warning, "1;33")
+    assert_detail(output, "[警告] 有 1 项因警告跳过，请查看上方原因。", "1;33")
+    for overrides in ({"NO_COLOR": "1"}, {"TERM": "dumb"}):
+        output = run_in_terminal(link_command, repo, dict(terminal_env, **overrides))
+        if "\x1b[" in output or f"  {warning}" not in output.splitlines():
+            fail(f"{overrides} 下未收到纯文本安装日志：{output[-1200:]!r}")
+    redirected = subprocess.run(link_command, cwd=repo, env=terminal_env, check=True,
+                                text=True, capture_output=True, timeout=60)
+    if "\x1b[" in redirected.stdout + redirected.stderr or f"  {warning}" not in redirected.stderr.splitlines():
+        fail("重定向时未收到纯文本安装警告")
+    linked_shared.rmdir()
+    linked_shared.symlink_to(shared)
 
     # 写入失败不能变成成功的“跳过”，也不能损坏现有安装。
     fakebin = root / "failing-copy-bin"
