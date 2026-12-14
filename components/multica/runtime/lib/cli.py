@@ -70,21 +70,21 @@ def workspace_names(command):
     except (ValueError, OSError, subprocess.SubprocessError):
         # 名称只用于展示。可选范围始终以 daemon 报告的 UUID 为准。
         return {}
-    return {row['id']: row.get('name') or row.get('slug') for row in rows or []}
+    return {row['id']: row.get('name') for row in rows or []}
 
 
-def choose_workspace(labels):
+def choose_numbered(labels, *, heading, prompt, cancelled):
     if len(labels) == 1:
         return 0
-    print('本机已连接多个 Multica 工作区：')
+    print(heading)
     for number, label in enumerate(labels, 1):
         print(f'  {number}. {label}')
     choices = {str(number) for number in range(1, len(labels) + 1)}
     while True:
         try:
-            choice = input(f'选择要发布的工作区（1-{len(labels)}）：').strip()
+            choice = input(f'{prompt}（1-{len(labels)}）：').strip()
         except (EOFError, KeyboardInterrupt):
-            raise CommandError('未选择工作区，发布已取消') from None
+            raise CommandError(cancelled) from None
         if choice in choices:
             return int(choice) - 1
         print(f'请输入 1 到 {len(labels)} 之间的序号。')
@@ -109,13 +109,14 @@ class Multica:
             names = workspace_names(command)
             for workspace in daemon['workspaces']:
                 workspace_id = str(UUID(workspace['id']))
-                name = names.get(workspace_id)
-                label = f'{name}（{workspace_id}）' if name else workspace_id
-                label = f'{label} · profile {profile or "default"}'
+                name = names.get(workspace_id) or '工作区名称未取得'
+                label = f'{name}（{workspace_id}） · CLI profile {profile or "default"}'
                 connections.append((command, config_dir / 'config.json', server, workspace, label))
         if not connections:
             raise CommandError('本机正在运行的 Multica daemon 未连接任何工作区')
-        index = choose_workspace([connection[-1] for connection in connections])
+        index = choose_numbered([connection[-1] for connection in connections],
+                                heading='本机已连接多个 Multica 工作区：',
+                                prompt='选择要发布的工作区', cancelled='未选择工作区，发布已取消')
         command, self.config_path, self.server, workspace, label = connections[index]
         self.workspace = str(UUID(workspace['id']))
         self.command = [*command, '--workspace-id', self.workspace]
@@ -124,9 +125,12 @@ class Multica:
                     if row['id'] in workspace['runtimes'] and row.get('workspace_id') == self.workspace
                     and row.get('provider') == 'codex'
                     and row.get('runtime_mode') == 'local' and row.get('status') == 'online']
-        if len(runtimes) != 1:
-            raise CommandError('当前 daemon 没有唯一在线的本地 Codex runtime')
-        self.runtime = runtimes[0]
+        if not runtimes:
+            raise CommandError('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime')
+        labels = [f'{row.get("name") or "runtime 名称未取得"}（{row["id"]}）' for row in runtimes]
+        index = choose_numbered(labels, heading='所选工作区有多个可用的本地 Codex runtime：',
+                                prompt='选择目标 runtime', cancelled='未选择 runtime，发布已取消')
+        self.runtime = runtimes[index]
 
     def __call__(self, *args, data=None, output=True):
         try:

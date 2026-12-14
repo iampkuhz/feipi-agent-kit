@@ -119,8 +119,9 @@ class MulticaCase(unittest.TestCase):
 
     def test_apply_publishes_one_workspace_workflow_without_project_binding(self):
         output = self.apply('apply').stdout
-        self.assertTrue(output.startswith(f'发布工作区：Kit 测试工作区（{WORKSPACE}）'))
+        self.assertTrue(output.startswith(f'发布工作区：Kit 测试工作区（{WORKSPACE}） · CLI profile desktop\n'))
         self.assertNotIn('选择要发布的工作区', output)
+        self.assertNotIn('选择目标 runtime', output)
         first = self.state()
         self.assertEqual(len(first['skills']), 54)
         self.assertEqual(len(first['properties']), 3)
@@ -427,6 +428,8 @@ class MulticaCase(unittest.TestCase):
             daemon_workspaces={'desktop': [{'id': WORKSPACE, 'runtimes': [RUNTIME]}],
                                'team': [{'id': SECOND_WORKSPACE, 'runtimes': [SECOND_RUNTIME]}]},
             daemon_servers={'team': 'https://team.multica.invalid'},
+            workspace_names=[{'id': WORKSPACE, 'name': '个人工作区'},
+                             {'id': SECOND_WORKSPACE, 'slug': 'team-workspace'}],
             expected_workspace=SECOND_WORKSPACE,
             expected_runtime=SECOND_RUNTIME,
             expected_profile='team',
@@ -436,9 +439,68 @@ class MulticaCase(unittest.TestCase):
         )
         self.save(initial)
         result = self.apply('apply', stdin='2\n', status=1)
-        self.assertIn('profile desktop', result.stdout)
-        self.assertIn(f'发布工作区：Kit 测试工作区（{SECOND_WORKSPACE}）', result.stdout)
+        self.assertIn(f'1. 个人工作区（{WORKSPACE}） · CLI profile desktop', result.stdout)
+        unknown_workspace = f'工作区名称未取得（{SECOND_WORKSPACE}） · CLI profile team'
+        self.assertIn(f'2. {unknown_workspace}', result.stdout)
+        self.assertIn(f'发布工作区：{unknown_workspace}', result.stdout)
         self.assertIn('无法取得目标 runtime 的本机 Skill 清单', result.stderr)
+        self.assertEqual(self.state(), initial)
+
+    def test_apply_uses_the_chosen_runtime_for_inventory_and_new_agents(self):
+        profile = self.directory / '.multica/profiles/team'
+        profile.mkdir()
+        (profile / 'config.json').write_text(
+            json.dumps({'server_url': 'https://multica.invalid', 'token': 'test-admin'}), encoding='utf-8')
+        other_daemon, other_workspace, offline, remote, claude = (
+            f'00000000-0000-4000-8003-{number:012}' for number in range(3, 8))
+        first = {'id': RUNTIME, 'name': 'Codex', 'provider': 'codex', 'runtime_mode': 'local',
+                 'workspace_id': WORKSPACE, 'status': 'online'}
+        initial = self.state()
+        initial.update(
+            daemon_workspaces={'desktop': [{'id': WORKSPACE, 'runtimes': [
+                RUNTIME, SECOND_RUNTIME, other_workspace, offline, remote, claude]}],
+                               'team': [{'id': WORKSPACE, 'runtimes': [other_daemon]}]},
+            runtime_rows=[first, dict(first, id=SECOND_RUNTIME), dict(first, id=other_daemon),
+                          dict(first, id=other_workspace, workspace_id=SECOND_WORKSPACE),
+                          dict(first, id=offline, status='offline'), dict(first, id=remote, runtime_mode='remote'),
+                          dict(first, id=claude, provider='claude')],
+            expected_profile='desktop',
+            expected_runtime=SECOND_RUNTIME,
+            admin_requests=[],
+        )
+        self.save(initial)
+        cancelled = self.apply('apply', stdin='1\n', status=1)
+        self.assertIn('未选择 runtime，发布已取消', cancelled.stderr)
+        self.assertEqual(self.state(), initial)
+
+        output = self.apply('apply', stdin='1\n9\n2\n').stdout
+        self.assertIn(f'  1. Codex（{RUNTIME}）', output.splitlines())
+        self.assertIn(f'  2. Codex（{SECOND_RUNTIME}）', output.splitlines())
+        self.assertIn('请输入 1 到 2 之间的序号', output)
+        for excluded in (other_daemon, other_workspace, offline, remote, claude):
+            self.assertNotIn(excluded, output)
+
+        published = self.state()
+        inventory = [path for method, path in published['admin_requests'] if method == 'POST']
+        self.assertEqual(inventory, [f'/api/runtimes/{SECOND_RUNTIME}/local-skills'])
+        self.assertEqual({agent['runtime_id'] for agent in published['agents'].values()}, {SECOND_RUNTIME})
+
+    def test_apply_stops_before_inventory_and_writes_when_no_runtime_matches(self):
+        initial = self.state()
+        initial.update(runtime_rows=[], admin_requests=[])
+        self.save(initial)
+        result = self.apply('apply', status=1)
+        self.assertIn('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime', result.stderr)
+        self.assertEqual(self.state(), initial)
+
+    def test_apply_rejects_an_existing_agent_bound_to_another_runtime(self):
+        initial = self.state()
+        initial['agents'][AGENT] = {'id': AGENT, 'name': GENERAL_EXECUTOR,
+                                    'workspace_id': WORKSPACE, 'runtime_id': SECOND_RUNTIME}
+        initial['admin_requests'] = []
+        self.save(initial)
+        result = self.apply('apply', status=1)
+        self.assertIn(f'{GENERAL_EXECUTOR} 未绑定到当前 runtime', result.stderr)
         self.assertEqual(self.state(), initial)
 
     def test_preview_uses_local_mount_list_without_platform_writes(self):
