@@ -171,11 +171,10 @@ def prepare_agents(client, roles, changes, rebind, targets):
         if not target:
             raise CommandError(f'Agent {change.name} 缺少 Runtime 绑定，请先选择切换 Runtime')
         runtime = target if key in rebind or current is None else None
-        agent_client = client.for_runtime(runtime) if runtime else client
-        inventory_key = (target, agent_client.config_path)
-        if inventory_key not in inventories:
-            inventories[inventory_key] = agent_client.runtime_skills(target)
-        inventory = inventories[inventory_key]
+        agent_client = client.for_runtime(target)
+        if target not in inventories:
+            inventories[target] = agent_client.runtime_skills(target)
+        inventory = inventories[target]
         if any(item.get('provider') != desired['provider'] or item.get('can_disable') is not True
                for item in inventory):
             raise CommandError(f'Runtime「{client.runtime_name(target)}」返回了无法按角色禁用的本机 Skill')

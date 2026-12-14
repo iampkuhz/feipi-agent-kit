@@ -48,8 +48,11 @@ if command not in (('daemon', 'status'), ('workspace', 'list'), ('workspace', 'g
     assert requested_workspace == workspace, (command, requested_workspace, workspace)
     if command == ('runtime', 'list'):
         assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
-    elif command == ('agent', 'update') and '--runtime-id' in args and runtime_profiles:
-        assert profile == runtime_profiles[args[args.index('--runtime-id') + 1]]
+    elif command == ('agent', 'update') and runtime_profiles:
+        target = args[args.index('--runtime-id') + 1] if '--runtime-id' in args else agents[args[2]]['runtime_id']
+        assert profile == runtime_profiles[target]
+    elif command == ('agent', 'skills') and runtime_profiles:
+        assert profile == runtime_profiles[agents[args[3]]['runtime_id']]
     elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad'):
         assert profile in state.get('workspace_read_profiles', [state.get('expected_profile', profile)])
     else:

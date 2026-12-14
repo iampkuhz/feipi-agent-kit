@@ -687,12 +687,17 @@ class MulticaCase(unittest.TestCase):
         self.add_profile('team', token='team-admin')
         initial = self.state()
         coordinator = '00000000-0000-4000-8000-000000000010'
+        implementer = '00000000-0000-4000-8000-000000000011'
         previous = '00000000-0000-4000-8003-000000000003'
         for agent_id, role in ((AGENT, 'Analyst'), (coordinator, 'Coordinator')):
             initial['agents'][agent_id] = {
                 'id': agent_id, 'name': f'Kit Feitato {role}', 'workspace_id': WORKSPACE,
                 'runtime_id': previous, 'description': f'[workbench agent key: feitato-{role.lower()} version: 4]',
             }
+        initial['agents'][implementer] = {
+            'id': implementer, 'name': 'Kit Feitato Implementer', 'workspace_id': WORKSPACE,
+            'runtime_id': SECOND_RUNTIME, 'description': '[workbench agent key: feitato-implementer version: 3]',
+        }
         runtime = {'workspace_id': WORKSPACE, 'provider': 'codex', 'runtime_mode': 'local', 'status': 'online'}
         initial.update(
             daemon_workspaces={'desktop': [{'id': WORKSPACE, 'runtimes': [RUNTIME]}],
@@ -705,7 +710,7 @@ class MulticaCase(unittest.TestCase):
             admin_requests=[],
         )
         self.save(initial)
-        selections = 'none\n' * 4 + 'all\n'
+        selections = 'none\n' * 3 + '1\n4,5\n'
         cancelled = self.apply('apply', stdin=selections + '1\n', status=1)
         self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', cancelled.stdout)
         self.assertEqual(self.state(), initial)
@@ -719,9 +724,11 @@ class MulticaCase(unittest.TestCase):
         plan = output.split('发布计划\n', 1)[1].split('确认发布', 1)[0]
         for role, target in (('Analyst', '执行机 A'), ('Coordinator', '执行机 B')):
             self.assertIn(f'Kit Feitato {role}\n      \033[35m覆盖  Runtime 旧执行机 → {target}\033[0m', plan)
+        self.assertIn('Kit Feitato Implementer\n      \033[32m升级  v3 → v4\033[0m\n      Runtime  执行机 B', plan)
         saved = self.state()
         self.assertEqual({agent_id: agent['runtime_id'] for agent_id, agent in saved['agents'].items()},
-                         {AGENT: RUNTIME, coordinator: SECOND_RUNTIME})
+                         {AGENT: RUNTIME, coordinator: SECOND_RUNTIME, implementer: SECOND_RUNTIME})
+        self.assertIn('feitato-implementer version: 4]', saved['agents'][implementer]['description'])
         inventory = [path for method, path in saved['admin_requests'] if method == 'POST']
         self.assertEqual(inventory, [f'/api/runtimes/{runtime_id}/local-skills'
                                      for runtime_id in (RUNTIME, SECOND_RUNTIME)])
