@@ -45,7 +45,10 @@ workspace = state.get('expected_workspace', '00000000-0000-4000-8000-00000000000
 runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
 if command not in (('daemon', 'status'), ('workspace', 'list')):
     assert requested_workspace == workspace, (command, requested_workspace, workspace)
-    assert profile == state.get('expected_profile', profile)
+    if command == ('runtime', 'list'):
+        assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
+    else:
+        assert profile == state.get('expected_profile', profile)
 response = None
 if command == ('daemon', 'status'):
     reported = state.get('daemon_workspaces', {'desktop': [{'id': workspace, 'runtimes': [runtime]}]}).get(profile, [])
@@ -55,6 +58,8 @@ if command == ('daemon', 'status'):
 elif command == ('workspace', 'list'):
     response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
 elif command == ('runtime', 'list'):
+    if profile in state.get('failed_runtime_profiles', []):
+        sys.exit('Fixture 无法列出 runtime')
     response = state.get('runtime_rows', [{'id': runtime, 'name': 'Codex', 'provider': 'codex',
                                            'runtime_mode': 'local', 'workspace_id': workspace,
                                            'status': 'online'}])

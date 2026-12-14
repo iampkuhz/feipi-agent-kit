@@ -30,11 +30,11 @@ Agent 配置 v4 由四席各自显式读取独立入口，并共用 [Worker 规�
 
 工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。版本一致直接跳过，线上版本较低或缺少版本时发布本地版本，线上版本较高时报告冲突。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。Agent 继续按实际指令、配置和 Skill 挂载逐项比较。
 
-运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令显示工作区名称、Workspace ID 和 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。本机连接多个工作区时按序号选择。
+运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 
-目标 runtime 必须由所选工作区连接的 daemon 报告，且属于该工作区、在线并为本地 Codex。只有一个候选时直接使用，多个时按序号列出名称和完整 runtime ID，零候选时在查询本机 Skill 清单和写入配置前退出。取消选择或结束输入会终止发布。已有工程 Agent 仍按声明中的 Kit 名称精确匹配，并校验其 runtime 绑定。
+目标 runtime 必须由所选工作区连接的 daemon 报告，且属于该工作区、在线并为本地 Codex。候选按 runtime ID 去重。只有一个候选时直接使用，多个时按序号列出名称和完整 runtime ID，零候选时在查询本机 Skill 清单和写入配置前退出。取消选择或结束输入会终止发布。已有工程 Agent 仍按声明中的 Kit 名称精确匹配，并校验其 runtime 绑定。
 
-发布需要有权管理 Agent、Squad 和 Workflow 的登录身份。更新工作区 Workflow 会作用于已选择该 Workflow 的项目，新增项目通过原生 CLI 绑定。
+命令先检查默认 CLI profile，再按名称顺序检查其他 profile，使用第一个成功列出目标 runtime 的连接发布，并在回执中显示实际采用的 profile。发布需要该登录身份有权管理 Agent、Squad 和 Workflow。更新工作区 Workflow 会作用于已选择该 Workflow 的项目，新增项目通过原生 CLI 绑定。
 
 Workflow 的 `key` 是持久身份，改显示名称时保留它。平台描述最后一行保存 `[workbench workflow key: kit-engineering]`，供发布脚本在选中的工作区找到并更新对应 UUID。迁移旧版时会识别原标准名称并补上标记。工作区尚无这条流程时首次创建，此后沿用回执中的 UUID。项目绑定使用该工作区的 UUID。
 

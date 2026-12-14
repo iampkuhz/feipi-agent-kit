@@ -1,8 +1,8 @@
 # Multica 工程配置
 
-在运行本机 Multica daemon 的管理员终端执行 `./workbench multica apply`。命令显示工作区名称、Workspace ID 和 CLI profile。本机只连接一个工作区时直接使用，连接多个时按序号选择。
+在运行本机 Multica daemon 的管理员终端执行 `./workbench multica apply`。同一 Multica 服务上的同一个 Workspace ID 只显示一行，可见工作区名称和连接它的 CLI profile。只有一个工作区候选时直接使用，多个时按序号选择。
 
-命令在所选工作区及其连接的 daemon 中筛选在线的本地 Codex runtime。只有一个候选时直接使用，多个时按名称和完整 runtime ID 列出并请用户选择，零候选时退出。选定后依次同步工程字段、工作区 Skill、Agent、工程 Squad 和 Workflow。
+命令在所选工作区及其连接的 daemon 中筛选在线的本地 Codex runtime，同一个 runtime ID 只出现一次。只有一个候选时直接使用，多个时按名称和完整 runtime ID 列出并请用户选择，零候选时退出。命令显示实际采用的 CLI profile，并以该登录身份同步工程字段、工作区 Skill、Agent、工程 Squad 和 Workflow。
 
 发布回执会显示 Squad 的 key、名称、版本和 UUID，以及 Workflow 的 key、名称和 UUID。用 `multica squad get <Squad UUID> --output json` 查负责人、说明和发布版本，用 `multica squad member list <Squad UUID>` 查成员及职责。
 
