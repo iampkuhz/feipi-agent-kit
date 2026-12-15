@@ -17,7 +17,7 @@
 | Squad | `[@小队](mention://squad/UUID)` | `squad list` 的 `name` 和 `id`。核对 `leader_id`，评论可能启动负责人。 |
 | 广播 | `[@all](mention://all/all)` | 固定目标，可能通知整个工作区并改变默认路由。显式 Agent 或 Squad 派发仍可能生效。 |
 
-只引用工单或项目不会显式派发。普通评论仍可能触发负责人或线程路由。只有明确授权相应通知、执行或广播才加提及。静默留证使用 `/note`，不得借此夹带派发。修改评论可能取消已有 Run 并重新触发提及，先核对授权和活动 Run。核对当前版本的[评论提及规则](https://multica.ai/docs/mentioning-agents)及同版内置 `multica-platform` 的 `references/mentions.md`，以实际回执为准。
+只引用工单或项目不会显式派发。普通评论仍可能触发负责人或线程路由。只有明确授权相应通知、执行或广播才加提及。静默留证使用 `/note`，不得借此夹带派发。修改评论可能取消已有 Run 并重新触发提及，先核对授权和活动 Run。部分服务端会从原始 Markdown 提取提及。示例用文字或占位符，避免在代码里放可触发的实际提及。核对当前版本的[评论提及规则](https://multica.ai/docs/mentioning-agents)及同版内置 `multica-platform` 的 `references/mentions.md`，以实际回执为准。
 
 ## 准备正文
 

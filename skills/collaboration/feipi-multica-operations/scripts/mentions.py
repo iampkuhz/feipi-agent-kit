@@ -89,18 +89,44 @@ def direct_target(url, workspace_url):
 
 # 仅接受正文中的单行行内链接。遇到其他原生写法停下，避免把示例或残缺语法当作有效引用。
 TOKEN = re.compile(
-    r'(?P<code>(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))'
+    r'(?P<escape>\\[\\`])'
+    r'|(?P<code>(?<!`)(?P<ticks>`+)(?!`).*?(?<!`)(?P=ticks)(?!`))'
     r'|(?<![!\\])\[(?P<label>[^\[\]\r\n]*)\]\((?P<url>[^()\s]+)\)'
     r'|(?P<invalid>(?i:mention://))'
 )
-FENCE = re.compile(r'^ {0,3}(`{3,}|~{3,})')
+QUOTE = re.compile(r'^(?: {0,3}>[ \t]?)*')
+FENCE = re.compile(r'^ {0,3}(?:(?:[-+*]|[0-9]{1,9}[.)])[ \t]+)?(`{3,}|~{3,})')
+RAW_TARGET = re.compile(r'\]\(mention://(member|agent|squad|all|issue|project)/([0-9a-f-]+|all)\)', re.IGNORECASE)
+
+
+def prose_lines(text):
+    # 引用块结束也会结束其中的代码围栏。保持原行的前缀、缩进和换行符。
+    fence = None
+    for line in text.splitlines(keepends=True):
+        prefix = QUOTE.match(line)[0]
+        body = line[len(prefix):]
+        depth = prefix.count('>')
+        if fence and depth < fence_depth:
+            fence = None
+        if fence:
+            close = re.match(r'^ {0,3}(`+|~+)\s*$', body)
+            if depth == fence_depth and close and close[1].startswith(fence):
+                fence = None
+            yield line, False
+            continue
+        marker = FENCE.match(body)
+        if marker and (marker[1][0] == '~' or '`' not in body[marker.end():]):
+            fence, fence_depth = marker[1], depth
+            yield line, False
+        else:
+            yield line, not body.expandtabs(4).startswith('    ')
 
 
 def transform(text, resolve=None, workspace_url=None, allowed=None):
     refs = Counter()
 
     def replace(token):
-        if token['code']:
+        if token['code'] or token['escape']:
             return token[0]
         if token['invalid']:
             raise ContextError('原生引用必须使用完整行内链接。')
@@ -129,19 +155,14 @@ def transform(text, resolve=None, workspace_url=None, allowed=None):
         refs[kind, name, uid] += 1
         return rendered
 
-    result = []
-    fence = None
-    for line in text.splitlines(keepends=True):
-        marker = FENCE.match(line)
-        if fence:
-            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
-                fence = None
-        elif marker:
-            fence = marker[1]
-        else:
-            line = TOKEN.sub(replace, line)
-        result.append(line)
-    return ''.join(result), refs
+    result = ''.join(TOKEN.sub(replace, line) if prose else line for line, prose in prose_lines(text))
+    # 部分服务端直接从原始 Markdown 识别提及。代码样例和歧义写法不能绕过授权。
+    unchecked = Counter(RAW_TARGET.findall(result))
+    for (kind, _, uid), count in refs.items():
+        unchecked[kind, uid] -= count
+    if any(count > 0 for count in unchecked.values()):
+        raise ContextError('代码或歧义格式中的引用可能丢失或绕过提及授权，请用占位符演示。')
+    return result, refs
 
 
 def read(path):

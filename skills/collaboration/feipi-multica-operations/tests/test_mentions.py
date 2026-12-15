@@ -87,6 +87,33 @@ print(json.dumps(json.loads(os.environ['ROWS'])[key]))
         self.assertEqual(self.invoke('prepare', self.draft(text), '--workspace-url', URL), text)
         self.assertEqual((self.root / 'calls').read_text().splitlines(), ['workspace get'])
 
+    def test_escaped_ticks_do_not_hide_body(self):
+        def prose(link):
+            return r'提及 \` ' + link + r' \`'
+
+        for target in ('[@all](mention://all/all)', f'[@乙](mention://agent/{AGENT})'):
+            self.invoke('prepare', self.draft(prose(target)), error='授权')
+        old = self.draft(prose(LINK), 'old.md')
+        self.invoke('prepare', self.draft('删除'), '--before', old, error='丢失')
+        wrong = self.draft(prose(LINK.replace('77]', '78]')))
+        self.invoke('verify', wrong, wrong, error='引用')
+
+    def test_code_containers_and_hidden_notifications(self):
+        direct = f'[DEMO-77]({URL}/issues/{ISSUE})'
+        for sample in (f'    {direct}', f'> ```md\n> {direct}\n> ```', f'- ~~~\n  {direct}\n  ~~~'):
+            with self.subTest(sample=sample):
+                draft = self.draft(sample + '\n\n' + direct)
+                self.assertEqual(self.invoke('prepare', draft, '--workspace-url', URL), sample + '\n\n' + LINK)
+        broadcast = '[@all](mention://all/all)'
+        for text in (f'- 示例\n  ~~~\n  代码\n\n{broadcast}', f'`{broadcast}`', f'    {broadcast}',
+                     f'> ~~~\n> 文本\n\n{broadcast}'):
+            self.invoke('prepare', self.draft(text), error='授权')
+
+        self.assertEqual(self.invoke('prepare', self.draft('`[示例](mention://issue/UUID)`')),
+                         '`[示例](mention://issue/UUID)`')
+        hidden = self.draft('- 示例\n  ~~~\n  代码\n\n' + LINK.replace('77]', '78]'))
+        self.invoke('verify', hidden, hidden, error='引用')
+
     def test_edit_cannot_drop_or_demote(self):
         old = self.draft('原文 ' + LINK + LINK, 'old.md')
         draft = self.draft('新增 ' + LINK + f'[DEMO-77]({URL}/issues/{ISSUE})')
