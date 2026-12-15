@@ -12,6 +12,8 @@ multica issue get "$issue_id" --output json
 
 写前核对目标所属工作区、项目和工单，以及调用者授权的动作。已确认数据可在本轮复用。把名称解析成标识前核对唯一性。若原生操作会有超出请求的写入或触发，报告差异，等调用者选定下一步。
 
+正文、评论及进展涉及引用、提及或编辑原文时，从本 Skill 根读 `references/mentions.md`，先准备正文，操作后核验实际读回。无正文的字段更新直接按所选操作执行。
+
 ## 查询工单与执行
 
 已知工单用 `issue get`。项目内清单用 `multica issue list --project "$project_id" --output json`，按 `has_more` 和 `--offset` 翻页。`issue search "$query"` 可跨标题、正文和评论找候选，按需包含已关闭工单。候选用 `issue get` 核对完整编号、工作区和项目。
@@ -26,23 +28,25 @@ multica issue runs "$issue_id" --active --output json
 
 ## 创建工单
 
-接收已确定的项目、标题、最终正文和初始状态。若调用者明确选「仅登记」或「按项目 Workflow 启动」，从当前项目规约及 Workflow 查到实际状态键，核对该列和指定负责人会怎样触发。默认列无法确认、触发效果冲突或目标有歧义时，返回缺项。
+按「核对身份与归属」准备建卡内容。接收已确定的项目、标题、最终正文和初始状态。若调用者明确选「仅登记」或「按项目 Workflow 启动」，从当前项目规约及 Workflow 查到实际状态键，核对该列和指定负责人会怎样触发。默认列无法确认、触发效果冲突或目标有歧义时，返回缺项。
 
 ```bash
-multica issue create --project "$project_id" --title "$title" --status "$status_key" --description-file ./task.md --output json
+multica issue create --project "$project_id" --title "$title" --status "$status_key" --description-file ./ready.md --output json
 ```
 
-`./task.md` 保存调用者准备的 UTF-8 正文。只在指派也明确授权且效果一致时传 `--assignee-id`。创建后读回卡号、状态、负责人和实际派发结果，区分建卡成功与派发接受。
+`./ready.md` 保存调用者准备的 UTF-8 正文。只在指派也明确授权且效果一致时传 `--assignee-id`。创建后读回卡号、状态、负责人和实际派发结果，区分建卡成功与派发接受。
 
 ## 静默更新工单
 
-接收工单和指定字段的最终值。内置字段用 `multica issue update "$issue_id" --no-start`，自定义字段用 `multica issue property set "$issue_id" --name "$field" --value "$value"`。只发送已选字段，确认现有自动化的触发效果符合请求。正文修改优先使用当前 CLI 支持的 `--description-base-revision` 绑定生成正文时采用的版本，遇到并发修改时交回差异。状态和负责人分别按「推进与退回」「指派与手工派发」。读回字段，按实际结果报告。
+接收工单和指定字段的最终值。内置字段用 `multica issue update "$issue_id" --no-start`，自定义字段用 `multica issue property set "$issue_id" --name "$field" --value "$value"`。只发送已选字段，确认现有自动化的触发效果符合请求。修改正文时按「核对身份与归属」检查原文与草稿，用 `--description-file` 提交检查通过的正文。优先使用当前 CLI 支持的 `--description-base-revision` 绑定生成正文时采用的版本，当前版本缺此参数时，写前再读一次并比对原文。遇到并发修改时交回差异。状态和负责人分别按「推进与退回」「指派与手工派发」。读回字段，按实际结果报告。
 
 ## 回复与发布材料
 
-调用者给出最终正文、静默或正常回复方式、附件及回复目标。保存 UTF-8 正文，用 `multica issue comment add "$issue_id" --content-file ./reply.md --output json`。评论触发的 Run 使用实际线程的 `--parent`。平台限定最终评论数量或合并线程目标时，按本轮契约执行。附件按需加 `--attachment`，按 CLI 的工作目录限制提供文件。
+调用者给出最终正文、静默或正常回复方式、附件及回复目标。进展、交接和普通评论都按「核对身份与归属」准备正文。保存 UTF-8 正文，用 `multica issue comment add "$issue_id" --content-file ./ready.md --output json`。评论触发的 Run 使用实际线程的 `--parent`。平台限定最终评论数量或合并线程目标时，按本轮契约执行。附件按需加 `--attachment`，按 CLI 的工作目录限制提供文件。
 
-选择静默时以 `/note` 开头。正常回复可能沿平台规则路由到 Agent，调用者对触发有明确限制时先核对效果。显式 `@` 按「指派与手工派发」。读回评论、附件和平台触发结果。成功确认后清理临时正文，失败或结果未知时保留。核验附件时用官方命令下载到本次唯一临时目录。
+选择静默时以 `/note` 开头。正常回复可能沿平台规则路由到 Agent，调用者对触发有明确限制时先核对效果。人员通知和广播按原生提及授权核对。显式派发按「指派与手工派发」。读回评论、附件和平台触发结果。成功确认后清理临时正文，失败或结果未知时保留。核验附件时用官方命令下载到本次唯一临时目录。
+
+编辑已有评论时，先核对完整正文、评论 ID、当前修订号和重新触发的授权。按本 Skill 根 `references/mentions.md` 保护原文，用 `multica issue comment update "$comment_id" --expected-revision "$revision" --content-file ./ready.md --output json`。冲突时重新合并，成功后读回该评论与实际触发结果。
 
 ## 推进与退回
 
@@ -55,7 +59,7 @@ multica issue create --project "$project_id" --title "$title" --status "$status_
 调用者选定只改负责人、只唤醒目标或两者都做。核对工单、`agent list/get` 返回的目标 UUID 及授权。手工启动前查询活动 Run。现有执行、Workflow 接力或匹配唤醒可能与所选动作冲突时，报告实际情况，由调用者决定下一步。
 
 - 只改负责人，执行 `multica issue assign "$issue_id" --to-id "$agent_id" --no-start --output json`，读回负责人。
-- 只唤醒，按「回复与发布材料」使用真实线程和调用者给出的正文，加 `[@名称](mention://agent/UUID)`，读回评论、触发结果和 Run。
+- 只唤醒，按「回复与发布材料」使用真实线程和调用者给出的正文，按本 Skill 根 `references/mentions.md` 生成获准的 Agent 提及，读回评论、触发结果和 Run。
 - 两者都获授权时，先确认指派再发一次交接。分别报告两项结果。`queued` 表示已接受派发，运行和完成以 Run 回读为准。
 
 ## 单卡唤醒与续接

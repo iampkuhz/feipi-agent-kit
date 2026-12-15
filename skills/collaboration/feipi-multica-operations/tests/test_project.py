@@ -237,6 +237,24 @@ class Project(unittest.TestCase):
         self.assertEqual(path.read_text().count(project.BEGIN), 1)
         self.assertFalse(self.ctx(self.release)['enabled'])
 
+    def test_upgrade_only_generated_entry(self):
+        path = self.repo / 'AGENTS.md'
+        new = project.enable(self.ctx())['append']
+        self.assertIn('$feipi-multica-operations', new)
+        old = new.replace('$feipi-multica-operations', 'feipi-multica-manage-tasks Skill')
+        original = '前文\n' + old + '后文\n'
+        path.write_text(original)
+        self.assertEqual(project.enable(self.ctx())['replace'], new)
+        self.assertEqual(path.read_text(), original)
+        applied = project.enable(self.ctx(), True)
+        self.assertEqual(Path(applied['backup']).read_text(), original)
+        self.assertEqual(path.read_text(), '前文\n' + new + '后文\n')
+        self.assertFalse(project.enable(self.ctx(), True)['changed'])
+        custom = old.replace('本项目', '仅本仓库')
+        path.write_text(custom)
+        self.assertFalse(project.enable(self.ctx(), True)['changed'])
+        self.assertEqual(path.read_text(), custom)
+
     def test_enable_does_not_overwrite_broken_or_symlink_rules(self):
         path = self.repo / 'AGENTS.md'
         path.write_text(project.BEGIN + '\nnot finished')

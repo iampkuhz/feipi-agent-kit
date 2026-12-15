@@ -4,6 +4,7 @@ feipi-engineering-feiteto-mode
 feipi-dingtalk-send-webhook
 feipi-gen-plantuml-code
 feipi-gen-skills
+feipi-multica-manage-tasks
 feipi-ops-openclaw-config
 feipi-patent-generate-innovation-disclosure
 feipi-plantuml-generate-architecture-diagram

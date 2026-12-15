@@ -7,11 +7,11 @@
 | `runtime/config/squads/engineering/` | `squad.json` 声明小队身份、版本、负责人、交接模式和成员职责。`instructions.md` 声明小队指令。 |
 | `runtime/config/workflows/engineering.json` | Workflow 的稳定 `key`、显示名称、描述、发布 `version`、声明格式 `schema_version` 和步骤。发布时角色键解析为选中工作区的 Agent ID。 |
 
-用 [agent.example.jsonc](agent.example.jsonc) 核对字段含义。发布命令使用 Python 3.11 或更新版本读取 TOML。工作区的原生字段定义随 [工单协作 Skill](../../../skills/collaboration/feipi-multica-manage-tasks/SKILL.md) 管理。
+用 [agent.example.jsonc](agent.example.jsonc) 核对字段含义。发布命令使用 Python 3.11 或更新版本读取 TOML。工作区的原生字段定义随 [工单协作 Skill](../../../skills/collaboration/feipi-multica-operations/SKILL.md) 管理。
 
 ### 角色 Skill 配置
 
-Agent 配置 v4 由四席各自显式读取独立入口，并共用 [Worker 规约](../../../skills/feitato/feitato-worker-contract/SKILL.md)。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者及仓库维护专项。各席 `allowed` 只包含本席 Mode 和所需的通用工作 Skill，`forbidden` 禁用执行机可能继承的总 Mode 与其他三席的 Mode。参见 [能力迁移清单](feitato-mode-migration.md) 与 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
+Agent 配置 v5 由四席各自显式读取独立入口，并共用 [Worker 规约](../../../skills/feitato/feitato-worker-contract/SKILL.md)。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者及仓库维护专项。各席 `allowed` 只包含本席 Mode 和所需的通用工作 Skill，`forbidden` 禁用执行机可能继承的总 Mode 与其他三席的 Mode。参见 [能力迁移清单](feitato-mode-migration.md) 与 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
 
 | 工程席 | 入口 |
 | --- | --- |

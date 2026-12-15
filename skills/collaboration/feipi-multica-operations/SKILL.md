@@ -1,12 +1,12 @@
 ---
-name: feipi-multica-manage-tasks
-description: 执行调用者已选定的 Multica 工单操作并读回结果。支持查询、建卡、静默改字段、回复与发布、换列、指派及派发、单卡唤醒。清单外的已授权操作可按官方资料核对。
+name: feipi-multica-operations
+description: 执行已授权的 Multica 平台操作并读回结果。适用于项目与资源管理、工单查询、建卡、静默编辑、评论与进展、换列、指派、派发和单卡唤醒。生成和核验原生引用，按授权处理提及。
 disable-model-invocation: false
 icon: board-kanban
 color: blue
 ---
 
-# 执行 Multica 工单操作
+# Multica 平台操作
 
 调用者确定要做的动作、授权对象、写入内容和触发效果。需求、验收结论和下一步由调用者按项目规约决定。使用本轮可用的官方 `multica`，按当前版本的子命令帮助核对参数。
 
@@ -14,9 +14,10 @@ color: blue
 
 - 沿用已确认的工作区、项目、工单及回复目标。运行环境提供明确值时复用。仅需将名称、状态或 Workflow 的前进／退回解析为平台标识时，查询得到唯一结果即可。缺动作、目标、正文、触发方式或授权时，把具体缺项交回调用者。
 - 后台沿用本轮注入身份。执行写入前，从 Skill 根读 `references/operations.md`「核对身份与归属」。身份不全或目标与授权范围不符时暂停写入。
-- 已选动作从 Skill 根读 `references/operations.md` 的同名章节。返回实际写入及读回证据。多步动作分别回报。结果未知时按该文件「恢复结果未知的操作」核对同一请求。
+- 项目和资源管理从本 Skill 根读 `references/project-management.md`，工单操作读 `references/operations.md` 的同名章节。返回实际写入及读回证据。多步动作分别回报。结果未知时按该文件「恢复结果未知的操作」核对同一请求。
+- 起草或编辑 Description、评论、进展和交接时，涉及引用、提及或已有正文的，写前从本 Skill 根读 `references/mentions.md`，按该文件生成引用、保护原文并验收读回。其他 Skill 复用同一入口。
 
-## 七类操作
+## 工单操作
 
 | 章节 | 调用者给出的业务输入 |
 | --- | --- |

@@ -18,7 +18,7 @@ from lib.workflow import apply_workflow, resolve_workflow
 
 def apply_fields(client):
     kit = CONFIG.parents[3]
-    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-manage-tasks']
+    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
     definition = load_json(skill / 'assets/engineering-fields.json')
     properties = client('property', 'list', '--include-archived')
     for field in definition['fields'].values():

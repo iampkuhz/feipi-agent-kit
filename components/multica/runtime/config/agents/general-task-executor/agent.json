@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "General Task Executor",
   "provider": "codex",
   "description": "执行 Playground 和日常工单，交付资料、文稿、图表与可复核的跟进结果。"

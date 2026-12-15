@@ -1,6 +1,15 @@
-# Multica 项目管理 Skill：对标与设计
+# Multica 平台操作 Skill
 
-`feipi-multica-manage-tasks` 在同一入口管理项目、资源和 Issue。调用者先选定动作、目标、最终内容和触发效果，Skill 执行七类原生工单操作并读回。工程 Workflow 显式调用项目交付门禁。清单外操作查 [官方手册与同版源码](../skills/collaboration/feipi-multica-manage-tasks/references/platform-reference.md)。v5 默认使用官方 `multica`：平台已明确项目时，无需机器映射或仓库接入；本机映射只服务目录自动发现。部署声明管理哪些 Agent，与平台上哪些 Agent 可被授权执行任务，是两个独立问题。
+`feipi-multica-operations` 在同一入口管理项目、资源和 Issue。调用者先选定动作、目标、最终内容和触发效果，Skill 执行七类原生工单操作并读回。工程 Workflow 显式调用项目交付门禁。清单外操作查 [官方手册与同版源码](../skills/collaboration/feipi-multica-operations/references/platform-reference.md)。默认使用官方 `multica`：平台已明确项目时，无需机器映射或仓库接入；本机映射只服务目录自动发现。部署声明管理哪些 Agent，与平台上哪些 Agent 可被授权执行任务，是两个独立问题。
+
+## 原生引用与更名迁移
+
+v13 将 `feipi-multica-manage-tasks` 更名为 `feipi-multica-operations`，沿用协作分类。建卡、编辑、评论和进展共用[原生引用与提及](../skills/collaboration/feipi-multica-operations/references/mentions.md)。脚本用当前工作区的 CLI 解析编号、名称和 UUID，保护编辑前的引用，检查完整读回。通知、派发和广播仍由调用者单独授权。
+
+- 本机用 `./workbench install skills --skill feipi-multica-operations` 定点安装。验证新入口后再移出已核实来源的旧副本。受管项目的旧入口按[仓库接入](../skills/collaboration/feipi-multica-operations/references/project-setup.md)预览并更新。
+- 工作区发布时按[组件说明](../components/multica/README.md)同步新 Skill、关联 Skill、四个工程 Agent v5、通用执行 Agent v2 和工程 Workflow v2。核对挂载和步骤引用后再评估旧工作区 Skill 的其他调用者。仓库合入不会直接改写 Cloud。
+
+## 设计依据
 
 | 对标来源 | 实现中的做法 | Multica Skill 的对应选择 |
 |---|---|---|
@@ -19,7 +28,7 @@
 
 后续功能需要另有实际需求和命令证据再加入。当前无需增加 MCP、API 客户端、凭据来源或新的分发入口。项目删除、批量改写、工作流及服务运维未纳入这批功能。
 
-运行方法见 [项目管理操作参考](../skills/collaboration/feipi-multica-manage-tasks/references/project-management.md)。
+运行方法见 [项目管理操作参考](../skills/collaboration/feipi-multica-operations/references/project-management.md)。
 
 ## 任务边界与恢复
 

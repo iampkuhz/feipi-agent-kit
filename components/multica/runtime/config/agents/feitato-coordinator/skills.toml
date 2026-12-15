@@ -4,7 +4,7 @@ inherit_runtime_skills = true
 allowed = [
   "feipi-writing-refine-text", # 整理面向用户的中文汇报、纪要和最终说明。
   "feipi-interaction-review-output", # 交付渠道或产物访问存在具体风险时使用。
-  "feipi-multica-manage-tasks", # 核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。
+  "feipi-multica-operations", # 核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。
   "feitato-mode-coordinator", # 本席显式读取的工程入口。
   "feitato-worker-contract", # 四席共享的受派、派工回接和暂停续接规约。
   "principle-build-the-lever", # 为复杂执行构建可复跑的证据入口。

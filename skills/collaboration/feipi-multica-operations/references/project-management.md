@@ -30,7 +30,7 @@ mc() {
 mc workspace get --output json
 ```
 
-验证返回的工作区 `id` 后再读写。已有项目先 `mc project get "$project_id" --output json`，核对 `id` 与 `workspace_id`；值已经符合要求就直接报告。JSON 从 stdout 读取，不把 stderr 的提示混入；没有成功回执时先查现状，再决定是否重试。
+验证返回的工作区 `id` 后再读写。项目描述涉及引用、提及或编辑原文时，从本 Skill 根读 `references/mentions.md`，按该文件准备正文并核验读回。已有项目先 `mc project get "$project_id" --output json`，核对 `id` 与 `workspace_id`；值已经符合要求就直接报告。JSON 从 stdout 读取，不把 stderr 的提示混入；没有成功回执时先查现状，再决定是否重试。
 
 | 意图 | 用法与验证 |
 |---|---|

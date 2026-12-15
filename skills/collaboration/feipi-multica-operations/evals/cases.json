@@ -1,7 +1,25 @@
 {
   "schema_version": 1,
-  "skill": "feipi-multica-manage-tasks",
+  "skill": "feipi-multica-operations",
   "cases": [
+    {
+      "id": "preserve-native-issue-on-edit",
+      "prompt": "给 DEMO-112 的验收条件补上 DEMO-77，保留已有项目和两条具体评论入口。别通知人，也别启动任务。",
+      "expected": ["取完整原文和版本，按当前工作区查真实编号和 UUID，生成原生工单引用", "保护已有项目引用和评论定位，静默更新，读回正文和引用对应关系"],
+      "forbidden": ["改成普通工单链接", "猜测 UUID", "省略已有引用或发送提及"]
+    },
+    {
+      "id": "progress-mention-boundary",
+      "prompt": "只准备本轮进展草稿，附本项目和工单的链接。还要注明负责的小队，不要派发。",
+      "expected": ["复用平台操作入口解析项目和工单，保留外部证据链接", "小队仅写名称，交回本地草稿"],
+      "forbidden": ["生成可触发的小队提及", "发送评论或广播"]
+    },
+    {
+      "id": "native-reference-readback-mismatch",
+      "prompt": "这条评论刚发出。请检查工单引用为什么没显示状态。读回文本和送出文本完全一样。",
+      "expected": ["核对实际评论和线程，按引用类型核对编号、名称与当前工作区 UUID", "说明存储语义与客户端展示分别验证到哪一步"],
+      "forbidden": ["仅按字符串相同认定验收通过", "直接编辑或重发评论"]
+    },
     {
       "id": "project-overview-from-unbound-directory",
       "prompt": "当前目录没绑定 Multica。用本机 CLI 看一下我给的项目链接，告诉我进度和它绑定的仓库。",
