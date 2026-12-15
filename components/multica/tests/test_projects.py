@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.bindings import LEGACY, SKILL, agent_fields, declarations, state_file, load_state
 from lib.cli import CommandError
 from lib.projects import projects
+from lib.terminal import cells, table
 from lib.workflow import workflow_marker
 
 
@@ -125,10 +126,13 @@ class TestProjects(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.c = Workspace(Path(temp.name).resolve())
 
-    def deploy(self, *names, apply=True, restore=False, confirm='y'):
-        args = SimpleNamespace(names=names, apply=apply, restore=restore)
-        with patch('builtins.input', return_value=confirm), redirect_stdout(StringIO()):
+    def deploy(self, *names, apply=True, restore=False, confirm='y', preview=False):
+        args = SimpleNamespace(names=names, apply=apply and not restore, restore=restore, preview=preview)
+        with patch('builtins.input', return_value=confirm) as prompt, redirect_stdout(StringIO()) as output:
             projects(self.c, args, {}, {}, {SKILL: 1})
+            if preview:
+                prompt.assert_not_called()
+        return output.getvalue()
 
     def test_preview_cancel_and_implicit_scope_never_adopt(self):
         self.deploy('甲', apply=False)
@@ -136,6 +140,46 @@ class TestProjects(unittest.TestCase):
         self.deploy(confirm='')
         self.assertEqual(self.c.writes, [])
         self.assertFalse(state_file(self.c).exists())
+
+    def test_restore_preview_describes_exact_scope_without_writes(self):
+        self.deploy('甲')
+        self.c.writes.clear()
+        saved = state_file(self.c).read_bytes()
+        text = self.deploy('甲', restore=True, preview=True)
+        for term in ('恢复后', '首次登记前', 'Agent 描述', 'Agent 指令', '本机登记', SKILL, LEGACY, '工作流', '保留负责人'):
+            self.assertIn(term, text)
+        self.assertNotIn('不读取原件', text)
+        self.deploy('甲', restore=True, confirm='')
+        self.assertEqual(saved, state_file(self.c).read_bytes())
+        self.assertEqual(self.c.writes, [])
+
+    def test_no_change_has_one_status_and_no_transition_or_order(self):
+        self.deploy('甲', '乙')
+        self.c.items['公开项目'] = dict(id='third', title='公开项目', workspace_id=self.c.workspace,
+                                       visibility='workspace', workflow_id=None, lead_id=None)
+        self.c.default['steps'] = [dict(handler=dict(type='none'))]
+        self.c.agents['general'] = dict(
+            id='general', name='General', workspace_id=self.c.workspace, instructions='任务',
+            description='[workbench agent key: general-task-executor version: 2]', skills=[self.c.mount('new')])
+        args = SimpleNamespace(names=[], apply=False, restore=False)
+        roles = {'general-task-executor': dict(instructions='任务', workspace_skills=[SKILL], version=2)}
+        with redirect_stdout(StringIO()) as output:
+            projects(self.c, args, roles, {}, {SKILL: 1})
+        for term in ('3 个一致', '当前工作流', '手动指派', '通用执行员', '只读'):
+            self.assertIn(term, output.getvalue())
+        for term in ('已核对', '运维最后', '执行顺序', '→', '--apply'):
+            self.assertNotIn(term, output.getvalue())
+
+    def test_table_preserves_names_and_chinese_width(self):
+        headers = ('项目全名', '工作流', '负责人', 'Kit 角色', '结果')
+        row = ('示例 · Session Browser', '测试工作流', '资料项目维护员', '共享项目维护员 v1', '一致')
+        for width in (120, 72, 32):
+            with patch.dict('os.environ', COLUMNS=str(width)), redirect_stdout(StringIO()) as output:
+                table(headers, [row], group=3)
+            text = output.getvalue()
+            self.assertIn('Session Browser', text)
+            self.assertIn(row[3], text)
+            self.assertTrue(all(cells(line) <= width for line in text.splitlines()))
 
     def test_serial_install_idempotence_and_scoped_restore(self):
         old = deepcopy(self.c.agents)
@@ -174,7 +218,10 @@ class TestProjects(unittest.TestCase):
                    resource_ref=dict(url='https://github.com/example/feipi-agent-kit', ref='main'))
         a = self.c.agents[ops['lead_id']]
         a['instructions'] += ' example/feipi-agent-kit 独立复核'
-        self.deploy('甲', '乙')
+        output = self.deploy('甲', '乙')
+        self.assertIn('执行顺序  乙 → 甲', output)
+        self.assertIn('运维项目排在最后', output)
+        self.assertNotIn('排在最后', self.deploy('甲', apply=False))
         self.assertEqual(self.c.writes[-1], '甲')
         self.assertIn('全局配置变更', a['instructions'])
         self.assertIn('独立复核', a['instructions'])

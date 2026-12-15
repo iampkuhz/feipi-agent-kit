@@ -115,7 +115,7 @@ def choose_numbered(labels, *, heading, prompt, cancelled):
 
 
 class Multica:
-    def __init__(self):
+    def __init__(self, *, purpose='发布工作区'):
         if in_task_context() or os.environ.get('MULTICA_DAEMON_PORT'):
             raise CommandError('在运行 Multica daemon 的管理员终端发布配置')
         cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
@@ -172,7 +172,7 @@ class Multica:
         self.runtime_labels = {}
         self.runtime_candidates = None
         self.runtime_lookup_error = None
-        print(f'发布工作区：{labels[index]} · CLI profile {connection.profile}', flush=True)
+        print(f'{purpose}：{labels[index]} · CLI profile {connection.profile}', flush=True)
 
     def use_connection(self, connection):
         self.command = connection.command
@@ -225,7 +225,9 @@ class Multica:
             if self.runtime_lookup_error is not None:
                 raise self.runtime_lookup_error
             raise CommandError('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime')
-        candidates = list(self.runtime_candidates)
+        candidates = [key for key in self.runtime_candidates if key != current]
+        if not candidates:
+            raise CommandError('没有其他可切换的本机 Codex Runtime')
         labels = [self.runtime_name(runtime_id) for runtime_id in candidates]
         subject = agent or 'Agent'
         heading = (f'{agent} 当前 Runtime：{self.runtime_name(current)}' if agent

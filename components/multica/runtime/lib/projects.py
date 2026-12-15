@@ -8,6 +8,7 @@ from lib.bindings import (MAINTAINER, OPERATOR, SKILL, adopt, agent_fields, chec
                           declarations, digest, identity, load_state, render, require, save_state, state_file)
 from lib.cli import select
 from lib.plan import read_selection
+from lib.project_display import changes, checking, summary
 from lib.skills import resolve_skill, skill_receipts
 from lib.workflow import (apply_workflow, resolve_workflow, step_settings, workflow_marker,
                           workflow_version)
@@ -187,18 +188,17 @@ def execute(client, target, role, daemon, restore, state, shared, skill_map):
 
 
 
-def show_existing(client, p, flow, agents, roles, engineering):
+def existing_row(p, flow, agents, roles, engineering, statuses):
     if flow['is_default']:
         require(not p.get('lead_id') and all(x['handler']['type'] == 'none' for x in flow['steps']),
                 'Default 项目存在接手人，请复核')
         keys = ['general-task-executor']
-        label = '通用执行员（手动指派）'
+        receiver, label = '手动指派', '通用执行员'
     elif (flow.get('description') or '').endswith(workflow_marker(engineering)):
         keys = [s['handler']['id'] for s in engineering['steps'] if s.get('handler')]
-        label = '工程四席'
+        receiver, label = '按阶段分派', '工程四席'
     else:
-        print(f"  跳过  {p['title']} · 其他流程")
-        return
+        return (p['title'], flow['name'], '未检查', '未管理', '跳过')
     ids = {}
     ready = True
     for k in keys:
@@ -214,7 +214,7 @@ def show_existing(client, p, flow, agents, roles, engineering):
             if step.get('handler'):
                 step['handler']['id'] = ids[step['handler']['id']]
             if step.get('new_status'):
-                row = select(client('issue-status', 'list'), step['new_status']['name'], ('name',), '工程状态')
+                row = select(statuses, step['new_status']['name'], ('name',), '工程状态')
                 # 仅解析已有状态，预览不得调用建状态接口。
                 alias = step.pop('new_status')['key']
                 step['status_key'] = row['key']
@@ -224,9 +224,7 @@ def show_existing(client, p, flow, agents, roles, engineering):
                             other[field] = row['key']
         ready &= (workflow_version(flow) == engineering['version']
                   and step_settings(expected) == step_settings(flow['steps']))
-    status = '已核对' if ready else '待运行 multica apply'
-    print(f"  {status}  {p['title']} · {flow['name']} · {label}")
-    return ready
+    return (p['title'], flow['name'], receiver, label, '一致' if ready else '待发布')
 
 
 def projects(client, args, roles, engineering, versions):
@@ -252,14 +250,19 @@ def projects(client, args, roles, engineering, versions):
     require(len({p['id'] for p in chosen}) == len(chosen), '项目重复')
     require(not args.restore or len(chosen) == 1, '恢复时请指定一个项目')
     batch, candidates = [], []
-    print('按项目核对 · 新项目需用完整名称或 ID 指定 · 运维最后执行', flush=True)
-    pending = False
-    for p in (chosen or all_projects.values()):
+    rows, statuses = [], None
+    scope = chosen or list(all_projects.values())
+    if args.restore:
+        require(chosen[0]['id'] in pins, '该项目没有本机登记记录，无法恢复')
+    print(f'正在比对 {len(scope)} 个项目的工作流、Agent 和技能绑定…', flush=True)
+    for index, p in enumerate(scope, 1):
+        checking(index, len(scope), p['title'])
         pid = p['id']
         flow = flows[p['workflow_id']] if p['workflow_id'] else default
         if pid not in pins and (flow['is_default'] or p['visibility'] != 'private'):
-            if show_existing(client, p, flow, agents, roles, engineering) is False:
-                pending = True
+            if not flow['is_default'] and statuses is None:
+                statuses = client('issue-status', 'list')
+            rows.append(existing_row(p, flow, agents, roles, engineering, statuses))
             continue
         agent = agents.get(p['lead_id'])
         require(agent and agent['runtime_id'] in client.runtime_candidates, f"{p['title']} 缺少本机在线负责人")
@@ -272,9 +275,11 @@ def projects(client, args, roles, engineering, versions):
                 a['name'].casefold() == agent['name'].casefold() or agent_identity(a)[0] == f'{key}-{pid}')
                         for a in catalog.values()), '有同名或同键的其他 Agent，含归档对象')
         require(all(x in skill_map for x in target.item['original']['skills']), '原技能缺失，无法保障恢复')
-        action = '恢复' if args.restore else ('升级' if pid in pins else '登记')
+        role_label = f"{templates[key]['name']} v{templates[key]['version']}"
+        info = (p['title'], flow['name'], agent['name'], role_label)
+        action = '拟回退' if args.restore else ('待更新' if pid in pins else '待登记')
         if target.item.get('pending') and not chosen:
-            print(f"  待恢复  {p['title']} · 请单独指定项目续跑或执行 --restore")
+            rows.append((*info, '待续办'))
             continue
         require(args.restore or not target.item.get('pending', {}).get('restore'), '恢复中断，请使用 --restore 继续')
         if not target.changed and not args.restore and not target.item.get('pending'):
@@ -282,17 +287,17 @@ def projects(client, args, roles, engineering, versions):
         elif not chosen and pid not in pins:
             candidates.append(target)
             action = f'可登记 [{len(candidates)}]'
-        print(f"  {action}  {p['title']} · {agent['name']} → {templates[key]['name']} v{templates[key]['version']}"
-              f" · {flow['name']} → {flows[target.destination]['name'] if target.destination else definition['name']}",
-              flush=True)
+        rows.append((*info, action))
         if (target.changed or args.restore or target.item.get('pending')) and (chosen or pid in pins):
             batch.append(target)
+    summary(rows, applying=args.apply)
     if not skill_ready:
         print(f'前置步骤  ./workbench multica apply 发布 {SKILL} v{versions[SKILL]}')
-    if not args.apply and not args.restore:
-        print('仅预览。用 projects --apply 后接项目全名，按指定顺序登记。省略名称可按序号选择。')
+    if getattr(args, 'preview', False) or not (args.apply or args.restore):
+        changes(batch + candidates, flows, definition, skill_map, args.restore)
+        print('本次只读，未写入任何配置。')
         return
-    require(not pending, '共享角色仍待发布，请先运行 ./workbench multica apply')
+    require(not any(row[-1] == '待发布' for row in rows), '共享角色仍待发布，请先运行 ./workbench multica apply')
     if candidates and args.apply:
         selection = read_selection('新增登记序号（用空格分隔，回车仅更新已登记项目）：')
         if selection is None:
@@ -307,12 +312,15 @@ def projects(client, args, roles, engineering, versions):
         return
     require(skill_ready, '操作技能尚未就绪')
     batch.sort(key=lambda t: t.item['role'] == OPERATOR)
-    print('顺序  ' + ' → '.join(t.project['title'] for t in batch))
-    print('保留原身份和环境，切换工单技能与指令，仅绑定零迁移流程。旧流程保留。')
-    print(f'本机私有配置和原指令记录  {state_file(client)}')
+    changes(batch, flows, definition, skill_map, args.restore)
+    if len(batch) > 1:
+        print('执行顺序  ' + ' → '.join(t.project['title'] for t in batch))
+    print('如需迁移工单，工具会停止。')
+    print(f'本机私有配置  {state_file(client)}')
     if not shared and not args.restore:
         print(f"先创建共享 Workflow「{definition['name']}」v{definition['version']}")
-    if read_selection('确认执行以上变更？[y/N] ') not in ('y', 'yes'):
+    prompt = '确认恢复登记前的配置并移除本机登记？[y/N] ' if args.restore else '确认执行以上变更？[y/N] '
+    if read_selection(prompt) not in ('y', 'yes'):
         print('已取消。')
         return
 
@@ -338,4 +346,7 @@ def projects(client, args, roles, engineering, versions):
             else:
                 item['installed'] = target.after
             save_state(client, state)
-    print(f'完成 {len(batch)} 项。私有配置与恢复记录位于 {state_file(client)}')
+    if args.restore:
+        print('已恢复登记前的维护配置，已移除此项目的本机登记和恢复记录。')
+    else:
+        print(f'完成 {len(batch)} 项。私有配置与恢复记录位于 {state_file(client)}')

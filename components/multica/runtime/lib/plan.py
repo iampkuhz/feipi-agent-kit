@@ -6,7 +6,7 @@ from lib.agents import agent_identity, resolve_agent
 from lib.cli import CommandError
 from lib.skills import resolve_skill
 from lib.squads import resolve_squad, squad_identity
-from lib.terminal import action_line
+from lib.terminal import action_line, table
 from lib.workflow import resolve_workflow, workflow_version
 
 
@@ -196,18 +196,49 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
     return blocked
 
 
-def choose_rebind(agents):
-    options = {}
+def choose_rebind(client, agents, *, sync=False):
+    options, rows = {}, []
+    eligible = 0
+    client.load_runtimes()
     for number, change in numbered_changes(agents):
         if not change.current or (change.current.get('archived_at') and not change.selected):
             continue
-        if change.selected or change.installed == change.version:
-            options[str(number)] = change.key
-    if not options:
+        if not change.selected and change.installed != change.version:
+            continue
+        eligible += 1
+        current = change.current.get('runtime_id')
+        targets = [key for key in client.runtime_candidates if key != current]
+        if (sync and current not in client.runtime_candidates) or (not sync and not targets):
+            continue
+        options[str(number)] = change.key
+        row = (number, change.name, client.runtime_name(current))
+        if not sync:
+            row += ('、'.join(client.runtime_name(key) for key in targets),)
+        rows.append(row)
+    if not sync and not eligible:
         return ()
-    detail = f'Runtime 绑定 · 可选 Agent 序号 {", ".join(options)} · 默认不选'
-    print(f'  {action_line("覆盖", detail)}')
-    chosen = choose_items(options, (), '选择要切换 Runtime 的 Agent')
+    print('\n本机技能同步' if sync else '\n切换执行机（Runtime）')
+    if not options:
+        if client.runtime_lookup_error is not None:
+            print('未能完整获取执行机清单，请检查 CLI 连接。保留现有绑定。')
+        elif sync:
+            print('没有已登记、版本一致且绑定本机在线 Codex 的 Agent 可同步。')
+        elif not client.runtime_candidates:
+            print('本工作区没有可用的本机在线 Codex Runtime，跳过切换。')
+        else:
+            name = client.runtime_name(next(iter(client.runtime_candidates)))
+            print(f'唯一可用的本机在线 Codex Runtime 为 {name}。')
+            print(f'{eligible} 个 Agent 均已绑定此执行机，没有其他可切换目标。')
+        return ()
+    headers = ('序号', 'Agent', '当前 Runtime')
+    if sync:
+        print('只同步当前执行机的本机 Skill 启用策略，保留绑定和工作区挂载。')
+    else:
+        headers += ('可切换到',)
+        print('仅列出有其他可用本机 Codex 执行机的 Agent。回车保留原绑定。')
+    table(headers, rows)
+    prompt = '选择要同步本机技能的 Agent' if sync else '选择要切换 Runtime 的 Agent'
+    chosen = choose_items(options, (), prompt)
     return tuple(key for number, key in options.items() if number in chosen) if chosen is not None else None
 
 
