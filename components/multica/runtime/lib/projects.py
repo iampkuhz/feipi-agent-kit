@@ -66,17 +66,17 @@ def set_skills(client, aid, ids):
     require(skill_bindings_match(client('agent', 'skills', 'list', aid), ids), '工作区技能读回不一致')
 
 
-def update_agent(client, aid, before, after):
+def update_agent(client, aid, before, after, guard):
     both = sorted(set(before['skills'] + after['skills']))
     if both != before['skills']:
         set_skills(client, aid, both)
     if any(before[k] != after[k] for k in ('instructions', 'description')):
+        if both != before['skills']:
+            guard({**before, 'skills': both})
         client('agent', 'update', aid, '--instructions', after['instructions'],
                '--description', after['description'], output=False)
-        updated = client('agent', 'get', aid)
-        require(updated['id'] == aid and updated['workspace_id'] == client.workspace
-                and agent_fields(updated) == {**after, 'skills': both}, '指令读回不符，保留兼容挂载')
     if both != after['skills']:
+        guard({**after, 'skills': both})
         set_skills(client, aid, after['skills'])
 
 
@@ -111,7 +111,10 @@ def plan_target(project, item, agent, resources, flows, roles, shared, skill, da
     require(current['id'] == item['old_flow'] or (shared and current['id'] == shared['id']), '线上项目已选择其他流程')
     before = agent_fields(agent)
     intended = render(pid, item, role, skill)
-    check_current(item, before, intended)
+    check_current(item, before)
+    if item.get('pending') and not restore and not item['pending']['restore']:
+        require(item['pending']['after'] == intended,
+                '上次恢复或变更未完成，请指定本项目执行 --restore')
     require((agent_identity(agent)[1] or 0) <= role['version'], '线上角色版本更高，禁止覆盖')
     dest = item['old_flow'] if restore else (shared or {}).get('id')
     return Target(project, item, before, item['original'] if restore else intended, dest)
@@ -128,19 +131,45 @@ def read_target(client, target, role, resource, daemon, expected, wid):
     require(all(target.item[k] == v for k, v in pin.items()), '项目或受保护字段发生变化')
 
 
-def execute(client, target, role, daemon, restore):
+def exclusive(projects, flows, pid, aid):
+    require({p['id'] for p in projects.values() if p['lead_id'] == aid} == {pid}, '维护员被多个项目共用')
+    for flow in flows.values():
+        if set(flow.get('project_ids') or []) - {pid}:
+            require(not any((s.get('handler') or {}).get('id') == aid for s in flow['steps']),
+                    '其他项目的流程也指向此维护员')
+
+
+def execute(client, target, role, daemon, restore, state, shared, skill_map):
     p, item = target.project, target.item
     pid, aid = p['id'], item['agent']
     old, new = p['workflow_id'], target.destination
-    resources = client('project', 'resource', 'list', pid)
-    require(idle(client) == daemon, '执行机身份已变更')
-    read_target(client, target, role, resources, daemon, target.before, old)
     prior_issues = issues(client, pid)
     dry = migration(client, pid, new) if old != new else None
-    update_agent(client, aid, target.before, target.after)
-    read_target(client, target, role, resources, daemon, target.after, old)
+
+    def guard(expected):
+        # dry-run 可能耗时，写入时重读实际路由、项目约束和空闲状态。
+        latest = scoped(client, client('workflow', 'list'))
+        exclusive(scoped(client, client('project', 'list')), latest, pid, aid)
+        require(digest(latest[item['old_flow']]['steps']) == item['old_steps'], '原流程在预览后发生变化')
+        if shared:
+            shared_now = latest[shared['id']]
+            check_shared(shared_now, declarations()[1])
+            require(set(shared_now.get('project_ids') or []) <= state['projects'].keys(), '共享流程出现未登记项目')
+        now = scoped(client, client('skill', 'list'))
+        require(all(now.get(sid) == skill_map[sid] for sid in set(target.before['skills'] + target.after['skills'])),
+                '新旧技能在预览后发生变化')
+        resources = client('project', 'resource', 'list', pid)
+        require(idle(client) == daemon, '执行机身份已变更')
+        read_target(client, target, role, resources, daemon, expected, old)
+
+    guard(target.before)
+    state['projects'][pid] = item
+    item['pending'] = dict(before=target.before, after=target.after, restore=restore)
+    save_state(client, state)
+    update_agent(client, aid, target.before, target.after, guard)
     if dry is not None:
-        require(idle(client) == daemon and migration(client, pid, new) == dry, '待迁移工单列表已有变化')
+        require(migration(client, pid, new) == dry and issues(client, pid) == prior_issues, '工单清单已有变化')
+        guard(target.after)
         client('project', 'workflow', 'set', pid, new, output=False)
     saved = client('project', 'workflow', 'get', pid)
     flow = saved['workflow']
@@ -234,7 +263,7 @@ def projects(client, args, roles, engineering, versions):
             continue
         agent = agents.get(p['lead_id'])
         require(agent and agent['runtime_id'] in client.runtime_candidates, f"{p['title']} 缺少本机在线负责人")
-        require(sum(q['lead_id'] == agent['id'] for q in all_projects.values()) == 1, '维护员被多个项目共用')
+        exclusive(all_projects, flows, pid, agent['id'])
         resources = client('project', 'resource', 'list', pid)
         target = plan_target(p, pins.get(pid), agent, resources, flows, templates, shared,
                              (skill or {}).get('id', SKILL), daemon, args.restore)
@@ -244,7 +273,11 @@ def projects(client, args, roles, engineering, versions):
                         for a in catalog.values()), '有同名或同键的其他 Agent，含归档对象')
         require(all(x in skill_map for x in target.item['original']['skills']), '原技能缺失，无法保障恢复')
         action = '恢复' if args.restore else ('升级' if pid in pins else '登记')
-        if not target.changed:
+        if target.item.get('pending') and not chosen:
+            print(f"  待恢复  {p['title']} · 请单独指定项目续跑或执行 --restore")
+            continue
+        require(args.restore or not target.item.get('pending', {}).get('restore'), '恢复中断，请使用 --restore 继续')
+        if not target.changed and not args.restore and not target.item.get('pending'):
             action = '一致'
         elif not chosen and pid not in pins:
             candidates.append(target)
@@ -252,7 +285,7 @@ def projects(client, args, roles, engineering, versions):
         print(f"  {action}  {p['title']} · {agent['name']} → {templates[key]['name']} v{templates[key]['version']}"
               f" · {flow['name']} → {flows[target.destination]['name'] if target.destination else definition['name']}",
               flush=True)
-        if target.changed and (chosen or pid in pins):
+        if (target.changed or args.restore or target.item.get('pending')) and (chosen or pid in pins):
             batch.append(target)
     if not skill_ready:
         print(f'前置步骤  ./workbench multica apply 发布 {SKILL} v{versions[SKILL]}')
@@ -298,21 +331,8 @@ def projects(client, args, roles, engineering, versions):
             print(f"[{n}/{len(batch)}] {target.project['title']} · 校验身份和迁移计划", flush=True)
             if not args.restore:
                 target.destination = shared['id']
-            current_projects = scoped(client, client('project', 'list'))
-            require(sum(q['lead_id'] == item['agent'] for q in current_projects.values()) == 1,
-                    '负责人已被另一项目复用')
-            latest = scoped(client, client('workflow', 'list'))
-            require(digest(latest[item['old_flow']]['steps']) == item['old_steps'], '原流程在预览后发生变化')
-            if shared:
-                shared_now = latest[shared['id']]
-                check_shared(shared_now, definition)
-                require(set(shared_now.get('project_ids') or []) <= pins.keys(), '共享流程出现未登记项目')
-            now = scoped(client, client('skill', 'list'))
-            require(all(now.get(sid) == skill_map[sid] for sid in [skill['id'], *item['original']['skills']]),
-                    '新旧技能在预览后发生变化')
-            pins[pid] = item
-            save_state(client, state)
-            execute(client, target, templates[item['role']], daemon, args.restore)
+            execute(client, target, templates[item['role']], daemon, args.restore, state, shared, skill_map)
+            del item['pending']
             if args.restore:
                 del pins[pid]
             else:

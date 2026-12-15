@@ -130,10 +130,11 @@ def render(pid, item, role, skill_id):
     return dict(instructions=instructions, description=description, skills=[skill_id])
 
 
-def check_current(item, actual, desired):
-    # 中断时允许的中间态只包括先双挂载、再更新指令、最后去掉旧技能。
-    previous = item.get('installed', item['original'])
-    allowed = [previous, desired]
-    both = sorted(set(previous['skills'] + desired['skills']))
-    allowed.extend([{**x, 'skills': both} for x in (previous, desired)])
+def check_current(item, actual):
+    # 只接受最近一次成功结果，或本机已记录的写入及其中间态。
+    allowed = [item.get('installed', item['original'])]
+    if pending := item.get('pending'):
+        start, end = pending['before'], pending['after']
+        both = sorted(set(start['skills'] + end['skills']))
+        allowed = [start, end, {**start, 'skills': both}, {**end, 'skills': both}]
     require(actual in allowed, 'Agent 已有计划外变化，停止覆盖。请复核本机配置与线上指令')

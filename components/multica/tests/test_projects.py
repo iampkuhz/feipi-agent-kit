@@ -89,8 +89,12 @@ class Workspace:
             if args[0] == 'get':
                 return dict(workflow=w, project_id=p['id'], uses_default=False)
             if args[-1] == '--dry-run':
+                if callback := getattr(self, 'during_preview', None):
+                    callback()
                 return dict(dry_run=True, plan=dict(affected_issues=int(self.move), required=[],
                                                     total_issues=1, unchanged=[dict(issue_count=1)]))
+            if getattr(self, 'fail_switch', False):
+                raise CommandError('模拟流程写入中断')
             self.writes.append(p['title'])
             w['project_ids'].remove(p['id'])
             p['workflow_id'] = args[2]
@@ -209,6 +213,52 @@ class TestProjects(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.deploy('甲', '乙')
         self.assertEqual(self.c.writes, ['create'])
+        self.assertEqual(load_state(self.c)['projects'], {})
+        self.c.move = False
+        self.deploy(confirm='')
+        self.assertEqual(self.c.writes, ['create'])
+
+    def test_resume_interrupted_restore_after_each_phase(self):
+        for stage in ('fail', 'fail_switch'):
+            with self.subTest(stage=stage):
+                self.deploy('甲')
+                setattr(self.c, stage, True)
+                with self.assertRaises(CommandError):
+                    self.deploy('甲', restore=True)
+                setattr(self.c, stage, False)
+                self.deploy('甲', restore=True)
+                self.assertEqual(load_state(self.c)['projects'], {})
+                self.assertEqual(self.c.items['甲']['workflow_id'], '甲')
+
+    def test_check_other_fixed_handlers_even_when_not_selected(self):
+        other = self.c.flows['乙']['steps'][1]
+        other['handler']['id'] = self.c.items['甲']['lead_id']
+        with self.assertRaises(CommandError):
+            self.deploy('甲')
+        self.assertFalse(self.c.writes)
+
+    def test_drift_or_new_run_during_dry_run_blocks_agent_writes(self):
+        agent = self.c.agents[self.c.items['甲']['lead_id']]
+        self.c.during_preview = lambda: agent.update(instructions=agent['instructions'] + ' 新限制')
+        with self.assertRaises(CommandError):
+            self.deploy('甲')
+        self.assertTrue(agent['instructions'].endswith('新限制'))
+        self.c.during_preview = lambda: setattr(self.c, 'busy', True)
+        with self.assertRaises(CommandError):
+            self.deploy('甲')
+        self.assertEqual(self.c.writes, ['create'])
+        self.assertEqual(load_state(self.c)['projects'], {})
+
+    def test_cancel_pending_install_without_implicit_retry(self):
+        self.c.fail = True
+        with self.assertRaises(CommandError):
+            self.deploy('甲')
+        self.c.fail = False
+        self.deploy(confirm='')
+        self.assertEqual(self.c.writes, ['create', 'skills'])
+        self.deploy('甲', restore=True)
+        self.assertEqual(load_state(self.c)['projects'], {})
+        self.assertEqual(self.c.items['甲']['workflow_id'], '甲')
 
     def test_resume_after_double_mount_and_refuse_unrelated_changes(self):
         self.c.fail = True
