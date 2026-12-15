@@ -1,4 +1,5 @@
 """发布工作区工程 Workflow。"""
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -91,9 +92,10 @@ def apply_workflow(client, agents, definition, current):
     name = definition['name']
     description = (f'{definition["description"]}\n\n[workbench workflow version: {definition["version"]}]\n'
                    f'{workflow_marker(definition)}')
-    steps = definition['steps']
+    steps = deepcopy(definition['steps'])
     for step in steps:
-        if handler := step.get('handler'):
+        handler = step.get('handler')
+        if handler and handler['type'] == 'agent':
             handler['id'] = agents[handler['id']]
     resolve_statuses(client, steps)
     if (current and current['name'] == name and current.get('description') == description
@@ -114,4 +116,4 @@ def apply_workflow(client, agents, definition, current):
     if (saved.get('id') != workflow_id or saved['workspace_id'] != client.workspace
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
-        raise CommandError('工程 Workflow 读回结果与声明不符')
+        raise CommandError(f'{name} Workflow 读回结果与声明不符')

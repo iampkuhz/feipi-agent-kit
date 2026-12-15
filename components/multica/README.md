@@ -1,4 +1,36 @@
-# Multica 工程配置
+# Multica 工作区配置
+
+## 按项目管理
+
+从 Kit 根目录运行。第一次先发布共享角色和操作技能，再登记项目。日常用第一条命令检查即可。
+
+```bash
+./workbench multica projects
+./workbench multica apply
+./workbench multica projects --apply
+```
+
+第一条在线只读，显示当前流程、负责人、目标角色及待发布依赖。第二条按组选择，输入 `none` 可跳过无关升级。第三条输入新增项目序号，空格或逗号分隔，回车只更新已登记项目。确认一次后，工具先发布未绑定的「项目维护」流程，再按顺序逐项检查、切换和回读，运维自动排在最后。全程由管理员在空闲窗口执行，异常时停止后续项目。预览和取消都不会写入。
+
+| 项目类型 | 使用的角色 | 接手方式 |
+| --- | --- | --- |
+| 研发 | 分析、实现、验证、协调 | 共用工程审查与交付，按阶段接手 |
+| 日常及资讯 | 通用执行员 | Default，手动指派，保留独立调度 |
+| 私有业务 | 项目维护员模板，每个项目沿用原身份 | 项目维护，Todo 交给当前项目负责人 |
+| Kit 运维 | 独立运维维护员 | 同一维护流程，另执行全局审查要求 |
+
+也可指定完整项目名称或 UUID。下面的示例只处理列出的项目。恢复命令一次仅接受一个已登记项目。
+
+```bash
+./workbench multica projects --apply "项目甲" "项目乙"
+./workbench multica projects --restore "项目甲"
+```
+
+登记面向已有专属维护员、独立仓库和七步专属流程的私有项目。原 Todo 须交给本项目的唯一负责人。工具沿用 Agent 身份、授权、环境和历史，保留原指令中的项目限制及 Todo 的接手要求。不会创建项目、迁移工单、恢复归档或更换负责人。共享流程按当前负责人动态派发，调整负责人或资源前须另行核查。工程和 Default 项目只核对有效配置。
+
+工具在当前 CLI profile 下的 `kit-projects-<工作区>.json` 保存本机私有约束和原始配置。故障后先核对已完成项、失败项及前态，排空任务后指定失败的项目名称续跑。未完成的记录不参与无参自动更新，首次预检被拒不会登记。恢复中断时仍用原恢复命令。需要恢复时按上面的命令回到登记前的技能、指令和项目流程。保留原技能、流程和本机记录，不清理共享对象。遇到计划外漂移先核查差异。
+
+## 发布共享角色和技能
 
 在运行本机 Multica daemon 的管理员终端执行 `./workbench multica apply`。同一 Multica 服务上的同一个 Workspace 只显示一行，可见工作区名称和连接它的 CLI profile。只有一个候选时直接使用，多个时按序号选择。同名时用 slug 或服务地址区分，仍无法区分时补显示标识末尾。
 
@@ -10,7 +42,7 @@ Agent 列表同行显示当前 Runtime 名称。用同一组序号选出需要�
 
 核对最终计划，输入 `y` 或 `yes` 后开始写入。回车或输入 `n` 会取消发布。发布回执按名称显示处理结果。运行 `./workbench multica apply --preview` 可以离线查看角色声明和完整 Skill 策略。
 
-项目绑定是单独的平台操作。在同一工作区用 `multica workflow list --output json` 按名称查已发布的 Workflow UUID，再用 `multica project workflow set <项目> <Workflow UUID>` 绑定。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。用 `multica squad list --output json` 查 Squad UUID，随后用 `multica squad get <Squad UUID> --output json` 查负责人、说明和版本，用 `multica squad member list <Squad UUID>` 查成员及职责。换列、建卡、评论与交付按 [Multica 平台操作 Skill](../../skills/collaboration/feipi-multica-operations/SKILL.md) 执行。
+专属维护流程的登记与更新使用上面的项目命令。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。用 `multica squad list --output json` 查 Squad UUID，随后用 `multica squad get <Squad UUID> --output json` 查负责人、说明和版本，用 `multica squad member list <Squad UUID>` 查成员及职责。换列、建卡、评论与交付按 [Multica 平台操作 Skill](../../skills/collaboration/feipi-multica-operations/SKILL.md) 执行。
 
 建卡和维护 Description 从平台操作 Skill 根读 `templates/task.md`，短进展读 `templates/progress.md`。进入工程 Workflow 后，各席先完整读共享 Worker，再完整读本席入口和命中的 Playbook。办理工单时调用平台操作 Skill，从同一包根读本席交接模板，静默发布并读回交接后再换列。分析席维护当前任务约定。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
 
