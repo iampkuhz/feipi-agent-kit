@@ -16,4 +16,12 @@ Agent 列表同行显示当前 Runtime 名称。用同一组序号选出需要�
 
 协调席受托在工程 Workflow 项目建卡时，默认直接建为 Todo，由 Workflow 在建卡时派发给分析席。明确只登记或延期且未指定起始状态时用 Backlog。已准备推进但有具体外部条件挡住当前工作时进入 Blocked，记录缺项、负责人和恢复条件。
 
+## 待人工审核
+
+打开工程项目看板的「待人工审核」列。标题区分发布、PR 和验收，首屏第一条链接直达决定页面。只处理指定给自己、当前候选仍一致的请求。以原系统操作为准，拖动卡片不会批准发布。
+
+协调席先核实审核人、候选和真实请求。在原卡写明操作链接、要做的决定、验证证据与后果后静默入列。普通 CI、上游依赖和 Agent 独立验证留在原阶段。人工列不配接手人，不是常规自动路由的下一步。结果确认后在原卡记录凭据并撤下旧请求，原执行方继续核验交付，有拒绝或候选变化时重新验证。不能把 GitHub 的 waiting 字样当成审批请求。
+
+可用私有工作区视图按工程项目和该状态汇总，显示子卡。配置按名称查工作区实际状态键，禁止硬编码系统派生的 started 序号。新增无入向路由的自定义列随工作流一起保存，避免通过单独新建状态改变默认看板。详见 [Multica 工作流](https://multica.ai/docs/workflows) 和 [GitHub 部署审核](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments)。
+
 [配置维护](maintenance/README.md) · [Agent 字段示例](maintenance/agent.example.jsonc)
