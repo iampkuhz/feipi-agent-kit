@@ -9,6 +9,14 @@
 
 用 [agent.example.jsonc](agent.example.jsonc) 核对字段含义。发布命令使用 Python 3.11 或更新版本读取 TOML。工作区的原生字段定义随 [工单协作 Skill](../../../skills/collaboration/feipi-multica-operations/SKILL.md) 管理。
 
+### 项目角色与维护流程
+
+`runtime/config/project-roles/roles.json` 管两个角色和版本。`common.md` 提供工作区工单入口和共同边界，角色同名文件补充各自的执行要求。模板、工作区和本机项目约束分开维护。修改角色模板后递增受影响的角色版本，使用 `./workbench multica projects` 预览。每个实例按角色键与项目 UUID 联合登记，私有配置中的 `policy` 是项目专属约束，`original`、`installed` 和身份指纹用于比对与恢复，不能随意改写。工作目录与提示词本身不能提供权限隔离。
+
+`runtime/config/workflows/maintenance.json` 只接受七步维护流程，只有 Todo 允许无 ID 的 `project_lead`。共享内容发生变化时常规项目替换会停止，须按全局变更独立复核。先核查在用和归档引用、权限、等待、触发窗口、实际 Skill 文件与原项目规则，再运行项目命令。每个项目先确认旧流程、原负责人、资源和挂载，再用原生 dry-run 确认零迁移，双挂新旧技能、核对指令后移除旧挂载。核对工单状态与指派、实际加载和后续首个授权任务的接手证据。恢复不撤销已发生的 Run。
+
+本机仓库采用独立 `<项目标识>/repo` 和 `in_place`。运维项目须指向 Kit 主干并具备独立复核规则。运行时、权限、环境、被禁用技能和原工作流不由此入口重建。换机时先按平台约定独立登录，另行核验绑定和恢复记录，不复制运行时身份。
+
 ### 角色 Skill 配置
 
 Agent 配置 v6 由四席各自显式读取独立入口，并共用 [Worker 规约](../../../skills/feitato/feitato-worker-contract/SKILL.md)。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者及仓库维护专项。各席 `allowed` 只包含本席 Mode 和所需的通用工作 Skill，`forbidden` 禁用执行机可能继承的总 Mode 与其他三席的 Mode。参见 [能力迁移清单](feitato-mode-migration.md) 与 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。

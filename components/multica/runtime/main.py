@@ -131,6 +131,11 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工程配置')
     apply.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
+    project = actions.add_parser('projects', help='在线预览项目映射，按顺序登记、更新或恢复')
+    project.add_argument('names', nargs='*', metavar='项目', help='项目全名或 ID，可指定多项。省略时可按序号登记')
+    mode = project.add_mutually_exclusive_group()
+    mode.add_argument('--apply', action='store_true', help='预览并确认逐项替换，默认只读')
+    mode.add_argument('--restore', action='store_true', help='恢复一个项目原有的角色、技能和工作流')
     args = parser.parse_args()
     try:
         roles = agent_configs('codex')
@@ -138,6 +143,10 @@ def main():
         squad = squad_config(roles)
         sources = workspace_skill_sources(roles)
         versions = skill_versions(sources)
+        if args.action == 'projects':
+            from lib.projects import projects
+            projects(Multica(), args, roles, workflow, versions)
+            return 0
         if args.preview:
             fields = ('version', 'name', 'workspace_skills', 'inherit_runtime_skills', 'forbidden')
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
