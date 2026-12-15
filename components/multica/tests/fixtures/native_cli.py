@@ -43,9 +43,20 @@ if command[0] == 'project':
 agents = state['agents']
 workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
 runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
-if command not in (('daemon', 'status'), ('workspace', 'list')):
+runtime_profiles = state.get('expected_runtime_profiles', {})
+if command not in (('daemon', 'status'), ('workspace', 'list'), ('workspace', 'get')):
     assert requested_workspace == workspace, (command, requested_workspace, workspace)
-    assert profile == state.get('expected_profile', profile)
+    if command == ('runtime', 'list'):
+        assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
+    elif command == ('agent', 'update') and runtime_profiles:
+        target = args[args.index('--runtime-id') + 1] if '--runtime-id' in args else agents[args[2]]['runtime_id']
+        assert profile == runtime_profiles[target]
+    elif command == ('agent', 'skills') and runtime_profiles:
+        assert profile == runtime_profiles[agents[args[3]]['runtime_id']]
+    elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad'):
+        assert profile in state.get('workspace_read_profiles', [state.get('expected_profile', profile)])
+    else:
+        assert profile == state.get('expected_profile', profile)
 response = None
 if command == ('daemon', 'status'):
     reported = state.get('daemon_workspaces', {'desktop': [{'id': workspace, 'runtimes': [runtime]}]}).get(profile, [])
@@ -54,9 +65,16 @@ if command == ('daemon', 'status'):
                 'workspaces': reported if running else []}
 elif command == ('workspace', 'list'):
     response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
+elif command == ('workspace', 'get'):
+    response = state.get('workspace_details', {}).get(args[2])
+    if response is None:
+        sys.exit('Fixture 无法读取工作区信息')
 elif command == ('runtime', 'list'):
-    response = [{'id': runtime, 'provider': 'codex', 'runtime_mode': 'local',
-                 'workspace_id': workspace, 'status': 'online'}]
+    if profile in state.get('failed_runtime_profiles', []):
+        sys.exit('Fixture 无法列出 runtime')
+    response = state.get('runtime_rows', [{'id': runtime, 'name': 'Codex', 'provider': 'codex',
+                                           'runtime_mode': 'local', 'workspace_id': workspace,
+                                           'status': 'online'}])
 elif command == ('skill', 'list'):
     response = [{key: row[key] for key in ('id', 'name', 'updated_at')} for row in state['skills'].values()]
 elif command == ('skill', 'get'):
@@ -96,11 +114,19 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
     if 'custom_args' in options:
         options['custom_args'] = json.loads(options['custom_args'])
     agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
+    if 'runtime_id' in options and not runtime_profiles:
+        assert options['runtime_id'] == runtime
     if command[1] == 'create':
-        agents[agent_id] = {'id': agent_id, 'workspace_id': workspace, 'runtime_id': runtime}
+        assert 'runtime_id' in options
+        agents[agent_id] = {'id': agent_id, 'workspace_id': workspace}
     agents[agent_id].update(options)
     state['writes'].append([command[1], agent_id])
     response = agents[agent_id]
+elif command == ('agent', 'restore'):
+    response = agents[args[2]]
+    assert response['archived_at']
+    response['archived_at'] = None
+    state['writes'].append(['restore', args[2]])
 elif args[:3] == ['agent', 'skills', 'list']:
     assert not state.get('forbid_agent_skill_details'), '已同步 Agent 应复用列表中的 Skill 挂载'
     response = agents[args[3]].get('skills', [])

@@ -1,4 +1,7 @@
 """Multica 原生命令与显式授权的管理 API。"""
+from collections import Counter
+from copy import copy
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
@@ -64,27 +67,48 @@ def daemon_cli(daemon, discovery_cli):
     return discovery_cli
 
 
-def workspace_names(command):
+def workspace_labels(command):
     try:
         rows = run_json([*command, 'workspace', 'list', '--output', 'json'])
     except (ValueError, OSError, subprocess.SubprocessError):
         # 名称只用于展示。可选范围始终以 daemon 报告的 UUID 为准。
         return {}
-    return {row['id']: row.get('name') or row.get('slug') for row in rows or []}
+    return {row['id']: (row.get('name'), row.get('slug')) for row in rows or []}
 
 
-def choose_workspace(labels):
+def workspace_label(command, workspace_id):
+    try:
+        row = run_json([*command, 'workspace', 'get', workspace_id, '--output', 'json'])
+    except (ValueError, OSError, subprocess.SubprocessError):
+        return None, None
+    if not isinstance(row, dict) or row.get('id') != workspace_id:
+        return None, None
+    return row.get('name'), row.get('slug')
+
+
+@dataclass
+class WorkspaceConnection:
+    command: list[str]
+    config_path: Path
+    profile: str
+    name: str | None
+    slug: str | None
+    runtime_ids: set[str]
+
+
+def choose_numbered(labels, *, heading, prompt, cancelled):
     if len(labels) == 1:
         return 0
-    print('本机已连接多个 Multica 工作区：')
+    print(heading)
+    width = len(str(len(labels)))
     for number, label in enumerate(labels, 1):
-        print(f'  {number}. {label}')
+        print(f'  {number:>{width}}. {label}')
     choices = {str(number) for number in range(1, len(labels) + 1)}
     while True:
         try:
-            choice = input(f'选择要发布的工作区（1-{len(labels)}）：').strip()
+            choice = input(f'{prompt}（1-{len(labels)}）：').strip()
         except (EOFError, KeyboardInterrupt):
-            raise CommandError('未选择工作区，发布已取消') from None
+            raise CommandError(cancelled) from None
         if choice in choices:
             return int(choice) - 1
         print(f'请输入 1 到 {len(labels)} 之间的序号。')
@@ -96,7 +120,7 @@ class Multica:
             raise CommandError('在运行 Multica daemon 的管理员终端发布配置')
         cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
         root = Path.home() / '.multica'
-        connections = []
+        workspaces = {}
         for profile in ('', *(p.parent.name for p in sorted((root / 'profiles').glob('*/config.json')))):
             command = [cli, '--profile', profile] if profile else [cli]
             daemon = run_json([*command, 'daemon', 'status', '--output', 'json'])
@@ -106,27 +130,120 @@ class Multica:
             server = daemon['server_url'].rstrip('/')
             command.extend(('--server-url', server))
             config_dir = root / 'profiles' / profile if profile else root
-            names = workspace_names(command)
+            labels = workspace_labels(command)
             for workspace in daemon['workspaces']:
                 workspace_id = str(UUID(workspace['id']))
-                name = names.get(workspace_id)
-                label = f'{name}（{workspace_id}）' if name else workspace_id
-                label = f'{label} · profile {profile or "default"}'
-                connections.append((command, config_dir / 'config.json', server, workspace, label))
-        if not connections:
+                name, slug = labels.get(workspace_id, (None, None))
+                if not (name or slug):
+                    name, slug = workspace_label(command, workspace_id)
+                connection = WorkspaceConnection(
+                    [*command, '--workspace-id', workspace_id], config_dir / 'config.json',
+                    profile or 'default', name, slug, set(workspace['runtimes']))
+                workspaces.setdefault((server, workspace_id), []).append(connection)
+        if not workspaces:
             raise CommandError('本机正在运行的 Multica daemon 未连接任何工作区')
-        index = choose_workspace([connection[-1] for connection in connections])
-        command, self.config_path, self.server, workspace, label = connections[index]
-        self.workspace = str(UUID(workspace['id']))
-        self.command = [*command, '--workspace-id', self.workspace]
-        print(f'发布工作区：{label}', flush=True)
-        runtimes = [row for row in self('runtime', 'list')
-                    if row['id'] in workspace['runtimes'] and row.get('workspace_id') == self.workspace
-                    and row.get('provider') == 'codex'
-                    and row.get('runtime_mode') == 'local' and row.get('status') == 'online']
-        if len(runtimes) != 1:
-            raise CommandError('当前 daemon 没有唯一在线的本地 Codex runtime')
-        self.runtime = runtimes[0]
+
+        labels, slugs = [], []
+        for connections in workspaces.values():
+            slug = next((connection.slug for connection in connections if connection.slug), None)
+            name = next((connection.name for connection in connections if connection.name), None)
+            labels.append(name or slug or '工作区名称未取得')
+            slugs.append(slug)
+        totals = Counter(labels)
+        labels = [f'{name}（{slug}）' if totals[name] > 1 and slug and slug != name else name
+                  for name, slug in zip(labels, slugs)]
+        profiles = [', '.join(connection.profile for connection in connections)
+                    for connections in workspaces.values()]
+        totals = Counter(zip(labels, profiles))
+        labels = [f'{label} · {urlsplit(server).netloc.rsplit("@", 1)[-1]}' if totals[label, profile] > 1 else label
+                  for label, profile, (server, _) in zip(labels, profiles, workspaces)]
+        totals = Counter(zip(labels, profiles))
+        labels = [f'{label} · 标识末尾 {workspace_id[-8:]}' if totals[label, profile] > 1 else label
+                  for label, profile, (_, workspace_id) in zip(labels, profiles, workspaces)]
+        options = [f'{label} · CLI profile {profile}' for label, profile in zip(labels, profiles)]
+        if len(set(options)) != len(options):
+            raise CommandError('无法区分同名工作区，请在 Multica 核对工作区名称或 slug')
+        index = choose_numbered(options, heading='本机已连接多个 Multica 工作区：',
+                                prompt='选择要发布的工作区', cancelled='未选择工作区，发布已取消')
+        self.server, self.workspace = list(workspaces)[index]
+        self.connections = workspaces[self.server, self.workspace]
+        connection = self.connections[0]
+        self.use_connection(connection)
+        self.runtime_labels = {}
+        self.runtime_candidates = None
+        self.runtime_lookup_error = None
+        print(f'发布工作区：{labels[index]} · CLI profile {connection.profile}', flush=True)
+
+    def use_connection(self, connection):
+        self.command = connection.command
+        self.config_path = connection.config_path
+
+    def load_runtimes(self):
+        if self.runtime_candidates is not None:
+            return
+        candidates, names = {}, {}
+        workspace_command = self.command
+        for connection in self.connections:
+            if not connection.runtime_ids.difference(candidates) and names:
+                continue
+            self.command = connection.command
+            try:
+                rows = self('runtime', 'list')
+            except (ValueError, OSError, subprocess.SubprocessError) as error:
+                self.runtime_lookup_error = error
+                continue
+            for row in rows:
+                if row.get('workspace_id') != self.workspace:
+                    continue
+                names.setdefault(row['id'], row.get('name') or '未命名执行机')
+                if (row['id'] in connection.runtime_ids and row.get('provider') == 'codex'
+                        and row.get('runtime_mode') == 'local'
+                        and row.get('status') == 'online'):
+                    candidates.setdefault(row['id'], connection)
+        self.command = workspace_command
+        self.runtime_candidates = candidates
+        totals = Counter(names.values())
+        counters = Counter()
+        for runtime_id, name in names.items():
+            if totals[name] > 1:
+                counters[name] += 1
+                name = f'{name}（{counters[name]}）'
+            self.runtime_labels[runtime_id] = name
+
+    def runtime_name(self, runtime_id):
+        if not runtime_id:
+            return '未绑定'
+        self.load_runtimes()
+        if runtime_id not in self.runtime_labels:
+            unknown = sum(name.startswith('名称未取得的执行机') for name in self.runtime_labels.values())
+            self.runtime_labels[runtime_id] = f'名称未取得的执行机（{unknown + 1}）'
+        return self.runtime_labels[runtime_id]
+
+    def choose_runtime(self, *, agent=None, current=None):
+        self.load_runtimes()
+        if not self.runtime_candidates:
+            if self.runtime_lookup_error is not None:
+                raise self.runtime_lookup_error
+            raise CommandError('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime')
+        candidates = list(self.runtime_candidates)
+        labels = [self.runtime_name(runtime_id) for runtime_id in candidates]
+        subject = agent or 'Agent'
+        heading = (f'{agent} 当前 Runtime：{self.runtime_name(current)}' if agent
+                   else 'Agent 可用的 Runtime：')
+        index = choose_numbered(labels, heading=heading, prompt=f'选择 {subject} 的目标 Runtime',
+                                cancelled='未选择 Runtime，发布已取消')
+        runtime_id = candidates[index]
+        connection = self.runtime_candidates[runtime_id]
+        print(f'{subject} 目标 Runtime：{labels[index]} · CLI profile {connection.profile}')
+        return runtime_id
+
+    def for_runtime(self, runtime_id):
+        connection = (self.runtime_candidates or {}).get(runtime_id)
+        if connection is None:
+            return self
+        scoped = copy(self)
+        scoped.use_connection(connection)
+        return scoped
 
     def __call__(self, *args, data=None, output=True):
         try:
@@ -162,11 +279,9 @@ class Multica:
         except (TimeoutError, URLError) as error:
             raise CommandError('无法连接 Multica Skill 管理接口') from error
 
-    def runtime_skills(self):
-        runtime_id = str(UUID(self.runtime['id']))
+    def runtime_skills(self, runtime_id):
+        runtime_id = str(UUID(runtime_id))
         endpoint = f'runtimes/{runtime_id}/local-skills'
-        if self.runtime.get('runtime_mode') != 'local' or self.runtime.get('provider') not in ('codex', 'claude'):
-            raise CommandError('禁用继承 Skill 需要本地 Codex 或 Claude runtime')
         current = self.admin_request('POST', endpoint)
         request_id = current['id']
         if not isinstance(request_id, str) or not re.fullmatch(r'[0-9a-fA-F-]{32,36}', request_id):
@@ -177,7 +292,7 @@ class Multica:
             current = self.admin_request('GET', f'{endpoint}/{request_id}')
         if (current['status'] != 'completed' or current['id'] != request_id
                 or current['runtime_id'] != runtime_id or current.get('supported') is not True):
-            raise CommandError('无法取得目标 runtime 的本机 Skill 清单，未应用 Agent 配置')
+            raise CommandError(f'无法取得 Agent Runtime「{self.runtime_name(runtime_id)}」的本机 Skill 清单')
         return current.get('skills') or []
 
     def set_runtime_skill(self, agent_id, payload):

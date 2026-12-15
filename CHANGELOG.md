@@ -3,10 +3,10 @@
 ## 2026-12-14
 
 - feipi-video-read-url v28：无字幕视频支持有界视觉采样
-- workbench multica：四席共享 Worker，补齐原路线并明确延期退回
+- workbench multica：四席共享 Worker，补齐原路线并明确延期与阻塞
 - feitato-worker-contract v1：统一受派、回接、暂停与续接
-- feitato-mode-analyst v4：接通采样诊断及原则索引，明确接手停点
-- feitato-mode-coordinator v4：接通计划、整批交付和持续实验，按确认建卡
+- feitato-mode-analyst v5：接通采样诊断，支持新卡直接启动分析
+- feitato-mode-coordinator v5：接通计划、整批交付和持续实验，工程新卡默认启动分析
 - feitato-mode-implementer v3：接通原型、现场诊断及单轮实验
 - feitato-mode-verifier v4：接通共同取证及原则索引，补人工待决判断
 - feipi-multica-manage-tasks v12：按结论编写正文、短进展和交接

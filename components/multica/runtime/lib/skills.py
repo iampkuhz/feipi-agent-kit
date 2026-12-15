@@ -9,6 +9,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 
 from lib.cli import CommandError, select
 from lib.config import CONFIG, load_json
+from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
 VERSION_PATH = 'agents/openai.yaml'
@@ -86,53 +87,55 @@ def observed_skill_version(client, row, previous):
     return read_skill_version(client, row)
 
 
-def apply_skills(client, sources, versions):
-    receipt_path = client.config_path.with_name(f'kit-skill-releases-{client.workspace}.json')
+def skill_receipts(client):
+    path = client.config_path.with_name(f'kit-skill-releases-{client.workspace}.json')
     try:
-        initial = load_json(receipt_path)
+        initial = load_json(path)
     except (FileNotFoundError, json.JSONDecodeError):
         initial = {}
     previous = initial.get('skills', {}) if isinstance(initial, dict) and initial.get('server') == client.server else {}
-    rows = client('skill', 'list')
-    results = []
-    receipts = {}
+    return path, previous
+
+
+def resolve_skill(client, rows, name, previous):
+    matches = [row for row in rows if row['name'].casefold() == name.casefold()]
+    if not matches:
+        return None, None
+    current = select(matches, name, ('name',), 'Skill')
+    return current, observed_skill_version(client, current, previous.get(name, {}))
+
+
+def apply_skills(client, changes, sources, path, receipts, ids):
+    results = dict(ids)
     with TemporaryDirectory(prefix='kit-multica-skills-') as directory:
         scratch = Path(directory)
-        for name, source in sorted(sources.items()):
-            matches = [row for row in rows if row['name'].casefold() == name.casefold()]
-            existing = select(matches, name, ('name',), 'Skill') if matches else None
-            version = versions[name]
-            label = f'{name} v{version}'
-            if existing:
-                receipt = observed_skill_version(client, existing, previous.get(name, {}))
-                remote_version = receipt['version']
-                if remote_version == version:
-                    print(f'工作区 Skill 已同步：{label}')
-                    receipts[name] = receipt
-                    results.append(existing)
-                    continue
-                if remote_version is not None and remote_version > version:
-                    raise CommandError(f'{label} 低于线上版本 v{remote_version}')
-            print(f'{"更新" if existing else "创建"}工作区 Skill：{label}')
-            contents = stage_skill(source, scratch / name)
+        for change in changes:
+            name = change.key
+            contents = stage_skill(sources[name], scratch / name)
             archive = scratch / f'{name}.skill'
             with ZipFile(archive, 'w', ZIP_DEFLATED) as zipped:
-                for path, content in contents.items():
-                    zipped.writestr(path, content)
+                for file, content in contents.items():
+                    zipped.writestr(file, content)
             result = client('skill', 'import', '--file', str(archive), '--on-conflict',
-                            'overwrite' if existing else 'fail')
+                            'overwrite' if change.current else 'fail')
             published = result.get('skill') or result
-            if published.get('name') != name or (existing and existing['id'] != published['id']):
+            if published.get('name') != name or (change.current and change.current['id'] != published['id']):
                 raise CommandError(f'工作区 Skill 发布结果未确认：{name}')
             receipt = read_skill_version(client, published)
-            if receipt['version'] != version:
-                raise CommandError(f'工作区 Skill 发布版本读回不一致：{label}')
+            if receipt['version'] != change.version:
+                raise CommandError(f'工作区 Skill 发布版本读回不一致：{name}')
             receipts[name] = receipt
-            results.append(published)
-    state = {'server': client.server, 'skills': receipts}
-    if initial != state:
-        with TemporaryDirectory(prefix='kit-skill-releases-', dir=receipt_path.parent) as directory:
-            updated = Path(directory) / receipt_path.name
-            updated.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-            updated.replace(receipt_path)
+            results[name] = published['id']
+            detail = f'{name} · {change.version_label()}'
+            print(f'工作区 Skill  {action_line(change.action, detail)}')
+    if receipts:
+        save_skill_receipts(client, path, receipts)
     return results
+
+
+def save_skill_receipts(client, path, receipts):
+    state = {'server': client.server, 'skills': receipts}
+    with TemporaryDirectory(prefix='kit-multica-skill-receipts-', dir=path.parent) as directory:
+        updated = Path(directory) / path.name
+        updated.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        updated.replace(path)

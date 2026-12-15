@@ -3,6 +3,7 @@
   "name": "工程审查与交付",
   "description": "通过需求分析、实现、独立验证和交付协调四个阶段推进工程任务，按各项目的规约核对交付证据与完成条件。",
   "schema_version": 1,
+  "version": 1,
   "steps": [
     {
       "status_key": "backlog"
@@ -13,7 +14,7 @@
         "type": "agent",
         "id": "feitato-analyst"
       },
-      "instructions": "接手时先显式调用工作区 Skill `$feitato-worker-contract`，完整读其 `SKILL.md` 与同包的 `worker.md`，按 Worker 核对本轮任务。再显式调用工作区 Skill `$feitato-mode-analyst`，完整读其 `SKILL.md`，按 Investigation 路线完整读命中的 Playbook（同包 `playbooks/investigation.md`）。\n\n办理工单时再显式调用工作区 Skill `$feipi-multica-manage-tasks`，完整读其 `SKILL.md`，从同一包根读 `templates/task.md` 和 `templates/analyst-handoff.md`，按查询路线核对本卡 Description 和已有交接。审清目标、来源、范围、可复验验收和授权，已约定的交付物写用途，尚未产出时省略链接。分析席维护当前任务约定，变更时用 Skill 的「静默更新工单」写回 Description 并读回。先辨认本轮停点。本地运行、提交或合并以可复核的本地结果验收。交付范围包含远端主干或 PR 时，按该 Skill 的 `references/engineering-delivery.md`「锁定交付目标」写入实际仓库和目标分支，关闭单卡的 PR 自动结卡。交接必填结论、依据和下一席动作，待确认或延期时写负责人与恢复条件。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回，再按「推进与退回」换列。需求、验收及授权明确后按 next_status_key 交实现席。本卡当前交付明确延期时按 back_status_key 退到 backlog，尚待澄清留在 todo。",
+      "instructions": "接手时先显式调用工作区 Skill `$feitato-worker-contract`，完整读其 `SKILL.md` 与同包的 `worker.md`，按 Worker 核对本轮任务。再显式调用工作区 Skill `$feitato-mode-analyst`，完整读其 `SKILL.md`，按 Investigation 路线完整读命中的 Playbook（同包 `playbooks/investigation.md`）。\n\n办理工单时再显式调用工作区 Skill `$feipi-multica-manage-tasks`，完整读其 `SKILL.md`，从同一包根读 `templates/task.md` 和 `templates/analyst-handoff.md`，按查询路线核对本卡 Description 和已有交接。审清目标、来源、范围、可复验验收和授权，已约定的交付物写用途，尚未产出时省略链接。分析席维护当前任务约定，变更时用 Skill 的「静默更新工单」写回 Description 并读回。先辨认本轮停点。本地运行、提交或合并以可复核的本地结果验收。交付范围包含远端主干或 PR 时，按该 Skill 的 `references/engineering-delivery.md`「锁定交付目标」写入实际仓库和目标分支，关闭单卡的 PR 自动结卡。交接必填结论、依据和下一席动作，待确认或延期时写负责人与恢复条件。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回，再按「推进与退回」换列。需求、验收及授权明确后按 next_status_key 交实现席。本卡当前交付明确延期时按 back_status_key 退到 backlog。已获准推进但外部依赖、权限或运行环境使分析无法继续时，进入 blocked，并在交接中写明缺项、负责人和恢复条件。普通待澄清事项留在 todo。",
       "next_status_key": "in_progress",
       "back_status_key": "backlog"
     },

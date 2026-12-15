@@ -1,12 +1,14 @@
 """发布工作区工程 Workflow。"""
 import json
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from lib.cli import CommandError
 
 WORKFLOW_KEY_PREFIX = '[workbench workflow key: '
+VERSION_MARKER = re.compile(r'\[workbench workflow version: ([1-9][0-9]*)\]')
 LEGACY_NAMES = {'kit-engineering': 'Feipi Agent Kit · 原生审查与交付'}
 
 
@@ -55,6 +57,12 @@ def last_description_line(workflow):
     return lines[-1] if lines else ''
 
 
+def workflow_version(workflow):
+    lines = (workflow.get('description') or '').rstrip().splitlines()
+    marker = VERSION_MARKER.fullmatch(lines[-2]) if len(lines) > 1 else None
+    return int(marker[1]) if marker and lines[-1].startswith(WORKFLOW_KEY_PREFIX) else None
+
+
 def resolve_workflow(client, definition):
     workflows = client('workflow', 'list')
     marker = workflow_marker(definition)
@@ -75,22 +83,21 @@ def resolve_workflow(client, definition):
     saved = client('workflow', 'get', workflow_id)
     if (saved.get('id') != workflow_id or saved.get('workspace_id') != client.workspace
             or saved.get('is_default')):
-        raise CommandError(f'无法核实此工作区的工程 Workflow：{workflow_id}')
+        raise CommandError(f'无法核实此工作区的工程 Workflow：{definition["name"]}')
     return saved
 
 
 def apply_workflow(client, agents, definition, current):
     name = definition['name']
-    description = f'{definition["description"]}\n\n{workflow_marker(definition)}'
+    description = (f'{definition["description"]}\n\n[workbench workflow version: {definition["version"]}]\n'
+                   f'{workflow_marker(definition)}')
     steps = definition['steps']
     for step in steps:
         if handler := step.get('handler'):
             handler['id'] = agents[handler['id']]
     resolve_statuses(client, steps)
-    label = f'{definition["key"]} · {name}'
     if (current and current['name'] == name and current.get('description') == description
             and step_settings(current['steps']) == step_settings(steps)):
-        print(f'工程 Workflow 已同步：{label}（{current["id"]}）')
         return
     with TemporaryDirectory(prefix='multica-workflow-') as directory:
         path = Path(directory) / 'steps.json'
@@ -108,4 +115,3 @@ def apply_workflow(client, agents, definition, current):
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError('工程 Workflow 读回结果与声明不符')
-    print(f'工程 Workflow 已应用：{label}（{workflow_id}）')
