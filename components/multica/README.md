@@ -15,6 +15,10 @@
 
 [需求管理](../../skills/collaboration/feipi-multica-manage-requirements/SKILL.md)负责受理和提交，按需调用[需求定义](../../skills/collaboration/feipi-requirements-define-scope/SKILL.md)整理内容，交给[平台操作](../../skills/collaboration/feipi-multica-operations/SKILL.md)写入并读回。需求管理员可以查阅相关资料，具体实施和交付仍由原项目负责。
 
+两个新包的 `install-scope: project` 使用户级批量安装跳过它们，避免从本机默认带给其他 Agent。工作区挂载仍由本角色声明控制。通用需求定义也可以单独安装在其他项目中。
+
+撤回入口前，先查实际新增对象、引用和运行。确认可停用时归档本次新增的 Agent。两个新包仅在没有其他消费者且获准删除时清理，保留共用的平台操作包和原卡历史。回退 Git 提交不会移除线上对象，`projects --restore` 只用于恢复项目登记。
+
 ## 按项目管理
 
 在 Kit 根目录运行 `./workbench multica projects`，只读核对当前工作区。看到全部「一致」就可以结束。

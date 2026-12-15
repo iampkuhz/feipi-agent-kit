@@ -2,6 +2,7 @@
 name: feipi-requirements-define-scope
 description: 当用户提出想法、补充旧需求或比较相似反馈时，从原话和相关材料提炼目标、范围、验收与未决问题。交付可复用的需求草稿或变更差异。
 disable-model-invocation: false
+install-scope: project
 icon: target
 color: green
 ---

@@ -2,6 +2,7 @@
 name: feipi-multica-manage-requirements
 description: 在 Multica 聊天或工单中受理、查重、补充、推进和跟踪需求。根据当前项目与工作流决定更新原卡、建卡或只交草稿，并核实实际接手情况。
 disable-model-invocation: false
+install-scope: project
 icon: inbox
 color: blue
 ---

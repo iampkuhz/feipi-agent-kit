@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 entry = Path('SKILL.md').read_text(encoding='utf-8')
+assert 'install-scope: project' in entry.split('---', 2)[1].splitlines()
 calls = set(re.findall(r'\$(feipi-[a-z-]+)', entry))
 assert calls == {'feipi-requirements-define-scope', 'feipi-multica-operations'}
 assert 'multica issue ' not in entry
