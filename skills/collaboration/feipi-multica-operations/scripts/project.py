@@ -271,6 +271,67 @@ def find(config, ctx, query, limit, offset):
             'notice': '标题匹配只用于找候选；分页未读完不能认定不存在，候选需 read 核对范围。'}
 
 
+def handoff(config, ctx, issue):
+    """只查本卡的原生关系与接手证据，不派发、不自动推定验收成功。"""
+    item = cli(config, 'issue', 'get', issue)
+    result = issue_summary(ctx, item)
+    key = item['id']
+    if issue not in (key, item.get('identifier')):
+        raise ContextError('工单编号与实际返回不符。')
+
+    def rows(*args):
+        data = cli(config, 'issue', *args)
+        if not isinstance(data, list) or any(
+                not isinstance(r, dict) or not r.get('id') or r.get('issue_id') != key
+                or r.get('workspace_id') != ctx['workspace_id'] for r in data):
+            raise ContextError('无法确认执行或唤醒记录归属。')
+        return data
+
+    blockers = item.get('blocked_by') or []
+    if not isinstance(blockers, list) or not all(isinstance(b, dict) for b in blockers):
+        raise ContextError('阻塞关系格式异常。')
+    pending = [b for b in blockers if b.get('closed') is not True]
+    complete = (all(b.get('id') and b.get('closed') is False for b in pending)
+                and len({b['id'] for b in pending}) == item.get('blocked_count'))
+    active = rows('runs', key, '--active')
+    rules = rows('wakeup', 'list', key)
+    history = [] if active else rows('runs', key)
+    last = history[0] if history else {}
+    result.update(assignee_type=item.get('assignee_type'), revision=item.get('revision'),
+                  blocked_count=item.get('blocked_count'), relations_complete=complete,
+                  waiting_for=[{k: b.get(k) for k in ('id', 'identifier', 'via', 'status')} for b in pending],
+                  active_runs=[{k: r.get(k) for k in ('id', 'agent_id', 'status')} for r in active],
+                  last_run={k: last.get(k) for k in ('id', 'agent_id', 'status', 'attempt',
+                                                     'max_attempts', 'failure_reason')} if last else None,
+                  wakeups=[{k: r.get(k) for k in ('id', 'agent_id', 'kind', 'event_types', 'filter_task_id',
+                                                 'expires_at', 'on_timeout', 'source_task_id')}
+                           | {'condition': {k: (r.get('condition') or {}).get(k)
+                                            for k in ('type', 'issue_id', 'state')}}
+                           for r in rules if r.get('enabled')])
+    checks = []
+    if active:
+        checks.append('已有在途 Run，核对本轮身份，不重复派发')
+    if not complete:
+        checks.append('前置不可见或计数不符，先核实关系')
+    if item['status'] == 'backlog':
+        checks.append('Backlog 不走系统解阻，区分仅登记与已承诺等待，核对单卡条件')
+    elif item.get('status_category') not in ('done', 'closed'):
+        if not item.get('assignee_id') or item.get('assignee_type') not in ('agent', 'squad'):
+            checks.append('缺少原生接手席，成员通知不会启动 Agent')
+        elif pending:
+            checks.append('等待系统解阻，取消或移除仍需核验交付')
+        elif item['status'] == 'blocked':
+            checks.append('核对外部等待、原阶段和恢复证据')
+    if last.get('status') == 'failed':
+        attempt, limit = last.get('attempt'), last.get('max_attempts')
+        if isinstance(limit, int) and isinstance(attempt, int) and attempt >= limit > 0:
+            checks.append('最近一次运行重试耗尽，核对候选和失败原因后交协调席排障')
+        else:
+            checks.append('核对平台重试与后继，不自动补发')
+    result['checks'] = checks
+    return result
+
+
 def clip(value, limit):
     text = value or ''
     return text[:limit], len(text) > limit
@@ -394,7 +455,7 @@ def explicit_project(profile, workspace_id, project_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
-    for action in ('context', 'find', 'read', 'enable'):
+    for action in ('context', 'find', 'read', 'handoff', 'enable'):
         p = sub.add_parser(action)
         p.add_argument('--directory', default='.', help='实际工作目录，默认当前目录')
         p.add_argument('--project', help='机器 projects 中的逻辑键；仍核对目录归属')
@@ -406,8 +467,9 @@ def main():
             p.add_argument('--query', default='', help='当前页的标题/编号包含匹配，不是语义去重')
             p.add_argument('--limit', type=int, default=50, choices=range(1, 101), metavar='1..100')
             p.add_argument('--offset', type=int, default=0)
-        if action == 'read':
+        if action in ('read', 'handoff'):
             p.add_argument('issue')
+        if action == 'read':
             p.add_argument('--thread', help='需要展开的评论线程 ID')
             p.add_argument('--limit', type=int, default=5, choices=range(1, 21), metavar='1..20')
             p.add_argument('--full-description', action='store_true')
@@ -447,6 +509,8 @@ def main():
             result = ctx
         elif a.action == 'find':
             result = find(config, ctx, a.query, a.limit, a.offset)
+        elif a.action == 'handoff':
+            result = handoff(config, ctx, a.issue)
         elif a.action == 'read':
             result = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, a.runs)
         else:

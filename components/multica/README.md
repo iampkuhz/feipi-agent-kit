@@ -14,6 +14,20 @@ Agent 列表同行显示当前 Runtime 名称。用同一组序号选出需要�
 
 建卡和维护 Description 从平台操作 Skill 根读 `templates/task.md`，短进展读 `templates/progress.md`。进入工程 Workflow 后，各席先完整读共享 Worker，再完整读本席入口和命中的 Playbook。办理工单时调用平台操作 Skill，从同一包根读本席交接模板，静默发布并读回交接后再换列。分析席维护当前任务约定。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
 
-协调席受托在工程 Workflow 项目建卡时，默认直接建为 Todo，由 Workflow 在建卡时派发给分析席。明确只登记或延期且未指定起始状态时用 Backlog。已准备推进但有具体外部条件挡住当前工作时进入 Blocked，记录缺项、负责人和恢复条件。
+协调席受托在工程 Workflow 项目建卡时，默认直接建为 Todo，由 Workflow 在建卡时派发给分析席。明确只登记或延期且未指定起始状态时用 Backlog。工单间前置保留原阶段，登记原生关系。已授权但受其他外部条件阻碍时进入 Blocked，记录缺项、原阶段、接手人和恢复条件。
+
+## 工程依赖与异常接手
+
+四席共用[等待与接手](../../skills/collaboration/feipi-multica-operations/references/engineering-waits.md)。在 Mac 或 Linux 上从 Kit 根运行下列只读检查，沿用目标工作区的官方 CLI 和现有身份。交互时可传 `--profile`。不需要常驻服务、本地数据库或定时扫描。
+
+```bash
+python3 skills/collaboration/feipi-multica-operations/scripts/project.py handoff "$issue" --project-id "$project_id"
+```
+
+项目排查先查 `issue list --blocked`，再按卡号核对。写入依赖由平台事务校验，平台不保证发现未登记的文字约定。共享 Runtime 保持原配置。必须串行的独立试点可在核实所有试点席都绑定专用执行机后，用 `multica runtime concurrency "$dedicated_runtime_id" 1` 限制总并发。单席上限不保证跨席串行。
+
+部署前运行 `bash skills/collaboration/feipi-multica-operations/tests/run.sh` 和 `./workbench multica apply --preview`。安装后核对四席工作区包及实际流程，隔离卡验收须覆盖无负责人、前置取消、拒绝反向依赖、失败后继、父 Run 终态及子卡真实接手。仅凭静默换列、检查提示或脚本通过不能认定已经恢复。
+
+调度采用 [OpenAI Symphony](https://github.com/openai/symphony/blob/main/SPEC.md) 的按当前状态和执行名额重新判定，参考 [Inngest 的事件等待](https://www.inngest.com/docs/durable-execution/durable-agents/human-in-the-loop) 释放等待期间的计算资源。具体实现复用 Multica [原生关系校验](https://github.com/multica-ai/multica/blob/v0.15.0/server/migrations/746_issue_blocker_rules.up.sql)和[单卡唤醒](https://multica.ai/docs/issue-wakeups)。
 
 [配置维护](maintenance/README.md) · [Agent 字段示例](maintenance/agent.example.jsonc)

@@ -78,7 +78,7 @@ circle.junction{stroke:#fff;stroke-width:1.2}
 <body><main>
 <header>
   <h1>Multica Agent 与 Feitato Skill 关联图</h1>
-  <p id="skill-count"><strong>Agent 配置 v5</strong> · 默认查看能力 Skill</p>
+  <p id="skill-count"><strong>Agent 配置 v6</strong> · 默认查看能力 Skill</p>
 </header>
 <ul class="entry-points" aria-label="需求撰写和工单操作入口">
   <li>
@@ -557,7 +557,7 @@ function filterSkills() {
   if (!term) expandedBeforeSearch = null;
   heading.textContent = `日常挂载 · ${total} 项`;
   heading.hidden = total === 0;
-  skillCount.textContent = `Agent 配置 v5 · 显示 ${total} 项 · ${showPrinciples ? "含 Principle" : "能力 Skill"}`;
+  skillCount.textContent = `Agent 配置 v6 · 显示 ${total} 项 · ${showPrinciples ? "含 Principle" : "能力 Skill"}`;
   searchResult.textContent = term ? (total ? `找到 ${total} 项` : "当前视图没有匹配的 Skill") : "";
   updateExpandButton();
   schedule();
