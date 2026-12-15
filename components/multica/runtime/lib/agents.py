@@ -237,6 +237,8 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             after = client.runtime_name(targets[key])
             detail = f'{change.name} · Runtime {before} → {after}'
             print(f'Agent  {action_line("覆盖", detail)}')
+        elif key in rebind:
+            print(f'本机技能策略已同步  {change.name} · 保留原 Runtime')
         applied[key] = agent_id
     if applied:
         saved = {row['id']: row for row in client('agent', 'list', '--include-archived')}

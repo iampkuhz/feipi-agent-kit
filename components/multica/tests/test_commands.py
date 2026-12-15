@@ -272,6 +272,8 @@ class MulticaCase(unittest.TestCase):
         self.save(steady)
         output = self.apply('apply', stdin='\n').stdout
         self.assertIn('没有选中的变更', output)
+        self.assertIn('5 个 Agent 均已绑定此执行机', output)
+        self.assertNotIn('选择要切换 Runtime', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         self.assertEqual(self.state(), steady)
 
@@ -300,7 +302,7 @@ class MulticaCase(unittest.TestCase):
         self.assertIn(f'agent:{AGENT}', partial['squad_members'][squad_id])
         del partial['fail_squad_member']
         self.save(partial)
-        output = self.apply('apply', stdin='1\n\n\ny\n').stdout
+        output = self.apply('apply', stdin='1\n\ny\n').stdout
         self.assertIn('Squad  登记并升级  工程协作 · 未登记 → v1', output)
         applied = self.state()
         self.assertEqual(list(applied['squads']), [squad_id])
@@ -353,7 +355,7 @@ class MulticaCase(unittest.TestCase):
         path.write_text(json.dumps(definition), encoding='utf-8')
         configured.update(runtime_rows=[], admin_requests=[])
         self.save(configured)
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\ny\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\ny\n')
         self.assertEqual(set(self.state()['workflows']), {legacy_id})
         self.assertEqual(self.state()['workflows'][legacy_id]['name'], definition['name'])
         self.assertEqual(self.state()['admin_requests'], [])
@@ -365,7 +367,7 @@ class MulticaCase(unittest.TestCase):
         header, _, rest = metadata.read_text(encoding='utf-8').partition('\n')
         version = int(header.split(':', 1)[1]) + 1
         metadata.write_text(f'version: {version}\n{rest}', encoding='utf-8')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\ny\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\ny\n')
         after = self.state()
         self.assertEqual(after['writes'][len(before['writes']):], [['import', skill]])
         self.assertEqual(after['skills'][skill]['revision'], before['skills'][skill]['revision'] + 1)
@@ -375,7 +377,7 @@ class MulticaCase(unittest.TestCase):
 
         with (source / 'SKILL.md').open('a', encoding='utf-8') as file:
             file.write('\n测试正文变化，发布版本保持原样。\n')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\ny\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\ny\n')
         self.assertEqual(self.state(), after)
 
         before = self.state()
@@ -662,7 +664,7 @@ class MulticaCase(unittest.TestCase):
         initial.update(expected_runtime=SECOND_RUNTIME, runtime_rows=[old_runtime, new_runtime], admin_requests=[])
         self.save(initial)
         # 四个待创建角色排在通用执行 Agent 之前。只选通用执行 Agent。
-        output = self.apply('apply', stdin='none\nnone\nnone\n5\nnone\ny\n').stdout
+        output = self.apply('apply', stdin='none\nnone\nnone\n5\ny\n').stdout
         self.assertIn('登记并升级', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         upgraded = self.state()
@@ -678,7 +680,9 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
         self.assertRegex(current_group, rf'(?m)^  5\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v2 · Runtime 旧执行机')
-        self.assertIn('覆盖  Runtime 绑定 · 可选 Agent 序号 5', current_group)
+        self.assertIn('可切换到', current_group)
+        self.assertRegex(current_group, rf'5 +│ {GENERAL_EXECUTOR} +│ 旧执行机 +│ 新执行机')
+        self.assertLess(current_group.index('新执行机'), current_group.index('选择要切换 Runtime'))
         self.assertNotIn('\nWorkflow\n', current_group)
         self.assertNotRegex(output, r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
         plan = output.split('发布计划\n', 1)[1].split('确认发布', 1)[0]
@@ -689,6 +693,25 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(rebound['runtime_id'], RUNTIME)
         for field in ('description', 'instructions', 'skills'):
             self.assertEqual(rebound[field], agent[field])
+
+    def test_only_sync_current_runtime_skills_is_opt_in(self):
+        initial = self.state()
+        initial['admin_requests'] = []
+        initial['agents'][AGENT] = {
+            'id': AGENT, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE, 'runtime_id': RUNTIME,
+            'description': '[workbench agent key: general-task-executor version: 2]',
+        }
+        self.save(initial)
+        output = self.apply('apply', '--sync-runtime-skills', stdin='all\nn\n').stdout
+        self.assertIn('只同步当前执行机', output)
+        self.assertNotIn('选择要切换 Runtime', output)
+        self.assertEqual(self.state(), initial)
+        output = self.apply('apply', '--sync-runtime-skills', stdin='all\ny\n').stdout
+        self.assertIn('本机技能策略已同步', output)
+        saved = self.state()
+        self.assertEqual(saved['agents'][AGENT]['runtime_id'], RUNTIME)
+        self.assertEqual({(kind, aid) for kind, aid, *_ in saved['writes']}, {('disable-skill', AGENT)})
+        self.assertTrue(any(method == 'PUT' for method, _ in saved['admin_requests']))
 
     def test_apply_chooses_and_uses_a_separate_runtime_for_each_agent_rebind(self):
         self.add_profile('team', token='team-admin')
@@ -749,7 +772,7 @@ class MulticaCase(unittest.TestCase):
         }
         initial.update(expected_runtime=SECOND_RUNTIME, runtime_rows=[], admin_requests=[])
         self.save(initial)
-        output = self.apply('apply', stdin='none\nnone\nnone\n1\nnone\ny\n').stdout
+        output = self.apply('apply', stdin='none\nnone\nnone\n1\ny\n').stdout
         self.assertIn('Kit Feitato Analyst · v4 → v6', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         saved = self.state()
@@ -765,7 +788,7 @@ class MulticaCase(unittest.TestCase):
                                     'runtime_id': RUNTIME, 'instructions': '原有配置', 'updated_at': '确认前'}
         initial['change_agent_during_inventory'] = AGENT
         self.save(initial)
-        result = self.apply('apply', status=1, stdin='none\nnone\nnone\n5\nnone\ny\n')
+        result = self.apply('apply', status=1, stdin='none\nnone\nnone\n5\ny\n')
         self.assertIn(f'Agent 在确认后发生变化，请重新运行 apply：{GENERAL_EXECUTOR}', result.stderr)
         initial['agents'][AGENT]['updated_at'] = '清单查询期间更新'
         self.assertEqual(self.state(), initial)
@@ -777,7 +800,7 @@ class MulticaCase(unittest.TestCase):
             'archived_at': '2026-01-01', 'instructions': '归档前的配置',
         }
         self.save(initial)
-        output = self.apply('apply', stdin='none\nnone\nnone\n5\nnone\ny\n').stdout
+        output = self.apply('apply', stdin='none\nnone\nnone\n5\ny\n').stdout
         self.assertIn('已归档，选择后恢复', output)
         saved = self.state()
         self.assertIsNone(saved['agents'][AGENT]['archived_at'])

@@ -41,26 +41,28 @@ def apply_fields(client):
         print(f'工单字段已{action}：{name}')
 
 
-def publish(client, roles, sources, versions, squad, workflow):
+def publish(client, roles, sources, versions, squad, workflow, *, sync=False):
     path, previous = skill_receipts(client)
     skills, agents, squads, workflows, receipts = inspect_workspace(
         client, roles, versions, previous, squad, workflow)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
-    for label, changes in groups:
-        if not choose_group(label, changes):
+    blocked = []
+    if not sync:
+        for label, changes in groups:
+            if not choose_group(label, changes):
+                print('已取消发布。')
+                return
+        if not choose_group('Agent', agents, runtime_name=client.runtime_name):
             print('已取消发布。')
             return
-    if not choose_group('Agent', agents, runtime_name=client.runtime_name):
-        print('已取消发布。')
-        return
-    blocked = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
-
-    rebind = choose_rebind(agents)
+        blocked = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+    rebind = choose_rebind(client, agents, sync=sync)
     if rebind is None:
         print('已取消发布。')
         return
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
-    targets = agent_targets(client, agent_changes, rebind)
+    targets = ({key: change.current['runtime_id'] for key, change in agent_changes.items()} if sync
+               else agent_targets(client, agent_changes, rebind))
     explicit_runtimes = {targets[key] for key, change in agent_changes.items() if key in rebind or change.current is None}
     if len(explicit_runtimes) == 1:
         client = client.for_runtime(explicit_runtimes.pop())
@@ -130,13 +132,31 @@ def main():
     parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工程配置')
-    apply.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
-    project = actions.add_parser('projects', help='在线预览项目映射，按顺序登记、更新或恢复')
+    publication = apply.add_mutually_exclusive_group()
+    publication.add_argument('--sync-runtime-skills', action='store_true',
+                             help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
+    publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
+    project = actions.add_parser(
+        'projects', help='核对项目配置，默认只读',
+        description='比较线上工作流、Agent 和技能与 Kit 声明。默认只读。',
+        epilog='恢复适用于撤销接管。先用 projects --restore "项目全名" --preview 查看影响。'
+               '保留 Git、业务资料、工单、负责人和 Runtime。')
     project.add_argument('names', nargs='*', metavar='项目', help='项目全名或 ID，可指定多项。省略时可按序号登记')
     mode = project.add_mutually_exclusive_group()
     mode.add_argument('--apply', action='store_true', help='预览并确认逐项替换，默认只读')
-    mode.add_argument('--restore', action='store_true', help='恢复一个项目原有的角色、技能和工作流')
+    mode.add_argument('--restore', action='store_true',
+                      help='恢复单个项目首次登记前的 Agent 指令、描述、技能挂载和工作流，并移除本机登记')
+    project.add_argument('--preview', action='store_true', help='只看变更，不写入。可配合 --restore 使用')
     args = parser.parse_args()
+    if args.action == 'projects':
+        if args.preview and args.apply:
+            project.error('--preview 不能与 --apply 同用')
+        if args.restore and not args.names:
+            project.print_help()
+            return 0
+        if args.restore and len(args.names) != 1:
+            project.error('每次只能恢复一个项目')
+        print('只读预览' if args.preview or not (args.apply or args.restore) else '先核对变更，确认后才写入', flush=True)
     try:
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
@@ -145,16 +165,17 @@ def main():
         versions = skill_versions(sources)
         if args.action == 'projects':
             from lib.projects import projects
-            projects(Multica(), args, roles, workflow, versions)
+            projects(Multica(purpose='核对工作区'), args, roles, workflow, versions)
             return 0
         if args.preview:
             fields = ('version', 'name', 'workspace_skills', 'inherit_runtime_skills', 'forbidden')
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
                              ensure_ascii=False, indent=2))
             return 0
-        publish(Multica(), roles, sources, versions, squad, workflow)
+        publish(Multica(), roles, sources, versions, squad, workflow, sync=args.sync_runtime_skills)
     except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f'Multica 配置发布失败：{error}', file=sys.stderr)
+        action = '项目配置核对或执行失败' if args.action == 'projects' else '配置发布失败'
+        print(f'Multica {action}（{error}）', file=sys.stderr)
         return 1
     return 0
 
