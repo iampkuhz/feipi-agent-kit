@@ -23,7 +23,7 @@ validate_skill_name() {
     echo "无效 Skill 名称：$name" >&2
     return 1
   fi
-  [[ "$name" != feipi-skill-govern ]] || return 0
+  case "$name" in feipi-skill-govern|feipi-multica-operations) return 0 ;; esac
   local tokens=()
   IFS='-' read -r -a tokens <<< "$name"
   if [[ ${#tokens[@]} -lt 4 ]]; then

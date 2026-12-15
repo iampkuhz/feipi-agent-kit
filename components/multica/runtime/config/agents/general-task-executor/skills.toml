@@ -2,7 +2,7 @@
 inherit_runtime_skills = false
 
 allowed = [
-  "feipi-multica-manage-tasks",
+  "feipi-multica-operations",
   "feipi-writing-refine-text",
   "feipi-interaction-review-output",
   "feipi-mermaid-generate-diagram",

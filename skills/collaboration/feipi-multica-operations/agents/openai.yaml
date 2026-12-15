@@ -1,0 +1,10 @@
+version: 13
+interface:
+  display_name: "Multica 平台操作"
+  short_description: "管理 Multica 项目和工单，核验原生引用、提及与执行结果。"
+  icon_small: "./assets/multica-manage-tasks.png"
+  icon_large: "./assets/multica-manage-tasks.png"
+  default_prompt: "请使用 $feipi-multica-operations 执行已选定的 Multica 动作，带上目标、最终内容和预期触发。读回实际结果。命令或行为不明时按官方资料索引核对当前版本。"
+
+policy:
+  allow_implicit_invocation: true

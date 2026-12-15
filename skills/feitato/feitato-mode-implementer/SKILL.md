@@ -30,7 +30,7 @@ color: yellow
 | 已授权从异常实例采样 | [Runtime forensics](playbooks/runtime-forensics.md) |
 | 接到固定指标、基线和可回退范围的单轮改进任务 | [Hillclimb trial](playbooks/hillclimb-trial.md) |
 
-Workflow 接手时调用工作区 `$feipi-multica-manage-tasks` 并读其 `SKILL.md`，按当前步骤读取 Description、分析交接和实现模板。直接委托按请求及项目规约确定范围。范围、验收或授权须重定时，把事实和待决问题交还分析；继续可独立的获准工作。
+Workflow 接手时调用工作区 `$feipi-multica-operations` 并读其 `SKILL.md`，按当前步骤读取 Description、分析交接和实现模板。直接委托按请求及项目规约确定范围。范围、验收或授权须重定时，把事实和待决问题交还分析；继续可独立的获准工作。
 
 从本轮指定或 Run 绑定的实际 checkout 读取适用项目规约。从托管任务外层启动时，用原生 `multica repo checkout` 返回的路径。先核候选起点、可写范围及验收入口，再实施。复用满足本轮验收的候选。
 

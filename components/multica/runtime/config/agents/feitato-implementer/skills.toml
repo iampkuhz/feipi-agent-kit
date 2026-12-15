@@ -7,7 +7,7 @@ allowed = [
   "feipi-plantuml-generate-diagram", # 项目要求用 PlantUML 维护工程图时使用。
   "feipi-image-localize-text", # 本期交付明确包含图中文字本地化时使用。
   "feipi-skill-govern", # 任务明确涉及 Skill 创建、重构或维护时使用。
-  "feipi-multica-manage-tasks", # 读取已审需求与线程，发布候选、验证结果和 PR，向验证席交接。
+  "feipi-multica-operations", # 读取已审需求与线程，发布候选、验证结果和 PR，向验证席交接。
   "feitato-mode-implementer", # 本席显式读取的工程入口。
   "feitato-worker-contract", # 四席共享的受派、派工回接和暂停续接规约。
   "principle-build-the-lever", # 为复杂执行构建可复跑的证据入口。

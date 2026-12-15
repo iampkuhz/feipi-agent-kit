@@ -44,7 +44,7 @@ python3 "$SKILL_DIR/scripts/project.py" enable --directory /目标仓库
 python3 "$SKILL_DIR/scripts/project.py" enable --directory /目标仓库 --apply
 ```
 
-第一条返回追加内容预览，第二条备份后追加 `AGENTS.md` 小入口；不创建项目、不修改 Issue、不启动后台任务。已授权的接入可核对预览后直接完成，不额外索取同一授权。重复执行不重复追加；已有规则保留。项目要求规则另有维护源时，在该源接入，不能跳过项目治理要求。
+第一条预览变更，第二条备份后在 `AGENTS.md` 追加入口或替换原样保留的旧版生成块。自定义入口在其规则维护源单独核对调用 ID。两条命令都不创建项目、修改 Issue 或启动后台任务。已授权的接入可核对预览后直接完成，不额外索取同一授权。重复执行不重复追加；已有规则保留。项目要求规则另有维护源时，在该源接入，不能跳过项目治理要求。
 
 入口包含可解析的 `Multica 项目键：` 行和加载本 Skill 的说明；具体工作流程只维护在 Skill 中。入口更新后在新聊天或原生新会话中检查实际加载情况，文件存在不等于宿主已经加载。
 
@@ -52,7 +52,7 @@ python3 "$SKILL_DIR/scripts/project.py" enable --directory /目标仓库 --apply
 
 ```markdown
 Multica 项目键：`project-key`
-Codex 按仓库协作规则加载 `feipi-multica-manage-tasks`。
+Codex 按仓库协作规则加载 `$feipi-multica-operations`。
 ```
 
 开发目录、release 目录分别启用，主仓库启用不自动授权发布仓库。原生 Git worktree 通过 git-common-dir 找回项目，同时保留实际工作目录；项目键不会把 worktree 冒充原地目录。嵌套 Git 仓库必须独立确认归属。已选定的平台项目不因缺少这些本机入口而被拒绝。

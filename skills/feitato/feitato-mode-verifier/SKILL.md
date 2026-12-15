@@ -17,7 +17,7 @@ color: yellow
 
 先识别共享 Worker 规约给出的受派、暂停或续接状态。跨 Run 派工和回接沿 `$feitato-worker-contract` 的「派工与回接」。
 
-每次接手都从当前挂载的本 Skill 根先完整读 [Verification](playbooks/verification.md)，按其中的顺序固定验收、独立身份和候选。Workflow 接手调用工作区 `$feipi-multica-manage-tasks`，完整读包根 `SKILL.md`，按当前步骤读已审约定、实现交接和验证模板。直接验收按请求和项目规定的停点交结果。
+每次接手都从当前挂载的本 Skill 根先完整读 [Verification](playbooks/verification.md)，按其中的顺序固定验收、独立身份和候选。Workflow 接手调用工作区 `$feipi-multica-operations`，完整读包根 `SKILL.md`，按当前步骤读已审约定、实现交接和验证模板。直接验收按请求和项目规定的停点交结果。
 
 涉及以下验收时，在对应操作前另完整读本包的专项 Playbook。
 

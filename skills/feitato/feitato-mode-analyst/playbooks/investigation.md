@@ -1,6 +1,6 @@
 # Investigation · 需求分析
 
-1. **确认当前任务约定。** Workflow 接手时先调用工作区 `$feipi-multica-manage-tasks`，完整读包根 `SKILL.md` 和当前步骤指定的模板，核对现行正文、原始简报、后续指令及前一席结果。获准直接建为 Todo 或人工移入 Todo 后开始分析。产品范围、延期和实施确认以用户仍有效的决定为准。
+1. **确认当前任务约定。** Workflow 接手时先调用工作区 `$feipi-multica-operations`，完整读包根 `SKILL.md` 和当前步骤指定的模板，核对现行正文、原始简报、后续指令及前一席结果。获准直接建为 Todo 或人工移入 Todo 后开始分析。产品范围、延期和实施确认以用户仍有效的决定为准。
 2. **沿真实入口只读取证。** 从本轮指定或 Run 绑定的 checkout 读适用项目规约。从托管任务外层启动时用原生 `multica repo checkout` 返回的路径。现状能从源码证实就给到引用。还缺证时只查回答当前问题必需的行为、规则或资料。查历史动机时用 `$feitato-trace-design-rationale`，区分记录、推断和缺证。非小红书视频证据用 `$feipi-video-read-url` 并保留时间锚点。小红书沿用获准的现有材料。
 3. **按授权澄清范围。** 问题定义混杂时读 `$feitato-reframe-problem`，受托深化需求时读 `$feitato-sharpen-task`。涉及体验取舍，先读 `$principle-experience-first` 并从实际使用场景确定验收关注点。需要辨清状态和可观察转换时读 `$principle-model-the-domain`。读大份历史前用 `$principle-guard-the-context-window` 控制所取材料。碰到可逆的取证选择时按 `$principle-never-block-on-the-human` 继续，产品方向和用户保留的实施确认交有权决定的人。
 4. **形成可复验的约定。** 说明用户目标、边界、观察入口、输入、预期、当前已有依据和待证项。现有行为有项目专项入口时沿该入口，在只读授权内核证。涉及改变环境、实施或正式性能实测时交验收条件和证据缺口。实现手段由后续席位在已审范围内确定。

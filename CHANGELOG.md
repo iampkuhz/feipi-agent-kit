@@ -1,5 +1,17 @@
 # 变更记录
 
+## 2026-12-15
+
+- workbench multica：五个 Agent 与工程 Workflow 切换平台操作入口
+- feipi-multica-operations v13：核验工单项目引用与提及，保护正文编辑
+- feipi-skill-govern v22：登记 Multica 平台通用入口名称
+- feitato-mode v10：切换 Multica 平台操作入口
+- feitato-mode-analyst v6：切换 Multica 平台操作入口
+- feitato-mode-coordinator v6：切换 Multica 平台操作入口
+- feitato-mode-implementer v4：切换 Multica 平台操作入口
+- feitato-mode-verifier v5：切换 Multica 平台操作入口
+- feitato-worker-contract v2：切换 Multica 平台操作入口
+
 ## 2026-12-14
 
 - feipi-video-read-url v28：无字幕视频支持有界视觉采样

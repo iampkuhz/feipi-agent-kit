@@ -310,20 +310,27 @@ def enable(ctx, apply=False):
         raise ContextError('AGENTS.md 是符号链接，需在真实规则维护源手工接入。')
     old = path.read_bytes() if path.exists() else b''
     content = old.decode('utf-8')
+    block = (BEGIN + '\n## Multica 任务协作\n\nMultica 项目键：`' + ctx['project_key'] + '`\n\n'
+             '本项目的实质执行工作使用 $feipi-multica-operations，先解析当前目录与项目，'
+             '查询并关联已有 Issue，再在开始、范围或阻塞变化、交付时回写。普通咨询和仅讨论方案不建任务。'
+             '当前聊天执行不另派后台；派发须有明确授权。项目自身的验收与 Git 规则继续有效。\n' + END + '\n')
     if BEGIN in content or END in content:
         if content.count(BEGIN) != 1 or content.count(END) != 1 or content.index(BEGIN) > content.index(END):
             raise ContextError('现有 Multica 入口块不完整，请先核对，未覆盖原文件。')
         if not ctx['enabled']:
             raise ContextError('现有 Multica 入口块缺少有效项目键，请在规则维护源核对。')
-        return {'entry_file': str(path), 'changed': False, 'enabled': ctx['enabled']}
-    if ctx['enabled']:
+        old_block = block.replace('$feipi-multica-operations', 'feipi-multica-manage-tasks Skill')
+        if old_block not in content:
+            return {'entry_file': str(path), 'changed': False, 'enabled': True}
+        updated = content.replace(old_block, block, 1)
+        preview = {'replace': block}
+    elif ctx['enabled']:
         return {'entry_file': str(path), 'changed': False, 'enabled': True}
-    block = (BEGIN + '\n## Multica 任务协作\n\nMultica 项目键：`' + ctx['project_key'] + '`\n\n'
-             '本项目的实质执行工作使用 feipi-multica-manage-tasks Skill，先解析当前目录与项目，'
-             '查询并关联已有 Issue，再在开始、范围或阻塞变化、交付时回写。普通咨询和仅讨论方案不建任务。'
-             '当前聊天执行不另派后台；派发须有明确授权。项目自身的验收与 Git 规则继续有效。\n' + END + '\n')
+    else:
+        updated = content + ('\n\n' if old else '') + block
+        preview = {'append': block}
     result = {'entry_file': str(path), 'project_url': ctx['project_url'], 'changed': True,
-              'applied': apply, 'append': block}
+              'applied': apply, **preview}
     if apply:
         backup_root = Path(os.environ.get('MULTICA_ENTRY_BACKUPS',
                                          str(Path.home() / '.local/state/multica/entry-backups')))
@@ -335,7 +342,7 @@ def enable(ctx, apply=False):
         fd, tmp = tempfile.mkstemp(dir=path.parent, prefix='.multica-entry-')
         try:
             with os.fdopen(fd, 'wb') as stream:
-                stream.write(old + (b'\n\n' if old else b'') + block.encode('utf-8'))
+                stream.write(updated.encode('utf-8'))
             os.chmod(tmp, stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o644)
             if (path.read_bytes() if path.exists() else b'') != old:
                 raise ContextError('AGENTS.md 已被其他操作修改，未覆盖。')
