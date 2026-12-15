@@ -50,6 +50,76 @@ class Project(unittest.TestCase):
         with patch.object(project, 'cli', side_effect=self.native):
             return project.context(self.config, directory or self.repo)
 
+    def handoff(self, *, active=(), history=(), rules=(), **changes):
+        scope = {'workspace_id': 'workspace', 'project_id': 'project'}
+        item = dict(scope, id='issue', identifier='DEMO-7', status='blocked',
+                    blocked_count=1, assignee_type='agent', assignee_id='receiver',
+                    blocked_by=[{'id': 'upstream', 'via': 'manual', 'closed': False}])
+        item.update(changes)
+
+        def records(rows):
+            return [dict({'id': 'record', 'issue_id': 'issue', 'workspace_id': 'workspace'}, **r) for r in rows]
+
+        responses = {('issue', 'get', 'DEMO-7'): item,
+                     ('issue', 'runs', 'issue', '--active'): records(active),
+                     ('issue', 'wakeup', 'list', 'issue'): records(rules)}
+        if not active:
+            responses[('issue', 'runs', 'issue')] = records(history)
+
+        def query(config, *args):
+            self.calls.append(args)
+            return responses[args]
+
+        with patch.object(project, 'cli', side_effect=query):
+            return project.handoff(self.config, scope, 'DEMO-7')
+
+    def test_native_wait_and_missing_receiver(self):
+        result = self.handoff()
+        self.assertEqual(result['waiting_for'][0]['id'], 'upstream')
+        self.assertIn('系统解阻', result['checks'][0])
+        self.assertEqual(result['wakeups'], [])
+        for kind in (None, 'member'):
+            self.assertIn('缺少原生接手席', self.handoff(assignee_type=kind)['checks'][0])
+        self.assertIn('系统解阻', self.handoff(assignee_type='squad')['checks'][0])
+
+    def test_backlog_only_keeps_enabled_rules_and_never_starts(self):
+        rule = {'enabled': True, 'agent_id': 'coordinator', 'instruction': 'private',
+                'condition': {'type': 'other_issue', 'issue_id': 'upstream', 'state': 'done'}}
+        result = self.handoff(status='backlog', rules=[{'enabled': False}, rule])
+        self.assertIn('仅登记', result['checks'][0])
+        self.assertEqual(len(result['wakeups']), 1)
+        self.assertEqual(result['wakeups'][0]['condition']['issue_id'], 'upstream')
+        self.assertNotIn('private', json.dumps(result))
+
+    def test_stage_closed_and_restricted_waits(self):
+        closed = {'id': 'other', 'closed': True, 'status': 'cancelled'}
+        stage = {'id': 'earlier', 'via': 'stage', 'closed': False}
+        self.assertEqual(self.handoff(blocked_by=[closed, stage])['waiting_for'][0]['via'], 'stage')
+        result = self.handoff(blocked_by=[closed], blocked_count=0)
+        self.assertIn('外部等待', result['checks'][0])
+        self.assertFalse(self.handoff(blocked_by=[closed])['relations_complete'])
+        self.assertFalse(self.handoff(blocked_by=[{'id': 'unknown'}])['relations_complete'])
+
+    def test_in_flight_includes_directory_wait_and_avoids_history(self):
+        for state in ('queued', 'running', 'waiting_local_directory'):
+            result = self.handoff(active=[{'status': state}])
+            self.assertIsNone(result['last_run'])
+            self.assertIn('不重复派发', result['checks'][0])
+        self.assertNotIn(('issue', 'runs', 'issue'), self.calls)
+
+    def test_failure_after_last_attempt_is_not_a_retry(self):
+        failed = {'status': 'failed', 'attempt': 2, 'max_attempts': 2, 'result': 'private'}
+        result = self.handoff(history=[failed])
+        self.assertIn('重试耗尽', result['checks'][-1])
+        self.assertNotIn('private', json.dumps(result))
+        self.assertIn('核对平台重试', self.handoff(history=[dict(failed, attempt=1)])['checks'][-1])
+
+    def test_reject_foreign_handoff(self):
+        for change in ({'project_id': 'elsewhere'}, {'identifier': 'DEMO-8'},
+                       {'history': [{'issue_id': 'other'}]}, {'rules': [{'workspace_id': 'other'}]}):
+            with self.assertRaises(project.ContextError):
+                self.handoff(**change)
+
     def test_subdirectory_and_release_resolve_without_enabling(self):
         child = self.repo / 'child'
         child.mkdir()

@@ -2,8 +2,8 @@
 
 ## 2026-12-15
 
-- workbench multica：五个 Agent 与工程 Workflow 切换平台操作入口
-- feipi-multica-operations v13：核验工单项目引用与提及，保护正文编辑
+- workbench multica：五个 Agent 与工程 Workflow 切换平台操作入口，工程四席接入原生等待与资源交还
+- feipi-multica-operations v13：保护工单编辑，核验依赖、唤醒与接手
 - feipi-skill-govern v22：登记 Multica 平台通用入口名称
 - feitato-mode v10：切换 Multica 平台操作入口
 - feitato-mode-analyst v6：切换 Multica 平台操作入口
