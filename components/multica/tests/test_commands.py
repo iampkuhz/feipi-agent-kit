@@ -206,12 +206,16 @@ class MulticaCase(unittest.TestCase):
         workflow = json.loads(self.run_cli(*workspace_cli, 'workflow', 'get', workflow_id, '--output', 'json').stdout)
         self.assertNotIn('project_ids', workflow)
         self.assertNotIn(general_id, {(step.get('handler') or {}).get('id') for step in workflow['steps']})
-        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 1]\n[workbench workflow key: kit-engineering]'))
+        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 2]\n[workbench workflow key: kit-engineering]'))
         task_skill = skills['feipi-multica-manage-tasks']
         task_files = {item['path'] for item in task_skill['files']}
         steps = {step['status_key']: step for step in workflow['steps']}
         self.assertEqual(list(steps), ['backlog', 'todo', 'in_progress', 'in_review', 'started_2',
-                                       'blocked', 'done', 'cancelled'])
+                                       'started_3', 'blocked', 'done', 'cancelled'])
+        self.assertEqual(steps['started_3'], {'status_key': 'started_3'})
+        self.assertFalse(any(s.get('next_status_key') == 'started_3' for s in steps.values()))
+        self.assertIn('待人工审核', steps['started_2']['instructions'])
+        self.assertIn('换列不构成批准', steps['started_2']['instructions'])
         for status, role, next_status, back_status, playbook in (
             ('todo', 'analyst', 'in_progress', 'backlog', 'investigation'),
             ('in_progress', 'implementer', 'in_review', 'todo', None),

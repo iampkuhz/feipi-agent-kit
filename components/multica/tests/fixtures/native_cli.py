@@ -151,7 +151,7 @@ elif args[:3] == ['project', 'workflow', 'get']:
     response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
                                        {'status_key': 'started_2', 'next_status_key': 'done'}]}}
 elif command == ('issue-status', 'list'):
-    response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}]
+    response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}] + state.get('statuses', [])
 elif command[0] == 'squad':
     squads = state['squads']
     if command == ('squad', 'list'):
@@ -217,6 +217,14 @@ elif command in (('workflow', 'create'), ('workflow', 'update')):
         response['name'] = args[args.index('--name')+1]
     response['description'] = args[args.index('--description') + 1]
     response['steps'] = json.loads(Path(args[args.index('--steps-file')+1]).read_text())
+    for step in response['steps']:
+        if 'new_status' in step:
+            column = step.pop('new_status')
+            assert set(column) == {'name', 'category', 'color'}
+            assert column['name'] == '待人工审核' and not step
+            assert not state.get('statuses')
+            step['status_key'] = 'started_3'
+            state['statuses'] = [dict(column, key='started_3', category='in_progress')]
     state['writes'].append([command[1] + '-workflow', workflow_id])
 else:
     sys.exit(f'Fixture 不支持命令：{args[:3]}')

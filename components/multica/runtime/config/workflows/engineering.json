@@ -1,9 +1,9 @@
 {
   "key": "kit-engineering",
   "name": "工程审查与交付",
-  "description": "通过需求分析、实现、独立验证和交付协调四个阶段推进工程任务，按各项目的规约核对交付证据与完成条件。",
+  "description": "四席依次负责需求、实现、独立复验和交付协调。只有指定审核人现在可以决定的事项进入「待人工审核」，机器检查和上游等待留在原流程。",
   "schema_version": 1,
-  "version": 1,
+  "version": 2,
   "steps": [
     {
       "status_key": "backlog"
@@ -49,9 +49,17 @@
         "type": "agent",
         "id": "feitato-coordinator"
       },
-      "instructions": "接手时先显式调用工作区 Skill `$feitato-worker-contract`，完整读其 `SKILL.md` 与同包的 `worker.md`，按 Worker 核对本轮任务。再显式调用工作区 Skill `$feitato-mode-coordinator`，完整读其 `SKILL.md`，按 Shipping 路线完整读命中的 Playbook（同包 `playbooks/shipping.md`）。\n\n办理工单时再显式调用工作区 Skill `$feipi-multica-manage-tasks`，完整读其 `SKILL.md`，从同一包根读 `templates/coordinator-handoff.md`，按查询路线核对当前 Description、独立验证交接和回执。先核对工单停点。需要合入远端主干时，核对独立验证对应当前 PR、base、head 和试合并树，按目标项目规约核对适用的 CI 与审查门禁，并采用该项目约定的合入方式。收尾必填核实结果、其对应版本和证据、接收方的最终入口及下一步。必需材料未就绪时写负责人和恢复条件，可选空项省略。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回。仍需合入远端主干的工单核实门禁后，按该 Skill 的 `references/engineering-delivery.md`「核实合入」结卡。已验候选变化时按 back_status_key 退回重验。外部审批或合入待定时留在待合入，并依「等待后续合入」安排原生唤醒。只读或资料工单按项目授权的收尾路径办理。\n\n每次接手先核对独立回执及唯一目标 PR 的当前 base、head 和检查结果。检查尚未完成时，先用 issue pull-requests 确认本卡直接关联且仅关联该 PR，再查看已有唤醒。有平台接入且尚无同候选续接时，按 Skill「单卡唤醒与续接」登记一次有期限的原生唤醒（issue wakeup create <工单> --until-pr checks --mode once --expires-in <等待期限>），在续接指令中固定仓库、PR、base、head 和回复目标。登记后立即再读一次检查状态，避免遗漏已结束的检查。恢复时重新核对候选和门禁，已存在同候选续接时复用。缺 PR 集成、关联范围不唯一或无法精确指定候选时，记录 PR、候选与缺项，保留在待合入。\n\n汇总卡因原生子任务完成事件被唤醒时，核对本轮全部必需子卡、实际产物及各自验收证据，再按整单条件汇总。必需子卡取消、未交付或证据缺失时记录负责人和恢复条件。已处于 Todo 的阶段子卡由原生依赖放行，避免再次派发。",
+      "instructions": "接手时先显式调用工作区 Skill `$feitato-worker-contract`，完整读其 `SKILL.md` 与同包的 `worker.md`，按 Worker 核对本轮任务。再显式调用工作区 Skill `$feitato-mode-coordinator`，完整读其 `SKILL.md`，按 Shipping 路线完整读命中的 Playbook（同包 `playbooks/shipping.md`）。\n\n办理工单时再显式调用工作区 Skill `$feipi-multica-manage-tasks`，完整读其 `SKILL.md`，从同一包根读 `templates/coordinator-handoff.md`，按查询路线核对当前 Description、独立验证交接和回执。先核对工单停点。需要合入远端主干时，核对独立验证对应当前 PR、base、head 和试合并树，按目标项目规约核对适用的 CI 与审查门禁，并采用该项目约定的合入方式。收尾必填核实结果、其对应版本和证据、接收方的最终入口及下一步。必需材料未就绪时写负责人和恢复条件，可选空项省略。拟好正文后调用 Skill 的「回复与发布材料」静默发布并读回。仍需合入远端主干的工单核实门禁后，按该 Skill 的 `references/engineering-delivery.md`「核实合入」结卡。已验候选变化时按 back_status_key 退回重验。仅等机器检查或合入时保留待合入，依「等待后续合入」安排原生唤醒。只读或资料工单按项目授权的收尾路径办理。\n\n每次接手先核对独立回执及唯一目标 PR 的当前 base、head 和检查结果。检查尚未完成时，先用 issue pull-requests 确认本卡直接关联且仅关联该 PR，再查看已有唤醒。有平台接入且尚无同候选续接时，按 Skill「单卡唤醒与续接」登记一次有期限的原生唤醒（issue wakeup create <工单> --until-pr checks --mode once --expires-in <等待期限>），在续接指令中固定仓库、PR、base、head 和回复目标。登记后立即再读一次检查状态，避免遗漏已结束的检查。恢复时重新核对候选和门禁，已存在同候选续接时复用。缺 PR 集成、关联范围不唯一或无法精确指定候选时，记录 PR、候选与缺项，保留在待合入。\n\n汇总卡因原生子任务完成事件被唤醒时，核对本轮全部必需子卡、实际产物及各自验收证据，再按整单条件汇总。必需子卡取消、未交付或证据缺失时记录负责人和恢复条件。已处于 Todo 的阶段子卡由原生依赖放行，避免再次派发。\n\n人工审核只在以下条件齐备时使用。原项目确实要求指定人作决定，实际审核请求仍有效，候选与证据可核查，且审核人现在能操作。发布要核对原运行、attempt、标签提交、受保护环境和实际待审人。PR 要核对当前提交和请求审查的对象。人工验收要有明确委托与验收入口。仅有 waiting、测试留档、缺权限、等待依赖或 Agent 复验均不入列。不得把整批待合入卡转入。\n\n复用原卡，标题以「【待人工审核 · 发布】」「【待人工审核 · PR】」或「【待人工审核 · 验收】」之一开头。正文首屏给出直达操作页的链接、审核人、问题、准确版本和候选、证据、操作步骤、批准和拒绝的影响。先核授权和并发，按当前正文版本静默写入并回读。按本项目工作流核实「待人工审核」的实际键及无接手人，保留原负责人，以 --no-start 静默换列并回读。保留一条原生结果续接路径；平台不能区分审批结果时由原项目现有巡检核实，禁止用 PR checks 冒充发布审批。\n\n换列不构成批准。恢复先向原系统复核同一候选的决定和当前在途。仍待审不重复通知。已批且候选一致，移除标题前缀，记录结果，按原授权静默回到待合入再核最终验收。拒绝、撤销、失效或候选漂移，撤下旧请求并留证，按授权退回重验或标明阻塞。不得代批、越权发布或直接结卡。",
       "next_status_key": "done",
       "back_status_key": "in_review"
+    },
+    {
+      "new_status": {
+        "key": "engineering_human_review",
+        "name": "待人工审核",
+        "category": "started",
+        "color": "#D97706"
+      }
     },
     {
       "status_key": "blocked"

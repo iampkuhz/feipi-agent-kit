@@ -12,11 +12,12 @@ VERSION_MARKER = re.compile(r'\[workbench workflow version: ([1-9][0-9]*)\]')
 LEGACY_NAMES = {'kit-engineering': 'Feipi Agent Kit · 原生审查与交付'}
 
 
-def resolve_statuses(client, steps):
+def resolve_statuses(client, steps, *, readback=False):
     custom = [step for step in steps if step.get('new_status')]
     if not custom:
         return
     catalog = client('issue-status', 'list')
+    referenced = {step.get(field) for step in steps for field in ('next_status_key', 'back_status_key')}
     aliases = {}
     for step in custom:
         status = step.pop('new_status')
@@ -28,8 +29,15 @@ def resolve_statuses(client, steps):
         if matches:
             actual = matches[0]['key']
         else:
+            if readback:
+                raise CommandError(f'工程 Workflow 未读回新状态：{name}')
             if any(row['key'] == key for row in catalog):
                 raise CommandError(f'状态目录中已使用此状态键：{key}')
+            if key not in referenced:
+                # Inline creation binds this column only to this workflow. The server
+                # derives its key, so route targets still need a pre-existing key.
+                step['new_status'] = status
+                continue
             print(f'创建工作区状态：{name}（{key}）')
             created = client('issue-status', 'create', '--name', name, '--key', key,
                              '--category', category, '--color', status['color'])
@@ -96,12 +104,18 @@ def apply_workflow(client, agents, definition, current):
         if handler := step.get('handler'):
             handler['id'] = agents[handler['id']]
     resolve_statuses(client, steps)
-    if (current and current['name'] == name and current.get('description') == description
+    inline = any('new_status' in step for step in steps)
+    if (current and not inline and current['name'] == name and current.get('description') == description
             and step_settings(current['steps']) == step_settings(steps)):
         return
     with TemporaryDirectory(prefix='multica-workflow-') as directory:
         path = Path(directory) / 'steps.json'
-        path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
+        request = [
+            {'new_status': {k: v for k, v in step['new_status'].items() if k != 'key'},
+             **{k: v for k, v in step.items() if k != 'new_status'}}
+            if 'new_status' in step else step for step in steps
+        ]
+        path.write_text(json.dumps(request, ensure_ascii=False), encoding='utf-8')
         if current:
             workflow_id = current['id']
             client('workflow', 'update', workflow_id, '--name', name, '--description', description,
@@ -111,6 +125,8 @@ def apply_workflow(client, agents, definition, current):
                              '--steps-file', str(path))
             workflow_id = str(UUID(created['id']))
     saved = client('workflow', 'get', workflow_id)
+    if inline:
+        resolve_statuses(client, steps, readback=True)
     if (saved.get('id') != workflow_id or saved['workspace_id'] != client.workspace
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
