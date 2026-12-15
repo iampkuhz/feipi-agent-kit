@@ -2,7 +2,9 @@
 skills:
   - skills/agent/skills/feipi-pstack-migrate-agent-skills-tmp
   - skills/agent/skills/feipi-skill-govern
+  - skills/collaboration/feipi-multica-manage-requirements
   - skills/collaboration/feipi-multica-operations
+  - skills/collaboration/feipi-requirements-define-scope
   - skills/content/delivery/feipi-interaction-review-output
   - skills/content/presentations/feipi-techreport-ppt-skill
   - skills/content/feipi-reading-create-bilingual-html

@@ -1,5 +1,20 @@
 # Multica 工作区配置
 
+## 跨项目受理需求
+
+在 Chat 选 **Multica Requirements Manager**（需求管理员）。可在输入框的「+」指定项目，或直接写项目全名、项目链接或工单编号。开场提示只填入草稿，可以编辑后再发。
+
+| 你可以这样说 | 预期结果 |
+| --- | --- |
+| 这个参数还有必要吗？先聊聊。 | 只读核对，分开写现状和建议。 |
+| 把这个想法先记下来，不开工。 | 查重，无重复时仅登记。 |
+| 补充刚才那张卡，原件要保留，不用启动。 | 定位唯一原卡，静默补充，不另派。 |
+| 推进这张卡，先给方案，不要实施。 | 写明停点，再按当前项目流程提交，核对接手人和执行记录。 |
+
+在 Kit 根运行 `./workbench multica apply`，选中需求管理员及缺失依赖，核对最终计划后确认。该角色不加入工程小队或任何工作流，无须逐个项目登记。只为安装此入口时，清空无关选项，保留既有角色和流程。部署后在新聊天中验证，不能用快速建卡的默认指派代替项目接手。
+
+[需求管理](../../skills/collaboration/feipi-multica-manage-requirements/SKILL.md)负责受理和提交，按需调用[需求定义](../../skills/collaboration/feipi-requirements-define-scope/SKILL.md)整理内容，交给[平台操作](../../skills/collaboration/feipi-multica-operations/SKILL.md)写入并读回。需求管理员可以查阅相关资料，具体实施和交付仍由原项目负责。
+
 ## 按项目管理
 
 在 Kit 根目录运行 `./workbench multica projects`，只读核对当前工作区。看到全部「一致」就可以结束。

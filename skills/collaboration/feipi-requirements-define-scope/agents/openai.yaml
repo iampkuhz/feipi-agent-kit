@@ -1,0 +1,10 @@
+version: 1
+interface:
+  display_name: "定义需求范围"
+  short_description: "从原话和证据整理需求，区分目标、候选办法、验收及变更影响。"
+  icon_small: "./assets/interaction-review-output.png"
+  icon_large: "./assets/interaction-review-output.png"
+  default_prompt: "请使用 $feipi-requirements-define-scope 根据原话和已有材料整理目标、范围、验收、变更和待决定事项。"
+
+policy:
+  allow_implicit_invocation: true
