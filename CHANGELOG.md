@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-16
+
+- feipi-multica-manage-requirements v1：跨项目受理、变更和跟踪需求
+- feipi-requirements-define-scope v1：从原话和证据界定需求范围与验收
+- workbench multica：新增独立的需求管理员和三个聊天入口
+
 ## 2026-12-15
 
 - workbench multica：五个 Agent 与工程 Workflow 切换平台操作入口，工程四席接入原生等待与资源交还

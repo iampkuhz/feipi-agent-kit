@@ -23,6 +23,8 @@ PROJECT = '00000000-0000-4000-8002-000000000001'
 AGENT = '00000000-0000-4000-8000-000000000009'
 HEAD, MERGE, TIP = ('1' * 40, '2' * 40, '3' * 40)
 GENERAL_EXECUTOR = 'General Task Executor'
+MANAGER = 'Multica Requirements Manager'
+INTAKE_SKILLS = ['feipi-multica-manage-requirements', 'feipi-requirements-define-scope', 'feipi-multica-operations']
 ENGINEERING_SKILL_ADDITIONS = {
     'feitato-analyst': {'feipi-writing-refine-text', 'feipi-mermaid-generate-diagram', 'feipi-video-read-url'},
     'feitato-implementer': {
@@ -128,19 +130,19 @@ class MulticaCase(unittest.TestCase):
         self.assertNotIn('选择要发布的工作区', output)
         self.assertNotIn('选择 Agent 的目标 Runtime', output)
         first = self.state()
-        self.assertEqual(len(first['skills']), 54)
+        self.assertEqual(len(first['skills']), 56)
         self.assertEqual(len(first['properties']), 3)
         workspace_cli = ('multica', '--workspace-id', WORKSPACE)
         published_agents = json.loads(self.run_cli(*workspace_cli, 'agent', 'list', '--output', 'json').stdout)
         agents = {agent['name']: agent for agent in published_agents}
-        self.assertEqual(len(agents), 5)
+        self.assertEqual(len(agents), 6)
         general_id = agents[GENERAL_EXECUTOR]['id']
         squad, = first['squads'].values()
         self.assertEqual(squad['name'], '工程协作')
         self.assertEqual(squad['leader_id'], agents['Kit Feitato Coordinator']['id'])
         self.assertRegex(squad['description'], r'\[workbench squad key: kit-engineering\]\n\[workbench squad version: 1\]$')
         self.assertEqual({row['member_id'] for row in first['squad_members'][squad['id']].values()},
-                         {agent['id'] for agent in agents.values()} - {general_id})
+                         {agent['id'] for agent in agents.values()} - {general_id, agents[MANAGER]['id']})
         self.assertIn('Squad  新建  工程协作 · v1', output)
         skills = {skill['name']: skill for skill in first['skills'].values()}
         mode_ids = {skills[mode]['id'] for mode in ('feitato-mode', *ROLE_MODES.values())}
@@ -159,7 +161,7 @@ class MulticaCase(unittest.TestCase):
             expected = declaration.with_name('instructions.md').read_text(encoding='utf-8').strip()
             self.assertEqual(agents[name]['instructions'], expected, name)
             self.assertEqual(agents[name].get('custom_args'), settings.get('custom_args'), name)
-            if name != GENERAL_EXECUTOR:
+            if declaration.parent.name in ROLE_MODES:
                 role = declaration.parent.name
                 mode = ROLE_MODES[role]
                 self.assertIn(f'`${mode}`', agents[name]['instructions'], name)
@@ -187,7 +189,7 @@ class MulticaCase(unittest.TestCase):
         peer_mode = {(root, 'feitato-mode-analyst') for root in ('provider', 'universal')}
         fully_blocked = excluded | {(root, key) for root in ('provider', 'universal')
                                     for key in ('feitato-mode', 'kit/structure', 'shared/writing')} | peer_mode
-        expected_disabled = {GENERAL_EXECUTOR: fully_blocked,
+        expected_disabled = {GENERAL_EXECUTOR: fully_blocked, MANAGER: fully_blocked,
                              'Kit Feitato Analyst': analyst_blocked,
                              'Kit Feitato Implementer': parent_blocked | peer_mode}
         for name, agent in agents.items():
@@ -272,7 +274,7 @@ class MulticaCase(unittest.TestCase):
         self.save(steady)
         output = self.apply('apply', stdin='\n').stdout
         self.assertIn('没有选中的变更', output)
-        self.assertIn('5 个 Agent 均已绑定此执行机', output)
+        self.assertIn('6 个 Agent 均已绑定此执行机', output)
         self.assertNotIn('选择要切换 Runtime', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         self.assertEqual(self.state(), steady)
@@ -627,6 +629,29 @@ class MulticaCase(unittest.TestCase):
             stdout.isatty.return_value = False
             self.assertEqual(action_line('升级', 'v2'), '升级  v2')
 
+    def test_manager_only_installs_three_skills_and_no_workflow(self):
+        self.apply('apply', stdin='none\nnone\nnone\n6\ny\n')
+        saved = self.state()
+        manager, = saved['agents'].values()
+        self.assertEqual(manager['name'], MANAGER)
+        self.assertEqual(manager['permission_mode'], 'private')
+        self.assertEqual(manager['max_concurrent_tasks'], 1)
+        starters = manager['conversation_starters']
+        self.assertEqual([s['label'] for s in starters], ['讨论一个想法', '登记或补充需求', '推进一个需求'])
+        self.assertTrue(all(s['prompt'].strip() for s in starters))
+        mounted = {s['id'] for s in manager['skills'] if s['enabled']}
+        self.assertEqual(mounted, set(saved['skills']))
+        packages = {s['name']: s for s in saved['skills'].values()}
+        self.assertEqual(set(packages), set(INTAKE_SKILLS))
+        self.assertIn('$' + INTAKE_SKILLS[0], manager['instructions'])
+        entry = packages[INTAKE_SKILLS[0]]['content']
+        for name in INTAKE_SKILLS[1:]:
+            self.assertIn('$' + name, entry)
+        self.assertNotIn('multica', packages[INTAKE_SKILLS[1]]['content'].lower())
+        self.assertFalse(saved['squads'] or saved['workflows'])
+        self.apply('apply', stdin='none\nnone\nnone\nnone\n')
+        self.assertEqual(saved, self.state())
+
     def test_apply_workflow_includes_only_its_missing_agents_and_skills(self):
         output = self.apply('apply', stdin='none\nnone\nall\nnone\ny\n').stdout
         self.assertIn('Kit Feitato Analyst\n      新建  v6 · 依赖', output)
@@ -676,12 +701,12 @@ class MulticaCase(unittest.TestCase):
 
         upgraded.update(expected_runtime=RUNTIME, admin_requests=[])
         self.save(upgraded)
-        output = self.apply('apply', stdin='none\nnone\nnone\nnone\n5\ny\n').stdout
+        output = self.apply('apply', stdin='none\nnone\nnone\nnone\n6\ny\n').stdout
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
-        self.assertRegex(current_group, rf'(?m)^  5\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v2 · Runtime 旧执行机')
+        self.assertRegex(current_group, rf'(?m)^  6\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v2 · Runtime 旧执行机')
         self.assertIn('可切换到', current_group)
-        self.assertRegex(current_group, rf'5 +│ {GENERAL_EXECUTOR} +│ 旧执行机 +│ 新执行机')
+        self.assertRegex(current_group, rf'6 +│ {GENERAL_EXECUTOR} +│ 旧执行机 +│ 新执行机')
         self.assertLess(current_group.index('新执行机'), current_group.index('选择要切换 Runtime'))
         self.assertNotIn('\nWorkflow\n', current_group)
         self.assertNotRegex(output, r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
@@ -740,7 +765,7 @@ class MulticaCase(unittest.TestCase):
             admin_requests=[],
         )
         self.save(initial)
-        selections = 'none\n' * 3 + '1\n4,5\n'
+        selections = 'none\n' * 3 + '1\n5,6\n'
         cancelled = self.apply('apply', stdin=selections + '1\n', status=1)
         self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', cancelled.stdout)
         self.assertEqual(self.state(), initial)
@@ -823,7 +848,11 @@ class MulticaCase(unittest.TestCase):
         before = self.state()
         roles = json.loads(self.apply('apply', '--preview').stdout)
         allowed = {name for row in roles.values() for name in row['workspace_skills']}
-        self.assertEqual(len(allowed), 53)
+        self.assertEqual(len(allowed), 55)
+        self.assertEqual(roles.pop('multica-requirements-manager'), {
+            'version': 1, 'name': MANAGER, 'workspace_skills': INTAKE_SKILLS,
+            'inherit_runtime_skills': False, 'forbidden': [],
+        })
         self.assertEqual(roles.pop('general-task-executor'), {
             'version': 2,
             'name': GENERAL_EXECUTOR,

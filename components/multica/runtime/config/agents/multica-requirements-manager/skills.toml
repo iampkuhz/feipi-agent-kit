@@ -1,0 +1,9 @@
+inherit_runtime_skills = false
+
+allowed = [
+  "feipi-multica-manage-requirements",
+  "feipi-requirements-define-scope",
+  "feipi-multica-operations",
+]
+
+forbidden = []
