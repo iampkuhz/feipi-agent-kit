@@ -2,8 +2,9 @@
 
 ## 2026-12-16
 
-- feipi-multica-manage-requirements v1：跨项目受理、变更和跟踪需求
-- feipi-requirements-define-scope v1：从原话和证据界定需求范围与验收
+- feipi-multica-operations v14：核验授权来源与进展首屏
+- feipi-multica-manage-requirements v1：保留原始授权与交付边界
+- feipi-requirements-define-scope v1：区分方案验收和后续授权
 - workbench multica：新增独立的需求管理员和三个聊天入口
 
 ## 2026-12-15
