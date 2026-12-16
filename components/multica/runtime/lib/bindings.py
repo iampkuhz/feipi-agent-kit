@@ -24,10 +24,10 @@ def digest(data):
 
 
 def declarations():
-    flow = load_json(CONFIG / 'workflows/maintenance.json')
+    flow = load_json(CONFIG / 'workflows/general.json')
     steps = step_settings(flow['steps'])
     states = 'backlog todo in_progress in_review blocked done cancelled'.split()
-    require(flow['key'] == 'project-maintenance' and type(flow['version']) is int and flow['version'] > 0
+    require(flow['key'] == 'kit-general' and type(flow['version']) is int and flow['version'] > 0
             and [s[0] for s in steps] == states, '维护流程声明无效')
     for status, kind, receiver, text, forward, back in steps:
         require(kind == ('project_lead' if status == 'todo' else 'none') and not receiver

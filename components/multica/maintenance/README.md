@@ -11,7 +11,7 @@
 
 ### 共享维护员的项目环境
 
-`runtime/config/agents/project-maintainer/` 只有共用职责、并发 1、私有调用和平台操作包。维护流程定义在 `runtime/config/workflows/maintenance.json`，只允许 Todo 使用 `project_lead`。工程与维护定义均可通过 apply 发布。变更已在用的共享定义会影响全部引用，务必先查引用、在途任务、版本和回退条件，经独立验证后再选中发布。**负责人和流程的选择仅在平台进行**，工具不写这两个字段。
+参见 [General 发布与验收](general.md)。共享角色私有且并发为 1。仓库、运维、日常和资讯复用同一流程。项目身份和受保护配置留在当前工作区，Kit 保存规则。
 
 - **各项目维护自己的配置。** 用项目说明保存业务边界和特殊授权，用本项目仓规保存操作与测试要求。选择本机 daemon 唯一的 `local_directory` 资源，执行模式 `in_place`。目录约定为 `~/.local/share/multica/projects/<项目标识>/repo`，独立 Git 副本，origin 仓库名与标识相同，主干 main。首次准备前核对真实来源。旁边的 data、cache、tmp 目录属当前用户，权限 700。不要将真实数据、环境副本或原始材料放进 Kit。
 - **本机按项目准备。** 运行 `./workbench multica projects --prepare "项目全名"`。只在 repo 的上一级安装私有入口，记录服务、工作区、项目和 daemon 标识及 Git 来源摘要。不保存负责人、工作流、凭据或原 Agent 环境。换机或更换资源时先核实新绑定和旧入口归属，保留原件供回退。确认后移走旧入口并在新位置重新准备。
@@ -24,7 +24,7 @@
 
 ### 角色 Skill 配置
 
-Agent 配置 v6 由四席各自显式读取独立入口，并共用 [Worker 规约](../../../skills/feitato/feitato-worker-contract/SKILL.md)。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者及仓库维护专项。各席 `allowed` 只包含本席 Mode 和所需的通用工作 Skill，`forbidden` 禁用执行机可能继承的总 Mode 与其他三席的 Mode。参见 [能力迁移清单](feitato-mode-migration.md) 与 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
+工程 Agent 配置 由四席各自显式读取独立入口，并共用 [Worker 规约](../../../skills/feitato/feitato-worker-contract/SKILL.md)。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者及仓库维护专项。各席 `allowed` 只包含本席 Mode 和所需的通用工作 Skill，`forbidden` 禁用执行机可能继承的总 Mode 与其他三席的 Mode。参见 [能力迁移清单](feitato-mode-migration.md) 与 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
 
 | 工程席 | 入口 |
 | --- | --- |

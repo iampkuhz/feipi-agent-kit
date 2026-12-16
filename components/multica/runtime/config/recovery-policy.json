@@ -1,0 +1,9 @@
+{
+  "retry_delays_seconds": [
+    900,
+    3600
+  ],
+  "max_returns": 2,
+  "scan_interval_minutes": 30,
+  "dispatch": false
+}

@@ -7,7 +7,7 @@ from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declaration
                           load_state, render, require)
 from lib.cli import CommandError, select
 from lib.local_project import local_plan, prepare
-from lib.maintenance_release import definition as maintenance_v2, validate_flow
+from lib.maintenance_release import validate_flow
 from lib.project_display import checking, summary
 from lib.skills import resolve_skill, skill_receipts
 from lib.workflow import last_description_line, step_settings, workflow_marker, workflow_version
@@ -66,6 +66,12 @@ def maintenance_row(client, p, flow, agents, roles, templates, definition, daemo
             and flow['name'] == definition['name']
             and step_settings(flow['steps']) == step_settings(definition['steps']), '维护流程有差异')
     key, version = agent_identity(agent)
+    if key == 'general-task-executor':
+        from lib.routes import executor
+        resources = client('project', 'resource', 'list', pid)
+        executor(client, p, agent, resources, 'daily' if resources else 'news')
+        require(skill_id and any(s['id'] == skill_id for s in agent['skills']), '平台操作包待更新')
+        return p['title'], flow['name'], agent['name'], f'{key} v{version}', '一致'
     if key != MAINTAINER and key != f'{OPERATOR}-{pid}':
         return p['title'], flow['name'], agent['name'], '其他负责人', '仅展示'
     require(skill_id and agent['runtime_id'] in client.runtime_candidates and agent['runtime_bound']
@@ -129,7 +135,6 @@ def projects(client, args, roles, engineering, versions):
         return prepare(client, p, client('project', 'resource', 'list', p['id']),
                        client('daemon', 'status')['daemon_id'])
     templates, definition = declarations()
-    newer = maintenance_v2()
     agents = scoped(client, client('agent', 'list'))
     flows = scoped(client, client('workflow', 'list'))
     check_operators(items, agents, flows, load_state(client)['projects'])
@@ -144,11 +149,10 @@ def projects(client, args, roles, engineering, versions):
         try:
             require(flow, '工作流不可见')
             marker = last_description_line(flow)
-            if marker in (workflow_marker(definition), workflow_marker(newer)):
+            if marker == workflow_marker(definition):
                 actual = definition
-                if marker == workflow_marker(newer):
-                    validate_flow(flow, newer)
-                    actual = newer
+                if '[maintenance scope:' in flow['description']:
+                    validate_flow(flow, definition)
                 if daemon is None:
                     daemon = client('daemon', 'status')['daemon_id']
                     client.load_runtimes()

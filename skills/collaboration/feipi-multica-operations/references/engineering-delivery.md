@@ -18,7 +18,7 @@ multica issue property set "$issue" --name "工程交付分支" --value "$base" 
 
 ## 记录验收
 
-独立验证 Agent 按项目规约作出验收结论。只有项目已明确授权「记录验收并推进待合入」时，才把工单、实测 PR 编号和完整 head 交给脚本。脚本核对目标信息，写入并读回结构化回执，然后换列。仅发布这次验证意见时按 `references/operations.md`「回复与发布材料」。
+独立验证 Agent 按项目规约作出验收结论。只有项目已明确授权「记录验收并推进Delivery」时，才把工单、实测 PR 编号和完整 head 交给脚本。脚本核对目标信息，写入并读回结构化回执，然后换列。仅发布这次验证意见时按 `references/operations.md`「回复与发布材料」。
 
 ```bash
 python3 "$SKILL_DIR/scripts/delivery.py" review --issue "$issue" --pr "$pr" --head "$reviewed_head"

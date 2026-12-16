@@ -90,17 +90,21 @@ class Delivery(unittest.TestCase):
     def test_binding_event_and_safe_rollback(self):
         self.submit()
         switch = self.prepare(preview(self.c, self.c.pid))
-        self.assertEqual(self.submit(switch)['status'], 'await_platform_link')
-        self.assertEqual(self.c.writes, ['publish'])
-        self.c.manual('模拟独立平台操作')
+        self.assertEqual(self.submit(switch)['status'], 'verified')
+        self.assertEqual(self.c.writes, ['publish', self.c.flows[1]['id']])
         receipt = self.submit(switch)['receipt']
         rollback = self.prepare(preview(self.c, self.c.pid, True), switch_receipt=receipt,
                                 side_effects_checked=True)
-        self.assertEqual(self.submit(rollback)['status'], 'await_platform_link')
-        self.c.manual('模拟平台恢复')
+        self.assertEqual(self.submit(rollback)['status'], 'verified')
         after = self.submit(rollback)['receipt']['after']
-        self.assertEqual(after['source'], after['v1'])
+        self.assertEqual(after['source'], after['previous_flow'])
         self.assertEqual(len(self.c.writes), 3)
+        previous = self.submit(rollback)
+        request = self.prepare(preview(self.c, self.c.pid), previous_operation=previous)
+        request['review']['previous_operation'] = previous['operation']
+        self.assertEqual(self.submit(request)['status'], 'verified')
+        self.assertEqual(self.submit(request)['status'], 'verified')
+        self.assertEqual(len(self.c.writes), 4)
 
     def test_writer_rejects_wrong_definition(self):
         with self.assertRaises(CommandError):
@@ -112,6 +116,7 @@ class CheckEvent(unittest.TestCase):
         self.fx = fixtures.Recovery()
         self.fx.setUp()
         self.card = self.fx.card
+        self.journal = Path(self.enterContext(TemporaryDirectory())) / 'intent'
         self.workspace = self.card['workspace_id']
         self.card['description'] = '合成'
         self.record = self.fx.record
@@ -156,7 +161,7 @@ class CheckEvent(unittest.TestCase):
         raise TimeoutError('写入后丢回执')
 
     def invoke(self):
-        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write)
+        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
 
     def test_actual_commands_rebound_gate(self):
         step = self.invoke()
@@ -175,6 +180,54 @@ class CheckEvent(unittest.TestCase):
             self.invoke()
         self.assertEqual(self.invoke()['binding']['status'], 'done')
         self.assertEqual(len(self.writes), 3)
+
+    def test_same_run_requires_review_and_readback(self):
+        self.record.pop('check_source')
+        self.record.update(gates_passed=True)
+        first = self.invoke()
+        self.assertEqual((first['target'], first['review_for']), ('in_review', 'local'))
+        self.record.update(binding=first['binding'], review_for='local')
+        with patch.dict(self.record, artifact='unreviewed'), self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(self.invoke()['target'], 'done')
+        self.assertEqual([w[2] for w in self.writes], ['in_review', 'done'])
+
+    def test_verified_check_returns_to_execution(self):
+        self.record.update(remaining=['implement'])
+        self.record['origins'].append(self.fx.origin('authorize', scope='implement'))
+        step = self.invoke()
+        self.wakes[0]['enabled'] = False
+        self.other['status'] = 'done'
+        self.fx.run['id'] = self.checkpoint['current_run'] = fixtures.uid()
+        self.record.update(binding=step['binding'], review_for='checks', gates_passed=True,
+                           event=dict(issue=self.card['id'], source=self.source, current=True,
+                                      version='v3', artifact='sample', revision=self.other['revision'],
+                                      expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))
+        with patch.dict(self.other, status='cancelled'), self.assertRaises(CommandError):
+            self.invoke()
+        active = self.invoke()['binding']
+        self.assertEqual(active['status'], 'in_progress')
+        self.assertEqual(len(self.writes), 3)
+        for field in ('event', 'check_source', 'check_expires'):
+            self.record.pop(field)
+        self.record.update(scope='implement', remaining=[], artifact='new', binding=active)
+        next_step = self.invoke()
+        self.record.update(binding=next_step['binding'], review_for='local')
+        self.assertEqual(self.invoke()['binding']['status'], 'done')
+
+    def test_wait_intent_survives_registration_failure(self):
+        with TemporaryDirectory() as directory:
+            journal = Path(directory) / 'intent'
+            def fail_registration(client, *args):
+                if args[0] == 'wakeup':
+                    raise TimeoutError()
+                self.write(client, *args)
+            with self.assertRaises(CommandError):
+                advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'),
+                        fail_registration, journal)
+            self.assertEqual(json.loads(journal.read_text())['state'], 'prepared')
+            self.assertEqual(self.card['status'], 'in_review')
+            self.assertEqual(len(self.wakes), 0)
 
     def test_lost_checkpoint_cannot_erase_registered_wait(self):
         step = self.invoke()

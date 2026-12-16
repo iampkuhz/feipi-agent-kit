@@ -96,6 +96,10 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow):
         groups[label][key] = change
         try:
             current = resolve(client, definition)
+            if key == 'kit-general' and any((f.get('description') or '').endswith(
+                    '[workbench workflow key: project-maintenance]') for f in client('workflow', 'list')):
+                change.block('原流程仍在工作区，须经 maintenance plan 和 release 分批切换')
+                continue
             managed = label == 'Workflow' or not current or bool(
                 squad_identity(current)[0] or definition.get('id'))
             change.assess(current, get_version(current) if current else None, managed=managed)

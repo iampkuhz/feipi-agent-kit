@@ -1,0 +1,13 @@
+{
+  "news": {
+    "execution_mode": "create_issue",
+    "status": "paused",
+    "assignee": "general-task-executor",
+    "trigger": {
+      "kind": "schedule",
+      "enabled": true,
+      "cron_expression": "TZ=Asia/Shanghai 0 9 * * 1",
+      "timezone": "Asia/Shanghai"
+    }
+  }
+}

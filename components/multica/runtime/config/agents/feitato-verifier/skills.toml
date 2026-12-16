@@ -4,7 +4,7 @@ inherit_runtime_skills = true
 allowed = [
   "feipi-interaction-review-output", # 核验用户实际能否打开、阅读和操作交付产物。
   "feipi-skill-govern", # 验收对象为 Skill 时，独立核对触发条件与实跑结果。
-  "feipi-multica-operations", # 确认候选、已审目标和独立验收身份，回写结果并移交待合入或退回实现。
+  "feipi-multica-operations", # 确认候选、已审目标和独立验收身份，回写结果并移交 Delivery 或退回实现。
   "feitato-mode-verifier", # 本席显式读取的工程入口。
   "feitato-worker-contract", # 四席共享的受派、派工回接和暂停续接规约。
   "feitato-verify-benchmarks", # 仅当验收含性能指标或 benchmark 主张时使用。在独立副本复跑并报告数字与证据，再回工单。

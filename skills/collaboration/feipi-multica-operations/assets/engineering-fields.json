@@ -1,5 +1,5 @@
 {
-  "ready_status_name": "待合入",
+  "ready_status_name": "Delivery",
   "fields": {
     "repository": {
       "name": "工程交付仓库",

@@ -1,8 +1,10 @@
 # Multica 工作区配置
 
-## 项目维护 v2
+## 官方 Cloud 和本机 daemon
 
-用 `./workbench multica maintenance preview` 离线核查角色与流程。v2 由独立 Workflow 的 Todo 向当前项目负责人提供执行指令。v1 和既有 Agent、Skill、调度保持原样。按[项目维护 v2 操作与验收](maintenance/maintenance-v2.md)核对单项目预览、异常、分批发布和回退。
+本机只负责连接与执行。Kit 的 [General](runtime/config/workflows/general.json) 是唯一通用声明。[工程流程](runtime/config/workflows/engineering.json) 由四席依次处理，交付列显示为 Delivery。原有内部键由平台保存，不迁移历史工单。通用任务在原卡进入 In Review 验收。整理会议纪要时使用会议标识查重，按约定归档并读回，再在原卡结案。
+
+用 [路由声明](runtime/config/routes.json) 核对角色与资源，用 [自动化声明](runtime/config/automations.json) 监测既有暂停任务。私有项目清单和凭据留在工作区执行机。发布、异常恢复、巡检与回退见[操作手册](maintenance/general.md)。
 
 ## 跨项目受理需求
 
@@ -25,13 +27,9 @@
 
 ## 让多个项目共用一个维护员
 
-Kit 发布角色、工作区技能和流程定义。**在 Multica 项目页面选择负责人和工作流**。同一个 Agent 可以负责多个项目。项目名称、前缀、资源和本地配置都不会替你选择负责人。
+仓库项目使用 project-maintainer，运维沿用独立的 multica-operator，日常与资讯复用 General Task Executor。只有 Todo 触发项目负责人。发布 Agent 与工作区技能用 ./workbench multica apply。接管原流程时通过 maintenance plan、release 和 routes 进行预览和单项目切换。
 
-1. 用 `./workbench multica apply` 发布「项目维护员」和「项目维护」定义。已存在的定义按版本复用。发布不会给项目换负责人或绑定流程。
-2. 在 Multica 给每个私有项目写清维护范围、原件限制和验收条件。配置该项目独立的本机 Git 资源，仓库规则放在项目自己的 `AGENTS.md`。
-3. 在执行机运行 `./workbench multica projects --prepare "完整项目名"`。确认后只在该项目的本地目录安装 `project-run`，不改仓库、平台和工单。重复运行可核对或更新工具。
-4. 在 Multica 打开这个项目，在项目属性里手动选择负责人和 Workflow。使用「项目维护」时，Todo 动态交给项目负责人。其他列没有自动接手动作。独立的运维维护员继续执行全局复核要求。
-5. 运行 `./workbench multica projects "完整项目名"`，在该项目用只读工单验证接手和目录。换负责人不会自动迁移历史指派。检查非终态工单的旧身份、引用、命令和暂停条件，按授权静默改派。验收通过后再处理下一项。
+私有仓库在项目中登记授权范围、验收要求与独立副本。用 ./workbench multica projects --prepare 加项目全名安装该项目的 project-run。只让合成工单验证接手与目录，不改历史指派。
 
 ### 查看现状
 
@@ -42,7 +40,7 @@ Kit 发布角色、工作区技能和流程定义。**在 Multica 项目页面�
 | 一致 | 已核对受管的角色、指令、技能和流程。共享项目维护员还检查本机独立入口，运维角色保留原有身份和保护字段检查。 |
 | 手动指派 | 默认流程没有自动接手动作，不预设执行员。 |
 | 仅展示 | 显示平台当前选择，不假定外部角色或自定义流程由 Kit 管理。 |
-| 待发布或具体错误 | 核对工作区声明或该项目本机资源。角色定义用 apply 发布，项目关联去 Multica 调整。 |
+| 待发布或具体错误 | 核对工作区声明或该项目本机资源。角色定义用 apply 发布，项目关联按手册分批处理。 |
 
 原来的 `projects --apply` 和 `projects --restore` 会改写项目关联，现已停用。旧快照保留在本机，不再用于选择业务项目负责人。迁移、验收和回退见[维护手册](maintenance/README.md#共享维护员的项目环境)。
 
@@ -64,7 +62,7 @@ Runtime 是运行 Agent 的执行机。当前发布器只支持本机 daemon 连
 
 核对最终计划，输入 `y` 或 `yes` 后开始写入。回车或输入 `n` 会取消发布。发布回执按名称显示处理结果。运行 `./workbench multica apply --preview` 可以离线查看角色声明和完整 Skill 策略。
 
-共享维护流程由 apply 发布，项目关联只在 Multica 页面修改。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。用 `multica squad list --output json` 查 Squad UUID，随后用 `multica squad get <Squad UUID> --output json` 查负责人、说明和版本，用 `multica squad member list <Squad UUID>` 查成员及职责。换列、建卡、评论与交付按 [Multica 平台操作 Skill](../../skills/collaboration/feipi-multica-operations/SKILL.md) 执行。
+按受管入口发布，保留前态与回执。更新配置后，用 `multica project workflow get <项目> --output json` 读回项目实际使用的 Workflow，逐席核对接手顺序、接收者和前进／退回路线，记录部署版本和读回结果。用 `multica squad list --output json` 查 Squad UUID，随后用 `multica squad get <Squad UUID> --output json` 查负责人、说明和版本，用 `multica squad member list <Squad UUID>` 查成员及职责。换列、建卡、评论与交付按 [Multica 平台操作 Skill](../../skills/collaboration/feipi-multica-operations/SKILL.md) 执行。
 
 建卡和维护 Description 从平台操作 Skill 根读 `templates/task.md`，短进展读 `templates/progress.md`。进入工程 Workflow 后，各席先完整读共享 Worker，再完整读本席入口和命中的 Playbook。办理工单时调用平台操作 Skill，从同一包根读本席交接模板，静默发布并读回交接后再换列。分析席维护当前任务约定。未产出的材料由对应产出席在可取回时交接，必需缺项写明负责人和恢复条件。
 

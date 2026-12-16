@@ -43,10 +43,13 @@ def apply_fields(client):
         print(f'工单字段已{action}：{name}')
 
 
-def publish(client, roles, sources, versions, squad, workflow, *, sync=False):
+def publish(client, roles, sources, versions, squad, workflow, *, sync=False, refresh=False):
     path, previous = skill_receipts(client)
     skills, agents, squads, workflows, receipts = inspect_workspace(
         client, roles, versions, previous, squad, workflow)
+    if refresh:
+        from lib.skills import refresh_platform_skill
+        refresh_platform_skill(client, skills, sources)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     blocked = []
     if not sync:
@@ -139,10 +142,12 @@ def main():
     add_commands(actions)
     publication.add_argument('--sync-runtime-skills', action='store_true',
                              help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
+    publication.add_argument('--refresh-platform-skill', action='store_true',
+                             help='比较同版平台操作包的实际内容，有差异时纳入升级计划')
     publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
     project = actions.add_parser(
         'projects', help='查看平台关联，或准备单个项目的本机入口',
-        description='只读核对现有配置。负责人和工作流由用户在 Multica 项目页面选择。')
+        description='只读核对现有配置。受管路由经 maintenance 分批切换。')
     project.add_argument('names', nargs='*', metavar='项目', help='全名或 ID，默认查看全部项目')
     project.add_argument('--prepare', action='store_true', help='仅安装指定项目本机副本旁的运行入口')
     if sys.argv[1:2] == ['projects'] and {'--apply', '--restore'}.intersection(sys.argv[2:]):
@@ -166,7 +171,8 @@ def main():
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
                              ensure_ascii=False, indent=2))
             return 0
-        publish(Multica(), roles, sources, versions, squad, [workflow, declarations()[1]], sync=args.sync_runtime_skills)
+        publish(Multica(), roles, sources, versions, squad, [workflow, declarations()[1]],
+                sync=args.sync_runtime_skills, refresh=args.refresh_platform_skill)
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
         action = '项目配置核对或执行失败' if args.action == 'projects' else '配置发布失败'
         print(f'Multica {action}（{error}）', file=sys.stderr)
