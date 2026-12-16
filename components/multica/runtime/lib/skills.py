@@ -154,5 +154,6 @@ def refresh_platform_skill(client, changes, sources):
     with TemporaryDirectory() as root:
         local = stage_skill(sources[name], Path(root) / name)
     remote = {item['path']: item['content'] for item in saved['files']}
+    remote['SKILL.md'] = saved['content']
     if remote != local:
         change.action, change.reason = '升级', '同版平台操作包内容变化'
