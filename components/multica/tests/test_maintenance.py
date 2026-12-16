@@ -381,6 +381,24 @@ class Release(unittest.TestCase):
         plan = preview(c, c.pid, rollback)
         return execute(c, plan, dict(self.approval(plan), **options))
 
+    def test_device_does_not_interrupt_managed_audit(self):
+        from audit import reconcile
+        cloud = Cloud()
+        cloud.flows = [cloud.flow(definition(), cloud.order[:2])]
+        trial, other = sorted(cloud.order[:2])
+        role = dict(cloud.role, id=uid(), description='[workbench agent key: device-0123456789-general-task-executor version: 3]')
+        cloud.call('project', 'get', trial)['lead_id'] = role['id']
+
+        def client(*args):
+            if args == ('agent', 'list'):
+                return [cloud.role, role]
+            return cloud(*args)
+        client.workspace = cloud.workspace
+        with TemporaryDirectory() as path, patch('audit.scan', return_value=dict(changes=[])) as scan:
+            reconcile(client, cloud.workspace, Path(path))
+            self.assertEqual([c.args[1] for c in scan.call_args_list], [other])
+        self.assertEqual(cloud.writes, [])
+
     def test_single_general_workflow(self):
         cmd = [str(ROOT / 'workbench'), 'multica', 'maintenance', 'preview']
         flow = json.loads(subprocess.check_output(cmd))

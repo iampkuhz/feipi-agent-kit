@@ -593,6 +593,44 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(saved['admin_requests'], [])
         self.assertEqual(len(saved['writes']), 1)
 
+    def test_device_stays_on_new_local_runtime(self):
+        self.apply('apply')
+        base = self.state()
+        for flow in base['workflows'].values():
+            flow['is_default'] = False
+        self.save(base)
+        self.assertIn('未创建副本', self.apply('device', '--engineering', '--apply').stdout)
+        self.assertEqual(self.state(), base)
+        base.update(expected_runtime=SECOND_RUNTIME)
+        self.save(base)
+        self.assertIn('只读预览', self.apply('device', '--engineering').stdout)
+        self.assertEqual(self.state(), base)
+        self.apply('device', '--apply')
+        single = self.state()
+        self.assertEqual(len(single['agents']), len(base['agents']) + 1)
+        self.assertEqual(single['workflows'], base['workflows'])
+        self.apply('device', '--engineering', '--apply')
+        saved = self.state()
+        for key in ('agents', 'workflows', 'skills', 'squads', 'properties'):
+            for uid, row in base[key].items():
+                self.assertEqual(saved[key][uid], row)
+        copies = [v for uid, v in saved['agents'].items() if uid not in base['agents']]
+        self.assertEqual(len(copies), 5)
+        for row in copies:
+            self.assertEqual(row['runtime_id'], SECOND_RUNTIME)
+            self.assertEqual(row['permission_mode'], 'private')
+            self.assertEqual(row['max_concurrent_tasks'], 1)
+            self.assertNotIn('custom_env', row)
+        route, = [row for uid, row in saved['workflows'].items() if uid not in base['workflows']]
+        receivers = {s['handler']['id'] for s in route['steps'] if s.get('handler')}
+        self.assertEqual(receivers, {r['id'] for r in copies if r['name'].startswith('Kit Feitato')})
+        self.apply('device', '--engineering', '--apply')
+        self.assertEqual(self.state(), saved)
+        copies[0]['runtime_id'] = RUNTIME
+        self.save(saved)
+        self.apply('device', '--engineering', '--apply', status=1)
+        self.assertEqual(self.state(), saved)
+
     def test_refresh_compares_both_entry_and_files(self):
         name = 'feipi-multica-operations'
         catalog = ROOT / 'components/multica/runtime/config/workspace-skills.json'

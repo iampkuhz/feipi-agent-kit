@@ -140,6 +140,9 @@ def main():
     apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
     publication = apply.add_mutually_exclusive_group()
     add_commands(actions)
+    device = actions.add_parser('device', help='在本机独立试跑，不重绑已有 Agent')
+    device.add_argument('--engineering', action='store_true', help='同时装配本机工程四席及路由')
+    device.add_argument('--apply', action='store_true', help='只写本机试跑身份，默认只读预览')
     publication.add_argument('--sync-runtime-skills', action='store_true',
                              help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
     publication.add_argument('--refresh-platform-skill', action='store_true',
@@ -163,6 +166,11 @@ def main():
         squad = squad_config(roles)
         sources = workspace_skill_sources(roles)
         versions = skill_versions(sources)
+        if args.action == 'device':
+            from lib.device import device as publish_device
+            publish_device(Multica(purpose='设备试跑'), roles, sources, workflow,
+                           include_engineering=args.engineering, apply=args.apply)
+            return 0
         if args.action == 'projects':
             from lib.projects import projects
             return projects(Multica(purpose='核对工作区'), args, roles, workflow, versions) or 0
