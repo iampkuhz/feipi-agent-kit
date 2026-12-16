@@ -1,4 +1,4 @@
-"""维护员 v2 的 Workbench 入口。平台读取沿用注入 CLI，管理写入只走受管发布终端。"""
+"""维护员 v2 的 Workbench 入口。平台读取沿用注入 CLI，受管任务只发布未绑定定义。"""
 from contextlib import contextmanager, redirect_stdout
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
@@ -11,6 +11,8 @@ from uuid import UUID
 from lib.bindings import require
 from lib.cli import Multica, in_task_context, run_json
 from lib.config import load_json
+from lib.maintenance_checks import advance
+from lib.maintenance_delivery import deliver
 from lib.maintenance_recovery import changed, evaluate, fingerprint
 from lib.maintenance_release import (definition, execute, index, issues, lead_for, preview,
                                      validate_flow, verify_checkout)
@@ -21,6 +23,10 @@ def add_commands(actions):
     tasks = cmd.add_subparsers(dest='operation', required=True)
     tasks.add_parser('preview', help='离线校验并显示完整流程与角色')
     tasks.add_parser('evaluate', help='离线核对一个原卡检查点').add_argument('checkpoint', type=Path)
+    tasks.add_parser('advance', help='原席提交当前 v2 验收并核实换列或一次检查').add_argument(
+        'checkpoint', type=Path)
+    controlled = tasks.add_parser('deliver', help='运维任务按已复核请求发布未绑定定义或查回平台结果')
+    controlled.add_argument('request', type=Path)
     for name, help_text in [('plan', '只读核查目标项目和配置差异'),
                             ('scan', '只读核对 v2 项目异常，按变化报告'),
                             ('release', '发布独立定义或核验平台手动关联')]:
@@ -44,7 +50,8 @@ class Reader:
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')
-                or args[:3] in (('issue', 'wakeup', 'list'), ('project', 'workflow', 'get'),
+                or args[:3] in (('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
+                                ('project', 'workflow', 'get'),
                                 ('project', 'resource', 'list'), ('squad', 'member', 'list'))
                 or (args[:3] == ('project', 'workflow', 'set') and args[-1] == '--dry-run'),
                 '任务入口只读')
@@ -110,6 +117,20 @@ def _run(args):
         data = load_json(args.checkpoint)
         result = evaluate(data['card'], data['lead'], data['runs'], data['wakes'], data['record'],
                           now, data.get('current_run'))
+    elif task == 'advance':
+        require(in_task_context() and args.checkpoint.is_file() and not args.checkpoint.is_symlink()
+                and not args.checkpoint.stat().st_mode & 0o077, '须由原任务提供私有检查点')
+        result = advance(Reader(), load_json(args.checkpoint), now, scope)
+    elif task == 'deliver':
+        require(in_task_context() and not args.request.is_symlink() and args.request.is_file()
+                and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
+                '须为当前运维任务的私有发布请求')
+        client = Reader()
+        data = Path(os.environ.get('FEIPI_DATA_DIR') or
+                    Path.home() / '.local/share/multica/projects/multica-ops/data')
+        require(data.is_absolute() and data.is_dir() and not data.is_symlink()
+                and data.stat().st_uid == os.getuid(), '运维项目数据目录不可用')
+        result = deliver(client, load_json(args.request), data / f'maintenance-{client.workspace}.sqlite3')
     elif task == 'release':
         client = Multica(purpose='逐项目发布维护 v2')
         require(not args.approval.is_symlink() and not args.approval.stat().st_mode & 0o077,

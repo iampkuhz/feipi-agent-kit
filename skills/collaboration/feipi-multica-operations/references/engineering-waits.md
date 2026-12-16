@@ -16,6 +16,8 @@ python3 scripts/project.py handoff "$issue" --project-id "$project_id"
 multica issue list --project "$project_id" --blocked --limit 100 --offset 0 --fields id,identifier,status,assignee_type,assignee_id,blocked_count,blocked_by --output json
 ```
 
+交出执行权前按本 Skill 根 `references/decisions.md` 的「来源」保留决定出处和已完成阶段。区分等待实际产物和等待人工决定。
+
 ## 单一恢复入口
 
 1. **确认真正缺少的交付。** 先查可用产物、同范围在途卡和既有阶段关系。正文提及、涉及同一文件或共同父卡不构成依赖。若双方需要彼此的中间结果，把可独立验收的前置成果拆成明确阶段或复用已有子卡。不要让两张卡互等整单完成。

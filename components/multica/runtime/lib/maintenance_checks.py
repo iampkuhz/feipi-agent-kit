@@ -1,0 +1,118 @@
+"""只在 v2 原卡当前运行内换列。自动检查有独立前置卡时登记一次结束条件。"""
+from datetime import datetime, timezone
+import os
+import subprocess
+from uuid import UUID
+
+from lib.bindings import require
+from lib.cli import CommandError, in_task_context, run_json
+from lib.project_run import current_task
+from lib.maintenance_recovery import binding, evaluate, fingerprint
+
+
+def update(client, *args):
+    return run_json([client.cli, 'issue', *args, '--output', 'json'])
+
+
+def advance(client, checkpoint, now, scope, write=update):
+    record = checkpoint['record']
+    tied = record['binding']
+    pid, key, run = tied['project_id'], tied['id'], checkpoint['current_run']
+    lead, version = scope(client, pid)
+    require(in_task_context() and current_task() == run and lead == os.environ.get('MULTICA_AGENT_ID')
+            and tied['workspace_id'] == client.workspace and record.get('workflow') == version,
+            '须由当前项目 v2 负责人执行，流程指纹必须与接手时一致')
+
+    def read():
+        item = client('issue', 'get', key)
+        require(item['id'] == key and item['project_id'] == pid and item['workspace_id'] == client.workspace
+                and item['assignee_id'] == lead and item['assignee_type'] == 'agent'
+                and item['blocked_count'] == 0, '原卡身份或依赖发生变化')
+        return item
+
+    def sole_run():
+        active = client('issue', 'runs', key, '--active')
+        require(current_task() == run and len(active) == 1 and active[0]['id'] == run and active[0]['agent_id'] == lead
+                and active[0]['status'] == 'running', '只允许原卡当前唯一运行')
+        return active
+
+    def wakeups():
+        return client('issue', 'wakeup', 'list', key)
+
+    card = read()
+    require(card['status'] in ('in_progress', 'in_review') and binding(card, lead) == tied
+            and fingerprint(card['description']) == record['description'], '旧阶段、旧正文或旧版本')
+    active = sole_run()
+    wakes = wakeups()
+    decision = evaluate(card, lead, active, wakes, record, now, run)
+    target = decision.get('target')
+    source = record.get('check_source')
+    # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
+    registered = any('项目维护 v2 自动检查 ' in (w.get('instruction') or '') for w in wakes)
+    if card['status'] == 'in_review' and (registered or record.get('review_for') == 'checks'):
+        require(record.get('review_for') == 'checks' and source and record.get('event')
+                and record.get('check_expires') and registered,
+                '检查续接缺少原登记、来源或事件，先查原始回执')
+    register = (target == 'in_review' and decision.get('review_for') == 'checks'
+                and record.get('gates_passed') is False and record.get('risk') == 'low'
+                and record.get('automatic') is True and source)
+    require(target in ('done', 'in_review') and target != card['status'],
+            '没有可自动执行的状态变更，核实决定或门禁')
+    if target == 'in_review' and decision.get('review_for') == 'checks':
+        require(register, '须先确定唯一自动检查来源，其他检查沿原项目门禁')
+    if register or (target == 'done' and source):
+        require(str(UUID(source)) == source and source != key, '检查来源须是独立前置卡')
+        other = client('issue', 'get', source)
+        require(other['workspace_id'] == client.workspace and other['id'] == source
+                and other['project_id'] == pid and other['status'] != 'cancelled', '前置归属或状态不符')
+        if register:
+            expires = record['check_expires']
+            require(type(expires) is int and expires > now and not wakes and not card.get('blocked_by'),
+                    '到期、已有入口或曾登记检查，先查原记录')
+            deadline = datetime.fromtimestamp(expires, timezone.utc).isoformat()
+            # 仅传递脱敏关联键。前置到达 done 仍须复读实际产物。
+            marker = fingerprint([key, source, record['version'], record['artifact'], version, expires])
+            instruction = (f'项目维护 v2 自动检查 {marker}。先读取项目 Workflow 的 Todo 指令。'
+                           f'仅复核本卡和前置 {source} 的当前版本、有效成果和授权。'
+                           '取消、过期、旧事件只诊断，不放行。完成门禁后按原范围续接，不重派。')
+        else:
+            event = record['event']
+            marker = fingerprint([key, source, record['version'], record['artifact'], version,
+                                  record['check_expires']])
+            links = [w for w in wakes if marker in (w.get('instruction') or '')]
+            require(len(links) == 1 and links[0]['enabled'] is False
+                    and links[0]['agent_id'] == lead and links[0]['id'] == event['wakeup'],
+                    '本版未查到原唤醒记录')
+            receipts = client('issue', 'wakeup', 'runs', key, links[0]['id'])
+            require(any(run in (r.get('task_id'), r.get('run_id')) for r in receipts),
+                    '当前 Run 并非原检查唤醒')
+            require(card['status'] == 'in_review' and record.get('review_for') == 'checks'
+                    and other['status'] == 'done' and event['revision'] == other['revision']
+                    and event['expires'] == record['check_expires'] and event.get('evidence')
+                    and event['evidence'] in record['checks'], '前置尚未验收或已变化')
+    require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
+            and binding(read(), lead) == tied, '写入前发生漂移')
+    if target == 'done' and source:
+        require(client('issue', 'get', source) == other, '写入前检查来源变化')
+    try:
+        write(client, 'status', key, target, '--no-start')
+    except (CommandError, OSError, subprocess.SubprocessError):
+        pass
+    after = read()
+    require(after['status'] == target and after['revision'] > card['revision']
+            and after['description'] == card['description'], '状态回执不符，不重发')
+    result = dict(decision, binding=binding(after, lead))
+    if register:
+        require(sole_run() and not wakeups() and scope(client, pid) == (lead, version)
+                and binding(read(), lead) == result['binding'], '登记前阶段或接手者变化')
+        try:
+            write(client, 'wakeup', 'create', key, '--agent-id', lead, '--mode', 'once',
+                  '--until-issue', source, '--until-issue-state', 'done', '--expires-at', deadline,
+                  '--on-timeout', 'wake', '--instruction', instruction)
+        except (CommandError, OSError, subprocess.SubprocessError):
+            pass
+        matches = [w for w in wakeups() if marker in (w.get('instruction') or '')]
+        require(len(matches) == 1 and matches[0]['agent_id'] == lead and matches[0]['mode'] == 'once',
+                '未核实唯一原生唤醒，查回原登记，禁止重复创建')
+        result.update(wakeup=matches[0]['id'], binding=binding(read(), lead))
+    return result
