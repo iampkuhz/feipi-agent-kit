@@ -39,9 +39,11 @@ def review(record, version):
             or decision.get('version') != version or decision.get('current') is not True):
         return outcome('await_decision')
     action = decision.get('action')
-    if action == 'accept' and reason == 'acceptance' and verified(record):
+    if (action == 'accept' and reason == 'acceptance' and record['scope'] == 'implement'
+            and verified(record)):
         return outcome('accepted', 'done')
-    if action == 'implement' and reason == 'implementation' and decision.get('scope'):
+    if (action == 'implement' and reason == 'implementation' and record['scope'] == 'proposal'
+            and decision.get('scope')):
         return outcome('new_scope', 'in_progress', scope=decision['scope'])
     if action == 'revise' and str(decision.get('reason') or '').strip():
         count = record.get('returns')
@@ -51,7 +53,7 @@ def review(record, version):
     return outcome('await_decision')
 
 
-def resume(record, version, now):
+def resume(record, version):
     wait = record.get('wait') or {}
     event = record.get('event') or {}
     origin = wait.get('stage')
@@ -60,8 +62,6 @@ def resume(record, version, now):
             or wait.get('version') != version or wait.get('entries') != 1
             or not all(wait.get(k) for k in ('missing', 'evidence', 'condition', 'source', 'on_expiry'))):
         return outcome('invalid_wait')
-    if type(wait.get('expires')) is not int or now >= wait['expires'] or event.get('timeout'):
-        return outcome('expired')
     if (not event or any(event.get(k) != wait[k] for k in ('source', 'version', 'condition', 'kind'))
             or event.get('current') is not True or event.get('delivered') is not True
             or event.get('evidence') != wait['evidence'] or event.get('cancelled') is not False
@@ -133,13 +133,16 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
             return outcome('stale_run')
     elif active:
         return outcome('occupied')
-    if card.get('blocked_count') != 0 or any(w.get('enabled') is not False for w in wakes):
-        return outcome('waiting')
     if any(r['status'] not in ACTIVE | {'completed', 'failed', 'cancelled', 'succeeded'} for r in runs):
         return outcome('unknown_run')
     if record and record.get('binding') != binding(card, lead):
         return outcome('stale_record')
-    if record.get('retry_pending') is True:
+    wait = record.get('wait') or {}
+    if wait and (type(wait.get('expires')) is not int or now >= wait['expires']
+                 or (record.get('event') or {}).get('timeout')):
+        return outcome('expired')
+    if (record.get('retry_pending') is True or card.get('blocked_count') != 0
+            or any(w.get('enabled') is not False for w in wakes)):
         return outcome('waiting')
     version = record.get('version')
     trusted = (record.get('authorized') is True and version and record.get('scope')
@@ -148,12 +151,14 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
         return reconcile(card, lead, runs, record['intent'], version)
     if record.get('receipt') and current_run and record['receipt'].get('result') != 'resolved':
         return outcome('check_prior_effects')
-    if trusted and (status == 'blocked' or record.get('wait')):
-        result = resume(record, version, now)
-    elif status == 'in_review':
-        if not trusted:
+    if status == 'in_review':
+        if not trusted or wait:
             return outcome('await_decision')
         result = review(record, version)
+    elif trusted and (status == 'blocked' or wait):
+        if status != 'blocked' and (wait.get('stage') != status or wait.get('kind') != 'dependency'):
+            return outcome('invalid_wait')
+        result = resume(record, version)
     elif not trusted:
         reason = 'missing_takeover' if status == 'todo' else 'interrupted'
         if status == 'blocked':

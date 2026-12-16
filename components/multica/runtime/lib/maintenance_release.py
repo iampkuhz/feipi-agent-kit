@@ -11,8 +11,13 @@ from lib.maintenance_recovery import WATCH, fingerprint
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_marker
 
 STATES = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']
-CASES = {'delivery', 'proposal', 'feedback', 'return', 'external', 'resume', 'retry',
-         'duplicate', 'stale', 'cancel', 'isolation', 'rollback'}
+# 合成验收中的状态和本次操作新增的 Run 数由用例定义，禁止用实际读数反填预期。
+CASES = {
+    'delivery': ('done', 1), 'proposal': ('in_review', 1), 'feedback': ('done', 1),
+    'return': ('in_review', 1), 'external': ('blocked', 1), 'resume': ('done', 1),
+    'retry': ('done', 2), 'duplicate': ('done', 0), 'stale': ('blocked', 0),
+    'cancel': ('cancelled', 0), 'isolation': ('backlog', 0), 'rollback': ('in_review', 0),
+}
 FIELDS = 'id,workspace_id,project_id,status,revision,assignee_id,assignee_type,blocked_count'
 
 
@@ -156,6 +161,8 @@ def observe(client, pid):
     return dict(workspace=client.workspace, project=pid, owner=a['id'], source=source,
                 v1=saved[0]['id'], v2=saved[1]['id'] if saved[1] else None,
                 switched=sorted((saved[1].get('project_ids') or []) if saved[1] else []),
+                owners={k: row['lead_id'] for k, row in projects.items()
+                        if row.get('workflow_id') in {f['id'] for f in saved if f}},
                 protection=protection, invariant=invariant, cards=fingerprint(cards),
                 count=len(cards), spec=fingerprint(definition()))
 
@@ -224,7 +231,7 @@ def gate(plan, approval):
     require(set(earlier) == set(state['switched']), '须按批准顺序先完成试点，再逐项目切换')
     for number, project in enumerate(earlier):
         proof = approval['accepted'][project]
-        cases = CASES if number == 0 else {'delivery', 'isolation'}
+        cases = set(CASES) if number == 0 else {'delivery', 'isolation'}
         require(proof['environment'] == 'cloud' and proof['spec'] == state['spec']
                 and proof['candidate'] == approval['candidate']
                 and proof['workflow'] == state['v2'] and proof['project'] == project
@@ -232,16 +239,14 @@ def gate(plan, approval):
                 and cases <= proof['evidence'].keys(), '缺少同版线上验收回执')
         for case in cases:
             row = proof['evidence'][case]
-            expected = {'delivery': 'done', 'proposal': 'in_review', 'external': 'blocked',
-                        'cancel': 'cancelled'}.get(case)
+            status, count = CASES[case]
             require(row.get('issue') and row.get('artifact') and row.get('owner')
-                    and row['owner'] == row.get('expected_owner')
-                    and row.get('expected') in STATES and row['expected'] == row.get('actual')
-                    and (not expected or row['actual'] == expected)
+                    and row['owner'] == row.get('expected_owner') == state['owners'][project]
+                    and row.get('expected') == row.get('actual') == status
                     and type(row.get('runs')) is list and type(row.get('expected_runs')) is int
-                    and len(set(row['runs'])) == len(row['runs']) == row['expected_runs']
-                    and (case != 'delivery' or len(row['runs']) == 1),
-                    '验收缺少证据或状态、运行次数不符')
+                    and all(isinstance(r, str) and r.strip() for r in row['runs'])
+                    and len(set(row['runs'])) == len(row['runs']) == row['expected_runs'] == count,
+                    f'{case} 验收缺少证据或状态、负责人、运行次数不符')
 
 
 def execute(client, plan, approval):

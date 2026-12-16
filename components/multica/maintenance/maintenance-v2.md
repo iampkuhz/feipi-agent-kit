@@ -68,6 +68,8 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
 | stale、cancel | 过期、错版本、前置取消均不放行。取消后无自动续接 |
 | isolation、rollback | 以合成错配输入验证零越权，原卡及其他项目不变。恢复 v1 后回读，再按新预览切回试点 |
 
+计数只看各步的新增 Run。以下是隔离验收输入与预期，禁止按观测结果倒填。delivery 自动交付一次，proposal 一次停审，feedback 对已授权实施的合成样例一次完成，return 一次修订方案并停审，external 一次阻塞，resume 一次完成，retry 模拟首次暂时失败后仅平台重试一次，共两次完成。duplicate 在已完成卡重放，stale 在阻塞卡模拟失效事件，cancel 在已取消卡模拟旧事件，isolation 以只登记的合成卡做错配检查，rollback 观察测试待审卡。后五项均保持原状态、负责人和零新增 Run，禁止对业务卡执行。测试输入中的项目负责人必须与实际读回一致。
+
 ## 只读对账
 
 ```sh

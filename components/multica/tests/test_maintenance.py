@@ -85,6 +85,8 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.evaluate()['reason'], 'review_limit')
         self.record['review_for'] = 'acceptance'
         d['action'] = 'accept'
+        self.assertIsNone(self.evaluate()['target'])
+        self.record['scope'] = 'implement'
         self.assertEqual(self.evaluate()['target'], 'done')
         self.record['gates_passed'] = False
         self.assertIsNone(self.evaluate()['target'])
@@ -110,6 +112,27 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.evaluate()['target'], 'in_review')
         wait['entries'] = 2
         self.assertIsNone(self.evaluate()['target'])
+
+    def test_wait_must_not_bypass_review(self):
+        self.step('in_review')
+        self.record['wait'] = dict(stage='in_progress', source='s', version='v3', kind='once',
+                                   entries=1, owner=self.lead, missing='input', evidence='ref',
+                                   condition='ok', expires=50, on_expiry='diagnose')
+        self.record['event'] = dict(source='s', version='v3', kind='once', current=True,
+                                    condition='ok', evidence='ref', delivered=True, cancelled=False)
+        self.assertIsNone(self.evaluate()['target'])
+        self.step('todo')
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_expired_native_wait_is_visible(self):
+        self.step('blocked')
+        self.record['wait'] = dict(stage='in_progress', source='s', version='v3', kind='once',
+                                   entries=1, owner=self.lead, missing='input', evidence='ref',
+                                   condition='ok', expires=50, on_expiry='diagnose')
+        self.assertEqual(self.evaluate(False, now=51, wakes=[{'enabled': True}])['reason'], 'expired')
+        self.record['wait']['kind'] = 'dependency'
+        self.card['blocked_count'] = 1
+        self.assertEqual(self.evaluate(False, now=51)['reason'], 'expired')
 
     def test_terminal_and_stale(self):
         for status in ('backlog', 'done', 'cancelled'):
@@ -374,12 +397,16 @@ class Release(unittest.TestCase):
         c.resources[0]['project_id'] = c.pid
         plan = preview(c, c.pid)
         approval = self.approval(plan)
-        states = dict(proposal='in_review', external='blocked', cancel='cancelled')
+        states = dict(proposal='in_review', external='blocked', cancel='cancelled', stale='blocked',
+                      isolation='backlog', rollback='in_review', **{'return': 'in_review'})
+        counts = dict(retry=2, duplicate=0, stale=0, cancel=0, isolation=0, rollback=0)
         evidence = dict(environment='offline', spec=plan['before']['spec'], project=pilot, candidate='head',
                         workflow=c.flows[1]['id'], unchanged=True, passed=True, evidence={
                             case: dict(issue=uid(), owner=c.agent, expected_owner=c.agent,
                                        actual=states.get(case, 'done'), expected=states.get(case, 'done'),
-                                       expected_runs=1, runs=[uid()], artifact='report') for case in CASES})
+                                       expected_runs=counts.get(case, 1),
+                                       runs=[uid() for _ in range(counts.get(case, 1))],
+                                       artifact='report') for case in CASES})
         approval['accepted'][pilot] = evidence
         with self.assertRaises(CommandError):
             gate(plan, approval)
@@ -388,6 +415,15 @@ class Release(unittest.TestCase):
         with self.assertRaises(CommandError):
             gate(plan, approval)
         evidence['evidence']['delivery']['expected_runs'] = 1
+        for case, row in evidence['evidence'].items():
+            wrong = 'done' if row['expected'] != 'done' else 'cancelled'
+            with self.subTest(case=case, field='state'), patch.dict(row, actual=wrong, expected=wrong):
+                with self.assertRaises(CommandError):
+                    gate(plan, approval)
+            with self.subTest(case=case, field='count'), patch.dict(
+                    row, runs=[*row['runs'], uid()], expected_runs=row['expected_runs'] + 1):
+                with self.assertRaises(CommandError):
+                    gate(plan, approval)
         execute(c, plan, approval)
         self.assertEqual(c.flows[1]['project_ids'], c.order[:2])
 
