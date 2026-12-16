@@ -6,6 +6,7 @@ from uuid import UUID
 
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
+from lib.project_run import current_task
 from lib.maintenance_recovery import binding, evaluate, fingerprint
 
 
@@ -18,7 +19,7 @@ def advance(client, checkpoint, now, scope, write=update):
     tied = record['binding']
     pid, key, run = tied['project_id'], tied['id'], checkpoint['current_run']
     lead, version = scope(client, pid)
-    require(in_task_context() and lead == os.environ.get('MULTICA_AGENT_ID')
+    require(in_task_context() and current_task() == run and lead == os.environ.get('MULTICA_AGENT_ID')
             and tied['workspace_id'] == client.workspace and record.get('workflow') == version,
             '须由当前项目 v2 负责人执行，流程指纹必须与接手时一致')
 
@@ -31,7 +32,7 @@ def advance(client, checkpoint, now, scope, write=update):
 
     def sole_run():
         active = client('issue', 'runs', key, '--active')
-        require(len(active) == 1 and active[0]['id'] == run and active[0]['agent_id'] == lead
+        require(current_task() == run and len(active) == 1 and active[0]['id'] == run and active[0]['agent_id'] == lead
                 and active[0]['status'] == 'running', '只允许原卡当前唯一运行')
         return active
 
@@ -70,12 +71,23 @@ def advance(client, checkpoint, now, scope, write=update):
                            '取消、过期、旧事件只诊断，不放行。完成门禁后按原范围续接，不重派。')
         else:
             event = record['event']
+            marker = fingerprint([key, source, record['version'], record['artifact'], version,
+                                  record['check_expires']])
+            links = [w for w in wakes if marker in (w.get('instruction') or '')]
+            require(len(links) == 1 and links[0]['enabled'] is False
+                    and links[0]['agent_id'] == lead and links[0]['id'] == event['wakeup'],
+                    '本版未查到原唤醒记录')
+            receipts = client('issue', 'wakeup', 'runs', key, links[0]['id'])
+            require(any(run in (r.get('task_id'), r.get('run_id')) for r in receipts),
+                    '当前 Run 并非原检查唤醒')
             require(card['status'] == 'in_review' and record.get('review_for') == 'checks'
                     and other['status'] == 'done' and event['revision'] == other['revision']
                     and event['expires'] == record['check_expires'] and event.get('evidence')
                     and event['evidence'] in record['checks'], '前置尚未验收或已变化')
     require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
             and binding(read(), lead) == tied, '写入前发生漂移')
+    if target == 'done' and source:
+        require(client('issue', 'get', source) == other, '写入前检查来源变化')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):

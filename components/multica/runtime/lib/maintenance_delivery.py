@@ -8,6 +8,7 @@ import subprocess
 from lib.agents import agent_identity
 from lib.bindings import OPERATOR, SKILL, declarations, identity, require
 from lib.cli import CommandError, in_task_context
+from lib.project_run import current_task
 from lib.maintenance_recovery import fingerprint
 from lib.maintenance_release import (definition, gate, manifest, observe, pinned, preview,
                                      receipt, verify_checkout)
@@ -17,6 +18,7 @@ from lib.workflow import apply_workflow, workflow_marker
 def check_operator(client, request):
     """只用 CLI 已认证的当前任务。不得以请求文件指定其他调用者、执行机或工作区。"""
     grant = request['grant']
+    require(in_task_context() and grant['run'] == current_task(), '提交者必须为当前注入任务')
     actor = os.environ['MULTICA_AGENT_ID']
     workspace = client.workspace
     issue = client('issue', 'get', grant['issue'])
@@ -26,7 +28,7 @@ def check_operator(client, request):
     resources = client('project', 'resource', 'list', pid)
     roles, _ = declarations()
     identity(project, agent, resources, roles[OPERATOR])
-    require(in_task_context() and request['operator'] == agent['id'] == actor
+    require(request['operator'] == agent['id'] == actor
             and agent_identity(agent) == (f'{OPERATOR}-{pid}', roles[OPERATOR]['version'])
             and [s['name'] for s in agent['skills']] == [SKILL]
             and resources[0]['resource_ref']['url'].rstrip('/') == 'https://github.com/iampkuhz/feipi-agent-kit'
@@ -62,8 +64,8 @@ class DefinitionWriter:
             'workflow', 'create', '--name', spec['name'], '--description', description, '--steps-file')
             and json.loads(Path(args[-1]).read_text(encoding='utf-8')) == spec['steps'],
             '只能创建已复核的未绑定定义')
-        check_operator(self.reader, self.request)
         verify_checkout(self.request)
+        check_operator(self.reader, self.request)
         result = subprocess.run([self.reader.cli, *args, '--output', 'json'], capture_output=True,
                                 text=True, timeout=90)
         if result.returncode:
@@ -98,6 +100,11 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
     require(not ledger.is_symlink() and (not ledger.exists() or
             (ledger.is_file() and ledger.stat().st_uid == os.getuid()
              and not ledger.stat().st_mode & 0o077)), '执行账本须为私有文件')
+    if not ledger.exists():
+        try:
+            os.close(os.open(ledger, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        except FileExistsError:
+            raise CommandError('执行账本已由其他进程建立，先核对原请求') from None
     db = sqlite3.connect(ledger, timeout=10)
     try:
         db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')

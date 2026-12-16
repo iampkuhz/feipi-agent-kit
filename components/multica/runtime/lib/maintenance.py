@@ -50,7 +50,8 @@ class Reader:
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')
-                or args[:3] in (('issue', 'wakeup', 'list'), ('project', 'workflow', 'get'),
+                or args[:3] in (('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
+                                ('project', 'workflow', 'get'),
                                 ('project', 'resource', 'list'), ('squad', 'member', 'list'))
                 or (args[:3] == ('project', 'workflow', 'set') and args[-1] == '--dry-run'),
                 '任务入口只读')

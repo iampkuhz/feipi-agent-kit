@@ -90,7 +90,7 @@ def report(record):
     if result == 'delivered':
         if auth['human_stop'] and not decided(record, 'accept'):
             raise ValueError('实测完成与人工停点冲突，须核实本版本有权人的验收决定')
-        if record.get('independent') is True and not independent_passed(record, observed.get('review')):
+        if record.get('independent') is not False and not independent_passed(record, observed.get('review')):
             raise ValueError('须核实独立复核结果，不向用户转派')
         if (observed.get('accepted') is not True or not auth['authorized']
                 or auth['prerequisite'] or record.get('remaining')):

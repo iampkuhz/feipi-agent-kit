@@ -125,6 +125,9 @@ class CheckEvent(unittest.TestCase):
         env = patch.dict(os.environ, MULTICA_AGENT_ID=self.fx.lead, MULTICA_TASK_ID=self.fx.run['id'])
         env.start()
         self.addCleanup(env.stop)
+        current = patch('lib.maintenance_checks.current_task', side_effect=lambda: self.fx.run['id'])
+        current.start()
+        self.addCleanup(current.stop)
 
     def __call__(self, *args, **kwargs):
         if not args or args[0] != 'issue':
@@ -133,6 +136,8 @@ class CheckEvent(unittest.TestCase):
             return deepcopy(self.card if args[2] == self.card['id'] else self.other)
         if args[1] == 'runs':
             return [self.fx.run]
+        if args[1:3] == ('wakeup', 'runs'):
+            return [dict(task_id=self.fx.run['id'])]
         if args[1:3] == ('wakeup', 'list'):
             return deepcopy(self.wakes)
         raise AssertionError(args)
@@ -165,13 +170,22 @@ class CheckEvent(unittest.TestCase):
         self.record.update(binding=step['binding'], review_for='checks', gates_passed=True,
                            event=dict(issue=self.card['id'], source=self.source, current=True,
                                       version='v3', artifact='sample', revision=self.other['revision'],
-                                      expires=120, evidence='ok', passed=True, timeout=False))
+                                      expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))
         with patch.dict(self.other, status='cancelled'), self.assertRaises(CommandError):
             self.invoke()
         self.assertEqual(self.invoke()['binding']['status'], 'done')
         self.assertEqual(len(self.writes), 3)
 
+    def test_current_delivery_task(self):
+        from lib.maintenance_delivery import check_operator
+        with patch('lib.maintenance_delivery.current_task', return_value='other'), \
+                patch('lib.maintenance_delivery.in_task_context', return_value=True), \
+                self.assertRaises(CommandError):
+            check_operator(self, dict(grant=dict(run='stale')))
+
     def test_no_historical_card_or_other_project(self):
+        with patch('lib.maintenance_checks.current_task', return_value='other'), self.assertRaises(CommandError):
+            self.invoke()
         with patch.dict(self.other, project_id=fixtures.uid()), self.assertRaises(CommandError):
             self.invoke()
         with patch.dict(self.card, status='in_review'), self.assertRaises(CommandError):

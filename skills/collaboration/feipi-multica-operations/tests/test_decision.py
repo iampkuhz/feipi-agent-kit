@@ -14,7 +14,7 @@ def origin(action, **changes):
 
 class Decisions(unittest.TestCase):
     def setUp(self):
-        self.row = dict(issue='sample', scope='proposal', version='v3', status='blocked',
+        self.row = dict(issue='sample', scope='proposal', version='v3', independent=False, status='blocked',
                         owner='运维维护员', result='unpublished', origins=[origin('authorize')])
         self.row['observed'] = dict(issue='sample', version='v3', status='blocked',
                                     owner='运维维护员', stage='unpublished', evidence='平台读回')
@@ -48,6 +48,8 @@ class Decisions(unittest.TestCase):
     def test_approval_cannot_be_hidden_by_status_or_accepted_flag(self):
         self.row.update(result='delivered', status='done', artifact='v3-example', decider='reader')
         self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        with self.assertRaises(ValueError):
+            report({k: v for k, v in self.row.items() if k != 'independent'})
         auto = report(self.row)
         self.assertIn('已验收', auto)
         self.row['origins'].append(origin('review'))
