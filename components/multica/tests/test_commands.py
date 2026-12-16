@@ -593,6 +593,29 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(saved['admin_requests'], [])
         self.assertEqual(len(saved['writes']), 1)
 
+    def test_refresh_compares_both_entry_and_files(self):
+        name = 'feipi-multica-operations'
+        catalog = ROOT / 'components/multica/runtime/config/workspace-skills.json'
+        number = sorted(json.loads(catalog.read_text())).index(name) + 1
+        picks = f'{number}\nnone\nnone\nnone\ny\n'
+        self.apply('apply', stdin=picks)
+        before = self.state()
+        result = self.apply('apply', '--refresh-platform-skill', stdin='none\nnone\nnone\nnone\nn\n')
+        self.assertNotIn('同版平台操作包内容变化', result.stdout)
+        self.assertEqual(self.state(), before)
+        for target in ('entry', 'file'):
+            state = self.state()
+            row = state['skills'][name]
+            if target == 'entry':
+                row['content'] += '\nold'
+            else:
+                row['files'][0]['content'] += '\nold'
+            self.save(state)
+            self.apply('apply', '--refresh-platform-skill', stdin=picks)
+            after = self.state()['skills'][name]
+            self.assertEqual(after['content'], before['skills'][name]['content'])
+            self.assertEqual(after['files'], before['skills'][name]['files'])
+
     def test_apply_aligns_skill_choices_and_hides_ids_from_the_plan(self):
         initial = self.state()
         names = ('feipi-drawio-generate-diagram', 'feipi-mermaid-generate-diagram')
