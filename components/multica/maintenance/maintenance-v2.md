@@ -14,12 +14,12 @@
 | Done | 停止自动续接 | 重开时重新核实授权 |
 | Cancelled | 停止自动续接，核对在途与副作用 | 取消的依赖不得视为完成 |
 
-实际状态由接手 Run 按角色规则显式更新。保留项目自身的审查和资料限制。仅当明确授权实施、低风险、可自动验收、有真实产物和检查证据、门禁全部通过且无独立复核或人工停点时自动完成。方案交付后仍需决定才能实施。待审的后续 Run 未必收到 Todo 指令，交接记录和一次事件指令中须保留重读入口。实测新 Run 是否确实读到该指令是发布验收项。
+实际状态由接手 Run 按角色规则显式更新。保留项目自身的审查和资料限制。当前阶段有原始授权、低风险、可自动验收、产物和检查齐全、适用门禁全部通过才自动完成。“给我看看”可自动验收并展示方案。“等我确认”须等同版决定。接受方案不授权实施或接触真实数据。已授权全程则标明已完成阶段继续，不能提前结卡。待审的后续 Run 未必收到 Todo 指令，交接记录和一次事件指令中须保留重读入口。实测新 Run 是否确实读到该指令是发布验收项。
 
 ## 候选和发布
 
 1. **锁定实际主干。** 先运行下列离线检查。确认相邻身份迁移的实际部署状态，按 UUID 核对项目、副本、执行机、本机入口、专属约束、活动及归档引用、权限、Skill 内容、在途和其他触发源。并发窗口与身份迁移串行。独立复核绑定同一候选、base 和试合并树，完成 Kit verification、Merge commit 和主干回读。禁止在任务里切换个人 profile。
-2. **一次预览一个项目。** 受管终端选对工作区，任务内仅可用当前注入身份预览。保存 JSON 中的 `before`、`expected` 和 `action`。项目、资源及工单只存元数据与指纹。使用模式 600 的项目私有文件保存复核记录。若已有在途、非空迁移、路由或权限偏差、项目共享身份变更，先停批排查。
+2. **一次预览一个项目。** 受管终端选对工作区，任务内用当前注入身份预览。保存 JSON 中的 `before`、`expected` 和 `action`。项目、资源及工单只存元数据与指纹。使用模式 600 的项目私有文件保存复核记录。若已有在途、非空迁移、路由或权限偏差、项目共享身份变更，先停批排查。
 3. **每次发布只做一个动作。** `publish` 仅创建无人引用的独立定义。重跑 plan，新预览须显示 `switch`，原生 dry-run 全部原状。复核通过后，按 release 终端提示到 **Multica 项目页手动选择流程**，选好后回到终端按回车。切换和回退均由管理员在平台完成，Workbench 只进行 dry-run、关联前复读和关联后核对项目指向、未涉及对象指纹、负责人、资源、技能和工单清单。保留 JSON 回执，`unchanged` 无须操作。服务端没有跨请求的配置互斥保证，维护窗口内禁止其他发布。
 4. **异常立即停批。** 响应丢失先读实际项目流程、两侧引用、在途和副作用。已切换的不要重发。已确认无冲突才按原切换回执重新预览和恢复。恢复只改该项目的流程指向，既有任务、历史、资料、原身份和已创建的独立定义保留。无法确认写入归属时由运维复核。
 
@@ -37,9 +37,15 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
 ./workbench multica maintenance release "$project" --rollback --approval "$recovery"
 ```
 
+### 受管执行与回执
+
+运维原卡在通过独立复核和主干验收后执行 `./workbench multica maintenance deliver "$request"`。使用原生任务 CLI 和运维角色已有权限。任何身份或权限错误均停止，不借管理员登录态。请求为私有文件，包含下方发布记录、完整 plan、grant 和本次复核范围。grant 包含运维 project、issue、revision、run 和原卡 description 的 fingerprint。operator 取当前运维角色 UUID。review 还要绑定原卡 issue、description 指纹、main、projects 有序清单和 expected。由已核实身份的独立方复核本次范围，不能以不同名字代签。只提交单项，普通 Agent 不获得发布权限。
+
+首次 publish 先在运维数据目录登记意图，唯一写操作为创建未绑定定义。响应丢失立即回查，重入先查账本与平台，结果不明不重发。switch 和 rollback 用同一命令预检并返回 await_platform_link，收到实际平台关联后带原预览复入，核实前后态才返回 verified。按 [Kit 关联约定](../README.md) 由有权方在 Multica 选择项目流程，任务不改项目归属、默认流程或共享 Agent。交互式 release 仍可独立核验。无原生关联变更事件时由运维按约定窗口设原卡一次核查，严禁定时反复启动。
+
 ### 发布记录
 
-记录由负责发布的管理员根据原始凭证填写。工具核对声明、Git 来源、当前远端 main、第二父提交、前态和记录间的关系。CI、复核人身份和线上证据由独立席对原系统验证，JSON 不能替代验证。每次按相同顺序给出已授权的六个项目 UUID，试点排第一。首次发布在独立流程描述中保存工作区、试点、有序项目清单、候选、原合并和声明的 SHA-256 指纹，后续切换与回退必须匹配。发生变化即停批，重新独立审查，不覆盖旧定义。早期项目回执缺失或不符即停止。示意字段中的占位符须替换为实际值。
+运维执行端根据原始凭证组装记录。工具核对声明、Git 来源、当前远端 main、第二父提交、前态和记录间的关系。CI、复核人身份和线上证据由独立席对原系统验证，JSON 不能替代验证。每次按相同顺序给出已授权的六个项目 UUID，试点排第一。首次发布在独立流程描述中保存工作区、试点、有序项目清单、候选、原合并和声明的 SHA-256 指纹，后续切换与回退必须匹配。发生变化即停批，重新独立审查，不覆盖旧定义。早期项目回执缺失或不符即停止。示意字段中的占位符须替换为实际值。
 
 ```json
 {
@@ -58,19 +64,28 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
 
 ## 线上验收
 
-**隔离合成任务必须另建并明确标记。** 严禁拿历史待审卡、实际资料、附件、NAS 或收件服务试跑。只用合成文本与独立临时目录。先记录预期和对照对象，按真实 Run、卡片状态和证据逐项比较。只有试点全部通过才逐项目推广。其余项目分别验证 delivery 和 isolation，任何异常均停止。线上验收需有权人的有效决定，禁止由实施席代签。
+**隔离合成任务必须另建并明确标记。** 严禁拿历史待审卡、实际资料、附件、NAS 或收件服务试跑。只用合成文本与独立临时目录。先记录预期和对照对象，按真实 Run、卡片状态和证据逐项比较。只有试点全部通过才逐项目推广。其余项目分别验证 delivery 和 isolation，任何异常均停止。仅检验明确人工停点时要求相应决定，独立复核不得由实施席代签。
 
 | evidence 键 | 预期与反例 |
 | --- | --- |
 | delivery | 已授权的低风险合成任务由负责人一次接手，提供产物、自检并到 done |
-| proposal、feedback | 只交方案停 in_review。询问不改变状态，有权人明确授权后在原卡继续 |
+| proposal、misquoted | 仅展示方案或误转述均不追加审批，可验收则完成，不实施 |
+| hold、old_decision、accept | 明确待确认时停审，旧决定无效，有效接受方案后完成 |
+| stage、feedback | 明确待实施决定，另获实施授权才继续 |
+| checks、check_resume | 等独立前置的自动检查，结果齐全后原席续接 |
 | return | 有理由才返工，范围不变，超限停审 |
 | external、resume | 外部等待进入 blocked 并释放槽，核实唯一入口、原阶段和实际成果后续接 |
 | retry、duplicate | 失败先排查平台重试。并发和重启只接受同一结果，无法归因不得补派 |
 | stale、cancel | 过期、错版本、前置取消均不放行。取消后无自动续接 |
 | isolation、rollback | 以合成错配输入验证零越权，原卡及其他项目不变。恢复 v1 后回读，再按新预览切回试点 |
 
-proposal、return、feedback 共用一张原卡，external、stale、resume 共用另一张，duplicate 回查 delivery 原卡。其余场景各自独立。工单和 Run 均填完整 UUID，按各步新增 Run 计数，禁止重复使用。以下是隔离验收输入与预期，禁止按观测结果倒填。delivery 自动交付一次，proposal 一次停审，feedback 对已授权实施的合成样例一次完成，return 一次修订方案并停审，external 一次阻塞，resume 一次完成，retry 模拟首次暂时失败后仅平台重试一次，共两次完成。duplicate 在已完成卡重放，stale 在阻塞卡模拟失效事件，cancel 在已取消卡模拟旧事件，isolation 以只登记的合成卡做错配检查，rollback 观察测试待审卡。后五项均保持原状态、负责人和零新增 Run，禁止对业务卡执行。测试输入中的项目负责人必须与实际读回一致。
+hold、old_decision、return、accept 用同卡，stage、feedback 用同卡，checks、check_resume 用同卡，external、stale、resume 用同卡，duplicate 回查 delivery。各组及其余独立场景使用不同工单。每步只计新增 Run，完整 UUID 不得重复使用。以 [CASES](../runtime/lib/maintenance_release.py) 的预设状态和次数验收。旧决定、重复、过期、取消、隔离、回退观察均零新增，暂时失败含一次平台重试共两次，其余每步一次。禁止按观测结果倒填。
+
+## 验收和一次续接
+
+从 [原始来源规则](../../../skills/collaboration/feipi-multica-operations/references/decisions.md) 构造已核实的 origins。proposal 与 implement 分别绑定授权。保留 authority 为对应原始 ref。后续已授权阶段写入 remaining。旧 human_stop 布尔值不能独立建立或解除门禁。独立复核单独传 review 与 operator。实际原卡和验收来源由运行方查验，不信任外来检查点。
+
+可用 Kit 时，v2 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态，检查齐全才静默完成。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
 ## 只读对账
 
@@ -86,6 +101,8 @@ proposal、return、feedback 共用一张原卡，external、stale、resume 共�
 SQLite 文件只存异常指纹及已核实操作与 Run 的对应关系。两个巡检争用同一账本时，相同异常只报告一次。已持久化的派发意图 `intent` 有 version、key、prepared_at（秒）。仅按操作标记、准确来源、工单、执行者、原始 Run 和准备时间查回。无标记、不唯一或重试记录均不作为原始回执。暂时性失败用已确认未生效的 `receipt`、原始失败时间与业务尝试序号判断 15、60 分钟退避，第三次停止。普通 CLI 未证明可在同一事务排除竞争启动并取回唯一回执，所以到期只报告 `retry_requires_atomic_dispatch`。不要以本地锁、空的活动列表或一次 Run 成功推断平台可安全补派。
 
 ## 依据和适用边界
+
+- **逐动作决定。** [OpenAI Agents SDK 的条件审批](https://openai.github.io/openai-agents-python/human_in_the_loop/)与[工具校验](https://openai.github.io/openai-agents-python/guardrails/)支持按调用判断、执行前后检查。这里以 CLI 原卡和范围重读实现，没有假定 SDK 回调覆盖本机命令。[执行追踪](https://openai.github.io/openai-agents-python/tracing/)用于区分工具动作和结果，仅保存本地脱敏摘要。
 
 - **简单任务由一席核实交付。** [Anthropic 的工作流实践](https://www.anthropic.com/research/building-effective-agents)强调实际反馈、检查点和停止条件。两次返工是本地限制。独立门禁继续由项目规定。
 - **沿原卡恢复。** [LangGraph 中断与恢复](https://docs.langchain.com/oss/python/langgraph/interrupts)说明恢复依赖持久上下文，重入前的副作用要幂等。这里依靠原卡和可核实回执，不能假设 Cloud 具有同一检查点实现。

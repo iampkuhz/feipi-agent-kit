@@ -39,6 +39,11 @@ class Recovery(unittest.TestCase):
                            version='v3', scope='implement', automatic=True, risk='low', independent=False,
                            retry_pending=False, human_stop=False, gates_passed=True, verified=True,
                            artifact='sample', checks=['ok'])
+        self.record['origins'] = [self.origin('authorize')]
+
+    def origin(self, action, **extra):
+        return {**dict(action=action, kind='user', scope=self.record['scope'], version='v3',
+                       ref='request', current=True, direct=True, verified=True), **extra}
 
     def step(self, status):
         self.card['status'] = status
@@ -61,38 +66,90 @@ class Recovery(unittest.TestCase):
 
     def test_human_and_independent_gates(self):
         for field, value in [('independent', True), ('automatic', False), ('risk', 'high'),
-                             ('human_stop', True), ('gates_passed', False)]:
+                             ('gates_passed', False)]:
             with patch.dict(self.record, {field: value}):
                 self.assertEqual(self.evaluate()['target'], 'in_review')
-        self.record['scope'] = 'proposal'
-        self.assertEqual(self.evaluate()['review_for'], 'implementation')
+        self.record.update(scope='proposal', human_stop=True)
+        self.record['origins'] = [self.origin('authorize'), self.origin('review', kind='suggestion')]
+        self.assertEqual(self.evaluate()['target'], 'done')
+        for change in [dict(kind='member'), dict(direct=False), dict(version='old'), dict(current=False)]:
+            self.record['origins'][1] = self.origin('review', **change)
+            self.assertEqual(self.evaluate()['target'], 'done')
+        self.record['origins'][1] = self.origin('review')
+        self.assertEqual(self.evaluate()['review_for'], 'acceptance')
+        self.record['origins'][0]['verified'] = False
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_stages_are_separate(self):
+        self.record.update(scope='proposal', remaining=['implement'])
+        self.record['origins'] = [self.origin('authorize')]
+        self.assertEqual(self.evaluate()['reason'], 'uncovered_stage')
+        self.record['origins'].append(self.origin('authorize', scope='implement'))
+        self.assertEqual(self.evaluate()['reason'], 'continue_stage')
+        self.record['independent'] = True
+        self.assertEqual(self.evaluate()['review_for'], 'independent')
+        self.step('in_review')
+        self.record.update(operator='ops', review_for='independent',
+                           review=dict(reviewer='ops', artifact='sample', version='v3',
+                                       passed=True, evidence='checks'))
+        self.assertNotEqual(self.evaluate()['target'], 'in_progress')
+        self.record['review']['reviewer'] = 'other'
+        self.assertEqual(self.evaluate()['scope'], 'implement')
 
     def test_explicit_decision_and_limited_rework(self):
         self.step('in_review')
         d = dict(member=uid(), actor_type='member', comment_id=uid(), artifact='sample',
-                 version='v3', current=True, action='implement', scope='new')
+                 version='v3', current=True, action='accept', scope='implement')
         self.record.update(decision=d, decider=d['member'], scope='proposal',
-                           review_for='implementation', returns=0)
-        self.assertEqual(self.evaluate()['scope'], 'new')
+                           review_for='acceptance', returns=0)
+        self.record['origins'] = [self.origin('authorize'), self.origin('review'),
+                                  self.origin('accept', ref=d['comment_id'])]
+        self.assertEqual(self.evaluate()['target'], 'done')
         for field, value in [('member', uid()), ('actor_type', 'agent'), ('artifact', 'old'),
                              ('version', 'v2'), ('action', 'question'), ('action', 'timeout'),
-                             ('action', 'accept'), ('current', False)]:
+                             ('action', 'implement'), ('current', False)]:
             with patch.dict(d, {field: value}):
                 self.assertIsNone(self.evaluate()['target'])
+        d['action'] = 'implement'
+        self.record['origins'][-1] = self.origin('implement', ref=d['comment_id'], scope='implement')
+        self.assertEqual(self.evaluate()['scope'], 'implement')
         d['action'] = 'revise'
+        self.record['origins'][-1] = self.origin('revise', ref=d['comment_id'])
         self.assertIsNone(self.evaluate()['target'])
         d['reason'] = '补合成边界'
         self.assertEqual(self.evaluate()['scope'], 'proposal')
         self.assertEqual(self.evaluate()['returns'], 1)
         self.record['returns'] = 2
         self.assertEqual(self.evaluate()['reason'], 'review_limit')
-        self.record['review_for'] = 'acceptance'
-        d['action'] = 'accept'
+
+    def test_automatic_checks_resume(self):
+        self.record.update(scope='proposal', gates_passed=False)
+        self.record['origins'] = [self.origin('authorize')]
+        held = self.evaluate()
+        self.assertEqual((held['target'], held['review_for']), ('in_review', 'checks'))
+        self.step('in_review')
+        self.record['review_for'] = held['review_for']
         self.assertIsNone(self.evaluate()['target'])
-        self.record['scope'] = 'implement'
+        self.record['gates_passed'] = True
         self.assertEqual(self.evaluate()['target'], 'done')
-        self.record['gates_passed'] = False
+        for change in [dict(risk='high'), dict(automatic=False), dict(independent=True),
+                       dict(verified=False), dict(checks=[]), dict(artifact='')]:
+            with self.subTest(change=change), patch.dict(self.record, change):
+                self.assertIsNone(self.evaluate()['target'])
+        self.record['origins'].append(self.origin('review'))
         self.assertIsNone(self.evaluate()['target'])
+        self.record['origins'].pop()
+        self.record['check_source'] = 'job-1'
+        self.assertIsNone(self.evaluate()['target'])
+        event = dict(current=True, passed=True, timeout=False, version='v3', artifact='sample',
+                     source='job-1', expires=50, issue=self.card['id'])
+        self.record['event'] = event
+        self.assertEqual(self.evaluate()['target'], 'done')
+        for change in [dict(version='v2'), dict(artifact='other'), dict(source='old'),
+                       dict(passed=False), dict(current=False), dict(timeout=True),
+                       dict(expires=40), dict(issue='other')]:
+            with self.subTest(change=change), patch.dict(event, change):
+                self.assertIsNone(self.evaluate()['target'])
 
     def test_one_recovery_and_deadline(self):
         self.step('blocked')
@@ -447,9 +504,9 @@ class Release(unittest.TestCase):
         c.resources[0]['project_id'] = c.pid
         plan = preview(c, c.pid)
         approval = self.approval(plan)
-        states = dict(proposal='in_review', external='blocked', cancel='cancelled', stale='blocked',
+        states = dict(checks='in_review', hold='in_review', stage='in_review', old_decision='in_review', external='blocked', cancel='cancelled', stale='blocked',
                       isolation='backlog', rollback='in_review', **{'return': 'in_review'})
-        counts = dict(retry=2, duplicate=0, stale=0, cancel=0, isolation=0, rollback=0)
+        counts = dict(retry=2, old_decision=0, duplicate=0, stale=0, cancel=0, isolation=0, rollback=0)
         evidence = dict(environment='offline', spec=plan['before']['spec'], project=pilot, candidate='head',
                         workflow=c.flows[1]['id'], unchanged=True, passed=True, evidence={
                             case: dict(issue=uid(), owner=c.agent, expected_owner=c.agent,
@@ -457,7 +514,8 @@ class Release(unittest.TestCase):
                                        expected_runs=counts.get(case, 1),
                                        runs=[uid() for _ in range(counts.get(case, 1))],
                                        artifact='report') for case in CASES})
-        for case, origin in [('feedback', 'proposal'), ('return', 'proposal'),
+        for case, origin in [('feedback', 'stage'), ('return', 'hold'), ('accept', 'hold'),
+                             ('old_decision', 'hold'), ('check_resume', 'checks'),
                              ('resume', 'external'), ('stale', 'external'), ('duplicate', 'delivery')]:
             evidence['evidence'][case]['issue'] = evidence['evidence'][origin]['issue']
         approval['accepted'][pilot] = evidence
@@ -477,7 +535,7 @@ class Release(unittest.TestCase):
                     row, runs=[*row['runs'], uid()], expected_runs=row['expected_runs'] + 1):
                 with self.assertRaises(CommandError):
                     gate(plan, approval)
-        for case in ['feedback', 'return', 'duplicate', 'resume', 'stale']:
+        for case in ['feedback', 'return', 'accept', 'old_decision', 'duplicate', 'resume', 'stale']:
             with self.subTest(mismatched=case), patch.dict(evidence['evidence'][case], issue=uid()):
                 with self.assertRaises(CommandError):
                     gate(plan, approval)

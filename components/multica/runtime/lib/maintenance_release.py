@@ -13,7 +13,10 @@ from lib.workflow import apply_workflow, resolve_workflow, step_settings, workfl
 STATES = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']
 # 合成验收中的状态和本次操作新增的 Run 数由用例定义，禁止用实际读数反填预期。
 CASES = {
-    'delivery': ('done', 1), 'proposal': ('in_review', 1), 'feedback': ('done', 1),
+    'delivery': ('done', 1), 'proposal': ('done', 1), 'hold': ('in_review', 1),
+    'accept': ('done', 1), 'stage': ('in_review', 1), 'feedback': ('done', 1),
+    'old_decision': ('in_review', 0), 'misquoted': ('done', 1),
+    'checks': ('in_review', 1), 'check_resume': ('done', 1),
     'return': ('in_review', 1), 'external': ('blocked', 1), 'resume': ('done', 1),
     'retry': ('done', 2), 'duplicate': ('done', 0), 'stale': ('blocked', 0),
     'cancel': ('cancelled', 0), 'isolation': ('backlog', 0), 'rollback': ('in_review', 0),
@@ -272,7 +275,8 @@ def gate(plan, approval):
                 and proof.get('unchanged') is True and proof.get('passed') is True
                 and cases <= proof['evidence'].keys(), '缺少同版线上验收回执')
         rows = proof['evidence']
-        linked = {'feedback': 'proposal', 'return': 'proposal', 'resume': 'external',
+        linked = {'feedback': 'stage', 'return': 'hold', 'accept': 'hold',
+                  'old_decision': 'hold', 'check_resume': 'checks', 'resume': 'external',
                   'stale': 'external', 'duplicate': 'delivery'}
         for case in sorted(cases):
             row = rows[case]
@@ -327,7 +331,13 @@ def execute(client, plan, approval):
         print(f'手动选择「{definition(1 if action == "rollback" else 2)["name"]}」({dest})。')
         print('Workbench 不会更改项目关联。回读失败时请核实平台实际状态。')
         input('在平台操作完成后按回车核对结果。')
-    after = observe(client, pid)
+    return receipt(plan, approval, observe(client, pid))
+
+
+def receipt(plan, approval, after):
+    action, state = plan['action'], plan['before']
+    pid = state['project']
+    dest = state['v1'] if action == 'rollback' else state['v2']
     expected = {**state}
     if action == 'publish':
         require(after['v2'] and after['v2'] != state['v1'], '独立定义未创建')
