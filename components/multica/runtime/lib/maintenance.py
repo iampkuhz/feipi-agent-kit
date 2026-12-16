@@ -26,7 +26,8 @@ def add_commands(actions):
     tasks.add_parser('advance', help='原席提交当前 General 验收并核实换列或一次检查').add_argument(
         'checkpoint', type=Path)
     routes = tasks.add_parser('routes', help='运维、日常和资讯的单项目配置')
-    routes.add_argument('mode', choices=['plan', 'apply', 'verify', 'rollback'])
+    routes.add_argument('mode', choices=['plan', 'apply', 'rollback'],
+                        help='plan 只读列出差异，apply 应用配置，rollback 恢复绑定。写入后自动回读')
     routes.add_argument('request', type=Path)
     controlled = tasks.add_parser('deliver', help='运维任务按已复核请求发布、关联或回退')
     controlled.add_argument('request', type=Path)

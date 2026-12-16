@@ -669,6 +669,14 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('../project-run', agent['instructions'])
         self.assertLess(len(agent['instructions']), 300)
 
+    def test_routes_offer_only_plan_apply_and_rollback(self):
+        help_text = self.apply('maintenance', 'routes', '--help').stdout
+        self.assertIn('{plan,apply,rollback}', help_text)
+        for mode in ('diff', 'verify'):
+            result = self.apply('maintenance', 'routes', mode, 'request.json', status=2)
+            self.assertIn(mode, result.stderr)
+        self.assertFalse(self.state()['writes'])
+
     def test_maintenance_definition_has_no_issue_fields_or_fixed_agent(self):
         self.apply('apply', stdin='none\nnone\n2\nnone\ny\n')
         saved = self.state()

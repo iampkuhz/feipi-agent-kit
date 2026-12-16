@@ -149,12 +149,22 @@ def upgrade_operator(client, before):
     Path(out.name).replace(path)
 
 
+def general_drift(state):
+    fields = []
+    if state['current'] != state['target']:
+        fields.append('workflow')
+    if state['owner'] != state['agent']:
+        fields.append('lead')
+    if state['instructions']:
+        fields.append('instructions')
+    return fields
+
+
 def route(client, req, mode):
     before = snapshot(client, req)
     pid = before['project']
-    if mode == 'verify':
-        require(before['current'] == before['target'] and before['owner'] == before['agent']
-                and not before['instructions'], '尚未达到目标')
+    if mode == 'verify':  # 已发布批次的 Python 调用仍需按原格式回读。
+        require(not general_drift(before), '尚未达到目标')
         return before
     rollback = mode == 'rollback' or (mode == 'plan' and req.get('rollback') is True)
     target = before['source'] if rollback else before['target']
@@ -167,7 +177,7 @@ def route(client, req, mode):
                 '切换会移动卡片')
     expected = fingerprint([before, target, rollback])
     if mode == 'plan':
-        return dict(before=before, expected=expected, destination=target)
+        return dict(before=before, expected=expected, destination=target, general_drift=general_drift(before))
     verify_checkout(req)
     require(mode in ('apply', 'rollback') and expected == req['expected'] and req['operator']
             and req['review']['reviewer'] and req['review']['reviewer'] != req['operator']
@@ -195,5 +205,5 @@ def route(client, req, mode):
         client('project', 'update', pid, '--lead', '', output=False)
         wanted['owner'] = None
     actual = snapshot(client, req)
-    require(actual == wanted, '回读不符，停止推广')
+    require(actual == wanted and (rollback or not general_drift(actual)), '回读不符，停止推广')
     return dict(before=before, after=actual)

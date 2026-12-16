@@ -75,13 +75,25 @@ class Routes(unittest.TestCase):
             else:
                 state['current'] = None if args[-1] == 'default' else args[-1]
         with patch('lib.routes.snapshot', side_effect=lambda *a: deepcopy(state)), patch('lib.routes.verify_checkout'):
-            req['expected'] = route(call, req, 'plan')['expected']
+            plan = route(call, req, 'plan')
+            self.assertEqual(plan['general_drift'], ['workflow', 'lead'])
+            self.assertFalse(writes)
+            req['expected'] = plan['expected']
             receipt = route(call, req, 'apply')
             self.assertEqual(len(writes), 2)
+            self.assertEqual(route(call, req, 'plan')['general_drift'], [])
+            with patch.dict(state, instructions=True):
+                self.assertEqual(route(call, req, 'plan')['general_drift'], ['instructions'])
+                with self.assertRaises(CommandError):
+                    route(call, req, 'verify')
             self.assertEqual(route(call, req, 'verify'), state)
             with self.assertRaises(CommandError):
                 route(call, req, 'apply')
             self.assertEqual(len(writes), 2)
             req.update(rollback=True, receipt=receipt, side_effects_checked=True)
-            req['expected'] = route(call, req, 'plan')['expected']
+            plan = route(call, req, 'plan')
+            self.assertIsNone(plan['destination'])
+            self.assertEqual(plan['general_drift'], [])
+            req['expected'] = plan['expected']
             self.assertEqual(route(call, req, 'rollback')['after'], receipt['before'])
+            self.assertEqual(route(call, req, 'plan')['general_drift'], ['workflow', 'lead'])
