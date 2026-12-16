@@ -94,3 +94,14 @@ class Decisions(unittest.TestCase):
         self.row['origins'][-1]['current'] = False
         with self.assertRaises(ValueError):
             report(self.row)
+
+    def test_blocked_impact_before_evidence(self):
+        self.row['observed']['wait'] = dict(missing='发布权限', impact='线上尚未生效', provider='平台',
+                                            source='原卡', condition='权限回执到达', stage='in_progress')
+        body = report(self.row)
+        self.assertTrue(body.startswith('**blocked · 缺发布权限，线上尚未生效'))
+        self.assertIn('恢复 in_progress', body)
+        with self.assertRaises(ValueError):
+            report(dict(self.row, progress=['离线检查通过']))
+        with self.assertRaises(ValueError):
+            verify(self.row, '检查通过。' + body)

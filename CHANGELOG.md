@@ -2,7 +2,8 @@
 
 ## 2026-12-16
 
-- feipi-multica-operations v14：核验授权来源与进展首屏
+- feipi-multica-operations v14：统一验收、阻塞恢复和交付
+- workbench multica：统一 Cloud 工作流与项目路由，迁入通知入口
 - feipi-multica-manage-requirements v1：保留原始授权与交付边界
 - feipi-requirements-define-scope v1：区分方案验收和后续授权
 - workbench multica：新增独立的需求管理员和三个聊天入口

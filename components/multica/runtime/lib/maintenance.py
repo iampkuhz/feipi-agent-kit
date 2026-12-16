@@ -1,4 +1,4 @@
-"""维护员 v2 的 Workbench 入口。平台读取沿用注入 CLI，受管任务只发布未绑定定义。"""
+"""General 的 Workbench 入口。平台读取沿用注入 CLI，受管任务按独立复核范围执行。"""
 from contextlib import contextmanager, redirect_stdout
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
@@ -19,24 +19,27 @@ from lib.maintenance_release import (definition, execute, index, issues, lead_fo
 
 
 def add_commands(actions):
-    cmd = actions.add_parser('maintenance', help='预览维护 v2、对账或逐项目发布')
+    cmd = actions.add_parser('maintenance', help='预览General、对账或逐项目发布')
     tasks = cmd.add_subparsers(dest='operation', required=True)
     tasks.add_parser('preview', help='离线校验并显示完整流程与角色')
     tasks.add_parser('evaluate', help='离线核对一个原卡检查点').add_argument('checkpoint', type=Path)
-    tasks.add_parser('advance', help='原席提交当前 v2 验收并核实换列或一次检查').add_argument(
+    tasks.add_parser('advance', help='原席提交当前 General 验收并核实换列或一次检查').add_argument(
         'checkpoint', type=Path)
-    controlled = tasks.add_parser('deliver', help='运维任务按已复核请求发布未绑定定义或查回平台结果')
+    routes = tasks.add_parser('routes', help='运维、日常和资讯的单项目配置')
+    routes.add_argument('mode', choices=['plan', 'apply', 'verify', 'rollback'])
+    routes.add_argument('request', type=Path)
+    controlled = tasks.add_parser('deliver', help='运维任务按已复核请求发布、关联或回退')
     controlled.add_argument('request', type=Path)
     for name, help_text in [('plan', '只读核查目标项目和配置差异'),
-                            ('scan', '只读核对 v2 项目异常，按变化报告'),
-                            ('release', '发布独立定义或核验平台手动关联')]:
+                            ('scan', '只读核对 General 项目异常，按变化报告'),
+                            ('release', '发布独立定义或执行零迁移关联')]:
         sub = tasks.add_parser(name, help=help_text)
         sub.add_argument('project', type=lambda x: str(UUID(x)), metavar='项目UUID')
         if name == 'scan':
             sub.add_argument('--records', type=Path, help='已核验的脱敏证据，按工单 UUID 索引')
             sub.add_argument('--ledger', type=Path, required=True, help='项目私有对账数据库')
         else:
-            sub.add_argument('--rollback', action='store_true', help='核对在平台手动恢复本项目原流程')
+            sub.add_argument('--rollback', action='store_true', help='按已核实的原回执恢复流程')
         if name == 'release':
             sub.add_argument('--approval', type=Path, required=True, help='已复核的本机发布记录')
 
@@ -78,14 +81,14 @@ def scan(client, pid, records, ledger, now):
     observations = []
     for card in rows.values():
         key = card['id']
-        # 待人决定的卡没有可信输入时，保持原停点，无需读取其历史。
-        if card['status'] == 'in_review' and key not in records:
-            continue
         runs = client('issue', 'runs', key)
         wakes = client('issue', 'wakeup', 'list', key)
         require(isinstance(runs, list) and isinstance(wakes, list), '执行或唤醒清单不可用')
         runs.sort(key=lambda r: r['created_at'], reverse=True)
-        observations.append((card, evaluate(card, owner, runs, wakes, records.get(key, {}), now)))
+        finding = evaluate(card, owner, runs, wakes, records.get(key, {}), now)
+        if finding['reason'] == 'await_decision' and key not in records:
+            finding = {'reason': 'review_without_record'}
+        observations.append((card, finding))
     require(scope(client, pid) == (owner, version) and rows == issues(client, pid, watch=True),
             '对账期间项目或工单变化，请重新核实')
     return dict(dispatch=False, inspected=len(observations),
@@ -120,7 +123,8 @@ def _run(args):
     elif task == 'advance':
         require(in_task_context() and args.checkpoint.is_file() and not args.checkpoint.is_symlink()
                 and not args.checkpoint.stat().st_mode & 0o077, '须由原任务提供私有检查点')
-        result = advance(Reader(), load_json(args.checkpoint), now, scope)
+        result = advance(Reader(), load_json(args.checkpoint), now, scope,
+                         journal=args.checkpoint.with_suffix('.wait.json'))
     elif task == 'deliver':
         require(in_task_context() and not args.request.is_symlink() and args.request.is_file()
                 and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
@@ -131,8 +135,16 @@ def _run(args):
         require(data.is_absolute() and data.is_dir() and not data.is_symlink()
                 and data.stat().st_uid == os.getuid(), '运维项目数据目录不可用')
         result = deliver(client, load_json(args.request), data / f'maintenance-{client.workspace}.sqlite3')
+    elif task == 'routes':
+        from lib.routes import route
+        client = Multica(purpose='核对 General 项目和自动化')
+        require(args.request.is_file() and not args.request.is_symlink()
+                and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
+                '路由回执须为当前用户的私有文件')
+        with release_lock(client):
+            result = route(client, load_json(args.request), args.mode)
     elif task == 'release':
-        client = Multica(purpose='逐项目发布维护 v2')
+        client = Multica(purpose='逐项目发布General')
         require(not args.approval.is_symlink() and not args.approval.stat().st_mode & 0o077,
                 '复核记录须为私有文件')
         with release_lock(client):
@@ -141,7 +153,7 @@ def _run(args):
             plan = preview(client, args.project, args.rollback)
             result = execute(client, plan, approval)
     else:
-        client = Reader() if in_task_context() else Multica(purpose='核对项目维护 v2')
+        client = Reader() if in_task_context() else Multica(purpose='核对General')
         if task == 'plan':
             result = preview(client, args.project, args.rollback)
         else:

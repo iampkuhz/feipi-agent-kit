@@ -22,12 +22,22 @@ def resolve_statuses(client, steps):
     for step in custom:
         status = step.pop('new_status')
         key, name, category = status['key'], status['name'], status['category']
-        matches = [row for row in catalog if row.get('name') == name and not row.get('archived_at')]
+        matches = [row for row in catalog if not row.get('archived_at') and
+                   (row.get('name') == name or row.get('key') == key or
+                    (key == 'delivery' and row.get('name') == '待合入'))]
         allowed_categories = {category, 'in_progress'} if category == 'started' else {category}
         if len(matches) > 1 or (matches and matches[0]['category'] not in allowed_categories):
             raise CommandError(f'状态目录中的名称或类别冲突：{name}')
         if matches:
             actual = matches[0]['key']
+            if matches[0]['name'] != name:
+                if key != 'delivery' or matches[0]['name'] != '待合入':
+                    raise CommandError('状态标识已被其他阶段占用')
+                client('issue-status', 'update', actual, '--name', name, output=False)
+                saved = [row for row in client('issue-status', 'list')
+                         if row['key'] == actual and row['name'] == name and not row.get('archived_at')]
+                if len(saved) != 1:
+                    raise CommandError('Delivery 改名未核实')
         else:
             if any(row['key'] == key for row in catalog):
                 raise CommandError(f'状态目录中已使用此状态键：{key}')

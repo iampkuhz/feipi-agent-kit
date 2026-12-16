@@ -1,6 +1,6 @@
 # 维护入口
 
-- 原始决定与当前结果沿 `references/decisions.md` 使用 `scripts/decision.py`。维护 v2 和工单交接消费同一套授权与摘要判定，旧工作流不自动切换。
+- 原始决定与当前结果沿 `references/decisions.md` 使用 `scripts/decision.py`。General 和工单交接消费同一套授权与摘要判定，旧工作流不自动切换。
 
 - `SKILL.md` 按项目和工单操作选路，`references/operations.md` 维护七类动作的输入、原生命令及读回规则。`references/platform-reference.md` 按需指向官方文档、同版源码、版本记录及故障排查。
 - `references/mentions.md` 集中维护原生引用、提及和副作用。建卡、编辑、评论、进展和交接共用 `scripts/mentions.py`，CLI 身份沿用 `scripts/project.py`。

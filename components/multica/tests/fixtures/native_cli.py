@@ -152,7 +152,7 @@ elif args[:3] == ['project', 'workflow', 'get']:
     response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
                                        {'status_key': 'started_2', 'next_status_key': 'done'}]}}
 elif command == ('issue-status', 'list'):
-    response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}]
+    response = [{'key': 'started_2', 'name': 'Delivery', 'category': 'in_progress'}]
 elif command[0] == 'squad':
     squads = state['squads']
     if command == ('squad', 'list'):

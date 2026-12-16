@@ -50,8 +50,12 @@ def delivery_context(issue):
     if not all(isinstance(fields.get(key), str) and fields[key].strip() for key in ('repository', 'base')):
         raise CommandError('缺少工单的工程交付仓库或目标分支')
     ready = [row['key'] for row in client('issue-status', 'list') if row['name'] == DEFINITION['ready_status_name']]
+    if not ready and DEFINITION['ready_status_name'] == 'Delivery':
+        # 共用操作包先于工程列改名发布。过渡期只接受同一历史列。
+        ready = [row['key'] for row in client('issue-status', 'list')
+                 if row['name'] == '待合入' and row['key'] == 'started_2' and not row.get('archived_at')]
     if len(ready) != 1:
-        raise CommandError('工作区缺少唯一的待合入状态')
+        raise CommandError('工作区缺少唯一的 Delivery 状态')
     return current, fields, ready[0]
 
 
@@ -101,7 +105,7 @@ def review(args):
     workflow = client('project', 'workflow', 'get', current['project_id'])['workflow']
     if not any(row['status_key'] == 'in_review' and row.get('next_status_key') == ready
                for row in workflow['steps']):
-        raise CommandError('项目未显式配置审核到待合入的接力')
+        raise CommandError('项目未显式配置审核到 Delivery 的接力')
     _, pr = read_candidate(repo, args.pr, base, args.head)
     if pr.get('state') != 'open' and pr.get('merged') is not True:
         raise CommandError('候选 PR 已关闭且未合入')
@@ -113,7 +117,7 @@ def review(args):
         raise CommandError('验收回执写入读回不一致，未换列')
     client('issue', 'status', issue, ready, output=False)
     if client('issue', 'get', issue)['status'] not in (ready, 'done'):
-        raise CommandError('未读回待合入或已完成状态')
+        raise CommandError('未读回 Delivery 或已完成状态')
     print(json.dumps({**evidence, 'status': ready}, ensure_ascii=False))
 
 
@@ -121,11 +125,11 @@ def close(args):
     current, fields, ready = delivery_context(args.issue)
     issue = current['id']
     if current['status'] not in (ready, 'done'):
-        raise CommandError('代码卡须先经独立验收进入待合入')
+        raise CommandError('代码卡须先经独立验收进入Delivery')
     project_workflow = client('project', 'workflow', 'get', current['project_id'])['workflow']
     if not any(row['status_key'] == ready and row.get('next_status_key') == 'done'
                for row in project_workflow['steps']):
-        raise CommandError('项目未配置待合入到 Done 的工程接力')
+        raise CommandError('项目未配置 Delivery 到 Done 的工程接力')
     if not fields.get('review'):
         raise CommandError('缺少工单的独立验收回执')
     receipt = json.loads(fields['review'])

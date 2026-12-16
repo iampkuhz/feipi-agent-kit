@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "name": "Multica Requirements Manager",
   "provider": "codex",
   "description": "需求管理员。跨项目整理想法、查重、补充原卡，按项目流程推进并核实接手。",

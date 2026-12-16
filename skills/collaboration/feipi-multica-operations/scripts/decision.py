@@ -86,6 +86,10 @@ def report(record):
         raise ValueError('摘要与实测阶段不符')
     if result == 'recovered' and (not text(observed.get('receipt')) or observed.get('replayed') is not False):
         raise ValueError('未核实原回执')
+    if actual == 'blocked' and (record.get('progress') or observed.get('progress')):
+        raise ValueError('阻塞首屏不得列出已完成事项')
+    if len(record.get('progress') or []) > 1:
+        raise ValueError('首屏最多一项新增进展')
     auth = authority(record)
     if result == 'delivered':
         if auth['human_stop'] and not decided(record, 'accept'):
@@ -106,6 +110,12 @@ def report(record):
         ask = '需用户决定是否' + label(reason.get('question')) + '，依据 ' + label(reason['ref'])
     elif record.get('request') or record.get('question'):
         raise ValueError('不能附加审批要求')
+    if actual == 'blocked' and observed.get('wait'):
+        wait = observed['wait']
+        fields = [label(wait[k]) for k in ('missing', 'impact', 'provider', 'source', 'condition', 'stage')]
+        missing, effect, provider, entry, trigger, stage = fields
+        return (f'**blocked · 缺{missing}，{effect}。** {provider}在{entry}提供依据。'
+                f'{owner}在{trigger}时核对，符合后恢复 {stage}。{ask}。')
     return f'**{impact}。** 原卡为 {actual}。{owner}负责{action}。{ask}。'
 
 

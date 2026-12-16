@@ -139,3 +139,20 @@ def save_skill_receipts(client, path, receipts):
         updated = Path(directory) / path.name
         updated.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         updated.replace(path)
+
+
+def refresh_platform_skill(client, changes, sources):
+    """同日修订沿用发布号。只有已登记的同一对象且包内容不同才计划覆盖。"""
+    name = 'feipi-multica-operations'
+    change = changes[name]
+    if not change.current or change.installed != change.version or change.action != '跳过':
+        return
+    saved = client('skill', 'get', change.current['id'], '--with-content')
+    if (saved['workspace_id'] != client.workspace or saved['id'] != change.current['id']
+            or saved.get('updated_at') != change.current['updated_at']):
+        raise CommandError('平台操作包在预览中改变')
+    with TemporaryDirectory() as root:
+        local = stage_skill(sources[name], Path(root) / name)
+    remote = {item['path']: item['content'] for item in saved['files']}
+    if remote != local:
+        change.action, change.reason = '升级', '同版平台操作包内容变化'

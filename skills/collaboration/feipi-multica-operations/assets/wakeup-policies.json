@@ -1,0 +1,13 @@
+{
+  "reply": "member_comment",
+  "dependency": "native",
+  "checks": {
+    "mode": "once",
+    "until": "done",
+    "timeout": "wake"
+  },
+  "external": {
+    "mode": "once",
+    "kind": "at"
+  }
+}

@@ -1,4 +1,4 @@
-"""维护 v2 的原卡判断与异常对账。只返回建议，不从巡检提交派发。"""
+"""General 的原卡判断与异常对账。只返回建议，不从巡检提交派发。"""
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -14,8 +14,16 @@ DECISIONS = run_path(str(SKILL / 'scripts/decision.py'))
 ACTIVE = {'queued', 'dispatched', 'running', 'waiting_local_directory', 'pending', 'retrying'}
 TERMINAL = {'done', 'cancelled'}
 WATCH = ('todo', 'in_progress', 'in_review', 'blocked')
-DELAYS = (900, 3600)
-MAX_RETURNS = 2
+RECOVERY = load_json(CONFIG / 'recovery-policy.json')
+WAKE = load_json(SKILL / 'assets/wakeup-policies.json')
+DELAYS = tuple(RECOVERY['retry_delays_seconds'])
+MAX_RETURNS = RECOVERY['max_returns']
+if (RECOVERY['dispatch'] is not False or type(MAX_RETURNS) is not int or MAX_RETURNS < 1
+        or not DELAYS or any(type(x) is not int or x <= 0 for x in DELAYS)
+        or WAKE['checks'] != dict(mode='once', until='done', timeout='wake')
+        or WAKE['reply'] != 'member_comment' or WAKE['dependency'] != 'native'
+        or WAKE['external'] != dict(mode='once', kind='at')):
+    raise ValueError('恢复策略不可用，禁止扩大派发范围')
 
 
 def fingerprint(data):
@@ -54,7 +62,7 @@ def review(record, now):
     decision = record.get('decision') or {}
     reason = record.get('review_for')
     action = decision.get('action')
-    if reason in ('checks', 'independent'):
+    if reason in ('checks', 'independent', 'local'):
         event = record.get('event')
         if record.get('check_source') or event is not None:
             if not (event and record.get('check_source') and event.get('current') is True
@@ -106,7 +114,7 @@ def resume(record, version):
             or event.get('evidence') != wait['evidence'] or event.get('cancelled') is not False
             or (wait['kind'] == 'dependency' and event.get('state') != 'done')):
         return outcome('await_evidence')
-    return outcome('resume', 'in_progress' if origin == 'todo' else origin)
+    return outcome('resume', origin)
 
 
 def reconcile(card, lead, runs, intent, version):
@@ -198,7 +206,7 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
     if status == 'in_review':
         if not trusted or wait:
             return outcome('await_decision')
-        if (any('项目维护 v2 自动检查 ' in (w.get('instruction') or '') for w in wakes)
+        if (any('General 自动检查 ' in (w.get('instruction') or '') for w in wakes)
                 and not (record.get('review_for') == 'checks' and record.get('check_source')
                          and record.get('event'))):
             return outcome('stale_check')
@@ -221,9 +229,11 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
     elif record.get('artifact') and record.get('checks') and record.get('verified') is True:
         if record['human_stop'] and not DECISIONS['decided'](record, 'accept'):
             result = outcome('review', 'in_review', review_for='acceptance')
-        elif (verified(record) and record.get('risk') == 'low'
-              and record.get('automatic') is True):
-            result = finish(record, 'verified')
+        elif record.get('independent') is not False:
+            result = outcome('review', 'in_review', review_for='independent')
+        elif verified(record) and not record.get('check_source'):
+            # 同步验收也必须先落列，下一步重读相同交付物后才能关闭。
+            result = outcome('review', 'in_review', review_for='local')
         else:
             result = outcome('review', 'in_review', review_for='checks')
     else:

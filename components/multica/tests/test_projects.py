@@ -39,7 +39,7 @@ class Workspace:
                           runtime_id='r', visibility='private', permission_mode='private',
                           max_concurrent_tasks=1, runtime_mode='local', runtime_bound=True,
                           custom_env_key_count=0, skills=[dict(id='s', name=SKILL, enabled=True)],
-                          description='[workbench agent key: project-maintainer version: 1]')
+                          description='[workbench agent key: project-maintainer version: 2]')
         self.projects, self.resources = {}, {}
         for key in ('alpha', 'other'):
             root = home / '.local/share/multica/projects' / key
@@ -165,11 +165,11 @@ class ProjectTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'issue runs 查询失败'):
                 project_run.query('issue', 'runs', 'i')
 
-    def test_manually_selected_v2_still_checks_shared_owner_and_entry(self):
-        v2 = pinned(definition(), 'f' * 64)
-        self.client.flow.update(v2)
-        self.client.flow['description'] = (v2['description'] + '\n\n[workbench workflow version: 2]\n'
-                                           + workflow_marker(v2))
+    def test_manually_selected_general_still_checks_shared_owner_and_entry(self):
+        general = pinned(definition(), 'f' * 64)
+        self.client.flow.update(general)
+        self.client.flow['description'] = (general['description'] + '\n\n[workbench workflow version: 1]\n'
+                                           + workflow_marker(general))
         self.assertEqual(self.execute('alpha')[0], 1)
         self.execute('alpha', prepare=True)
         self.assertIn('1 个一致', self.execute('alpha')[1])

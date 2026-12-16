@@ -1,11 +1,11 @@
-"""按项目预览和核验人工关联的维护流程。只创建独立定义，不修改存量 Agent 或共享 v1。"""
+"""按项目预览、切换和核验 General，保留迁移前的回退引用。"""
 from pathlib import Path
 import re
 import subprocess
 from uuid import UUID
 
 from lib.agents import agent_identity
-from lib.bindings import MAINTAINER, SKILL, require
+from lib.bindings import MAINTAINER, SKILL, declarations, require
 from lib.config import CONFIG, load_json
 from lib.maintenance_recovery import WATCH, fingerprint
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_marker
@@ -24,29 +24,26 @@ CASES = {
 FIELDS = 'id,workspace_id,project_id,status,revision,assignee_id,assignee_type,blocked_count'
 
 
-def definition(version=2):
-    name = 'maintenance-v2' if version == 2 else 'maintenance'
-    flow = load_json(CONFIG / 'workflows' / f'{name}.json')
-    key = 'project-maintenance-v2' if version == 2 else 'project-maintenance'
-    require(flow['schema_version'] == 1 and flow['key'] == key and flow['version'] == version
-            and flow['name'] == ('项目维护 v2' if version == 2 else '项目维护')
-            and [step['status_key'] for step in flow['steps']] == STATES, '维护版本或七步声明不符')
-    for step in flow['steps']:
-        if step['status_key'] == 'todo':
-            if version == 2:
-                require('instructions' not in step, 'v2 指令由项目维护员角色提供')
-                step['instructions'] = (CONFIG / 'project-roles/maintenance-v2.md').read_text().strip()
-            require(set(step) == {'status_key', 'handler', 'instructions'}
-                    and step['handler'] == {'type': 'project_lead'}
-                    and step['instructions'].strip(), 'Todo 必须由当前负责人接手')
-        else:
-            require(set(step) == {'status_key'}, '维护流程仅允许 Todo 接手')
-    return flow
+def definition():
+    """唯一可发布的通用声明。迁移来源只从平台读取，不再装配旧模板。"""
+    return declarations()[1]
+
+
+def migration_source(flows):
+    rows = [row for row in flows.values() if (row.get('description') or '').endswith(
+        '[workbench workflow key: project-maintenance]')]
+    require(len(rows) == 1, '找不到唯一的原流程，不能推断回退目标')
+    source = rows[0]
+    require(not source['is_default'] and [s['status_key'] for s in source['steps']] == STATES
+            and [(s['status_key'], s.get('handler')) for s in source['steps']
+                 if (s.get('handler') or {}).get('type', 'none') != 'none']
+            == [('todo', {'type': 'project_lead'})], '原流程不满足无迁移接管条件')
+    return source
 
 
 def manifest(approval, state):
     return fingerprint([state['workspace'], approval['pilot'], approval['projects'],
-                        approval['candidate'], approval['main'], state['spec']])
+                        approval['candidate'], approval['main'], state['spec'], approval.get('routes', {})])
 
 
 def pinned(spec, pin):
@@ -60,7 +57,7 @@ def scope_pin(flow):
 
 
 def validate_flow(saved, spec):
-    if spec['version'] == 2:
+    if '[maintenance scope:' in (saved or {}).get('description', ''):
         spec = pinned(spec, scope_pin(saved))
     text = (f'{spec["description"]}\n\n[workbench workflow version: {spec["version"]}]\n'
             f'{workflow_marker(spec)}')
@@ -98,8 +95,17 @@ def lead_for(client, project, agents, resources, runtimes):
     pid = project['id']
     a = agents.get(project.get('lead_id'))
     require(a and not project.get('archived_at') and project['lead_type'] == 'agent'
-            and project['visibility'] == 'private' and not a.get('archived_at'), '项目或负责人不适用')
+            and not a.get('archived_at'), '项目或负责人不适用')
     key, version = agent_identity(a)
+    if key == 'general-task-executor':
+        from lib.routes import executor
+        executor(client, project, a, resources, 'daily' if resources else 'news')
+        return a
+    require(project['visibility'] == 'private', '非私有仓库项目')
+    if key == f'multica-operator-{pid}':
+        from lib.routes import operator
+        operator(client, project, a, resources)
+        return a
     require(version and key in (MAINTAINER, f'{MAINTAINER}-{pid}')
             and a['visibility'] == a['permission_mode'] == 'private'
             and a['max_concurrent_tasks'] == 1 and not a.get('invocation_targets')
@@ -135,8 +141,8 @@ def observe(client, pid):
     resources = client('project', 'resource', 'list', pid)
     a = lead_for(client, p, agents, resources, runtimes)
     protection = protected(p, a, resources)
-    saved = [resolve_workflow(client, definition(v)) for v in (1, 2)]
-    validate_flow(saved[0], definition(1))
+    require(agent_identity(a)[0] in (MAINTAINER, f'{MAINTAINER}-{pid}'), '其他类型须使用 routes')
+    saved = [migration_source(flows), resolve_workflow(client, definition())]
     if saved[1]:
         validate_flow(saved[1], definition())
     for flow in filter(None, saved):
@@ -179,7 +185,7 @@ def observe(client, pid):
         {k: [r['daemon_id'], r['provider'], r['max_concurrent_tasks']] for k, r in runtimes.items()},
         index(client, pilots['autopilots'])])
     return dict(workspace=client.workspace, project=pid, owner=a['id'], source=source,
-                v1=saved[0]['id'], v2=saved[1]['id'] if saved[1] else None,
+                previous_flow=saved[0]['id'], target_flow=saved[1]['id'] if saved[1] else None,
                 switched=sorted((saved[1].get('project_ids') or []) if saved[1] else []),
                 pin=scope_pin(saved[1]) if saved[1] else None,
                 owners={k: row['lead_id'] for k, row in projects.items()
@@ -190,7 +196,7 @@ def observe(client, pid):
 
 def preview(client, pid, rollback=False):
     state = observe(client, pid)
-    dest = state['v1'] if rollback else state['v2']
+    dest = state['previous_flow'] if rollback else state['target_flow']
     if dest is None:
         action = 'publish'
     elif dest == state['source']:
@@ -245,7 +251,7 @@ def gate(plan, approval):
                     and r.get('head') == approval['candidate'] for r in (review, ci)),
             '缺少独立复核或主干交付依据')
     order = approval['projects']
-    require(len(order) == len(set(order)) == 6 and approval['pilot'] == order[0]
+    require(order and len(order) == len(set(order)) and approval['pilot'] == order[0]
             and all(str(UUID(k)) == k for k in order)
             and state['project'] in order and set(state['switched']) <= set(order), '项目清单或试点范围异常')
     require(set(order) <= state['owners'].keys(), '目标范围包含未登记的项目')
@@ -254,8 +260,8 @@ def gate(plan, approval):
     if action == 'rollback':
         previous = approval['switch_receipt']
         require(previous['action'] == 'switch' and previous['after']['project'] == state['project']
-                and previous['after']['v2'] == state['source']
-                and previous['before']['source'] == state['v1']
+                and previous['after']['target_flow'] == state['source']
+                and previous['before']['source'] == state['previous_flow']
                 and previous['after']['owner'] == state['owner']
                 and previous['after']['spec'] == state['spec']
                 and previous['after']['workspace'] == state['workspace']
@@ -264,6 +270,10 @@ def gate(plan, approval):
         return
     earlier = order[:order.index(state['project'])]
     require(set(earlier) == set(state['switched']), '须按批准顺序先完成试点，再逐项目切换')
+    validate_proofs(approval, state, earlier)
+
+
+def validate_proofs(approval, state, earlier):
     seen_runs = set()
     seen_issues = set()
     for number, project in enumerate(earlier):
@@ -271,7 +281,7 @@ def gate(plan, approval):
         cases = set(CASES) if number == 0 else {'delivery', 'isolation'}
         require(proof['environment'] == 'cloud' and proof['spec'] == state['spec']
                 and proof['candidate'] == approval['candidate']
-                and proof['workflow'] == state['v2'] and proof['project'] == project
+                and proof['workflow'] == state['target_flow'] and proof['project'] == project
                 and proof.get('unchanged') is True and proof.get('passed') is True
                 and cases <= proof['evidence'].keys(), '缺少同版线上验收回执')
         rows = proof['evidence']
@@ -300,7 +310,7 @@ def gate(plan, approval):
 
 
 def execute(client, plan, approval):
-    """仅发布独立定义，项目关联由管理员在 Multica 手动完成。丢失响应时由下一次只读预览判明结果。"""
+    """按已复核的独立差异执行，项目关联只允许零卡迁移。"""
     action, state = plan['action'], plan['before']
     require(action in ('publish', 'switch', 'rollback'), '已是目标配置')
     gate(plan, approval)
@@ -309,7 +319,7 @@ def execute(client, plan, approval):
     if action == 'publish':
         apply_workflow(client, {}, pinned(definition(), manifest(approval, state)), None)
     else:
-        dest = state['v1'] if action == 'rollback' else state['v2']
+        dest = state['previous_flow'] if action == 'rollback' else state['target_flow']
         # 原生 dry-run 不预留项目。重新核对迁移计划之后才可能发生的变化。
         project = client('project', 'get', pid)
         agent = client('agent', 'get', state['owner'])
@@ -318,30 +328,32 @@ def execute(client, plan, approval):
                 and project['workflow_id'] == state['source'] and agent['status'] == 'idle'
                 and protected(project, agent, resources) == state['protection']
                 and fingerprint(issues(client, pid)) == state['cards'], '迁移预览后目标发生变化')
-        for version in (1, 2):
-            flow = client('workflow', 'get', state[f'v{version}'])
-            require(flow['workspace_id'] == client.workspace and flow['id'] == state[f'v{version}'],
+        for field in ('previous_flow', 'target_flow'):
+            flow = client('workflow', 'get', state[field])
+            require(flow['workspace_id'] == client.workspace and flow['id'] == state[field],
                     '流程归属发生变化')
-            validate_flow(flow, definition(version))
-            if version == 2:
+            if field == 'target_flow':
+                validate_flow(flow, definition())
                 require(scope_pin(flow) == state['pin']
                         and sorted(flow.get('project_ids') or []) == state['switched'],
                         '迁移预览后批准范围或项目引用变化')
-        print(f'请在 Multica 工作区 {client.workspace} 打开项目 {pid}。')
-        print(f'手动选择「{definition(1 if action == "rollback" else 2)["name"]}」({dest})。')
-        print('Workbench 不会更改项目关联。回读失败时请核实平台实际状态。')
-        input('在平台操作完成后按回车核对结果。')
+        require(preview(client, pid, action == 'rollback') == plan, '切换前又发生变化')
+        try:
+            client('project', 'workflow', 'set', pid, dest)
+        except (ValueError, OSError, subprocess.SubprocessError):
+            # 可能已生效，只能读回，不能重发。
+            pass
     return receipt(plan, approval, observe(client, pid))
 
 
 def receipt(plan, approval, after):
     action, state = plan['action'], plan['before']
     pid = state['project']
-    dest = state['v1'] if action == 'rollback' else state['v2']
+    dest = state['previous_flow'] if action == 'rollback' else state['target_flow']
     expected = {**state}
     if action == 'publish':
-        require(after['v2'] and after['v2'] != state['v1'], '独立定义未创建')
-        expected['v2'] = after['v2']
+        require(after['target_flow'] and after['target_flow'] != state['previous_flow'], '独立定义未创建')
+        expected['target_flow'] = after['target_flow']
         expected['pin'] = manifest(approval, state)
     else:
         expected['source'] = dest

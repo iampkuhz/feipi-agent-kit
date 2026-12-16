@@ -53,3 +53,19 @@ multica issue wakeup create "$issue" --event task.failed --task-id "$run_id" \
 ```
 
 诊断指令锁定失败 Run、候选与原阶段。协调席复读最后结果和现有重试。重试耗尽时按根因修复执行环境、补齐可取回材料或由分析席修订冲突验收。新证据齐备、范围未变且没有后继时，沿正确步骤按原授权续接一次。同一候选、同一原因无新证据不得循环投递。失败不自动转人工审批。
+
+## 外部等待的原卡记录
+
+仅在 General 和工程流程中使用。平台有依赖关系、已有有效回复入口或已有唤醒时复用，普通 CI 不进 Blocked。确认本席对原状态有写权限。先用静默交接写清缺项、证据来源与核实条件，回复路径使用此评论 UUID。不要将凭据值写在卡上。定时路径把来源换为受信资源标识，并提供有时区的核查时间。操作包根执行以下命令，按场景选一条。
+
+~~~sh
+python3 scripts/wait.py block "$issue" --source "$thread" --reason "$missing"
+python3 scripts/wait.py block "$issue" --source "$resource" --reason "$missing" --at "$time"
+~~~
+
+从原卡等待评论的 Reply 收答复，普通成员评论已触发当前 Agent。定时检查仅绑定一次。重读原文、交接和实际证据，核实仍适用于同一版本、来源和授权，才允许传入已核实标记。来源或触发信息不符时先查实际效果，严禁重复注册或强推换列。核查时间到达本身不能证明完成。
+
+~~~sh
+python3 scripts/wait.py resume "$issue" --evidence "$thread" --reply "$answer" --verified
+python3 scripts/wait.py resume "$issue" --evidence "$resource" --verified
+~~~

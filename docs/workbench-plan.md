@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | Agent Kit | HEAD `39004de`；Multica 技能和四份注册/文档有未提交工作 | 保留原路径与修改；日常技能使用实拷 |
 | Mac | dotfiles HEAD `71cf9f6`；bootstrap/Zsh 有未提交改动 | 带入现有改进，日常配置使用运行副本，保留显式源码链接入口 |
-| Multica | multica-ops HEAD `b2c7150`；适配/任务入口有未提交工作 | 复用既有运行副本、plan/apply 与一致性备份 |
+| Multica | 官方 Cloud 与本机 daemon | Kit 管理声明，运行目录不存配置 |
 | OpenClaw | 新来源 HEAD `735a186`，微信/成长日记等有未提交工作；npm 2026.9.2 | 保留 `~/.openclaw` 和 env vault；不重置记忆与身份 |
 | OpenClaw 旧仓库 | HEAD `2b2c99e`，是新来源的祖先，落后 9 个提交 | 仅作历史回退；Multica 仍引用此旧路径，须修正 |
 | OpenClash | iStoreOS 24.10.8；已有地区优先模块与当日备份 | 以路由器实际文件为准；订阅、节点和控制密钥留在私有目录 |

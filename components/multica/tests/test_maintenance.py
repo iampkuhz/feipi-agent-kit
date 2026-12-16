@@ -58,7 +58,7 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.evaluate(False)['reason'], 'missing_takeover')
         self.assertEqual(self.evaluate()['target'], 'in_progress')
         self.step('in_progress')
-        self.assertEqual(self.evaluate()['target'], 'done')
+        self.assertEqual(self.evaluate()['target'], 'in_review')
         self.assertEqual(self.evaluate(False)['reason'], 'delivered_stalled')
         self.record['verified'] = False
         self.assertEqual(self.evaluate(False)['reason'], 'interrupted')
@@ -71,10 +71,10 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(self.evaluate()['target'], 'in_review')
         self.record.update(scope='proposal', human_stop=True)
         self.record['origins'] = [self.origin('authorize'), self.origin('review', kind='suggestion')]
-        self.assertEqual(self.evaluate()['target'], 'done')
+        self.assertEqual(self.evaluate()['target'], 'in_review')
         for change in [dict(kind='member'), dict(direct=False), dict(version='old'), dict(current=False)]:
             self.record['origins'][1] = self.origin('review', **change)
-            self.assertEqual(self.evaluate()['target'], 'done')
+            self.assertEqual(self.evaluate()['target'], 'in_review')
         self.record['origins'][1] = self.origin('review')
         self.assertEqual(self.evaluate()['review_for'], 'acceptance')
         self.record['origins'][0]['verified'] = False
@@ -83,10 +83,14 @@ class Recovery(unittest.TestCase):
     def test_stages_are_separate(self):
         self.record.update(scope='proposal', remaining=['implement'])
         self.record['origins'] = [self.origin('authorize')]
+        self.assertEqual(self.evaluate()['target'], 'in_review')
+        self.step('in_review')
+        self.record['review_for'] = 'local'
         self.assertEqual(self.evaluate()['reason'], 'uncovered_stage')
         self.record['origins'].append(self.origin('authorize', scope='implement'))
         self.assertEqual(self.evaluate()['reason'], 'continue_stage')
         self.record['independent'] = True
+        self.step('in_progress')
         self.assertEqual(self.evaluate()['review_for'], 'independent')
         self.step('in_review')
         self.record.update(operator='ops', review_for='independent',
@@ -139,7 +143,7 @@ class Recovery(unittest.TestCase):
         self.record['origins'].append(self.origin('review'))
         self.assertIsNone(self.evaluate()['target'])
         self.record['origins'].pop()
-        old = dict(enabled=False, instruction='项目维护 v2 自动检查 旧登记')
+        old = dict(enabled=False, instruction='General 自动检查 旧登记')
         self.assertEqual(self.evaluate(wakes=[old])['reason'], 'stale_check')
         self.record['check_source'] = 'job-1'
         self.assertIsNone(self.evaluate()['target'])
@@ -161,7 +165,7 @@ class Recovery(unittest.TestCase):
         event = dict(source=wait['source'], version='v3', condition='ok', evidence='receipt',
                      kind='dependency', current=True, state='done', delivered=True, cancelled=False)
         self.record.update(wait=wait, event=event)
-        self.assertEqual(self.evaluate()['target'], 'in_progress')
+        self.assertEqual(self.evaluate()['target'], 'todo')
         self.assertEqual(self.evaluate(False)['reason'], 'missed_resume')
         self.assertEqual(self.evaluate(now=50)['reason'], 'expired')
         for field, value in [('cancelled', True), ('current', False), ('timeout', True),
@@ -276,7 +280,7 @@ class Cloud:
         self.pid = self.order[0]
         self.writes, self.cards, self.runs, self.wakes = [], [], [], []
         self.migrate = False
-        self.old = self.flow(definition(1), self.order[:])
+        self.old = self.flow(dict(definition(), key='project-maintenance', name='旧流程'), self.order[:])
         self.flows = [self.old]
         self.projects = [dict(id=pid, workspace_id=self.workspace, lead_id=self.agent,
                               lead_type='agent', workflow_id=self.old['id'], visibility='private',
@@ -344,7 +348,9 @@ class Cloud:
             if '--dry-run' in args:
                 return dict(dry_run=True, plan=dict(affected_issues=int(self.migrate), required=[],
                             total_issues=len(self.cards), unchanged=[dict(issue_count=len(self.cards))]))
-            raise AssertionError('禁止 Workbench 写项目关联')
+            assert args[3] == self.pid and args[4] in {f['id'] for f in self.flows}
+            self.manual('')
+            return {}
         raise AssertionError(args)
 
     def manual(self, prompt):
@@ -375,19 +381,19 @@ class Release(unittest.TestCase):
         plan = preview(c, c.pid, rollback)
         return execute(c, plan, dict(self.approval(plan), **options))
 
-    def test_entry_and_v1_retained(self):
+    def test_single_general_workflow(self):
         cmd = [str(ROOT / 'workbench'), 'multica', 'maintenance', 'preview']
         flow = json.loads(subprocess.check_output(cmd))
         self.assertEqual([s['status_key'] for s in flow['steps']], STATES)
-        self.assertNotEqual(flow['key'], definition(1)['key'])
+        self.assertEqual(flow['key'], 'kit-general')
         self.assertEqual([s['handler'] for s in flow['steps'] if 'handler' in s], [{'type': 'project_lead'}])
         self.assertIn('原卡', flow['steps'][1]['instructions'])
         for bad in [{'handler': {'type': 'agent', 'id': uid()}}, {'route_by_instructions': True},
                     {'next_status_key': 'done'}, {'instructions': '越权'}]:
-            modified = deepcopy(self.cloud.old)
+            modified = self.cloud.flow(definition(), [])
             modified['steps'][3].update(bad)
             with self.assertRaises(CommandError):
-                validate_flow(modified, definition(1))
+                validate_flow(modified, definition())
 
     def test_admin_receipt_is_json(self):
         def admin(**kwargs):
@@ -440,9 +446,9 @@ class Release(unittest.TestCase):
         self.assertEqual(c.flows[1]['project_ids'], [])
         self.assertEqual(c.writes, ['publish', c.flows[1]['id'], c.old['id']])
 
-    def test_return_before_manual_change_cannot_pass(self):
+    def test_unconfirmed_switch_cannot_pass(self):
         self.apply()
-        with patch('builtins.input', return_value=''), self.assertRaisesRegex(CommandError, '读回不符'):
+        with patch.object(self.cloud, 'manual'), self.assertRaisesRegex(CommandError, '读回不符'):
             self.apply()
         self.assertEqual(self.cloud.writes, ['publish'])
 
@@ -561,7 +567,7 @@ class Release(unittest.TestCase):
             execute(c, plan, approval)
         self.assertEqual(c.writes, ['publish'])
 
-    def test_scan_refuses_v1_and_never_dispatches(self):
+    def test_scan_refuses_unmanaged_and_never_dispatches(self):
         c = self.cloud
         with TemporaryDirectory() as tmp:
             db = Path(tmp) / 'ledger.db'

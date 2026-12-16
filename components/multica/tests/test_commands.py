@@ -206,14 +206,14 @@ class MulticaCase(unittest.TestCase):
         self.assertNotIn('feitato-review-code-comments', verifier)
         self.assertIn('principle-guard-the-context-window', analyst & verifier)
         by_name = {w['name']: w for w in first['workflows'].values()}
-        self.assertEqual(set(by_name), {'工程审查与交付', '项目维护'})
-        self.assertEqual(by_name['项目维护']['steps'][1]['handler'], {'type': 'project_lead'})
-        self.assertNotIn('project_ids', by_name['项目维护'])
+        self.assertEqual(set(by_name), {'工程审查与交付', 'General'})
+        self.assertEqual(by_name['General']['steps'][1]['handler'], {'type': 'project_lead'})
+        self.assertNotIn('project_ids', by_name['General'])
         workflow_id = by_name['工程审查与交付']['id']
         workflow = json.loads(self.run_cli(*workspace_cli, 'workflow', 'get', workflow_id, '--output', 'json').stdout)
         self.assertNotIn('project_ids', workflow)
         self.assertNotIn(general_id, {(step.get('handler') or {}).get('id') for step in workflow['steps']})
-        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 3]\n[workbench workflow key: kit-engineering]'))
+        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 4]\n[workbench workflow key: kit-engineering]'))
         task_skill = skills['feipi-multica-operations']
         task_files = {item['path'] for item in task_skill['files']}
         self.assertTrue({'references/mentions.md', 'scripts/mentions.py', 'scripts/project.py'} <= task_files)
@@ -679,7 +679,7 @@ class MulticaCase(unittest.TestCase):
 
     def test_apply_workflow_includes_only_its_missing_agents_and_skills(self):
         output = self.apply('apply', stdin='none\nnone\nall\nnone\ny\n').stdout
-        self.assertIn('Kit Feitato Analyst\n      新建  v6 · 依赖', output)
+        self.assertIn('Kit Feitato Analyst\n      新建  v7 · 依赖', output)
         saved = self.state()
         self.assertEqual(len(saved['workflows']), 2)
         self.assertEqual(len(saved['agents']), 4)
@@ -721,7 +721,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(set(upgraded['agents']), {AGENT})
         agent = upgraded['agents'][AGENT]
         self.assertEqual(agent['runtime_id'], SECOND_RUNTIME)
-        self.assertIn('[workbench agent key: general-task-executor version: 2]', agent['description'])
+        self.assertIn('[workbench agent key: general-task-executor version: 3]', agent['description'])
         self.assertEqual(len(agent['skills']), len(GENERAL_SKILLS))
 
         upgraded.update(expected_runtime=RUNTIME, admin_requests=[])
@@ -729,7 +729,7 @@ class MulticaCase(unittest.TestCase):
         output = self.apply('apply', stdin='none\nnone\nnone\nnone\n7\ny\n').stdout
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
-        self.assertRegex(current_group, rf'(?m)^  7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v2 · Runtime 旧执行机')
+        self.assertRegex(current_group, rf'(?m)^  7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v3 · Runtime 旧执行机')
         self.assertIn('可切换到', current_group)
         self.assertRegex(current_group, rf'7 +│ {GENERAL_EXECUTOR} +│ 旧执行机 +│ 新执行机')
         self.assertLess(current_group.index('新执行机'), current_group.index('选择要切换 Runtime'))
@@ -749,7 +749,7 @@ class MulticaCase(unittest.TestCase):
         initial['admin_requests'] = []
         initial['agents'][AGENT] = {
             'id': AGENT, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE, 'runtime_id': RUNTIME,
-            'description': '[workbench agent key: general-task-executor version: 2]',
+            'description': '[workbench agent key: general-task-executor version: 3]',
         }
         self.save(initial)
         output = self.apply('apply', '--sync-runtime-skills', stdin='all\nn\n').stdout
@@ -772,7 +772,7 @@ class MulticaCase(unittest.TestCase):
         for agent_id, role in ((AGENT, 'Analyst'), (coordinator, 'Coordinator')):
             initial['agents'][agent_id] = {
                 'id': agent_id, 'name': f'Kit Feitato {role}', 'workspace_id': WORKSPACE,
-                'runtime_id': previous, 'description': f'[workbench agent key: feitato-{role.lower()} version: 6]',
+                'runtime_id': previous, 'description': f'[workbench agent key: feitato-{role.lower()} version: 7]',
             }
         initial['agents'][implementer] = {
             'id': implementer, 'name': 'Kit Feitato Implementer', 'workspace_id': WORKSPACE,
@@ -800,15 +800,15 @@ class MulticaCase(unittest.TestCase):
         output = self.apply('apply', stdin=selections + '1\n2\ny\n').stdout
         self.assertIn('选择 Kit Feitato Analyst 的目标 Runtime', output)
         self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', output)
-        self.assertRegex(output, r'\033\[90m跳过 +Kit Feitato Analyst · v6 · Runtime 旧执行机 · 版本相同，可复用\033\[0m')
+        self.assertRegex(output, r'\033\[90m跳过 +Kit Feitato Analyst · v7 · Runtime 旧执行机 · 版本相同，可复用\033\[0m')
         plan = output.split('发布计划\n', 1)[1].split('确认发布', 1)[0]
         for role, target in (('Analyst', '执行机 A'), ('Coordinator', '执行机 B')):
             self.assertIn(f'Kit Feitato {role}\n      \033[35m覆盖  Runtime 旧执行机 → {target}\033[0m', plan)
-        self.assertIn('Kit Feitato Implementer\n      \033[32m升级  v4 → v6\033[0m\n      Runtime  执行机 B', plan)
+        self.assertIn('Kit Feitato Implementer\n      \033[32m升级  v4 → v7\033[0m\n      Runtime  执行机 B', plan)
         saved = self.state()
         self.assertEqual({agent_id: agent['runtime_id'] for agent_id, agent in saved['agents'].items()},
                          {AGENT: RUNTIME, coordinator: SECOND_RUNTIME, implementer: SECOND_RUNTIME})
-        self.assertIn('feitato-implementer version: 6]', saved['agents'][implementer]['description'])
+        self.assertIn('feitato-implementer version: 7]', saved['agents'][implementer]['description'])
         inventory = [path for method, path in saved['admin_requests'] if method == 'POST']
         self.assertEqual(inventory, [f'/api/runtimes/{runtime_id}/local-skills'
                                      for runtime_id in (RUNTIME, SECOND_RUNTIME)])
@@ -823,12 +823,12 @@ class MulticaCase(unittest.TestCase):
         initial.update(expected_runtime=SECOND_RUNTIME, runtime_rows=[], admin_requests=[])
         self.save(initial)
         output = self.apply('apply', stdin='none\nnone\nnone\n1\ny\n').stdout
-        self.assertIn('Kit Feitato Analyst · v4 → v6', output)
+        self.assertIn('Kit Feitato Analyst · v4 → v7', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         saved = self.state()
         self.assertEqual(set(saved['agents']), {AGENT})
         self.assertEqual(saved['agents'][AGENT]['runtime_id'], SECOND_RUNTIME)
-        self.assertEqual(saved['agents'][AGENT]['description'], '[workbench agent key: feitato-analyst version: 6]')
+        self.assertEqual(saved['agents'][AGENT]['description'], '[workbench agent key: feitato-analyst version: 7]')
         self.assertEqual([path for method, path in saved['admin_requests'] if method == 'POST'],
                          [f'/api/runtimes/{SECOND_RUNTIME}/local-skills'])
 
@@ -875,14 +875,14 @@ class MulticaCase(unittest.TestCase):
         allowed = {name for row in roles.values() for name in row['workspace_skills']}
         self.assertEqual(len(allowed), 55)
         self.assertEqual(roles.pop('project-maintainer'), {
-            'name': MAINTAINER, 'version': 1, 'workspace_skills': ['feipi-multica-operations'],
+            'name': MAINTAINER, 'version': 2, 'workspace_skills': ['feipi-multica-operations'],
             'inherit_runtime_skills': False, 'forbidden': []})
         self.assertEqual(roles.pop('multica-requirements-manager'), {
-            'version': 1, 'name': MANAGER, 'workspace_skills': INTAKE_SKILLS,
+            'version': 2, 'name': MANAGER, 'workspace_skills': INTAKE_SKILLS,
             'inherit_runtime_skills': False, 'forbidden': [],
         })
         self.assertEqual(roles.pop('general-task-executor'), {
-            'version': 2,
+            'version': 3,
             'name': GENERAL_EXECUTOR,
             'workspace_skills': list(GENERAL_SKILLS),
             'inherit_runtime_skills': False,
@@ -900,7 +900,7 @@ class MulticaCase(unittest.TestCase):
             self.assertIn(ROLE_MODES[key], role['workspace_skills'])
             self.assertLessEqual({'feitato-mode', *ROLE_MODES.values()} - {ROLE_MODES[key]},
                                  set(role['forbidden']), key)
-        self.assertEqual({role['version'] for role in roles.values()}, {6})
+        self.assertEqual({role['version'] for role in roles.values()}, {7})
         self.assertEqual(self.state(), before)
 
     def test_role_playbooks_cover_the_parent_routes_and_worker_contract(self):
