@@ -1,11 +1,14 @@
 """合成工单、原生 CLI 替身及离线竞争测试。不依赖本机项目或登录态。"""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from uuid import uuid4
@@ -13,7 +16,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
 from lib.cli import CommandError
-from lib.maintenance import scan
+from lib.maintenance import maintenance, scan
 from lib.maintenance_recovery import binding, changed, evaluate, outcome
 from lib.maintenance_release import (CASES, STATES, definition, execute, gate, preview,
                                      validate_flow, verify_checkout)
@@ -320,6 +323,19 @@ class Release(unittest.TestCase):
             modified['steps'][3].update(bad)
             with self.assertRaises(CommandError):
                 validate_flow(modified, definition(1))
+
+    def test_admin_receipt_is_json(self):
+        def admin(**kwargs):
+            print('选择工作区')
+            return self.cloud
+
+        out, err = StringIO(), StringIO()
+        args = SimpleNamespace(operation='plan', project=self.cloud.pid, rollback=False)
+        with patch('lib.maintenance.in_task_context', return_value=False), \
+                patch('lib.maintenance.Multica', admin), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(maintenance(args), 0)
+        self.assertEqual(json.loads(out.getvalue())['action'], 'publish')
+        self.assertIn('选择工作区', err.getvalue())
 
     def test_later_main_keeps_original_switch_and_rollback(self):
         merge, head, tip = '1' * 40, '2' * 40, '3' * 40

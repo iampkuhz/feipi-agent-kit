@@ -1,9 +1,10 @@
 """维护员 v2 的 Workbench 入口。平台读取沿用注入 CLI，管理写入只走受管发布终端。"""
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stdout
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
 import os
 from pathlib import Path
+import sys
 import time
 from uuid import UUID
 
@@ -93,6 +94,14 @@ def release_lock(client):
 
 
 def maintenance(args):
+    # 管理员选择工作区等交互提示不能混进可复用的 JSON 回执。
+    with redirect_stdout(sys.stderr):
+        result = _run(args)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
+
+
+def _run(args):
     task = args.operation
     now = int(time.time())
     if task == 'preview':
@@ -119,5 +128,4 @@ def maintenance(args):
                     or not args.ledger.stat().st_mode & 0o077), '对账记录须为私有文件')
             records = load_json(args.records) if args.records else {}
             result = scan(client, args.project, records, args.ledger, now)
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    return 0
+    return result
