@@ -108,8 +108,16 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
     pid = state['project']
     pin = manifest(request, state)
     # 同版重复发布不能因重启、Run 或预览时间不同变成新操作。
-    key = fingerprint([client.workspace, definition()['key'], action,
-                       pin if action == 'publish' else plan['expected']])
+    prior_action = request.get('previous_operation')
+    intent = [client.workspace, definition()['key'], action, pin if action == 'publish' else plan['expected']]
+    if prior_action:
+        require(action in ('switch', 'rollback') and prior_action['status'] == 'verified'
+                and prior_action['receipt']['action'] == ('rollback' if action == 'switch' else 'switch')
+                and prior_action['receipt']['after'] == state
+                and request['review']['previous_operation'] == prior_action['operation'],
+                '已验前序操作与本次状态不符')
+        intent.append(prior_action['operation'])
+    key = fingerprint(intent)
     require(not ledger.is_symlink() and (not ledger.exists() or
             (ledger.is_file() and ledger.stat().st_uid == os.getuid()
              and not ledger.stat().st_mode & 0o077)), '执行账本须为私有文件')
@@ -122,6 +130,9 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
     try:
         db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
         db.execute('BEGIN IMMEDIATE')
+        if prior_action:
+            saved = db.execute('SELECT result FROM jobs WHERE id=?', (prior_action['operation'],)).fetchone()
+            require(saved == (fingerprint(prior_action['receipt']),), '前序操作未在本账本核实')
         prior = db.execute('SELECT expected, result FROM jobs WHERE id=?', (key,)).fetchone()
         if prior:
             require(prior[0] == plan['expected'], '已有另一发布意图，先核实原始结果')

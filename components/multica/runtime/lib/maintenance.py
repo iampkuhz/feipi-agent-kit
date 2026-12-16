@@ -72,7 +72,10 @@ def scope(client, pid):
     resources = client('project', 'resource', 'list', pid)
     lead_for(client, project, index(client, [agent]), resources,
              index(client, client('runtime', 'list')))
-    return agent['id'], fingerprint([flow, agent['instructions'], resources, project['description']])
+    applied = flow['workflow']
+    return agent['id'], fingerprint([client.workspace, pid, applied['id'], applied['description'],
+                                     applied['steps'], agent['id'], agent['instructions'],
+                                     resources, project['description']])
 
 
 def scan(client, pid, records, ledger, now):

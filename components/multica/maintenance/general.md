@@ -61,7 +61,7 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
 
 发布与回退均从已验原合并提交的干净副本执行。若之后 main 前进，先用 `git fetch origin main` 取回最新提交，保留原来的 `candidate` 和 `main`。独立复核新增差异、部署状态及本次动作后，在记录中追加 `recheck`，包含最新 `tip`、原合并 `merge`、独立 `reviewer`、明确通过的 `passed` 和 `evidence`。工具再次核实最新远端和原合并的祖先关系。历史改写或复核与当前主干不符时停批。
 
-回退另填 `switch_receipt` 为当时的完整成功回执，`side_effects_checked` 为已实际核实的布尔值。推广时 `accepted` 以先前已切换的项目 UUID 为键。每个项目填 `environment=cloud`、`candidate`、`spec`（预览的 before.spec）、`project`、`workflow`（General UUID）、`unchanged`（未涉及对象一致）、`passed` 和 `evidence`。每个场景保留 `issue`、`expected` 和 `actual` 状态、`expected_owner` 和 `owner`、`expected_runs`、去重前的 `runs` ID 列表与 `artifact` 证据位置。最后一个项目也须归档同样的验收记录。
+回退后使用受管 deliver 再次切换时，将上一轮已核实的完整输出写入 previous_operation，并在 review.previous_operation 中绑定该操作编号。原请求只能查回。回退另填 `switch_receipt` 为当时的完整成功回执，`side_effects_checked` 为已实际核实的布尔值。推广时 `accepted` 以先前已切换的项目 UUID 为键。每个项目填 `environment=cloud`、`candidate`、`spec`（预览的 before.spec）、`project`、`workflow`（General UUID）、`unchanged`（未涉及对象一致）、`passed` 和 `evidence`。每个场景保留 `issue`、`expected` 和 `actual` 状态、`expected_owner` 和 `owner`、`expected_runs`、去重前的 `runs` ID 列表与 `artifact` 证据位置。最后一个项目也须归档同样的验收记录。
 
 ## 线上验收
 
@@ -117,4 +117,4 @@ SQLite 文件只存异常指纹及已核实操作与 Run 的对应关系。两�
 
 ## 本机只读巡检
 
-在官方 daemon 的登录用户下运行 runtime/audit.py。仅核对已绑定 General 的活动项目，异常变化写入私有状态目录。默认每 30 分钟运行一次。只读巡检没有派发权限。接续依靠原生事件和唯一的原卡等待，不能证明副作用未发生时不补发。通知客户端来源为 notifications/task-notifications.py，偏好和投递记录保存在本机。
+在官方 daemon 的登录用户下运行 runtime/audit.py。仅核对已绑定 General 的活动项目，异常变化写入私有状态目录。默认每 30 分钟运行一次。只读巡检没有派发权限。接续依靠原生事件和唯一的原卡等待，不能证明副作用未发生时不补发。合成卡使用保留前缀 [KIT-SYNTHETIC:十二位小写十六进制批次号] 和空格，避免产生真实用户通知。通知客户端来源为 notifications/task-notifications.py，偏好和投递记录保存在本机。

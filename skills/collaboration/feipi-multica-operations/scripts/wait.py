@@ -122,7 +122,7 @@ def handle(args):
             require(len(matches) == 1 and matches[0]['agent_id'] == run['agent_id']
                     and matches[0]['enabled'], '唤醒登记结果未知，请查原操作，保留等待记录')
         return dict(status=after[0]['status'], resume=stage, via='at' if args.at else POLICY['reply'])
-    require(stage == 'blocked' and prior and prior['digest'] == digest and prior['stage'] in owned
+    require(stage == 'blocked' and prior and not prior.get('consumed') and prior['digest'] == digest and prior['stage'] in owned
             and prior['owner'] == run['agent_id'] and prior['run'] != run['id']
             and prior['revision'] < card['revision'], '等待记录已过期或无法定位')
     require(args.evidence == prior['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
@@ -139,7 +139,15 @@ def handle(args):
                     and datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
                     > datetime.fromisoformat(prior['registered']) for row in replies), '未找到原线程成员答复')
     require(record(uid) == prior, '等待已变化')
-    return dict(status=move(uid, before, prior['stage'])[0]['status'])
+    # 先消耗等待再恢复。丢回执时必须查回，不得把同一回复用于下一次阻塞。
+    consumed = dict(prior, consumed=run['id'])
+    client('issue', 'metadata', 'set', uid, '--key', KEY, '--type', 'string',
+           '--value', json.dumps(consumed, ensure_ascii=False), output=False)
+    require(record(uid) == consumed, '等待消费结果未知，先核实原记录')
+    latest = current(uid)
+    require(latest[2] == digest and latest[0]['status'] == 'blocked' and latest[3]['id'] == run['id'],
+            '等待消费期间卡片变化，停止恢复')
+    return dict(status=move(uid, latest, prior['stage'])[0]['status'])
 
 
 def main():

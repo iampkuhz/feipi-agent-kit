@@ -35,6 +35,26 @@ def binding(card, lead):
             'owner': lead}
 
 
+def review_key(record):
+    tied = record['binding']
+    return fingerprint([tied['workspace_id'], tied['project_id'], tied['id'], tied['owner'],
+                        record['version'], record['scope'], record.get('artifact'), record.get('workflow')])
+
+
+def registered_check(wakes, record):
+    for wake in wakes:
+        instruction = wake.get('instruction') or ''
+        if 'General 自动检查 ' not in instruction:
+            continue
+        # 只忽略可区分的已停用旧阶段。无阶段标记的旧登记仍要求查回。
+        tag = instruction.removeprefix('General 自动检查 [').partition('] ')[0]
+        if len(tag) != 64 or any(c not in '0123456789abcdef' for c in tag) or f'[{tag}] ' not in instruction:
+            return True
+        if wake.get('enabled') is not False or f'[{review_key(record)}]' in instruction:
+            return True
+    return False
+
+
 def outcome(reason, target=None, **details):
     return dict(reason=reason, target=target, **details)
 
@@ -206,7 +226,7 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
     if status == 'in_review':
         if not trusted or wait:
             return outcome('await_decision')
-        if (any('General 自动检查 ' in (w.get('instruction') or '') for w in wakes)
+        if (registered_check(wakes, record)
                 and not (record.get('review_for') == 'checks' and record.get('check_source')
                          and record.get('event'))):
             return outcome('stale_check')
@@ -232,7 +252,6 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
         elif record.get('independent') is not False:
             result = outcome('review', 'in_review', review_for='independent')
         elif verified(record) and not record.get('check_source'):
-            # 同步验收也必须先落列，下一步重读相同交付物后才能关闭。
             result = outcome('review', 'in_review', review_for='local')
         else:
             result = outcome('review', 'in_review', review_for='checks')

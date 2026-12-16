@@ -102,6 +102,14 @@ class Notifications(unittest.TestCase):
         self.send.assert_not_called()
         self.assertEqual(json.loads(self.state.read_text())['snapshot'], snapshot('blocked', NEW))
 
+    def test_synthetic_cloud_probe_does_not_send_user_notifications(self):
+        self.tick(snapshot())
+        current = snapshot('in_review', NEW)
+        current['issues']['i1']['title'] = '[KIT-SYNTHETIC:123456789abc] 合成验收'
+        self.tick(current)
+        self.send.assert_not_called()
+        self.assertFalse(json.loads(self.state.read_text())['reviews'])
+
     def test_review_contains_verified_fields_and_ignores_older_attempt(self):
         self.tick(snapshot())
         self.comments = [comment(REVIEW.replace('保留词汇', '旧交付'), 'old', created_at=CREATED),

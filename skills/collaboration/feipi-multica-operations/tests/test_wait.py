@@ -1,4 +1,3 @@
-"""只读回合成回复和定时事件，禁止过期触发与阶段串线。"""
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
@@ -59,6 +58,10 @@ class Wait(unittest.TestCase):
         with patch.object(self.args, 'reply', 'other'), self.assertRaises(ValueError):
             wait.handle(self.args)
         self.assertEqual(wait.handle(self.args)['status'], 'in_review')
+        with self.assertRaises(ValueError):
+            wait.handle(self.args)
+
+        self.run, self.stage = 'third', 'blocked'
         with self.assertRaises(ValueError):
             wait.handle(self.args)
 

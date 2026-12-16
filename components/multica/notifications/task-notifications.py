@@ -67,8 +67,6 @@ SECTIONS = {
 EVENT_LABEL = {'review': '待验收', 'decision': '待你决策'}
 CLOSED = {'done', 'closed', 'cancelled', 'canceled'}
 REVIEW_WAIT = 120
-# Only the dedicated user-facing lines can be rendered. Drop blocks containing links
-# or obvious credential values, even if the source author labeled them for delivery.
 PRIVATE_TEXT = re.compile(
     r'https?://|(?:\b(?:token|password|api[_ -]?key|secret|otp)\b|密码|验证码|密钥)'
     r'\s*[：:=]\s*\S+|\b[0-9]{5,}:[A-Za-z0-9_-]{20,}\b|\b(?:sk|ghp)[-_][A-Za-z0-9_-]{12,}',
@@ -212,8 +210,6 @@ def structured_summary(lines, kind):
 
 
 def legacy_summary(fields, kind):
-    # A previous-format comment already supplies the facts. Preserve its wording
-    # and use the first sentence as the lead without inferring missing details.
     def item(text):
         parts = re.split(r'(?<=[。！？])', text, maxsplit=1)
         return parts[0], parts[1].strip() if len(parts) > 1 else ''
@@ -245,6 +241,8 @@ def changes(config, before, after, reviews, decisions, now):
     defaults, projects = policies(config)
     events, waiting, seen = [], {}, {}
     for key, issue in after['issues'].items():
+        if re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', issue.get('title') or ''):
+            continue
         old = before['issues'].get(key, {})
         policy = projects.get(issue.get('project_id'), defaults)
         prior_ids = decisions.get(key, [])
@@ -312,7 +310,6 @@ def issue_base(config):
 
 
 def markdown_text(value):
-    # Dynamic comment text is data, including Markdown and Telegram HTML syntax.
     return re.sub(r'([\\\x60*_\[\]{}()#+.!|~=$-])', r'\\\1', escape(value, quote=False))
 
 

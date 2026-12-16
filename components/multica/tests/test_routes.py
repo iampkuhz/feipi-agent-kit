@@ -1,4 +1,3 @@
-"""Offline project binding, drift and automation checks."""
 from copy import deepcopy
 from pathlib import Path
 import sys
@@ -33,7 +32,13 @@ class Routes(unittest.TestCase):
             self.assertEqual(args, ('issue-status', 'update', 'started_2', '--name', 'Delivery'))
             status['name'] = 'Delivery'
         steps = workflow_config(agent_configs('codex'))['steps']
-        resolve_statuses(call, steps)
+        current = dict(steps=[dict(status_key='in_review', next_status_key='started_2'),
+                              dict(status_key='started_2', next_status_key='done', handler=steps[4]['handler'])])
+        with self.assertRaises(CommandError):
+            resolve_statuses(call, deepcopy(steps))
+        with patch.dict(status, key='unrelated'), self.assertRaises(CommandError):
+            resolve_statuses(call, deepcopy(steps), current)
+        resolve_statuses(call, steps, current)
         self.assertEqual(steps[3]['next_status_key'], steps[4]['status_key'])
         self.assertEqual(steps[4]['status_key'], 'started_2')
 
@@ -54,7 +59,7 @@ class Routes(unittest.TestCase):
                 automation(call, 'p', 'x', 'news')
 
     def test_enroll_and_repeat(self):
-        state = dict(project='p', agent='a', name='agent', instructions=False, owner=None,
+        state = dict(kind='daily', project='p', agent='a', name='agent', instructions=False, owner=None,
                      source=None, target='general', current=None, count=2)
         req = dict(project='p', candidate='sha', operator='me',
                    review=dict(reviewer='other', head='sha', passed=True, evidence='ok'),

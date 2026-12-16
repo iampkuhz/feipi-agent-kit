@@ -40,9 +40,16 @@ def executor(client, project, agent, resources, kind):
 def operator(client, project, agent, resources, *, prepare=False):
     pid = project['id']
     role = declarations()[0][OPERATOR]
+    pin = identity(project, agent, resources, role)
+    if not hasattr(client, 'config_path'):
+        prefix = role['instructions'].format(title=project['title'], role=role['name'],
+                                             project_id=pid, policy=role['scope'])
+        require(not prepare and agent_identity(agent) == (f'{OPERATOR}-{pid}', role['version'])
+                and [s['name'] for s in agent['skills']] == [SKILL]
+                and agent['instructions'].startswith(prefix + '\n\n'), '当前任务运维角色不符')
+        return
     state = load_state(client)
     item = state['projects'][pid]
-    pin = identity(project, agent, resources, role)
     require(item['role'] == OPERATOR and not item.get('pending')
             and all(item[k] == v for k, v in pin.items()) and [s['name'] for s in agent['skills']] == [SKILL]
             and agent_identity(agent)[0] == f'{OPERATOR}-{pid}', '运维身份已变化')
@@ -96,7 +103,9 @@ def snapshot(client, req):
             and not project.get('archived_at'), '项目路由不符')
     if kind == 'operations':
         agent = index(client, agents)[project['lead_id']]
-        old = migration_source(index(client, client('workflow', 'list')))['id']
+        prior = migration_source(index(client, client('workflow', 'list')),
+                                 retired=project.get('workflow_id') == flow['id'])
+        old = prior['id'] if prior else None
         saved, desired = operator(client, project, agent, resources, prepare=True)
         pending = agent_fields(agent) != desired or saved['projects'][pid]['installed'] != desired
     else:
@@ -149,6 +158,7 @@ def route(client, req, mode):
         return before
     rollback = mode == 'rollback' or (mode == 'plan' and req.get('rollback') is True)
     target = before['source'] if rollback else before['target']
+    require(not rollback or before['kind'] != 'operations' or target, '运维原绑定已退役，禁止切到默认流程')
     if target != before['current']:
         dry = client('project', 'workflow', 'set', pid, target or 'default', '--dry-run')
         plan = dry['plan']

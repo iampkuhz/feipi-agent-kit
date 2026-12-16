@@ -1,4 +1,4 @@
-"""Generate a user LaunchAgent or run one Cloud metadata reconciliation. No task dispatch."""
+"""生成当前用户的 LaunchAgent 或只读核对 Cloud 工单元数据。不会派发任务。"""
 from argparse import ArgumentParser
 from contextlib import redirect_stdout
 import json

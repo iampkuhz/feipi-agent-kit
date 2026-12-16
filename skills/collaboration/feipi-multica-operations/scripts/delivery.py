@@ -49,7 +49,7 @@ def delivery_context(issue):
     fields = context_fields(current['id'])
     if not all(isinstance(fields.get(key), str) and fields[key].strip() for key in ('repository', 'base')):
         raise CommandError('缺少工单的工程交付仓库或目标分支')
-    ready = [row['key'] for row in client('issue-status', 'list') if row['name'] == DEFINITION['ready_status_name']]
+    ready = [row['key'] for row in client('issue-status', 'list') if row['name'] == DEFINITION['ready_status_name'] and not row.get('archived_at')]
     if not ready and DEFINITION['ready_status_name'] == 'Delivery':
         # 共用操作包先于工程列改名发布。过渡期只接受同一历史列。
         ready = [row['key'] for row in client('issue-status', 'list')

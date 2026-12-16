@@ -16,7 +16,7 @@ from uuid import uuid4
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
 from lib.cli import CommandError
-from lib.maintenance import maintenance, scan
+from lib.maintenance import maintenance, scan, scope
 from lib.maintenance_recovery import binding, changed, evaluate, outcome
 from lib.maintenance_release import (CASES, STATES, definition, execute, gate, preview,
                                      validate_flow, verify_checkout)
@@ -445,6 +445,19 @@ class Release(unittest.TestCase):
         self.assertEqual(set(c.old['project_ids']), set(c.order))
         self.assertEqual(c.flows[1]['project_ids'], [])
         self.assertEqual(c.writes, ['publish', c.flows[1]['id'], c.old['id']])
+
+    def test_adding_another_project_preserves_local_scope(self):
+        c = self.cloud
+        self.apply()
+        self.apply()
+        before = scope(c, c.pid)
+        c.flows[1]['project_ids'].append(c.order[1])
+        self.assertEqual(scope(c, c.pid), before)
+        c.flows[1]['project_ids'].pop()
+        c.flows.pop(0)
+        self.assertEqual(preview(c, c.pid)['action'], 'unchanged')
+        with self.assertRaises(CommandError):
+            preview(c, c.pid, True)
 
     def test_unconfirmed_switch_cannot_pass(self):
         self.apply()

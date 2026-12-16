@@ -99,6 +99,12 @@ class Delivery(unittest.TestCase):
         after = self.submit(rollback)['receipt']['after']
         self.assertEqual(after['source'], after['previous_flow'])
         self.assertEqual(len(self.c.writes), 3)
+        previous = self.submit(rollback)
+        request = self.prepare(preview(self.c, self.c.pid), previous_operation=previous)
+        request['review']['previous_operation'] = previous['operation']
+        self.assertEqual(self.submit(request)['status'], 'verified')
+        self.assertEqual(self.submit(request)['status'], 'verified')
+        self.assertEqual(len(self.c.writes), 4)
 
     def test_writer_rejects_wrong_definition(self):
         with self.assertRaises(CommandError):
@@ -110,6 +116,7 @@ class CheckEvent(unittest.TestCase):
         self.fx = fixtures.Recovery()
         self.fx.setUp()
         self.card = self.fx.card
+        self.journal = Path(self.enterContext(TemporaryDirectory())) / 'intent'
         self.workspace = self.card['workspace_id']
         self.card['description'] = '合成'
         self.record = self.fx.record
@@ -154,7 +161,7 @@ class CheckEvent(unittest.TestCase):
         raise TimeoutError('写入后丢回执')
 
     def invoke(self):
-        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write)
+        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
 
     def test_actual_commands_rebound_gate(self):
         step = self.invoke()
@@ -180,6 +187,8 @@ class CheckEvent(unittest.TestCase):
         first = self.invoke()
         self.assertEqual((first['target'], first['review_for']), ('in_review', 'local'))
         self.record.update(binding=first['binding'], review_for='local')
+        with patch.dict(self.record, artifact='unreviewed'), self.assertRaises(CommandError):
+            self.invoke()
         self.assertEqual(self.invoke()['target'], 'done')
         self.assertEqual([w[2] for w in self.writes], ['in_review', 'done'])
 
@@ -196,8 +205,15 @@ class CheckEvent(unittest.TestCase):
                                       expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))
         with patch.dict(self.other, status='cancelled'), self.assertRaises(CommandError):
             self.invoke()
-        self.assertEqual(self.invoke()['binding']['status'], 'in_progress')
+        active = self.invoke()['binding']
+        self.assertEqual(active['status'], 'in_progress')
         self.assertEqual(len(self.writes), 3)
+        for field in ('event', 'check_source', 'check_expires'):
+            self.record.pop(field)
+        self.record.update(scope='implement', remaining=[], artifact='new', binding=active)
+        next_step = self.invoke()
+        self.record.update(binding=next_step['binding'], review_for='local')
+        self.assertEqual(self.invoke()['binding']['status'], 'done')
 
     def test_wait_intent_survives_registration_failure(self):
         with TemporaryDirectory() as directory:

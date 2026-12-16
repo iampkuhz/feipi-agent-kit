@@ -29,9 +29,11 @@ def definition():
     return declarations()[1]
 
 
-def migration_source(flows):
+def migration_source(flows, *, retired=False):
     rows = [row for row in flows.values() if (row.get('description') or '').endswith(
         '[workbench workflow key: project-maintenance]')]
+    if not rows and retired:
+        return None
     require(len(rows) == 1, '找不到唯一的原流程，不能推断回退目标')
     source = rows[0]
     require(not source['is_default'] and [s['status_key'] for s in source['steps']] == STATES
@@ -142,7 +144,8 @@ def observe(client, pid):
     a = lead_for(client, p, agents, resources, runtimes)
     protection = protected(p, a, resources)
     require(agent_identity(a)[0] in (MAINTAINER, f'{MAINTAINER}-{pid}'), '其他类型须使用 routes')
-    saved = [migration_source(flows), resolve_workflow(client, definition())]
+    target = resolve_workflow(client, definition())
+    saved = [migration_source(flows, retired=target and p.get('workflow_id') == target['id']), target]
     if saved[1]:
         validate_flow(saved[1], definition())
     for flow in filter(None, saved):
@@ -185,7 +188,7 @@ def observe(client, pid):
         {k: [r['daemon_id'], r['provider'], r['max_concurrent_tasks']] for k, r in runtimes.items()},
         index(client, pilots['autopilots'])])
     return dict(workspace=client.workspace, project=pid, owner=a['id'], source=source,
-                previous_flow=saved[0]['id'], target_flow=saved[1]['id'] if saved[1] else None,
+                previous_flow=saved[0]['id'] if saved[0] else None, target_flow=saved[1]['id'] if saved[1] else None,
                 switched=sorted((saved[1].get('project_ids') or []) if saved[1] else []),
                 pin=scope_pin(saved[1]) if saved[1] else None,
                 owners={k: row['lead_id'] for k, row in projects.items()
@@ -198,6 +201,7 @@ def preview(client, pid, rollback=False):
     state = observe(client, pid)
     dest = state['previous_flow'] if rollback else state['target_flow']
     if dest is None:
+        require(not rollback, '原绑定已退役，不允许回退或重建')
         action = 'publish'
     elif dest == state['source']:
         action = 'unchanged'

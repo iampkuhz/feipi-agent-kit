@@ -13,7 +13,7 @@ VERSION_MARKER = re.compile(r'\[workbench workflow version: ([1-9][0-9]*)\]')
 LEGACY_NAMES = {'kit-engineering': 'Feipi Agent Kit · 原生审查与交付'}
 
 
-def resolve_statuses(client, steps):
+def resolve_statuses(client, steps, current=None):
     custom = [step for step in steps if step.get('new_status')]
     if not custom:
         return
@@ -31,7 +31,11 @@ def resolve_statuses(client, steps):
         if matches:
             actual = matches[0]['key']
             if matches[0]['name'] != name:
-                if key != 'delivery' or matches[0]['name'] != '待合入':
+                route = {s['status_key']: s for s in (current or {}).get('steps', [])}
+                if (key != 'delivery' or matches[0]['name'] != '待合入' or actual != 'started_2'
+                        or route.get('in_review', {}).get('next_status_key') != actual
+                        or route.get(actual, {}).get('next_status_key') != 'done'
+                        or route[actual].get('handler') != step.get('handler')):
                     raise CommandError('状态标识已被其他阶段占用')
                 client('issue-status', 'update', actual, '--name', name, output=False)
                 saved = [row for row in client('issue-status', 'list')
@@ -107,7 +111,7 @@ def apply_workflow(client, agents, definition, current):
         handler = step.get('handler')
         if handler and handler['type'] == 'agent':
             handler['id'] = agents[handler['id']]
-    resolve_statuses(client, steps)
+    resolve_statuses(client, steps, current)
     if (current and current['name'] == name and current.get('description') == description
             and step_settings(current['steps']) == step_settings(steps)):
         return
