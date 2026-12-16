@@ -86,14 +86,14 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow):
         except CommandError as error:
             change.block(str(error))
 
-    groups = {}
+    groups = {'Squad': {}, 'Workflow': {}}
     for label, definition, resolve, get_version in (
         ('Squad', squad, resolve_squad, lambda row: squad_identity(row)[1]),
-        ('Workflow', workflow, resolve_workflow, workflow_version),
+        *(('Workflow', item, resolve_workflow, workflow_version) for item in workflow),
     ):
         key = definition['key']
         change = Change(key, definition['name'], definition['version'])
-        groups[label] = {key: change}
+        groups[label][key] = change
         try:
             current = resolve(client, definition)
             managed = label == 'Workflow' or not current or bool(
@@ -165,8 +165,12 @@ def choose_group(label, changes, *, runtime_name=None):
 def include_dependencies(skills, agents, roles, squads, squad, workflows, workflow):
     blocked = []
     squad_roles = set(squad['members'])
-    workflow_roles = {step['handler']['id'] for step in workflow['steps'] if step.get('handler')}
-    for change, required in ((squads[squad['key']], squad_roles), (workflows[workflow['key']], workflow_roles)):
+    dependencies = [(squads[squad['key']], squad_roles)]
+    for item in workflow:
+        required = {step['handler']['id'] for step in item['steps']
+                    if (step.get('handler') or {}).get('type') == 'agent'}
+        dependencies.append((workflows[item['key']], required))
+    for change, required in dependencies:
         if not change.selected:
             continue
         missing = []
