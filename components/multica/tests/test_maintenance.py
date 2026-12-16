@@ -1,0 +1,513 @@
+"""合成工单、原生 CLI 替身及离线竞争测试。不依赖本机项目或登录态。"""
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
+from io import StringIO
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
+from lib.cli import CommandError
+from lib.maintenance import maintenance, scan
+from lib.maintenance_recovery import binding, changed, evaluate, outcome
+from lib.maintenance_release import (CASES, STATES, definition, execute, gate, preview,
+                                     validate_flow, verify_checkout)
+from lib.workflow import workflow_marker
+
+
+def uid():
+    return str(uuid4())
+
+
+class Recovery(unittest.TestCase):
+    def setUp(self):
+        self.lead = uid()
+        self.card = dict(workspace_id=uid(), project_id=uid(), id=uid(), revision=3,
+                         status='in_progress', assignee_type='agent', assignee_id=self.lead,
+                         blocked_count=0)
+        self.run = dict(id=uid(), issue_id=self.card['id'], workspace_id=self.card['workspace_id'],
+                        status='running', agent_id=self.lead)
+        self.record = dict(binding=binding(self.card, self.lead), authorized=True, authority='request',
+                           version='v3', scope='implement', automatic=True, risk='low', independent=False,
+                           retry_pending=False, human_stop=False, gates_passed=True, verified=True,
+                           artifact='sample', checks=['ok'])
+
+    def step(self, status):
+        self.card['status'] = status
+        self.record['binding'] = binding(self.card, self.lead)
+
+    def evaluate(self, active=True, now=40, extra=(), wakes=()):
+        return evaluate(self.card, self.lead, ([self.run] if active else []) + list(extra),
+                        wakes, self.record, now, self.run['id'] if active else None)
+
+    def test_single_owner_and_delivery(self):
+        self.step('todo')
+        self.assertEqual(self.evaluate(False)['reason'], 'missing_takeover')
+        self.assertEqual(self.evaluate()['target'], 'in_progress')
+        self.step('in_progress')
+        self.assertEqual(self.evaluate()['target'], 'done')
+        self.assertEqual(self.evaluate(False)['reason'], 'delivered_stalled')
+        self.record['verified'] = False
+        self.assertEqual(self.evaluate(False)['reason'], 'interrupted')
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_human_and_independent_gates(self):
+        for field, value in [('independent', True), ('automatic', False), ('risk', 'high'),
+                             ('human_stop', True), ('gates_passed', False)]:
+            with patch.dict(self.record, {field: value}):
+                self.assertEqual(self.evaluate()['target'], 'in_review')
+        self.record['scope'] = 'proposal'
+        self.assertEqual(self.evaluate()['review_for'], 'implementation')
+
+    def test_explicit_decision_and_limited_rework(self):
+        self.step('in_review')
+        d = dict(member=uid(), actor_type='member', comment_id=uid(), artifact='sample',
+                 version='v3', current=True, action='implement', scope='new')
+        self.record.update(decision=d, decider=d['member'], scope='proposal',
+                           review_for='implementation', returns=0)
+        self.assertEqual(self.evaluate()['scope'], 'new')
+        for field, value in [('member', uid()), ('actor_type', 'agent'), ('artifact', 'old'),
+                             ('version', 'v2'), ('action', 'question'), ('action', 'timeout'),
+                             ('action', 'accept'), ('current', False)]:
+            with patch.dict(d, {field: value}):
+                self.assertIsNone(self.evaluate()['target'])
+        d['action'] = 'revise'
+        self.assertIsNone(self.evaluate()['target'])
+        d['reason'] = '补合成边界'
+        self.assertEqual(self.evaluate()['scope'], 'proposal')
+        self.assertEqual(self.evaluate()['returns'], 1)
+        self.record['returns'] = 2
+        self.assertEqual(self.evaluate()['reason'], 'review_limit')
+        self.record['review_for'] = 'acceptance'
+        d['action'] = 'accept'
+        self.assertIsNone(self.evaluate()['target'])
+        self.record['scope'] = 'implement'
+        self.assertEqual(self.evaluate()['target'], 'done')
+        self.record['gates_passed'] = False
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_one_recovery_and_deadline(self):
+        self.step('blocked')
+        wait = dict(stage='todo', source=uid(), version='v3', kind='dependency', entries=1,
+                    owner=self.lead, missing='report', evidence='receipt', condition='ok',
+                    expires=50, on_expiry='diagnose')
+        event = dict(source=wait['source'], version='v3', condition='ok', evidence='receipt',
+                     kind='dependency', current=True, state='done', delivered=True, cancelled=False)
+        self.record.update(wait=wait, event=event)
+        self.assertEqual(self.evaluate()['target'], 'in_progress')
+        self.assertEqual(self.evaluate(False)['reason'], 'missed_resume')
+        self.assertEqual(self.evaluate(now=50)['reason'], 'expired')
+        for field, value in [('cancelled', True), ('current', False), ('timeout', True),
+                             ('state', 'cancelled'), ('state', 'removed'), ('delivered', False),
+                             ('version', 'old'), ('source', uid()), ('evidence', 'wrong')]:
+            with patch.dict(event, {field: value}):
+                self.assertIsNone(self.evaluate()['target'])
+        wait.update(stage='in_review', kind='once')
+        event['kind'] = 'once'
+        self.assertEqual(self.evaluate()['target'], 'in_review')
+        wait['entries'] = 2
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_wait_must_not_bypass_review(self):
+        self.step('in_review')
+        self.record['wait'] = dict(stage='in_progress', source='s', version='v3', kind='once',
+                                   entries=1, owner=self.lead, missing='input', evidence='ref',
+                                   condition='ok', expires=50, on_expiry='diagnose')
+        self.record['event'] = dict(source='s', version='v3', kind='once', current=True,
+                                    condition='ok', evidence='ref', delivered=True, cancelled=False)
+        self.assertIsNone(self.evaluate()['target'])
+        self.step('todo')
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_expired_native_wait_is_visible(self):
+        self.step('blocked')
+        self.record['wait'] = dict(stage='in_progress', source='s', version='v3', kind='once',
+                                   entries=1, owner=self.lead, missing='input', evidence='ref',
+                                   condition='ok', expires=50, on_expiry='diagnose')
+        self.assertEqual(self.evaluate(False, now=51, wakes=[{'enabled': True}])['reason'], 'expired')
+        self.record['wait']['kind'] = 'dependency'
+        self.card['blocked_count'] = 1
+        self.assertEqual(self.evaluate(False, now=51)['reason'], 'expired')
+
+    def test_terminal_and_stale(self):
+        for status in ('backlog', 'done', 'cancelled'):
+            self.step(status)
+            self.assertEqual(self.evaluate()['reason'], 'stop')
+        self.step('in_progress')
+        for field, value in [('assignee_id', uid()), ('project_id', uid()), ('revision', 9),
+                             ('workspace_id', uid()), ('blocked_count', 1)]:
+            with patch.dict(self.card, {field: value}):
+                self.assertIsNone(self.evaluate()['target'])
+        self.record['authorized'] = False
+        self.assertIsNone(self.evaluate()['target'])
+
+    def test_no_competing_entry(self):
+        for status in ('running', 'queued', 'dispatched', 'retrying', 'waiting_local_directory'):
+            other = dict(self.run, id=uid(), agent_id=uid(), status=status)
+            self.assertEqual(self.evaluate(extra=[other])['reason'], 'stale_run')
+            self.assertEqual(self.evaluate(False, extra=[other])['reason'], 'occupied')
+        self.assertEqual(self.evaluate(wakes=[{'enabled': True}])['reason'], 'waiting')
+        self.record['retry_pending'] = True
+        self.assertEqual(self.evaluate(False)['reason'], 'waiting')
+
+    def test_lost_response_retry_and_restart(self):
+        failed = dict(self.run, status='failed')
+        receipt = dict(key=uid(), version='v3', run_id=failed['id'], result='not_applied',
+                       platform_retry=False, transient=True, attempt=1, failed_at=100)
+        self.record['receipt'] = receipt
+        def check(now):
+            return self.evaluate(False, now=now, extra=[failed])
+        for attempt, due in [(1, 1000), (2, 3700)]:
+            receipt['attempt'] = attempt
+            self.assertEqual(check(due - 1)['reason'], 'backoff')
+            self.assertEqual(check(due)['reason'], 'retry_requires_atomic_dispatch')
+            self.assertIsNone(check(due)['target'])
+        receipt['attempt'] = 3
+        self.assertEqual(check(4000)['reason'], 'exhausted')
+        receipt['result'] = 'unknown'
+        self.assertEqual(check(4000)['reason'], 'failed_unconfirmed')
+        receipt['run_id'] = uid()
+        self.assertEqual(check(5000)['reason'], 'receipt_conflict')
+
+    def test_reconcile_exact_original_after_lost_response(self):
+        self.record['intent'] = dict(key='op-7', version='v3', prepared_at=1)
+        original = dict(self.run, status='completed', created_at='2026-01-01T01:00:00Z',
+                        handoff_note='op-7', kind='direct', attempt=1, attribution=dict(
+                            precise=True, evidence=dict(kind='issue_assignment', ref_id=self.card['id'])))
+        retry = dict(original, id=uid(), retry_of_task_id=original['id'])
+        recovered = self.evaluate(False, extra=[retry, original])
+        self.assertEqual(recovered['run_id'], original['id'])
+        self.assertEqual(self.evaluate(False, extra=[retry])['reason'], 'receipt_unconfirmed')
+        other = dict(original, id=uid())
+        self.assertEqual(self.evaluate(False, extra=[other, original])['reason'], 'receipt_conflict')
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / 'receipts.db'
+            def poll(run):
+                result = self.evaluate(False, extra=[run])
+                return changed(db, 'w', 'p', [(self.card, result)])
+            self.assertEqual(poll(original)[0]['run_id'], original['id'])
+            self.assertEqual(poll(original), [])
+            self.assertEqual(poll(other)[0]['reason'], 'receipt_conflict')
+
+    def test_two_observers_report_once(self):
+        with TemporaryDirectory() as folder:
+            db = Path(folder) / 'seen.db'
+            def poll(_):
+                return changed(db, 'w', 'p', [(self.card, outcome('interrupted'))])
+            with ThreadPoolExecutor(2) as pool:
+                self.assertEqual(sum(map(len, pool.map(poll, range(2)))), 1)
+            self.assertEqual(poll(0), [])
+            changed(db, 'w', 'p', [])
+            self.assertEqual(len(poll(0)), 1)
+
+
+class Cloud:
+    """仅支持本次用到的 CLI 形状。未声明写操作一律导致测试失败。"""
+    def __init__(self):
+        self.workspace, self.agent, self.runtime, self.daemon, self.skill = [uid() for _ in range(5)]
+        self.order = [uid() for _ in range(6)]
+        self.pid = self.order[0]
+        self.writes, self.cards, self.runs, self.wakes = [], [], [], []
+        self.migrate = False
+        self.old = self.flow(definition(1), self.order[:])
+        self.flows = [self.old]
+        self.projects = [dict(id=pid, workspace_id=self.workspace, lead_id=self.agent,
+                              lead_type='agent', workflow_id=self.old['id'], visibility='private',
+                              description='合成') for pid in self.order]
+        self.role = dict(id=self.agent, workspace_id=self.workspace, visibility='private',
+                         permission_mode='private', max_concurrent_tasks=1, runtime_id=self.runtime,
+                         runtime_mode='local', runtime_bound=True, instructions='沿用项目环境',
+                         description='[workbench agent key: project-maintainer version: 1]',
+                         status='idle', skills=[dict(id=self.skill, name='feipi-multica-operations', enabled=True)])
+        self.resources = [dict(id=uid(), project_id=self.pid, workspace_id=self.workspace,
+                          resource_type='local_directory', resource_ref=dict(
+                              execution_mode='in_place', daemon_id=self.daemon, local_path='/synthetic/repo'))]
+
+    def flow(self, data, refs):
+        return dict(id=uid(), workspace_id=self.workspace, name=data['name'], is_default=False,
+                    description=f'{data["description"]}\n\n[workbench workflow version: {data["version"]}]\n'
+                                + workflow_marker(data), steps=data['steps'], project_ids=refs)
+
+    def __call__(self, *args, output=True):
+        return deepcopy(self.call(*args))
+
+    def call(self, *args):
+        verb = args[:2]
+        if verb == ('project', 'list'):
+            return [] if '--archived' in args else self.projects
+        if verb == ('project', 'get'):
+            return next(p for p in self.projects if p['id'] == args[2])
+        if verb == ('project', 'resource'):
+            return self.resources
+        if verb == ('agent', 'list'):
+            return [self.role]
+        if verb == ('agent', 'get'):
+            return self.role
+        if verb == ('runtime', 'list'):
+            return [dict(id=self.runtime, workspace_id=self.workspace, daemon_id=self.daemon, provider='codex',
+                         status='online', max_concurrent_tasks=8)]
+        if verb == ('skill', 'list'):
+            return [dict(id=self.skill, workspace_id=self.workspace, name='feipi-multica-operations')]
+        if verb == ('squad', 'list'):
+            return []
+        if verb == ('autopilot', 'list'):
+            return dict(total=0, autopilots=[])
+        if verb == ('issue', 'list'):
+            return dict(issues=self.cards, total=len(self.cards), has_more=False)
+        if verb == ('issue', 'runs'):
+            return self.runs
+        if verb == ('issue', 'wakeup'):
+            return self.wakes
+        if verb == ('workflow', 'list'):
+            return self.flows
+        if verb == ('workflow', 'get'):
+            return next(f for f in self.flows if f['id'] == args[2])
+        if verb == ('workflow', 'create'):
+            flow = self.flow(definition(), [])
+            flow['steps'] = json.loads(Path(args[args.index('--steps-file') + 1]).read_text())
+            flow['description'] = args[args.index('--description') + 1]
+            self.flows.append(flow)
+            self.writes.append('publish')
+            return flow
+        if args[:3] == ('project', 'workflow', 'get'):
+            p = next(p for p in self.projects if p['id'] == args[3])
+            return dict(project_id=p['id'], uses_default=False,
+                        workflow=self.call('workflow', 'get', p['workflow_id']))
+        if args[:3] == ('project', 'workflow', 'set'):
+            if '--dry-run' in args:
+                return dict(dry_run=True, plan=dict(affected_issues=int(self.migrate), required=[],
+                            total_issues=len(self.cards), unchanged=[dict(issue_count=len(self.cards))]))
+            p = next(p for p in self.projects if p['id'] == args[3])
+            self.call('workflow', 'get', p['workflow_id'])['project_ids'].remove(p['id'])
+            p['workflow_id'] = args[4]
+            self.call('workflow', 'get', args[4])['project_ids'].append(p['id'])
+            self.writes.append(args[4])
+            return
+        raise AssertionError(args)
+
+
+class Release(unittest.TestCase):
+    def setUp(self):
+        self.cloud = Cloud()
+
+    def approval(self, plan):
+        c = self.cloud
+        return dict(expected=plan['expected'], workspace=c.workspace, project=c.pid, action=plan['action'],
+                    review=dict(reviewer='independent', head='head', passed=True, evidence='review'),
+                    operator='release', main='merge', candidate='head', pilot=c.order[0],
+                    ci=dict(head='head', passed=True, evidence='checks'), projects=c.order, accepted={})
+
+    def apply(self, rollback=False, **options):
+        c = self.cloud
+        plan = preview(c, c.pid, rollback)
+        return execute(c, plan, dict(self.approval(plan), **options))
+
+    def test_entry_and_v1_retained(self):
+        cmd = [str(ROOT / 'workbench'), 'multica', 'maintenance', 'preview']
+        flow = json.loads(subprocess.check_output(cmd))
+        self.assertEqual([s['status_key'] for s in flow['steps']], STATES)
+        self.assertNotEqual(flow['key'], definition(1)['key'])
+        self.assertEqual([s['handler'] for s in flow['steps'] if 'handler' in s], [{'type': 'project_lead'}])
+        self.assertIn('原卡', flow['steps'][1]['instructions'])
+        for bad in [{'handler': {'type': 'agent', 'id': uid()}}, {'route_by_instructions': True},
+                    {'next_status_key': 'done'}, {'instructions': '越权'}]:
+            modified = deepcopy(self.cloud.old)
+            modified['steps'][3].update(bad)
+            with self.assertRaises(CommandError):
+                validate_flow(modified, definition(1))
+
+    def test_admin_receipt_is_json(self):
+        def admin(**kwargs):
+            print('选择工作区')
+            return self.cloud
+
+        out, err = StringIO(), StringIO()
+        args = SimpleNamespace(operation='plan', project=self.cloud.pid, rollback=False)
+        with patch('lib.maintenance.in_task_context', return_value=False), \
+                patch('lib.maintenance.Multica', admin), redirect_stdout(out), redirect_stderr(err):
+            self.assertEqual(maintenance(args), 0)
+        self.assertEqual(json.loads(out.getvalue())['action'], 'publish')
+        self.assertIn('选择工作区', err.getvalue())
+
+    def test_later_main_keeps_original_switch_and_rollback(self):
+        merge, head, tip = '1' * 40, '2' * 40, '3' * 40
+        replies = {('remote', 'get-url', 'origin'): 'https://github.com/iampkuhz/feipi-agent-kit',
+                   ('rev-parse', 'HEAD'): merge, ('status', '--porcelain'): '',
+                   ('rev-parse', merge + '^2'): head, ('merge-base', merge, tip): merge,
+                   ('ls-remote', 'origin', 'refs/heads/main'): tip + ' refs/heads/main'}
+
+        def git(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=replies[tuple(cmd[3:])])
+
+        approval = dict(main=merge, candidate=head, operator='operator',
+                        recheck=dict(tip=tip, merge=merge, passed=True, reviewer='audit', evidence='report'))
+        with patch('lib.maintenance_release.subprocess.run', git):
+            for action in ['switch', 'rollback']:
+                verify_checkout(dict(approval, action=action))
+            for key, value in [('passed', False), ('tip', '4' * 40), ('merge', tip), ('reviewer', 'operator')]:
+                with patch.dict(approval['recheck'], {key: value}), self.assertRaises(CommandError):
+                    verify_checkout(approval)
+            replies[('merge-base', merge, tip)] = '4' * 40
+            with self.assertRaises(CommandError):
+                verify_checkout(approval)
+
+    def test_publish_switch_rollback(self):
+        c = self.cloud
+        original = deepcopy(c.old)
+        self.assertEqual(preview(c, c.pid)['action'], 'publish')
+        self.assertEqual(c.writes, [])
+        self.apply()
+        self.assertEqual(c.old, original)
+        self.assertEqual(c.flows[1]['project_ids'], [])
+        receipt = self.apply()
+        self.assertEqual(c.flows[1]['project_ids'], [c.pid])
+        self.assertEqual(preview(c, c.pid)['action'], 'unchanged')
+        self.apply(True, switch_receipt=receipt, side_effects_checked=True)
+        self.assertEqual(set(c.old['project_ids']), set(c.order))
+        self.assertEqual(c.flows[1]['project_ids'], [])
+        self.assertEqual(c.writes, ['publish', c.flows[1]['id'], c.old['id']])
+
+    def test_reject_drift_and_wrong_target(self):
+        c = self.cloud
+        plan = preview(c, c.pid)
+        for field, value in [('max_concurrent_tasks', 2), ('permission_mode', 'public'),
+                             ('description', f'[workbench agent key: project-maintainer-{uid()} version: 1]'),
+                             ('status', 'working'), ('skills', [])]:
+            with patch.dict(c.role, {field: value}), self.assertRaises(CommandError):
+                preview(c, c.pid)
+        with patch.dict(c.resources[0], project_id=uid()), self.assertRaises(CommandError):
+            preview(c, c.pid)
+        with patch.dict(c.role, instructions='变更'), self.assertRaises(CommandError):
+            execute(c, plan, self.approval(plan))
+        with self.assertRaises(CommandError):
+            self.apply(review=dict(reviewer='release'))
+        self.assertEqual(c.writes, [])
+
+    def test_drift_after_native_preview(self):
+        c = self.cloud
+        self.apply()
+        plan = preview(c, c.pid)
+        original = c.call
+
+        def drift(*args):
+            result = original(*args)
+            if '--dry-run' in args:
+                c.projects[0]['lead_id'] = uid()
+            return result
+
+        with patch.object(c, 'call', drift), self.assertRaises(CommandError):
+            execute(c, plan, self.approval(plan))
+        self.assertEqual(c.writes, ['publish'])
+
+    def test_empty_migration_and_guarded_rollback(self):
+        c = self.cloud
+        self.apply()
+        c.migrate = True
+        with self.assertRaises(CommandError):
+            self.apply()
+        c.migrate = False
+        receipt = self.apply()
+        c.resources[0]['resource_ref']['local_path'] = '/other/repo'
+        with self.assertRaises(CommandError):
+            self.apply(True, switch_receipt=receipt, side_effects_checked=True)
+        self.assertEqual(len(c.writes), 2)
+
+    def test_pilot_before_every_other_project(self):
+        c = self.cloud
+        self.apply()
+        pilot = c.pid
+        c.pid = c.order[1]
+        c.resources[0]['project_id'] = c.pid
+        with self.assertRaises(CommandError):
+            self.apply()
+        c.pid = pilot
+        c.resources[0]['project_id'] = c.pid
+        self.apply()
+        c.pid = c.order[1]
+        c.resources[0]['project_id'] = c.pid
+        plan = preview(c, c.pid)
+        approval = self.approval(plan)
+        states = dict(proposal='in_review', external='blocked', cancel='cancelled', stale='blocked',
+                      isolation='backlog', rollback='in_review', **{'return': 'in_review'})
+        counts = dict(retry=2, duplicate=0, stale=0, cancel=0, isolation=0, rollback=0)
+        evidence = dict(environment='offline', spec=plan['before']['spec'], project=pilot, candidate='head',
+                        workflow=c.flows[1]['id'], unchanged=True, passed=True, evidence={
+                            case: dict(issue=uid(), owner=c.agent, expected_owner=c.agent,
+                                       actual=states.get(case, 'done'), expected=states.get(case, 'done'),
+                                       expected_runs=counts.get(case, 1),
+                                       runs=[uid() for _ in range(counts.get(case, 1))],
+                                       artifact='report') for case in CASES})
+        for case, origin in [('feedback', 'proposal'), ('return', 'proposal'),
+                             ('resume', 'external'), ('stale', 'external'), ('duplicate', 'delivery')]:
+            evidence['evidence'][case]['issue'] = evidence['evidence'][origin]['issue']
+        approval['accepted'][pilot] = evidence
+        with self.assertRaises(CommandError):
+            gate(plan, approval)
+        evidence['environment'] = 'cloud'
+        evidence['evidence']['delivery']['expected_runs'] = 2
+        with self.assertRaises(CommandError):
+            gate(plan, approval)
+        evidence['evidence']['delivery']['expected_runs'] = 1
+        for case, row in evidence['evidence'].items():
+            wrong = 'done' if row['expected'] != 'done' else 'cancelled'
+            with self.subTest(case=case, field='state'), patch.dict(row, actual=wrong, expected=wrong):
+                with self.assertRaises(CommandError):
+                    gate(plan, approval)
+            with self.subTest(case=case, field='count'), patch.dict(
+                    row, runs=[*row['runs'], uid()], expected_runs=row['expected_runs'] + 1):
+                with self.assertRaises(CommandError):
+                    gate(plan, approval)
+        for case in ['feedback', 'return', 'duplicate', 'resume', 'stale']:
+            with self.subTest(mismatched=case), patch.dict(evidence['evidence'][case], issue=uid()):
+                with self.assertRaises(CommandError):
+                    gate(plan, approval)
+        with patch.dict(approval, projects=[*c.order[:4], uid(), uid()]), self.assertRaises(CommandError):
+            gate(plan, approval)
+        with patch.dict(approval, projects=[*c.order[:4], *reversed(c.order[4:])]), self.assertRaises(CommandError):
+            gate(plan, approval)
+        with patch.dict(evidence['evidence']['resume'], runs=evidence['evidence']['external']['runs']):
+            with self.assertRaises(CommandError):
+                gate(plan, approval)
+        execute(c, plan, approval)
+        self.assertEqual(c.flows[1]['project_ids'], c.order[:2])
+
+    def test_existing_release_does_not_accept_another_manifest(self):
+        c = self.cloud
+        self.apply()
+        plan = preview(c, c.pid)
+        approval = self.approval(plan)
+        approval['candidate'] = approval['review']['head'] = approval['ci']['head'] = 'new'
+        with self.assertRaises(CommandError):
+            execute(c, plan, approval)
+        self.assertEqual(c.writes, ['publish'])
+
+    def test_scan_refuses_v1_and_never_dispatches(self):
+        c = self.cloud
+        with TemporaryDirectory() as tmp:
+            db = Path(tmp) / 'ledger.db'
+            with self.assertRaises(CommandError):
+                scan(c, c.pid, {}, db, 1)
+            self.assertFalse(db.exists())
+            self.apply()
+            self.apply()
+            c.cards = [dict(id=uid(), workspace_id=c.workspace, project_id=c.pid, assignee_id=c.agent,
+                            assignee_type='agent', revision=1, blocked_count=0, status=s)
+                       for s in ['todo', 'in_review']]
+            self.assertEqual(scan(c, c.pid, {}, db, 1)['changes'][0]['reason'], 'missing_takeover')
+            self.assertEqual(scan(c, c.pid, {}, db, 2)['changes'], [])
+            self.assertEqual(len(c.writes), 2)
+            c.cards[0]['status'] = 'backlog'
+            with self.assertRaises(CommandError):
+                scan(c, c.pid, {}, db, 3)
+
+
+if __name__ == '__main__':
+    unittest.main()

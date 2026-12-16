@@ -1,5 +1,9 @@
 # Multica 工作区配置
 
+## 项目维护 v2
+
+用 `./workbench multica maintenance preview` 离线核查角色与流程。v2 由独立 Workflow 的 Todo 向当前项目负责人提供执行指令。v1 和既有 Agent、Skill、调度保持原样。按[项目维护 v2 操作与验收](maintenance/maintenance-v2.md)核对单项目预览、异常、分批发布和回退。
+
 ## 跨项目受理需求
 
 在 Chat 选 **Multica Requirements Manager**（需求管理员）。可在输入框的「+」指定项目，或直接写项目全名、项目链接或工单编号。开场提示只填入草稿，可以编辑后再发。

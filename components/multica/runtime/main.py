@@ -9,6 +9,7 @@ from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agen
 from lib.bindings import declarations
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
+from lib.maintenance import add_commands, maintenance
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
 from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
@@ -135,6 +136,7 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
     publication = apply.add_mutually_exclusive_group()
+    add_commands(actions)
     publication.add_argument('--sync-runtime-skills', action='store_true',
                              help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
     publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
@@ -149,6 +151,8 @@ def main():
     if args.action == 'projects' and args.prepare and len(args.names) != 1:
         project.error('--prepare 需要一个项目全名或 ID')
     try:
+        if args.action == 'maintenance':
+            return maintenance(args)
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
         squad = squad_config(roles)
