@@ -16,7 +16,7 @@ from lib.cli import CommandError
 from lib.maintenance import scan
 from lib.maintenance_recovery import binding, changed, evaluate, outcome
 from lib.maintenance_release import (CASES, STATES, definition, execute, gate, preview,
-                                     validate_flow)
+                                     validate_flow, verify_checkout)
 from lib.workflow import workflow_marker
 
 
@@ -320,6 +320,28 @@ class Release(unittest.TestCase):
             modified['steps'][3].update(bad)
             with self.assertRaises(CommandError):
                 validate_flow(modified, definition(1))
+
+    def test_later_main_keeps_original_switch_and_rollback(self):
+        merge, head, tip = '1' * 40, '2' * 40, '3' * 40
+        replies = {('remote', 'get-url', 'origin'): 'https://github.com/iampkuhz/feipi-agent-kit',
+                   ('rev-parse', 'HEAD'): merge, ('status', '--porcelain'): '',
+                   ('rev-parse', merge + '^2'): head, ('merge-base', merge, tip): merge,
+                   ('ls-remote', 'origin', 'refs/heads/main'): tip + ' refs/heads/main'}
+
+        def git(cmd, **kwargs):
+            return subprocess.CompletedProcess(cmd, 0, stdout=replies[tuple(cmd[3:])])
+
+        approval = dict(main=merge, candidate=head, operator='operator',
+                        recheck=dict(tip=tip, merge=merge, passed=True, reviewer='audit', evidence='report'))
+        with patch('lib.maintenance_release.subprocess.run', git):
+            for action in ['switch', 'rollback']:
+                verify_checkout(dict(approval, action=action))
+            for key, value in [('passed', False), ('tip', '4' * 40), ('merge', tip), ('reviewer', 'operator')]:
+                with patch.dict(approval['recheck'], {key: value}), self.assertRaises(CommandError):
+                    verify_checkout(approval)
+            replies[('merge-base', merge, tip)] = '4' * 40
+            with self.assertRaises(CommandError):
+                verify_checkout(approval)
 
     def test_publish_switch_rollback(self):
         c = self.cloud

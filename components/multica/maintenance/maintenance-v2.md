@@ -39,7 +39,7 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
 
 ### 发布记录
 
-记录由负责发布的管理员根据原始凭证填写。工具核对声明、Git 来源、当前远端 main、第二父提交、前态和记录间的关系。CI、复核人身份和线上证据由独立席对原系统验证，JSON 不能替代验证。每次按相同顺序给出已授权的六个项目 UUID，试点排第一。首次发布在独立流程描述中保存工作区、试点、有序项目清单、候选和声明的 SHA-256 指纹，后续切换与回退必须匹配。发生变化即停批，重新独立审查，不覆盖旧定义。早期项目回执缺失或不符即停止。示意字段中的占位符须替换为实际值。
+记录由负责发布的管理员根据原始凭证填写。工具核对声明、Git 来源、当前远端 main、第二父提交、前态和记录间的关系。CI、复核人身份和线上证据由独立席对原系统验证，JSON 不能替代验证。每次按相同顺序给出已授权的六个项目 UUID，试点排第一。首次发布在独立流程描述中保存工作区、试点、有序项目清单、候选、原合并和声明的 SHA-256 指纹，后续切换与回退必须匹配。发生变化即停批，重新独立审查，不覆盖旧定义。早期项目回执缺失或不符即停止。示意字段中的占位符须替换为实际值。
 
 ```json
 {
@@ -51,6 +51,8 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
   "accepted": {}
 }
 ```
+
+发布与回退均从已验原合并提交的干净副本执行。若之后 main 前进，先用 `git fetch origin main` 取回最新提交，保留原来的 `candidate` 和 `main`。独立复核新增差异、部署状态及本次动作后，在记录中追加 `recheck`，包含最新 `tip`、原合并 `merge`、独立 `reviewer`、明确通过的 `passed` 和 `evidence`。工具再次核实最新远端和原合并的祖先关系。历史改写或复核与当前主干不符时停批。
 
 回退另填 `switch_receipt` 为当时的完整成功回执，`side_effects_checked` 为已实际核实的布尔值。推广时 `accepted` 以先前已切换的项目 UUID 为键。每个项目填 `environment=cloud`、`candidate`、`spec`（预览的 before.spec）、`project`、`workflow`（v2 UUID）、`unchanged`（未涉及对象一致）、`passed` 和 `evidence`。每个场景保留 `issue`、`expected` 和 `actual` 状态、`expected_owner` 和 `owner`、`expected_runs`、去重前的 `runs` ID 列表与 `artifact` 证据位置。最后一个项目也须归档同样的验收记录。
 

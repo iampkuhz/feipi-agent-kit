@@ -43,7 +43,7 @@ def definition(version=2):
 
 def manifest(approval, state):
     return fingerprint([state['workspace'], approval['pilot'], approval['projects'],
-                        approval['candidate'], state['spec']])
+                        approval['candidate'], approval['main'], state['spec']])
 
 
 def pinned(spec, pin):
@@ -213,9 +213,20 @@ def verify_checkout(approval):
             and git('remote', 'get-url', 'origin').removesuffix('.git') in {
                 'https://github.com/iampkuhz/feipi-agent-kit', 'git@github.com:iampkuhz/feipi-agent-kit'}
             and git('rev-parse', 'HEAD') == main and not git('status', '--porcelain')
-            and git('rev-parse', main + '^2') == candidate
-            and git('ls-remote', 'origin', 'refs/heads/main').split() == [main, 'refs/heads/main'],
-            '主干、工作树或已验候选不符，重新核对交付依据')
+            and git('rev-parse', main + '^2') == candidate,
+            '原发布工作树或已验候选不符，重新核对交付依据')
+    remote = git('ls-remote', 'origin', 'refs/heads/main').split()
+    require(len(remote) == 2 and remote[1] == 'refs/heads/main' and re.fullmatch('[0-9a-f]{40}', remote[0]),
+            '无法核对远端主干')
+    tip = remote[0]
+    if tip != main:
+        # 继续从原已验合并提交执行，避免把后来合入的代码静默带入当前批次。
+        check = approval.get('recheck') or {}
+        require(check.get('tip') == tip and check.get('merge') == main
+                and check.get('passed') is True and check.get('evidence')
+                and check.get('reviewer') and check['reviewer'] != approval['operator']
+                and git('merge-base', main, tip) == main,
+                '远端主干已变化，须取回最新提交、核实原合并仍在历史中并独立复验')
 
 
 def gate(plan, approval):
