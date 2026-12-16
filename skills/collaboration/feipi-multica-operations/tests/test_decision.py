@@ -45,6 +45,39 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(dict(self.row, status='done'))
 
+    def test_approval_cannot_be_hidden_by_status_or_accepted_flag(self):
+        self.row.update(result='delivered', status='done', artifact='v3-example', decider='reader')
+        self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        auto = report(self.row)
+        self.assertIn('已验收', auto)
+        self.row['origins'].append(origin('review'))
+        self.assertTrue(authority(self.row)['human_stop'])
+        for call in (lambda: report(self.row), lambda: verify(self.row, auto)):
+            with self.assertRaisesRegex(ValueError, '核实'):
+                call()
+        decision = dict(action='accept', version='v3', actor_type='member', member='reader',
+                        comment_id='choice', current=True, artifact='v3-example')
+        self.row['origins'].append(origin('accept', ref='choice'))
+        self.row['decision'] = decision
+        self.assertIn('已验收', report(self.row))
+        for field, value in [('action', 'revise'), ('version', 'old'), ('member', 'other'),
+                             ('comment_id', 'old'), ('artifact', 'older'), ('current', False)]:
+            with self.subTest(field=field), self.assertRaises(ValueError):
+                report(dict(self.row, decision={**decision, field: value}))
+
+    def test_independent_gate_and_general_wording(self):
+        self.assertNotIn('试点', report(self.row))
+        self.assertNotIn('独立定义', report(self.row))
+        self.row.update(independent=True, status='done', result='delivered')
+        self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        with self.assertRaises(ValueError):
+            report(self.row)
+        self.row.update(operator='executor', artifact='a')
+        self.row['observed']['review'] = dict(reviewer='other', passed=True, evidence='checks',
+                                              artifact='a', version='v3')
+        self.assertIn('无需用户操作', report(self.row))
+        self.assertFalse(authority(self.row)['human_stop'])
+
     def test_recovery_and_decision(self):
         self.row['result'] = self.row['observed']['stage'] = 'recovered'
         with self.assertRaises(ValueError):

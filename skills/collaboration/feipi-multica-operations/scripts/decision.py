@@ -34,6 +34,25 @@ def authority(record):
                 prerequisite=wait['ref'] if wait else None)
 
 
+def decided(record, action):
+    decision = record.get('decision') or {}
+    origin = source(record, action, 'implement' if action == 'implement' else record.get('scope'))
+    return bool(origin and decision.get('action') == action and decision.get('current') is True
+                and decision.get('version') == record.get('version')
+                and decision.get('actor_type') == 'member' and text(record.get('decider'))
+                and decision.get('member') == record['decider']
+                and decision.get('comment_id') == origin['ref']
+                and text(record.get('artifact')) and decision.get('artifact') == record['artifact'])
+
+
+def independent_passed(record, review):
+    return bool(review and review.get('passed') is True and text(review.get('evidence'))
+                and text(record.get('operator')) and text(review.get('reviewer'))
+                and review['reviewer'] != record['operator']
+                and text(record.get('artifact')) and review.get('artifact') == record['artifact']
+                and review.get('version') == record.get('version'))
+
+
 def label(value):
     if not text(value) or len(value) > 40 or re.search(r'[\r\n\[\]<>@*\x60]|mention://', value):
         raise ValueError('须用短且脱敏的角色或决定名称')
@@ -42,9 +61,9 @@ def label(value):
 
 # 状态和影响使用枚举，避免把计划写成已经上线的结论。
 RESULTS = {
-    'unpublished': ('线上未发布，试点尚未开始', '核对发布权限并发布独立定义'),
-    'unbound': ('定义已发布，试点尚未关联', '核对试点关联与零迁移预览'),
-    'unverified': ('试点已关联，线上验收未完成', '完成合成任务并核对回执'),
+    'unpublished': ('线上未发布，相关变更尚未生效', '核对发布条件并继续交付'),
+    'unbound': ('已发布，目标尚未关联', '核对目标关联与影响范围'),
+    'unverified': ('线上验收未完成', '核对验收结果和回执'),
     'unknown': ('执行结果未确认，已停止重发', '核对原操作和实际副作用'),
     'recovered': ('已查回原操作，未重复执行', '按原卡已授权范围继续'),
     'decision': ('当前阶段需明确决定，后续动作暂停', '核对原卡决定后续接'),
@@ -67,13 +86,22 @@ def report(record):
         raise ValueError('摘要与实测阶段不符')
     if result == 'recovered' and (not text(observed.get('receipt')) or observed.get('replayed') is not False):
         raise ValueError('未核实原回执')
-    if result == 'delivered' and observed.get('accepted') is not True:
-        raise ValueError('交付验收缺失')
+    auth = authority(record)
+    if result == 'delivered':
+        if auth['human_stop'] and not decided(record, 'accept'):
+            raise ValueError('实测完成与人工停点冲突，须核实本版本有权人的验收决定')
+        if record.get('independent') is True and not independent_passed(record, observed.get('review')):
+            raise ValueError('须核实独立复核结果，不向用户转派')
+        if (observed.get('accepted') is not True or not auth['authorized']
+                or auth['prerequisite'] or record.get('remaining')):
+            raise ValueError('须核实授权、未完成阶段或验收证据')
+    elif auth['human_stop'] and not decided(record, 'accept') and result == 'recovered':
+        raise ValueError('查回执行不能解除人工停点，须核实决定')
     impact, action = RESULTS[result]
     ask = '无需用户操作'
     if result == 'decision':
         reason = source(record, 'review', kinds=('user', 'rule'))
-        if not reason or actual not in ('in_review', 'blocked'):
+        if not reason or decided(record, 'accept') or actual not in ('in_review', 'blocked'):
             raise ValueError('缺少本版本、本动作的原始审批依据')
         ask = '需用户决定是否' + label(reason.get('question')) + '，依据 ' + label(reason['ref'])
     elif record.get('request') or record.get('question'):

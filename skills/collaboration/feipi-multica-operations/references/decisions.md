@@ -18,3 +18,5 @@ python3 scripts/decision.py verify "$record" --body "$summary"
 ```
 
 unpublished 表示尚未发布，unbound 表示待平台关联，unverified 表示未验完，unknown 表示执行结果不明。recovered 须附原 receipt 及 replayed=false，delivered 须附 accepted=true。decision 须有本阶段原始 review 依据，question 填具体动作。首屏检查通过后再按渠道补必要信息及原生引用。其他状态沿进展模板逐项核对，独立复核、状态路由及实际提交按项目规则执行。
+
+当 delivered 仍有有效 review 时，done 和 accepted 不能代替决定。核实当版 artifact、decider 与 decision 的 member、actor_type=member、comment_id、action=accept、version、artifact、current=true，原始 accept 的 ref 须对应这一决定。独立门禁另设 independent=true，observed.review 须有与 operator 不同的 reviewer、对应 artifact 和 version、passed=true 及 evidence。冲突时先报异常并回到原系统核实，不声称完成或索取无依据的人工审批。remaining 有后续阶段时不能报整单完成。
