@@ -139,6 +139,8 @@ class Recovery(unittest.TestCase):
         self.record['origins'].append(self.origin('review'))
         self.assertIsNone(self.evaluate()['target'])
         self.record['origins'].pop()
+        old = dict(enabled=False, instruction='项目维护 v2 自动检查 旧登记')
+        self.assertEqual(self.evaluate(wakes=[old])['reason'], 'stale_check')
         self.record['check_source'] = 'job-1'
         self.assertIsNone(self.evaluate()['target'])
         event = dict(current=True, passed=True, timeout=False, version='v3', artifact='sample',

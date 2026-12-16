@@ -198,6 +198,10 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
     if status == 'in_review':
         if not trusted or wait:
             return outcome('await_decision')
+        if (any('项目维护 v2 自动检查 ' in (w.get('instruction') or '') for w in wakes)
+                and not (record.get('review_for') == 'checks' and record.get('check_source')
+                         and record.get('event'))):
+            return outcome('stale_check')
         result = review(record, now)
     elif trusted and (status == 'blocked' or wait):
         if status != 'blocked' and (wait.get('stage') != status or wait.get('kind') != 'dependency'):

@@ -47,6 +47,12 @@ def advance(client, checkpoint, now, scope, write=update):
     decision = evaluate(card, lead, active, wakes, record, now, run)
     target = decision.get('target')
     source = record.get('check_source')
+    # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
+    registered = any('项目维护 v2 自动检查 ' in (w.get('instruction') or '') for w in wakes)
+    if card['status'] == 'in_review' and (registered or record.get('review_for') == 'checks'):
+        require(record.get('review_for') == 'checks' and source and record.get('event')
+                and record.get('check_expires') and registered,
+                '检查续接缺少原登记、来源或事件，先查原始回执')
     register = (target == 'in_review' and decision.get('review_for') == 'checks'
                 and record.get('gates_passed') is False and record.get('risk') == 'low'
                 and record.get('automatic') is True and source)

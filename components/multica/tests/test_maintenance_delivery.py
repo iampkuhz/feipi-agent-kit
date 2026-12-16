@@ -176,6 +176,19 @@ class CheckEvent(unittest.TestCase):
         self.assertEqual(self.invoke()['binding']['status'], 'done')
         self.assertEqual(len(self.writes), 3)
 
+    def test_lost_checkpoint_cannot_erase_registered_wait(self):
+        step = self.invoke()
+        self.wakes[0]['enabled'] = False
+        self.other['status'] = 'cancelled'
+        self.fx.run['id'] = self.checkpoint['current_run'] = fixtures.uid()
+        self.record.update(binding=step['binding'], review_for='checks', gates_passed=True)
+        del self.record['check_source']
+        for wakes in [self.wakes, []]:
+            with self.subTest(wakes=len(wakes)), patch.object(self, 'wakes', wakes), self.assertRaises(CommandError):
+                self.invoke()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 2)
+
     def test_current_delivery_task(self):
         from lib.maintenance_delivery import check_operator
         with patch('lib.maintenance_delivery.current_task', return_value='other'), \
