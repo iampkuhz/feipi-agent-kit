@@ -9,13 +9,18 @@
 
 用 [agent.example.jsonc](agent.example.jsonc) 核对字段含义。发布命令使用 Python 3.11 或更新版本读取 TOML。工作区的原生字段定义随 [工单协作 Skill](../../../skills/collaboration/feipi-multica-operations/SKILL.md) 管理。
 
-### 项目角色与维护流程
+### 共享维护员的项目环境
 
-`runtime/config/project-roles/roles.json` 管两个角色和版本。`common.md` 提供工作区工单入口和共同边界，角色同名文件补充各自的执行要求。模板、工作区和本机项目约束分开维护。修改角色模板后递增受影响的角色版本，使用 `./workbench multica projects` 预览。每个实例按角色键与项目 UUID 联合登记，私有配置中的 `policy` 是项目专属约束，`original`、`installed` 和身份指纹用于比对与恢复，不能随意改写。工作目录与提示词本身不能提供权限隔离。
+`runtime/config/agents/project-maintainer/` 只有共用职责、并发 1、私有调用和平台操作包。维护流程定义在 `runtime/config/workflows/maintenance.json`，只允许 Todo 使用 `project_lead`。工程与维护定义均可通过 apply 发布。变更已在用的共享定义会影响全部引用，务必先查引用、在途任务、版本和回退条件，经独立验证后再选中发布。**负责人和流程的选择仅在平台进行**，工具不写这两个字段。
 
-`runtime/config/workflows/maintenance.json` 只接受七步维护流程，只有 Todo 允许无 ID 的 `project_lead`。共享内容发生变化时常规项目替换会停止，须按全局变更独立复核。先核查在用和归档引用、权限、等待、触发窗口、实际 Skill 文件与原项目规则，再运行项目命令。每个项目先确认旧流程、原负责人、资源和挂载，再用原生 dry-run 确认零迁移，双挂新旧技能、核对指令后移除旧挂载。核对工单状态与指派、实际加载和后续首个授权任务的接手证据。恢复不撤销已发生的 Run。
+- **各项目维护自己的配置。** 用项目说明保存业务边界和特殊授权，用本项目仓规保存操作与测试要求。选择本机 daemon 唯一的 `local_directory` 资源，执行模式 `in_place`。目录约定为 `~/.local/share/multica/projects/<项目标识>/repo`，独立 Git 副本，origin 仓库名与标识相同，主干 main。首次准备前核对真实来源。旁边的 data、cache、tmp 目录属当前用户，权限 700。不要将真实数据、环境副本或原始材料放进 Kit。
+- **本机按项目准备。** 运行 `./workbench multica projects --prepare "项目全名"`。只在 repo 的上一级安装私有入口，记录服务、工作区、项目和 daemon 标识及 Git 来源摘要。不保存负责人、工作流、凭据或原 Agent 环境。换机或更换资源时先核实新绑定和旧入口归属，保留原件供回退。确认后移走旧入口并在新位置重新准备。
+- **每次按任务核对。** 入口只用任务注入的绝对路径 MULTICA_CLI_PATH，不依赖登录 shell 的 PATH。在副本根执行 `python3 -I ../project-run 工单号` 检查任务、指派、项目、负责人、资源与仓库，查看本项目说明。业务命令在工单号后直接追加，复杂命令可传 `sh -c '…'`。子进程才获得 FEIPI_PROJECT_KEY、FEIPI_PROJECT_REPO、FEIPI_DATA_DIR、FEIPI_CACHE_DIR、FEIPI_TMP_ROOT 和缓存位置。仅用本项目数据，原件须明确授权。未通过入口执行的独立 shell 不继承这些值。共用执行机和路径检查不提供操作系统级访问隔离。
+- **按项目验收后再归档旧身份。** 检查已有任务、唤醒、自动化与流程引用。切换前在 Kit 根运行 `python3 components/multica/maintenance/retire.py 旧维护员UUID`，仅在本机保存原项目未完卡的状态和运行编号。保留清单原始修改时间。切换后在原项目新建一张仅验证路由和环境的 Todo，建卡和执行均须晚于清单，核实唯一运行、结果、无业务副作用和实际终态。逐项核对全部迁移后，在 Kit 根执行 `python3 components/multica/maintenance/retire.py 旧维护员UUID 验收工单号`。仅支持原 v1 专属维护员，需原本机快照。确认后工具复核接手和引用，归档并读回。外部系统、其他用户的聊天定时唤醒和其他项目的非指派文本引用需另核。保留终态工单及无项目使用的历史流程。
+- **有异常就停批。** 原状态未变化时，可在平台恢复已归档身份，按迁移前记录手动改回负责人和流程、还原变动的项目说明，静默恢复相关未结束工单的指派及正文。先核对最新修订、在途运行和已有引用。不要用旧快照覆盖别人的新修改。回退不撤销已有运行。不再使用的本机入口先核对版本、归属和无使用者再移走。
+- **运维入口独立保留。** `runtime/config/project-roles/` 仅保留运维模板。工作区本机私有的 `kit-projects-<工作区>.json` 保留保护字段、原始和已安装状态。旧业务登记仅作迁移复核和恢复参考。运维配置变更按全局审查流程单独办理。
 
-本机仓库采用独立 `<项目标识>/repo` 和 `in_place`。运维项目须指向 Kit 主干并具备独立复核规则。运行时、权限、环境、被禁用技能和原工作流不由此入口重建。换机时先按平台约定独立登录，另行核验绑定和恢复记录，不复制运行时身份。
+按运行上下文解析业务环境的设计参考 [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/context/)，仓规加载参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)。Multica 使用[流程的项目负责人](https://multica.ai/docs/workflows)动态派发，Kit 在任务入口核对实际资源。
 
 ### 角色 Skill 配置
 

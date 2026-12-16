@@ -1,9 +1,4 @@
 {
-  "project-maintainer": {
-    "name": "项目维护员",
-    "version": 1,
-    "resource": "local_directory"
-  },
   "multica-operator": {
     "name": "Multica 运维维护员",
     "version": 1,
