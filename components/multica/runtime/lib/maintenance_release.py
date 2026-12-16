@@ -1,4 +1,4 @@
-"""按项目预览和切换维护流程。只创建独立定义，不修改存量 Agent 或共享 v1。"""
+"""按项目预览和核验人工关联的维护流程。只创建独立定义，不修改存量 Agent 或共享 v1。"""
 from pathlib import Path
 import re
 import subprocess
@@ -296,7 +296,7 @@ def gate(plan, approval):
 
 
 def execute(client, plan, approval):
-    """一次只写一个对象。丢失响应时由下一次只读预览判明结果。"""
+    """仅发布独立定义，项目关联由管理员在 Multica 手动完成。丢失响应时由下一次只读预览判明结果。"""
     action, state = plan['action'], plan['before']
     require(action in ('publish', 'switch', 'rollback'), '已是目标配置')
     gate(plan, approval)
@@ -323,7 +323,10 @@ def execute(client, plan, approval):
                 require(scope_pin(flow) == state['pin']
                         and sorted(flow.get('project_ids') or []) == state['switched'],
                         '迁移预览后批准范围或项目引用变化')
-        client('project', 'workflow', 'set', pid, dest, output=False)
+        print(f'请在 Multica 工作区 {client.workspace} 打开项目 {pid}。')
+        print(f'手动选择「{definition(1 if action == "rollback" else 2)["name"]}」({dest})。')
+        print('Workbench 不会更改项目关联。回读失败时请核实平台实际状态。')
+        input('在平台操作完成后按回车核对结果。')
     after = observe(client, pid)
     expected = {**state}
     if action == 'publish':

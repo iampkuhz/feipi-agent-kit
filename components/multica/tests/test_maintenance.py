@@ -285,18 +285,24 @@ class Cloud:
             if '--dry-run' in args:
                 return dict(dry_run=True, plan=dict(affected_issues=int(self.migrate), required=[],
                             total_issues=len(self.cards), unchanged=[dict(issue_count=len(self.cards))]))
-            p = next(p for p in self.projects if p['id'] == args[3])
-            self.call('workflow', 'get', p['workflow_id'])['project_ids'].remove(p['id'])
-            p['workflow_id'] = args[4]
-            self.call('workflow', 'get', args[4])['project_ids'].append(p['id'])
-            self.writes.append(args[4])
-            return
+            raise AssertionError('禁止 Workbench 写项目关联')
         raise AssertionError(args)
+
+    def manual(self, prompt):
+        p = next(p for p in self.projects if p['id'] == self.pid)
+        self.call('workflow', 'get', p['workflow_id'])['project_ids'].remove(p['id'])
+        dest = next(f for f in self.flows if f['id'] != p['workflow_id'])
+        p['workflow_id'] = dest['id']
+        dest['project_ids'].append(p['id'])
+        self.writes.append(dest['id'])
+        return ''
 
 
 class Release(unittest.TestCase):
     def setUp(self):
         self.cloud = Cloud()
+        self.enterContext(patch('builtins.input', side_effect=self.cloud.manual))
+        self.enterContext(redirect_stdout(StringIO()))
 
     def approval(self, plan):
         c = self.cloud
@@ -374,6 +380,12 @@ class Release(unittest.TestCase):
         self.assertEqual(set(c.old['project_ids']), set(c.order))
         self.assertEqual(c.flows[1]['project_ids'], [])
         self.assertEqual(c.writes, ['publish', c.flows[1]['id'], c.old['id']])
+
+    def test_return_before_manual_change_cannot_pass(self):
+        self.apply()
+        with patch('builtins.input', return_value=''), self.assertRaisesRegex(CommandError, '读回不符'):
+            self.apply()
+        self.assertEqual(self.cloud.writes, ['publish'])
 
     def test_reject_drift_and_wrong_target(self):
         c = self.cloud

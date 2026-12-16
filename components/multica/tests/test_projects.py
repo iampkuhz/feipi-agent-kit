@@ -18,6 +18,7 @@ from lib.cli import CommandError
 from lib.config import agent_configs
 from lib import project_run
 from lib.projects import projects
+from lib.maintenance_release import definition, pinned
 from lib.terminal import cells, table
 from lib.workflow import workflow_marker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'maintenance'))
@@ -149,6 +150,31 @@ class ProjectTests(unittest.TestCase):
         subprocess.run(['git', 'symbolic-ref', 'HEAD', 'refs/heads/other'], cwd=self.repo, check=True)
         with self.assertRaises(ValueError):
             self.execute('alpha', prepare=True)
+
+    def test_task_cli_is_mandatory_even_when_path_resolves(self):
+        with patch.dict(os.environ, PATH=os.environ['PATH'], MULTICA_CLI_PATH='multica'), \
+                patch('lib.project_run.output') as output:
+            with self.assertRaisesRegex(ValueError, 'PATH'):
+                project_run.query('issue', 'get', 'W-1')
+            output.assert_not_called()
+            os.environ['MULTICA_CLI_PATH'] = sys.executable
+            output.return_value = '{}'
+            self.assertEqual(project_run.query('issue', 'get', 'W-1'), {})
+            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json')
+            output.side_effect = ValueError('private')
+            with self.assertRaisesRegex(ValueError, 'issue runs 查询失败'):
+                project_run.query('issue', 'runs', 'i')
+
+    def test_manually_selected_v2_still_checks_shared_owner_and_entry(self):
+        v2 = pinned(definition(), 'f' * 64)
+        self.client.flow.update(v2)
+        self.client.flow['description'] = (v2['description'] + '\n\n[workbench workflow version: 2]\n'
+                                           + workflow_marker(v2))
+        self.assertEqual(self.execute('alpha')[0], 1)
+        self.execute('alpha', prepare=True)
+        self.assertIn('1 个一致', self.execute('alpha')[1])
+        self.client.flow['steps'][1]['instructions'] = 'drift'
+        self.assertEqual(self.execute('alpha')[0], 1)
 
     def task(self):
         self.execute('alpha', prepare=True)

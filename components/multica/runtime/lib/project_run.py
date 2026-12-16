@@ -74,7 +74,13 @@ def current_task():
 
 
 def query(*args):
-    return json.loads(output('multica', *args, '--output', 'json'))
+    cli = os.environ.get('MULTICA_CLI_PATH', '')
+    require(os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK),
+            '缺少任务注入的 Multica CLI，禁止回退到 PATH')
+    try:
+        return json.loads(output(cli, *args, '--output', 'json'))
+    except (ValueError, OSError, subprocess.SubprocessError):
+        raise ValueError(f'Multica {args[0]} {args[1]} 查询失败，请核对任务身份和客户端') from None
 
 
 def context(binding, issue, repo):

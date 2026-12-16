@@ -23,14 +23,14 @@ def add_commands(actions):
     tasks.add_parser('evaluate', help='离线核对一个原卡检查点').add_argument('checkpoint', type=Path)
     for name, help_text in [('plan', '只读核查目标项目和配置差异'),
                             ('scan', '只读核对 v2 项目异常，按变化报告'),
-                            ('release', '按已复核的预览只执行一个动作')]:
+                            ('release', '发布独立定义或核验平台手动关联')]:
         sub = tasks.add_parser(name, help=help_text)
         sub.add_argument('project', type=lambda x: str(UUID(x)), metavar='项目UUID')
         if name == 'scan':
             sub.add_argument('--records', type=Path, help='已核验的脱敏证据，按工单 UUID 索引')
             sub.add_argument('--ledger', type=Path, required=True, help='项目私有对账数据库')
         else:
-            sub.add_argument('--rollback', action='store_true', help='仅恢复本项目的原流程')
+            sub.add_argument('--rollback', action='store_true', help='核对在平台手动恢复本项目原流程')
         if name == 'release':
             sub.add_argument('--approval', type=Path, required=True, help='已复核的本机发布记录')
 

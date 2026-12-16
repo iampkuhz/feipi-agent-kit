@@ -20,7 +20,7 @@
 
 1. **锁定实际主干。** 先运行下列离线检查。确认相邻身份迁移的实际部署状态，按 UUID 核对项目、副本、执行机、本机入口、专属约束、活动及归档引用、权限、Skill 内容、在途和其他触发源。并发窗口与身份迁移串行。独立复核绑定同一候选、base 和试合并树，完成 Kit verification、Merge commit 和主干回读。禁止在任务里切换个人 profile。
 2. **一次预览一个项目。** 受管终端选对工作区，任务内仅可用当前注入身份预览。保存 JSON 中的 `before`、`expected` 和 `action`。项目、资源及工单只存元数据与指纹。使用模式 600 的项目私有文件保存复核记录。若已有在途、非空迁移、路由或权限偏差、项目共享身份变更，先停批排查。
-3. **每次发布只做一个动作。** `publish` 仅创建无人引用的独立定义。重跑 plan，新预览须显示 `switch`，原生 dry-run 全部原状。重新绑定该预览后再切换。写前复读、写后核对项目指向、未涉及对象指纹、负责人、资源、技能和工单清单。保留 JSON 回执，`unchanged` 无须操作。服务端没有跨请求的配置互斥保证，维护窗口内禁止其他发布。
+3. **每次发布只做一个动作。** `publish` 仅创建无人引用的独立定义。重跑 plan，新预览须显示 `switch`，原生 dry-run 全部原状。复核通过后，按 release 终端提示到 **Multica 项目页手动选择流程**，选好后回到终端按回车。切换和回退均由管理员在平台完成，Workbench 只进行 dry-run、关联前复读和关联后核对项目指向、未涉及对象指纹、负责人、资源、技能和工单清单。保留 JSON 回执，`unchanged` 无须操作。服务端没有跨请求的配置互斥保证，维护窗口内禁止其他发布。
 4. **异常立即停批。** 响应丢失先读实际项目流程、两侧引用、在途和副作用。已切换的不要重发。已确认无冲突才按原切换回执重新预览和恢复。恢复只改该项目的流程指向，既有任务、历史、资料、原身份和已创建的独立定义保留。无法确认写入归属时由运维复核。
 
 ```sh
@@ -30,7 +30,7 @@ python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
 ./workbench multica maintenance release "$project" --approval "$approval"
 ```
 
-回退单独执行。
+回退单独预览，再按终端提示在 Multica 手动选回原流程。
 
 ```sh
 ./workbench multica maintenance plan "$project" --rollback

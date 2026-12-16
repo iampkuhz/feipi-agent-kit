@@ -7,6 +7,7 @@ from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declaration
                           load_state, render, require)
 from lib.cli import CommandError, select
 from lib.local_project import local_plan, prepare
+from lib.maintenance_release import definition as maintenance_v2, validate_flow
 from lib.project_display import checking, summary
 from lib.skills import resolve_skill, skill_receipts
 from lib.workflow import last_description_line, step_settings, workflow_marker, workflow_version
@@ -128,6 +129,7 @@ def projects(client, args, roles, engineering, versions):
         return prepare(client, p, client('project', 'resource', 'list', p['id']),
                        client('daemon', 'status')['daemon_id'])
     templates, definition = declarations()
+    newer = maintenance_v2()
     agents = scoped(client, client('agent', 'list'))
     flows = scoped(client, client('workflow', 'list'))
     check_operators(items, agents, flows, load_state(client)['projects'])
@@ -141,14 +143,19 @@ def projects(client, args, roles, engineering, versions):
         flow = flows.get(p['workflow_id']) if p['workflow_id'] else default
         try:
             require(flow, '工作流不可见')
-            if last_description_line(flow) == workflow_marker(definition):
+            marker = last_description_line(flow)
+            if marker in (workflow_marker(definition), workflow_marker(newer)):
+                actual = definition
+                if marker == workflow_marker(newer):
+                    validate_flow(flow, newer)
+                    actual = newer
                 if daemon is None:
                     daemon = client('daemon', 'status')['daemon_id']
                     client.load_runtimes()
                     skill, receipt = resolve_skill(client, client('skill', 'list'), SKILL, skill_receipts(client)[1])
                     if skill and skill['workspace_id'] == client.workspace and receipt['version'] == versions[SKILL]:
                         skill_id = skill['id']
-                row = maintenance_row(client, p, flow, agents, roles, templates, definition, daemon, skill_id)
+                row = maintenance_row(client, p, flow, agents, roles, templates, actual, daemon, skill_id)
             else:
                 if statuses is None and last_description_line(flow) == workflow_marker(engineering):
                     statuses = client('issue-status', 'list')
