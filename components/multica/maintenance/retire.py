@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
-from lib.agents import agent_identity
+from lib.agents import agent_identity, resolve_agent
 from lib.bindings import MAINTAINER, agent_fields, declarations, load_state, require
 from lib.cli import Multica
 from lib.config import agent_configs, workflow_config
@@ -33,7 +33,7 @@ def open_cards(client):
         require(page['issues'], '工单分页不完整')
 
 
-def record(client, pid, lead_id, old_name=None):
+def record(client, pid, lead_id, old_name=None, old_id=None):
     cards = {}
     for row in open_cards(client):
         if row.get('project_id') != pid:
@@ -43,7 +43,8 @@ def record(client, pid, lead_id, old_name=None):
                 and card['id'] == row['id'] and card['assignee_type'] == 'agent'
                 and card['assignee_id'] == lead_id, '项目非终态卡片未全部移交')
         if old_name:
-            require(old_name not in (card.get('description') or ''), '卡片正文仍指向原维护员')
+            body = card.get('description') or ''
+            require(old_id and old_name not in body and old_id not in body.lower(), '卡片正文仍指向原维护员')
         runs = client('issue', 'runs', row['id'])
         require(all(r.get('completed_at') for r in runs), '项目卡片仍有在途任务')
         cards[row['id']] = [card['status'], sorted(r['id'] for r in runs)]
@@ -109,6 +110,8 @@ def verify(client, old, proof):
             and project['id'] == pid and project['lead_type'] == 'agent' and lead['id'] == project['lead_id']
             and agent_identity(lead)[0] == MAINTAINER and not lead.get('archived_at')
             and not old.get('archived_at') and old['status'] == 'idle', '负责人尚未替换或旧身份未空闲')
+    shared = resolve_agent(client, client('agent', 'list'), MAINTAINER, roles[MAINTAINER])
+    require(shared and shared['id'] == lead['id'], '负责人未匹配唯一的共享维护员')
     card = client('issue', 'get', proof)
     runs = client('issue', 'runs', card['id'])
     require(card['workspace_id'] == client.workspace and card['project_id'] == pid
@@ -116,7 +119,7 @@ def verify(client, old, proof):
             and len(runs) == 1 and runs[0]['agent_id'] == lead['id'] and runs[0]['status'] == 'completed',
             '缺少新负责人在本项目中完成的单次验收')
     no_references(client, aid)
-    require(record(client, pid, lead['id'], old['name']) == before, '未完卡清单、状态或执行记录有变化')
+    require(record(client, pid, lead['id'], old['name'], aid) == before, '未完卡清单、状态或执行记录有变化')
     require(client('agent', 'get', aid) == old and client('project', 'get', pid) == project,
             '核查期间旧身份或项目有变化')
     return pid

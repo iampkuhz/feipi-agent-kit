@@ -58,7 +58,7 @@ class Workspace:
 
     def __call__(self, *cmd):
         # 未列出的请求（尤其是写操作）一律使测试失败。
-        commands = {('project', 'list'): list(self.projects.values()), ('agent', 'list'): [self.agent],
+        commands = {('project', 'list'): list(self.projects.values()), ('agent', 'list'): [self.agent, *getattr(self, 'extra', [])],
                     ('workflow', 'list'): [self.flow], ('daemon', 'status'): dict(daemon_id='d'),
                     ('skill', 'list'): []}
         for pid in self.projects:
@@ -229,6 +229,21 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.execute('alpha')
 
+    def test_pinned_operator_cannot_lose_its_marker(self):
+        saved = dict(projects={'alpha': dict(role='multica-operator', agent='a')})
+        self.client.agent['description'] = ''
+        with patch('lib.projects.load_state', return_value=saved), self.assertRaises(CommandError):
+            self.execute('alpha')
+
+    def test_two_distinct_shared_identities_are_rejected(self):
+        self.execute('alpha', prepare=True)
+        self.execute('other', prepare=True)
+        self.client.projects['other']['lead_id'] = 'b'
+        self.client.extra = [dict(self.client.agent, id='b')]
+        code, rows = self.execute()
+        self.assertEqual(code, 1)
+        self.assertIn('2 个工作区存在多个', rows)
+
     def test_all_open_cards_need_the_new_assignee_and_no_stale_instructions(self):
         card = dict(id='i', workspace_id='ws', status='in_review', status_category='in_review',
                     project_id='p', assignee_type='agent', assignee_id=None, description='旧维护员')
@@ -237,12 +252,15 @@ class ProjectTests(unittest.TestCase):
                     'get': card, 'runs': []}[args[1]]
         client.workspace = 'ws'
         with self.assertRaises(CommandError):
-            record(client, 'p', 'new', '旧维护员')
+            record(client, 'p', 'new', '旧维护员', 'old')
         card['assignee_id'] = 'new'
         with self.assertRaises(CommandError):
-            record(client, 'p', 'new', '旧维护员')
+            record(client, 'p', 'new', '旧维护员', 'old')
+        card['description'] = '[@项目维护员](mention://agent/old)'
+        with self.assertRaises(CommandError):
+            record(client, 'p', 'new', '旧维护员', 'old')
         card['description'] = '本项目负责人'
-        self.assertEqual(record(client, 'p', 'new', '旧维护员'), {'i': ['in_review', []]})
+        self.assertEqual(record(client, 'p', 'new', '旧维护员', 'old'), {'i': ['in_review', []]})
 
     def test_warm_child_uses_active_identity(self):
         self.task()

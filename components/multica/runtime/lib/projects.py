@@ -2,7 +2,7 @@
 from copy import deepcopy
 import subprocess
 
-from lib.agents import agent_identity
+from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declarations, identity,
                           load_state, render, require)
 from lib.cli import CommandError, select
@@ -75,6 +75,8 @@ def maintenance_row(client, p, flow, agents, roles, templates, definition, daemo
     resources = client('project', 'resource', 'list', pid)
     if key == MAINTAINER:
         role = roles[key]
+        shared = resolve_agent(client, list(agents.values()), key, role)
+        require(shared and shared['id'] == agent['id'], '项目负责人须匹配唯一的共享维护员')
         require(version == role['version'] and agent['name'] == role['name']
                 and role['workspace_skills'] == [SKILL] and not agent.get('custom_env_key_count')
                 and agent['instructions'] == role['instructions'], '共享角色有差异')
@@ -92,7 +94,11 @@ def maintenance_row(client, p, flow, agents, roles, templates, definition, daemo
     return p['title'], flow['name'], agent['name'], f"{role['name']} v{version}", '一致'
 
 
-def check_operators(items, agents, flows):
+def check_operators(items, agents, flows, saved):
+    for pid, item in saved.items():
+        if item['role'] == OPERATOR:
+            agent = agents.get(item['agent'])
+            require(agent and agent_identity(agent)[0] == f'{OPERATOR}-{pid}', '已登记的运维维护员身份异常')
     for aid, agent in agents.items():
         key, _ = agent_identity(agent)
         if not (key or '').startswith(OPERATOR + '-'):
@@ -118,7 +124,7 @@ def projects(client, args, roles, engineering, versions):
     templates, definition = declarations()
     agents = scoped(client, client('agent', 'list'))
     flows = scoped(client, client('workflow', 'list'))
-    check_operators(items, agents, flows)
+    check_operators(items, agents, flows, load_state(client)['projects'])
     default = next((w for w in flows.values() if w['is_default']), None)
     statuses, daemon, skill_id = None, None, None
     scope = chosen or list(items.values())
