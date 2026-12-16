@@ -41,7 +41,24 @@ def definition(version=2):
     return flow
 
 
+def manifest(approval, state):
+    return fingerprint([state['workspace'], approval['pilot'], approval['projects'],
+                        approval['candidate'], state['spec']])
+
+
+def pinned(spec, pin):
+    return {**spec, 'description': f'{spec["description"]}\n[maintenance scope: {pin}]'}
+
+
+def scope_pin(flow):
+    match = re.search(r'^\[maintenance scope: ([0-9a-f]{64})\]$', flow['description'], re.MULTILINE)
+    require(match, '独立维护流程缺少首批批准范围')
+    return match[1]
+
+
 def validate_flow(saved, spec):
+    if spec['version'] == 2:
+        spec = pinned(spec, scope_pin(saved))
     text = (f'{spec["description"]}\n\n[workbench workflow version: {spec["version"]}]\n'
             f'{workflow_marker(spec)}')
     require(saved and not saved['is_default'] and saved['name'] == spec['name']
@@ -161,6 +178,7 @@ def observe(client, pid):
     return dict(workspace=client.workspace, project=pid, owner=a['id'], source=source,
                 v1=saved[0]['id'], v2=saved[1]['id'] if saved[1] else None,
                 switched=sorted((saved[1].get('project_ids') or []) if saved[1] else []),
+                pin=scope_pin(saved[1]) if saved[1] else None,
                 owners={k: row['lead_id'] for k, row in projects.items()
                         if row.get('workflow_id') in {f['id'] for f in saved if f}},
                 protection=protection, invariant=invariant, cards=fingerprint(cards),
@@ -216,6 +234,9 @@ def gate(plan, approval):
     require(len(order) == len(set(order)) == 6 and approval['pilot'] == order[0]
             and all(str(UUID(k)) == k for k in order)
             and state['project'] in order and set(state['switched']) <= set(order), '项目清单或试点范围异常')
+    require(set(order) <= state['owners'].keys(), '目标范围包含未登记的项目')
+    if action != 'publish':
+        require(state['pin'] == manifest(approval, state), '候选、试点或项目顺序偏离首次批准范围')
     if action == 'rollback':
         previous = approval['switch_receipt']
         require(previous['action'] == 'switch' and previous['after']['project'] == state['project']
@@ -229,6 +250,8 @@ def gate(plan, approval):
         return
     earlier = order[:order.index(state['project'])]
     require(set(earlier) == set(state['switched']), '须按批准顺序先完成试点，再逐项目切换')
+    seen_runs = set()
+    seen_issues = set()
     for number, project in enumerate(earlier):
         proof = approval['accepted'][project]
         cases = set(CASES) if number == 0 else {'delivery', 'isolation'}
@@ -237,8 +260,11 @@ def gate(plan, approval):
                 and proof['workflow'] == state['v2'] and proof['project'] == project
                 and proof.get('unchanged') is True and proof.get('passed') is True
                 and cases <= proof['evidence'].keys(), '缺少同版线上验收回执')
-        for case in cases:
-            row = proof['evidence'][case]
+        rows = proof['evidence']
+        linked = {'feedback': 'proposal', 'return': 'proposal', 'resume': 'external',
+                  'stale': 'external', 'duplicate': 'delivery'}
+        for case in sorted(cases):
+            row = rows[case]
             status, count = CASES[case]
             require(row.get('issue') and row.get('artifact') and row.get('owner')
                     and row['owner'] == row.get('expected_owner') == state['owners'][project]
@@ -247,6 +273,15 @@ def gate(plan, approval):
                     and all(isinstance(r, str) and r.strip() for r in row['runs'])
                     and len(set(row['runs'])) == len(row['runs']) == row['expected_runs'] == count,
                     f'{case} 验收缺少证据或状态、负责人、运行次数不符')
+            require(str(UUID(row['issue'])) == row['issue']
+                    and all(str(UUID(r)) == r for r in row['runs'])
+                    and seen_runs.isdisjoint(row['runs']), '工单或 Run 标识无效，或重复使用回执')
+            seen_runs.update(row['runs'])
+            if case in linked:
+                require(row['issue'] == rows[linked[case]]['issue'], '必须在同一原卡核对连续场景')
+            else:
+                require(row['issue'] not in seen_issues, '独立场景不得共用原卡')
+                seen_issues.add(row['issue'])
 
 
 def execute(client, plan, approval):
@@ -257,7 +292,7 @@ def execute(client, plan, approval):
     pid = state['project']
     require(preview(client, pid, action == 'rollback') == plan, '确认后前态变化')
     if action == 'publish':
-        apply_workflow(client, {}, definition(), None)
+        apply_workflow(client, {}, pinned(definition(), manifest(approval, state)), None)
     else:
         dest = state['v1'] if action == 'rollback' else state['v2']
         # 原生 dry-run 不预留项目。重新核对迁移计划之后才可能发生的变化。
@@ -273,12 +308,17 @@ def execute(client, plan, approval):
             require(flow['workspace_id'] == client.workspace and flow['id'] == state[f'v{version}'],
                     '流程归属发生变化')
             validate_flow(flow, definition(version))
+            if version == 2:
+                require(scope_pin(flow) == state['pin']
+                        and sorted(flow.get('project_ids') or []) == state['switched'],
+                        '迁移预览后批准范围或项目引用变化')
         client('project', 'workflow', 'set', pid, dest, output=False)
     after = observe(client, pid)
     expected = {**state}
     if action == 'publish':
         require(after['v2'] and after['v2'] != state['v1'], '独立定义未创建')
         expected['v2'] = after['v2']
+        expected['pin'] = manifest(approval, state)
     else:
         expected['source'] = dest
         refs = set(state['switched'])

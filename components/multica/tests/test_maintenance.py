@@ -407,6 +407,9 @@ class Release(unittest.TestCase):
                                        expected_runs=counts.get(case, 1),
                                        runs=[uid() for _ in range(counts.get(case, 1))],
                                        artifact='report') for case in CASES})
+        for case, origin in [('feedback', 'proposal'), ('return', 'proposal'),
+                             ('resume', 'external'), ('stale', 'external'), ('duplicate', 'delivery')]:
+            evidence['evidence'][case]['issue'] = evidence['evidence'][origin]['issue']
         approval['accepted'][pilot] = evidence
         with self.assertRaises(CommandError):
             gate(plan, approval)
@@ -424,8 +427,29 @@ class Release(unittest.TestCase):
                     row, runs=[*row['runs'], uid()], expected_runs=row['expected_runs'] + 1):
                 with self.assertRaises(CommandError):
                     gate(plan, approval)
+        for case in ['feedback', 'return', 'duplicate', 'resume', 'stale']:
+            with self.subTest(mismatched=case), patch.dict(evidence['evidence'][case], issue=uid()):
+                with self.assertRaises(CommandError):
+                    gate(plan, approval)
+        with patch.dict(approval, projects=[*c.order[:4], uid(), uid()]), self.assertRaises(CommandError):
+            gate(plan, approval)
+        with patch.dict(approval, projects=[*c.order[:4], *reversed(c.order[4:])]), self.assertRaises(CommandError):
+            gate(plan, approval)
+        with patch.dict(evidence['evidence']['resume'], runs=evidence['evidence']['external']['runs']):
+            with self.assertRaises(CommandError):
+                gate(plan, approval)
         execute(c, plan, approval)
         self.assertEqual(c.flows[1]['project_ids'], c.order[:2])
+
+    def test_existing_release_does_not_accept_another_manifest(self):
+        c = self.cloud
+        self.apply()
+        plan = preview(c, c.pid)
+        approval = self.approval(plan)
+        approval['candidate'] = approval['review']['head'] = approval['ci']['head'] = 'new'
+        with self.assertRaises(CommandError):
+            execute(c, plan, approval)
+        self.assertEqual(c.writes, ['publish'])
 
     def test_scan_refuses_v1_and_never_dispatches(self):
         c = self.cloud
