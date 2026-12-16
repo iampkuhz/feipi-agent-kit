@@ -1,6 +1,7 @@
 """单次迁移工具。逐个归档旧的专属维护员，不创建或改写任何项目关联。"""
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -8,14 +9,48 @@ from uuid import UUID
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.agents import agent_identity
-from lib.bindings import MAINTAINER, agent_fields, load_state, require
+from lib.bindings import MAINTAINER, agent_fields, declarations, load_state, require
 from lib.cli import Multica
 from lib.config import agent_configs, workflow_config
 from lib.projects import projects, scoped
 from lib.skills import skill_versions, workspace_skill_sources
+from lib.workflow import last_description_line, workflow_marker
 
 
-def no_references(client, aid, pid):
+def open_cards(client):
+    seen = set()
+    while True:
+        page = client('issue', 'list', '--include-closed', '--limit', '100', '--offset', str(len(seen)),
+                      '--fields', 'id,assignee_id,project_id,workspace_id,status,status_category')
+        for issue in page['issues'] or []:
+            require(issue['workspace_id'] == client.workspace and issue['id'] not in seen, '工单清单漂移')
+            seen.add(issue['id'])
+            if issue['status_category'] not in ('done', 'closed', 'cancelled'):
+                yield issue
+        if not page['has_more']:
+            require(len(seen) == page['total'], '工单清单不完整')
+            break
+        require(page['issues'], '工单分页不完整')
+
+
+def record(client, pid, lead_id, old_name=None):
+    cards = {}
+    for row in open_cards(client):
+        if row.get('project_id') != pid:
+            continue
+        card = client('issue', 'get', row['id'])
+        require(card['workspace_id'] == client.workspace and card['project_id'] == pid
+                and card['id'] == row['id'] and card['assignee_type'] == 'agent'
+                and card['assignee_id'] == lead_id, '项目非终态卡片未全部移交')
+        if old_name:
+            require(old_name not in (card.get('description') or ''), '卡片正文仍指向原维护员')
+        runs = client('issue', 'runs', row['id'])
+        require(all(r.get('completed_at') for r in runs), '项目卡片仍有在途任务')
+        cards[row['id']] = [card['status'], sorted(r['id'] for r in runs)]
+    return cards
+
+
+def no_references(client, aid):
     for flags in ((), ('--archived',)):
         rows = client('project', 'list', *flags)
         require(not any(p.get('lead_id') == aid for p in rows), '仍有项目负责人引用')
@@ -27,22 +62,13 @@ def no_references(client, aid, pid):
         require(squad.get('leader_id') != aid and all(m['member_id'] != aid for m in members), '小队仍有引用')
     auto = client('autopilot', 'list')
     require(len(auto['autopilots'] or []) == auto['total'] and aid not in json.dumps(auto), '自动化未核清')
-    seen = set()
-    while True:
-        page = client('issue', 'list', '--include-closed', '--limit', '100', '--offset', str(len(seen)),
-                      '--fields', 'id,assignee_id,project_id,workspace_id,status_category')
-        for issue in page['issues'] or []:
-            require(issue['workspace_id'] == client.workspace and issue['id'] not in seen, '工单清单漂移')
-            seen.add(issue['id'])
-            if issue['status_category'] not in ('done', 'closed', 'cancelled'):
-                require(issue.get('assignee_id') != aid, '仍有未结束的工单指派给旧身份')
-            if issue.get('project_id') == pid or issue.get('assignee_id') == aid:
-                wakeups = client('issue', 'wakeup', 'list', issue['id'])
-                require(aid not in json.dumps(wakeups), '请核对旧身份的工单唤醒')
-        if not page['has_more']:
-            require(len(seen) == page['total'], '工单清单不完整')
-            break
-        require(page['issues'], '工单分页不完整')
+    for scope in ('active', 'paused'):
+        wakeups = client.admin_request('GET', f'issue-wakeups?scope={scope}&agent_id={aid}')
+        require(wakeups['total'] == 0 and not wakeups['items'], '其他工单存在旧身份唤醒')
+    chat = client.admin_request('GET', 'chat/my-wakeups')
+    require(not any(w['agent_id'] == aid and w['status'] not in ('fired', 'cancelled', 'expired')
+                    for w in chat), '请核对旧身份的聊天唤醒')
+    require(not any(i.get('assignee_id') == aid for i in open_cards(client)), '仍有未结束的工单指派给旧身份')
     runs = client('agent', 'tasks', aid, '--limit', '200')
     require(len(runs) < 200 and all(r.get('completed_at') for r in runs), '旧身份仍有运行或历史需复核')
 
@@ -55,11 +81,29 @@ def verify(client, old, proof):
     item = load_state(client)['projects'][pid]
     require(item['agent'] == aid and item['role'] == MAINTAINER and not item.get('pending')
             and item['installed'] == agent_fields(old), '旧配置未登记、已漂移或迁移未完成')
+    path = client.config_path.with_name(f'migration-{client.workspace}-{aid}.json')
+    if not proof:
+        project = client('project', 'get', pid)
+        require(project['workspace_id'] == client.workspace and project['lead_id'] == aid,
+                '迁移前须确认原负责人')
+        before = record(client, pid, aid)
+        with path.open('x', encoding='utf-8') as out:
+            json.dump(before, out)
+        print(f'仅保存迁移前的 {len(before)} 张未完卡状态及运行编号。未归档。')
+        return
+    require(path.is_file() and not path.is_symlink() and not path.stat().st_mode & 0o077,
+            '需要私有的迁移前清单')
+    before = json.loads(path.read_text())
     roles = agent_configs('codex')
     args = SimpleNamespace(names=[pid], prepare=False)
     require(projects(client, args, roles, workflow_config(roles),
                      skill_versions(workspace_skill_sources(roles))) == 0, '项目核对未通过')
     project = client('project', 'get', pid)
+    flow = client('project', 'workflow', 'get', pid)
+    require(flow['project_id'] == pid and not flow['uses_default']
+            and project['workflow_id'] == flow['workflow']['id']
+            and last_description_line(flow['workflow']) == workflow_marker(declarations()[1]),
+            '请核查平台上的维护流程及负责人')
     lead = client('agent', 'get', project['lead_id'])
     require(project['workspace_id'] == client.workspace == lead['workspace_id'] == old['workspace_id']
             and project['id'] == pid and project['lead_type'] == 'agent' and lead['id'] == project['lead_id']
@@ -71,20 +115,24 @@ def verify(client, old, proof):
             and card['status_category'] == 'done' and card.get('assignee_id') == lead['id']
             and len(runs) == 1 and runs[0]['agent_id'] == lead['id'] and runs[0]['status'] == 'completed',
             '缺少新负责人在本项目中完成的单次验收')
-    no_references(client, aid, pid)
+    no_references(client, aid)
+    require(record(client, pid, lead['id'], old['name']) == before, '未完卡清单、状态或执行记录有变化')
     require(client('agent', 'get', aid) == old and client('project', 'get', pid) == project,
             '核查期间旧身份或项目有变化')
     return pid
 
 
 def main():
+    os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('old', type=UUID, help='旧专属维护员 UUID')
-    parser.add_argument('proof', help='已人工核实的本项目验收工单编号')
+    parser.add_argument('proof', nargs='?', help='迁移前省略以保存清单，归档时传入验收卡编号')
     args = parser.parse_args()
     client = Multica(purpose='归档工作区')
     aid = str(args.old)
     old = scoped(client, client('agent', 'list'))[aid]
+    if not args.proof:
+        return verify(client, old, None)
     if input(f'仅在核对全部通过后归档「{old["name"]}」，保留历史。确认？[y/N] ').lower() not in ('y', 'yes'):
         return
     verify(client, old, args.proof)

@@ -21,7 +21,7 @@ from lib.projects import projects
 from lib.terminal import cells, table
 from lib.workflow import workflow_marker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'maintenance'))
-from retire import no_references
+from retire import no_references, record
 
 
 class Workspace:
@@ -205,14 +205,53 @@ class ProjectTests(unittest.TestCase):
             return data[args[:2]]
 
         client.workspace = 'ws'
-        no_references(client, 'old', 'p')
+        client.admin_request = lambda method, path: ([] if path == 'chat/my-wakeups' else
+            dict(total=len(data['issue', 'wakeup']), items=data['issue', 'wakeup']))
+        no_references(client, 'old')
         for key, value in [(('agent', 'tasks'), [dict(status='running')]),
                            (('project', 'list'), [dict(lead_id='old')]),
                            (('issue', 'wakeup'), [dict(agent_id='old')]),
                            (('autopilot', 'list'), dict(total=1, autopilots=[dict(agent_id='old')]))]:
             with self.subTest(key=key), patch.dict(data, {key: value}), self.assertRaises(CommandError):
-                no_references(client, 'old', 'p')
+                no_references(client, 'old')
         with patch.dict(rows['issues'][0], status_category='in_review'), self.assertRaises(CommandError):
-            no_references(client, 'old', 'p')
+            no_references(client, 'old')
         with patch.dict(data['workflow', 'list'][0], project_ids=['p']), self.assertRaises(CommandError):
-            no_references(client, 'old', 'p')
+            no_references(client, 'old')
+
+    def test_operator_cannot_be_shared_even_on_another_flow(self):
+        self.client.agent['description'] = '[workbench agent key: multica-operator-alpha version: 1]'
+        with self.assertRaises(CommandError):
+            self.execute('alpha')
+        self.client.projects['other']['lead_id'] = None
+        self.client.flow['steps'][1]['handler'] = dict(type='agent', id='a')
+        self.client.flow['project_ids'] = ['other']
+        with self.assertRaises(CommandError):
+            self.execute('alpha')
+
+    def test_all_open_cards_need_the_new_assignee_and_no_stale_instructions(self):
+        card = dict(id='i', workspace_id='ws', status='in_review', status_category='in_review',
+                    project_id='p', assignee_type='agent', assignee_id=None, description='旧维护员')
+        def client(*args):
+            return {'list': dict(issues=[card], total=1, has_more=False),
+                    'get': card, 'runs': []}[args[1]]
+        client.workspace = 'ws'
+        with self.assertRaises(CommandError):
+            record(client, 'p', 'new', '旧维护员')
+        card['assignee_id'] = 'new'
+        with self.assertRaises(CommandError):
+            record(client, 'p', 'new', '旧维护员')
+        card['description'] = '本项目负责人'
+        self.assertEqual(record(client, 'p', 'new', '旧维护员'), {'i': ['in_review', []]})
+
+    def test_warm_child_uses_active_identity(self):
+        self.task()
+        binding = json.loads(self.entry.read_text().splitlines()[0].split(' v1 ')[1])
+        path = self.home / 'turn.json'
+        path.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='t', MULTICA_TOKEN='mat_turn'))))
+        path.chmod(0o600)
+        with patch.dict(os.environ, MULTICA_TASK_ENV_FILE=str(path), MULTICA_TASK_ID='previous'),                 patch.object(project_run, 'BINDING', binding), patch.object(project_run, '__file__', str(self.entry)),                 patch('pathlib.Path.cwd', return_value=self.repo), patch('os.execvpe') as spawn,                 patch('os.umask'), patch.object(sys, 'argv', ['project-run', 'W-1', 'true']):
+            project_run.main()
+            env = spawn.call_args.args[2]
+            self.assertEqual(env['MULTICA_TASK_ID'], 't')
+            self.assertNotIn('MULTICA_TOKEN', env)

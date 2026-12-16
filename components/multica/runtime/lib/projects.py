@@ -92,6 +92,20 @@ def maintenance_row(client, p, flow, agents, roles, templates, definition, daemo
     return p['title'], flow['name'], agent['name'], f"{role['name']} v{version}", '一致'
 
 
+def check_operators(items, agents, flows):
+    for aid, agent in agents.items():
+        key, _ = agent_identity(agent)
+        if not (key or '').startswith(OPERATOR + '-'):
+            continue
+        pid = key.removeprefix(OPERATOR + '-')
+        leads = {p['id'] for p in items.values() if p.get('lead_id') == aid}
+        require(leads == {pid}, '运维维护员须独立负责原运维项目')
+        for flow in flows.values():
+            if flow['is_default'] or set(flow.get('project_ids') or []) - {pid}:
+                require(not any((step.get('handler') or {}).get('id') == aid for step in flow['steps']),
+                        '其他项目的流程引用了独立运维维护员')
+
+
 def projects(client, args, roles, engineering, versions):
     items = scoped(client, client('project', 'list'))
     chosen = [select(items.values(), n, ('id', 'title'), '项目') for n in args.names]
@@ -104,6 +118,7 @@ def projects(client, args, roles, engineering, versions):
     templates, definition = declarations()
     agents = scoped(client, client('agent', 'list'))
     flows = scoped(client, client('workflow', 'list'))
+    check_operators(items, agents, flows)
     default = next((w for w in flows.values() if w['is_default']), None)
     statuses, daemon, skill_id = None, None, None
     scope = chosen or list(items.values())

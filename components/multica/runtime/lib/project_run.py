@@ -101,7 +101,7 @@ def context(binding, issue, repo):
     resources = query('project', 'resource', 'list', pid)
     require(len(resources) == 1 and resource_repo(resources[0], ws, pid, binding['daemon']) == repo,
             '执行目录与项目资源不符')
-    return project, environment(repo, binding['origin'])
+    return project, environment(repo, binding['origin']), task
 
 
 def resource_repo(resource, workspace, pid, daemon):
@@ -120,12 +120,18 @@ def main():
     require(script.resolve() == repo.parent / 'project-run' and not script.is_symlink()
             and script.stat().st_uid == os.getuid() and not script.stat().st_mode & 0o077,
             '请在已配置的项目根目录执行')
-    project, values = context(BINDING, sys.argv[1], repo)
+    project, values, task = context(BINDING, sys.argv[1], repo)
     if len(sys.argv) == 2:
         print(project['title'], values['FEIPI_PROJECT_KEY'], 'main · 当前工单和目录已核对')
         print(project['description'])
         return
     clean = {k: v for k, v in os.environ.items() if not k.startswith('FEIPI_')}
+    require(current_task() == task, '任务已切换')
+    if clean.get('MULTICA_TASK_ENV_FILE'):
+        for name in ('MULTICA_TOKEN', 'MULTICA_TASK_CONFIG_ROOT', 'MULTICA_TASK_SLOT',
+                     'MULTICA_AUTOPILOT_RUN_ID', 'MULTICA_AUTOPILOT_ID'):
+            clean.pop(name, None)
+    clean['MULTICA_TASK_ID'] = task
     os.execvpe(sys.argv[2], sys.argv[2:], {**clean, **values})
 
 
