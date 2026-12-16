@@ -1,0 +1,123 @@
+"""维护员 v2 的 Workbench 入口。平台读取沿用注入 CLI，管理写入只走受管发布终端。"""
+from contextlib import contextmanager
+from fcntl import LOCK_EX, LOCK_NB, flock
+import json
+import os
+from pathlib import Path
+import time
+from uuid import UUID
+
+from lib.bindings import require
+from lib.cli import Multica, in_task_context, run_json
+from lib.config import load_json
+from lib.maintenance_recovery import changed, evaluate, fingerprint
+from lib.maintenance_release import (definition, execute, index, issues, lead_for, preview,
+                                     validate_flow, verify_checkout)
+
+
+def add_commands(actions):
+    cmd = actions.add_parser('maintenance', help='预览维护 v2、对账或逐项目发布')
+    tasks = cmd.add_subparsers(dest='operation', required=True)
+    tasks.add_parser('preview', help='离线校验并显示完整流程与角色')
+    tasks.add_parser('evaluate', help='离线核对一个原卡检查点').add_argument('checkpoint', type=Path)
+    for name, help_text in [('plan', '只读核查目标项目和配置差异'),
+                            ('scan', '只读核对 v2 项目异常，按变化报告'),
+                            ('release', '按已复核的预览只执行一个动作')]:
+        sub = tasks.add_parser(name, help=help_text)
+        sub.add_argument('project', type=lambda x: str(UUID(x)), metavar='项目UUID')
+        if name == 'scan':
+            sub.add_argument('--records', type=Path, help='已核验的脱敏证据，按工单 UUID 索引')
+            sub.add_argument('--ledger', type=Path, required=True, help='项目私有对账数据库')
+        else:
+            sub.add_argument('--rollback', action='store_true', help='仅恢复本项目的原流程')
+        if name == 'release':
+            sub.add_argument('--approval', type=Path, required=True, help='已复核的本机发布记录')
+
+
+class Reader:
+    def __init__(self):
+        self.cli = os.environ.get('MULTICA_CLI_PATH')
+        require(self.cli and os.environ.get('MULTICA_WORKSPACE_ID'), '缺少任务 CLI 或工作区')
+        self.workspace = os.environ['MULTICA_WORKSPACE_ID']
+        require(self('workspace', 'get')['id'] == self.workspace, '当前工作区不符')
+
+    def __call__(self, *args):
+        require(args[1] in ('get', 'runs', 'list')
+                or args[:3] in (('issue', 'wakeup', 'list'), ('project', 'workflow', 'get'),
+                                ('project', 'resource', 'list'), ('squad', 'member', 'list'))
+                or (args[:3] == ('project', 'workflow', 'set') and args[-1] == '--dry-run'),
+                '任务入口只读')
+        return run_json([self.cli, *args, '--output', 'json'])
+
+
+def scope(client, pid):
+    project = client('project', 'get', pid)
+    flow = client('project', 'workflow', 'get', pid)
+    require(project['id'] == flow['project_id'] == pid and not flow['uses_default']
+            and project['workspace_id'] == flow['workflow']['workspace_id'] == client.workspace
+            and project['workflow_id'] == flow['workflow']['id'], '项目与实际流程不符')
+    validate_flow(flow['workflow'], definition())
+    agent = client('agent', 'get', project['lead_id'])
+    resources = client('project', 'resource', 'list', pid)
+    lead_for(client, project, index(client, [agent]), resources,
+             index(client, client('runtime', 'list')))
+    return agent['id'], fingerprint([flow, agent['instructions'], resources, project['description']])
+
+
+def scan(client, pid, records, ledger, now):
+    owner, version = scope(client, pid)
+    rows = issues(client, pid, watch=True)
+    observations = []
+    for card in rows.values():
+        key = card['id']
+        # 待人决定的卡没有可信输入时，保持原停点，无需读取其历史。
+        if card['status'] == 'in_review' and key not in records:
+            continue
+        runs = client('issue', 'runs', key)
+        wakes = client('issue', 'wakeup', 'list', key)
+        require(isinstance(runs, list) and isinstance(wakes, list), '执行或唤醒清单不可用')
+        runs.sort(key=lambda r: r['created_at'], reverse=True)
+        observations.append((card, evaluate(card, owner, runs, wakes, records.get(key, {}), now)))
+    require(scope(client, pid) == (owner, version) and rows == issues(client, pid, watch=True),
+            '对账期间项目或工单变化，请重新核实')
+    return dict(dispatch=False, inspected=len(observations),
+                changes=changed(ledger, client.workspace, pid, observations))
+
+
+@contextmanager
+def release_lock(client):
+    path = client.config_path.with_name(f'maintenance-{client.workspace}.lock')
+    with path.open('a') as lock:
+        flock(lock, LOCK_EX | LOCK_NB)
+        yield
+
+
+def maintenance(args):
+    task = args.operation
+    now = int(time.time())
+    if task == 'preview':
+        result = definition()
+    elif task == 'evaluate':
+        data = load_json(args.checkpoint)
+        result = evaluate(data['card'], data['lead'], data['runs'], data['wakes'], data['record'],
+                          now, data.get('current_run'))
+    elif task == 'release':
+        client = Multica(purpose='逐项目发布维护 v2')
+        require(not args.approval.is_symlink() and not args.approval.stat().st_mode & 0o077,
+                '复核记录须为私有文件')
+        with release_lock(client):
+            approval = load_json(args.approval)
+            verify_checkout(approval)
+            plan = preview(client, args.project, args.rollback)
+            result = execute(client, plan, approval)
+    else:
+        client = Reader() if in_task_context() else Multica(purpose='核对项目维护 v2')
+        if task == 'plan':
+            result = preview(client, args.project, args.rollback)
+        else:
+            require(not args.ledger.is_symlink() and (not args.ledger.exists()
+                    or not args.ledger.stat().st_mode & 0o077), '对账记录须为私有文件')
+            records = load_json(args.records) if args.records else {}
+            result = scan(client, args.project, records, args.ledger, now)
+    print(json.dumps(result, ensure_ascii=False, indent=2))
+    return 0
