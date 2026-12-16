@@ -21,7 +21,7 @@ from lib.projects import projects
 from lib.terminal import cells, table
 from lib.workflow import workflow_marker
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'maintenance'))
-from retire import no_references, record
+from retire import no_references, recent_proof, record
 
 
 class Workspace:
@@ -228,6 +228,25 @@ class ProjectTests(unittest.TestCase):
         self.client.flow['project_ids'] = ['other']
         with self.assertRaises(CommandError):
             self.execute('alpha')
+
+    def test_custom_flow_cannot_bypass_operator(self):
+        self.client.agent['description'] = '[workbench agent key: multica-operator-alpha version: 1]'
+        self.client.projects['other']['lead_id'] = None
+        self.client.flow['description'] = 'custom'
+        self.client.flow['steps'][1]['handler'] = dict(type='agent', id='business')
+        with self.assertRaisesRegex(CommandError, '运维流程'):
+            self.execute('other')
+
+    def test_only_fresh_evidence_can_retire_an_agent(self):
+        snapshot = self.home / 'before'
+        snapshot.touch()
+        os.utime(snapshot, (1704067200, 1704067200))
+        old, new = '2024-01-01T00:00:00Z', '2024-01-01T08:00:01+08:00'
+        card, run = dict(created_at=new), dict(created_at=new, started_at=new)
+        recent_proof(snapshot, card, run)
+        for row, key in [(card, 'created_at'), (run, 'created_at'), (run, 'started_at')]:
+            with patch.dict(row, {key: old}), self.assertRaises(CommandError):
+                recent_proof(snapshot, card, run)
 
     def test_pinned_operator_cannot_lose_its_marker(self):
         saved = dict(projects={'alpha': dict(role='multica-operator', agent='a')})

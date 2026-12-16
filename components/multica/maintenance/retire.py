@@ -1,5 +1,6 @@
 """单次迁移工具。逐个归档旧的专属维护员，不创建或改写任何项目关联。"""
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -74,6 +75,14 @@ def no_references(client, aid):
     require(len(runs) < 200 and all(r.get('completed_at') for r in runs), '旧身份仍有运行或历史需复核')
 
 
+def recent_proof(path, card, run):
+    # 迁移清单只创建一次。时间不明确或边界同秒时要求一张新的验收卡。
+    cutoff = path.stat().st_mtime
+    for value in (card['created_at'], run['created_at'], run['started_at']):
+        stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        require(stamp.tzinfo and stamp.timestamp() > cutoff, '验收卡和执行都须晚于本轮迁移清单')
+
+
 def verify(client, old, proof):
     aid = old['id']
     key, version = agent_identity(old)
@@ -118,6 +127,7 @@ def verify(client, old, proof):
             and card['status_category'] == 'done' and card.get('assignee_id') == lead['id']
             and len(runs) == 1 and runs[0]['agent_id'] == lead['id'] and runs[0]['status'] == 'completed',
             '缺少新负责人在本项目中完成的单次验收')
+    recent_proof(path, card, runs[0])
     no_references(client, aid)
     require(record(client, pid, lead['id'], old['name'], aid) == before, '未完卡清单、状态或执行记录有变化')
     require(client('agent', 'get', aid) == old and client('project', 'get', pid) == project,

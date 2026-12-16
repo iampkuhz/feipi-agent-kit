@@ -106,6 +106,12 @@ def check_operators(items, agents, flows, saved):
         pid = key.removeprefix(OPERATOR + '-')
         leads = {p['id'] for p in items.values() if p.get('lead_id') == aid}
         require(leads == {pid}, '运维维护员须独立负责原运维项目')
+        project = items[pid]
+        actual = flows.get(project.get('workflow_id'))
+        require(project.get('lead_type') == 'agent' and actual and not actual['is_default']
+                and [(s['status_key'], s['handler']) for s in actual['steps']
+                     if (s.get('handler') or {}).get('type', 'none') != 'none']
+                == [('todo', {'type': 'project_lead'})], '运维流程须仅在待办时交给本项目负责人')
         for flow in flows.values():
             if flow['is_default'] or set(flow.get('project_ids') or []) - {pid}:
                 require(not any((step.get('handler') or {}).get('id') == aid for step in flow['steps']),
