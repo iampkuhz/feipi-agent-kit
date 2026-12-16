@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-17
+
+- workbench multica 增加 device 命令，允许另一台设备独立接单，隔离原角色、项目与巡检
+
 ## 2026-12-16
 
 - feipi-multica-operations v14：统一验收、阻塞恢复和交付

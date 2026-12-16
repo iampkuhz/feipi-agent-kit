@@ -6,6 +6,8 @@
 
 用 [路由声明](runtime/config/routes.json) 核对角色与资源，用 [自动化声明](runtime/config/automations.json) 监测既有暂停任务。私有项目清单和凭据留在工作区执行机。发布、异常恢复、巡检与回退见[操作手册](maintenance/general.md)。
 
+在另一台设备并用时看[独立试跑](maintenance/device.md)。用 `./workbench multica device` 预览，按需加入工程四席。原设备角色继续处理原卡。
+
 ## 跨项目受理需求
 
 在 Chat 选 **Multica Requirements Manager**（需求管理员）。可在输入框的「+」指定项目，或直接写项目全名、项目链接或工单编号。开场提示只填入草稿，可以编辑后再发。

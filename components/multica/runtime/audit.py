@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import sys
 import time
 from uuid import UUID
 
+from lib.agents import agent_identity
 from lib.bindings import require
 from lib.cli import Multica
 from lib.maintenance import scan
@@ -24,8 +26,16 @@ def reconcile(client, workspace, directory):
     require(client.workspace == workspace and RECOVERY['dispatch'] is False, '巡检身份或策略不符')
     flow = resolve_workflow(client, definition())
     validate_flow(flow, definition())
+    # General 同时承载独立试跑。设备角色不在受管项目清单里，也不参与本机补偿。
+    trials = {a['id'] for a in client('agent', 'list') if a.get('workspace_id') == workspace
+              and re.fullmatch(r'device-[0-9a-f]{10}-general-task-executor', agent_identity(a)[0] or '')}
     for pid in sorted(flow.get('project_ids') or []):
         key = str(UUID(pid))
+        if trials:
+            project = client('project', 'get', key)
+            if (project.get('workspace_id') == workspace and project['id'] == key
+                    and project.get('lead_type') == 'agent' and project.get('lead_id') in trials):
+                continue
         ledger = directory / (key + '.sqlite3')
         require(not ledger.is_symlink() and (not ledger.exists() or not ledger.stat().st_mode & 0o077),
                 '巡检账本非私有')

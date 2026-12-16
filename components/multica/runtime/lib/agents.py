@@ -184,7 +184,7 @@ def prepare_agents(client, roles, changes, rebind, targets):
             mcp = named_ids(servers, desired['mcp_servers'], 'MCP server') if 'mcp_servers' in desired else None
             env = environment(desired)
         else:
-            flags = ['--runtime-id', runtime] if runtime != current.get('runtime_id') else []
+            flags = ['--runtime-id', runtime] if runtime and runtime != current.get('runtime_id') else []
             mcp = env = None
         prepared[key] = (agent_client, flags, mcp, env, policy)
     return prepared
