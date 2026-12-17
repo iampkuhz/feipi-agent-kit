@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from delivery import client, CommandError
 
@@ -53,9 +53,9 @@ def current(key):
     if steps.get('todo') == {'type': 'project_lead'}:
         project = client('project', 'get', pid)
         require(project['lead_id'] == owner and project['lead_type'] == 'agent', '负责人已变更')
-        owned = [s for s in ('todo', 'in_progress', 'in_review') if s in steps]
-    digest = sha256(json.dumps([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('description')],
-                               sort_keys=True).encode()).hexdigest()
+        owned = ['todo'] + [s for s in ('in_progress', 'in_review') if steps.get(s) == {'type': 'none'}]
+    digest = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('title'),
+                          issue.get('description_revision'), issue.get('description')])
     return issue, owned, digest, active[0]
 
 
@@ -68,19 +68,148 @@ def record(uid):
     return json.loads(raw) if isinstance(raw, str) else raw
 
 
-def move(uid, snapshot, dest):
+def fingerprint(value):
+    return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def wait_digest(digest, wait):
+    fields = ('stage', 'source', 'registered', 'run', 'at', 'anchor', 'revision', 'reason')
+    return fingerprint([digest, *(wait[k] for k in fields), wait.get('thread')])
+
+
+def transitions(uid):
+    return client('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed',
+                  '--tail', '3')
+
+
+def check_path(uid, wait, restored):
+    # 评论也会推进工单修订号。单独核对登记以来的换列与易主记录，防止同名阶段重入。
+    history = transitions(uid)
+    path = [wait['stage'], 'blocked']
+    if restored:
+        path.append(wait['stage'])
+    rows = history[-len(path):]
+    require(len(rows) == len(path) and rows[0]['id'] == wait['anchor'], '原阶段或指派轨迹已变化')
+    for row, src, dest in zip(rows[1:], path, path[1:]):
+        require(row['action'] == 'status_changed' and row['actor_type'] == 'agent'
+                and row['actor_id'] == wait['owner'] and row['details']['from'] == src
+                and row['details']['to'] == dest, '未核实原席换列轨迹')
+    return rows[-1]['id']
+
+
+def checked(uid, snapshot, expected, delta=0):
     latest = current(uid)
-    require(latest[0]['revision'] == snapshot[0]['revision'] and latest[0]['status'] == snapshot[0]['status']
-            and latest[1:3] == snapshot[1:3] and latest[3]['id'] == snapshot[3]['id'],
-            '写入前发生变化，请核实当前阶段')
+    require(latest[0]['revision'] == snapshot[0]['revision'] + delta
+            and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3]
+            and latest[3]['id'] == snapshot[3]['id'] and record(uid) == expected,
+            '原卡、运行或等待记录已变化，停止写入')
+    return latest
+
+
+def save(uid, snapshot, prior, value):
+    checked(uid, snapshot, prior)
+    try:
+        client('issue', 'metadata', 'set', uid, '--key', KEY, '--type', 'string',
+               '--value', json.dumps(value, ensure_ascii=False), output=False)
+    except (ValueError, OSError, subprocess.SubprocessError):
+        pass
+    # 只认同一条写入及其修订。回执丢失时不重发。
+    return checked(uid, snapshot, value, 1)
+
+
+def instant(value):
+    return datetime.fromisoformat(value.replace('Z', '+00:00'))
+
+
+def evidence(uid, wait, run, args):
+    require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
+    rules = wakeups(uid)
+    require(not any(w.get('enabled') is not False for w in rules), '存在其他未完成等待')
+    if wait['at']:
+        matches = [w for w in rules if w.get('source_task_id') == wait['run']
+                   and (w.get('instruction') or '').startswith('Kit wait ' + wait['run'] + '。')]
+        require(len(matches) == 1 and not args.reply, '未定位唯一的原定时入口')
+        rule = matches[0]
+        now = datetime.now(timezone.utc)
+        require(rule['agent_id'] == wait['owner'] and rule['issue_id'] == uid
+                and rule['kind'] == POLICY['external']['kind'] and rule['mode'] == POLICY['external']['mode']
+                and rule['last_task_id'] == wait.get('consumed', run['id'])
+                and (run.get('wakeup_id') == rule['id'] or (wait.get('consumed') and not run.get('wakeup_id')))
+                and not rule.get('timed_out_at') and now >= instant(wait['at'])
+                and (not rule.get('expires_at') or now < instant(rule['expires_at'])),
+                '唤醒未到期、已失效或不属于本次等待')
+        return fingerprint([rule['id'], rule['revision'], rule['last_task_id'], rule['instruction']])
+
+    replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
+    root = thread_root(replies, uid, wait['source'], wait['owner'])
+    require(root == wait['thread'], '等待评论已更改')
+    answers = [r for r in replies if r['id'] == args.reply and r['issue_id'] == uid
+               and r.get('parent_id') == wait['source'] and r['author_type'] == 'member'
+               and not r.get('deleted_at') and instant(r['created_at']) > instant(wait['registered'])]
+    require(len(answers) == 1, '未找到原线程有效成员答复')
+    row = answers[0]
+    return fingerprint([row['id'], row['author_id'], row['revision'], row['created_at'], row['content']])
+
+
+def thread_root(rows, uid, source, owner):
+    roots = [r for r in rows if r['id'] == source and r['issue_id'] == uid and not r.get('parent_id')
+             and r['author_type'] == 'agent' and r['author_id'] == owner and not r.get('deleted_at')]
+    require(len(roots) == 1, '须使用原卡本席的等待评论')
+    return fingerprint([roots[0]['revision'], roots[0]['content']])
+
+
+def move(uid, snapshot, dest, wait, args):
+    if dest != 'blocked':
+        # 记录可能发出的请求。此边界后的结果未知时只对账，不再发出换列。
+        sending = dict(wait, dispatch=str(uuid4()))
+        snapshot = save(uid, snapshot, wait, sending)
+        wait = sending
+        check_path(uid, wait, False)
+        require(evidence(uid, wait, snapshot[3], args) == wait['proof'], '消费后证据已变化')
+    checked(uid, snapshot, wait)
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
     except (ValueError, OSError, subprocess.SubprocessError):
         pass
     after = current(uid)
-    require(after[0]['status'] == dest and after[0]['revision'] > snapshot[0]['revision']
-            and after[2] == snapshot[2], '未核实换列，核对回执，禁止重发')
+    require(after[0]['status'] == dest and after[0]['revision'] == snapshot[0]['revision'] + 1
+            and after[2] == snapshot[2] and after[3]['id'] == snapshot[3]['id'] and record(uid) == wait,
+            '未核实换列，核对回执，禁止重发')
     return after
+
+
+def resume(args, before, wait):
+    card, owned, digest, run = before
+    uid, stage = card['id'], card['status']
+    require(wait and wait.get('anchor') and wait['stage'] in owned and wait['stage'] not in
+            ('done', 'cancelled', 'backlog', 'blocked') and wait['owner'] == run['agent_id']
+            and wait['run'] != run['id'] and wait['revision'] < card['revision']
+            and wait['digest'] == wait_digest(digest, wait),
+            '等待记录已过期或缺少同版凭证，核对原卡')
+    restored = stage == wait['stage']
+    require(stage == 'blocked' or restored, '原阶段已变化')
+    event = check_path(uid, wait, restored)
+    proof = evidence(uid, wait, run, args)
+    if 'consumed' in wait:
+        require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
+        if 'dispatch' in wait:
+            require(restored and wait['dispatch'] and card['revision'] >= wait['consumed_revision'] + 2,
+                    '换列结果未知，只查原卡，禁止重发')
+            checked(uid, before, wait)
+            return dict(status=stage, transition=event, revision=card['revision'], read_only=True)
+        require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
+    else:
+        require(not restored and not {'proof', 'consumed_revision', 'dispatch'}.intersection(wait),
+                '无法核实消费记录')
+        consumed = dict(wait, consumed=run['id'], proof=proof, consumed_revision=card['revision'] + 1)
+        before = save(uid, before, wait, consumed)
+        wait = consumed
+    require(not restored, '未找到换列请求，先核对原卡')
+    check_path(uid, wait, False)
+    require(evidence(uid, wait, run, args) == proof, '消费后证据已变化')
+    after = move(uid, before, wait['stage'], wait, args)
+    return dict(status=after[0]['status'], transition=check_path(uid, wait, True),
+                revision=after[0]['revision'], read_only=False)
 
 
 def handle(args):
@@ -94,20 +223,19 @@ def handle(args):
         if args.at:
             require(args.at.tzinfo and args.at > datetime.now(timezone.utc), '核查时间须在未来')
         require(args.source and args.reason and len(args.reason) <= 100, '先记录缺项与真实证据入口')
+        history = transitions(uid)
+        require(history, '无法核实原阶段记录')
+        intent = dict(registered=datetime.now(timezone.utc).isoformat(), stage=stage, owner=run['agent_id'],
+                      run=run['id'], source=args.source, reason=args.reason, revision=card['revision'],
+                      anchor=history[-1]['id'], at=args.at.isoformat() if args.at else None)
         if not args.at:
             thread = client('issue', 'comment', 'list', uid, '--thread', args.source, '--full')
-            require(any(r['id'] == args.source and r['issue_id'] == uid and r['author_type'] == 'agent'
-                        and r['author_id'] == run['agent_id'] for r in thread), '须使用原卡本席的等待评论')
-        intent = dict(registered=datetime.now(timezone.utc).isoformat(), stage=stage, owner=run['agent_id'], run=run['id'], source=args.source,
-                      reason=args.reason, digest=digest, revision=card['revision'],
-                      at=args.at.isoformat() if args.at else None)
+            intent['thread'] = thread_root(thread, uid, args.source, run['agent_id'])
+        intent['digest'] = wait_digest(digest, intent)
         require(not prior or prior['run'] != run['id'], '已登记等待，先核对原记录')
-        client('issue', 'metadata', 'set', uid, '--key', KEY, '--type', 'string',
-               '--value', json.dumps(intent, ensure_ascii=False), output=False)
-        require(record(uid) == intent, '未核实唯一等待意图')
-        fresh = current(uid)
-        require(fresh[2] == digest and fresh[0]['status'] == stage, '登记期间阶段变化')
-        after = move(uid, fresh, 'blocked')
+        fresh = save(uid, before, prior, intent)
+        after = move(uid, fresh, 'blocked', intent, args)
+        check_path(uid, intent, False)
         if args.at:
             marker = 'Kit wait ' + run['id']
             require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
@@ -122,32 +250,7 @@ def handle(args):
             require(len(matches) == 1 and matches[0]['agent_id'] == run['agent_id']
                     and matches[0]['enabled'], '唤醒登记结果未知，请查原操作，保留等待记录')
         return dict(status=after[0]['status'], resume=stage, via='at' if args.at else POLICY['reply'])
-    require(stage == 'blocked' and prior and not prior.get('consumed') and prior['digest'] == digest and prior['stage'] in owned
-            and prior['owner'] == run['agent_id'] and prior['run'] != run['id']
-            and prior['revision'] < card['revision'], '等待记录已过期或无法定位')
-    require(args.evidence == prior['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
-    rules = wakeups(uid)
-    require(not any(w.get('enabled') is not False for w in rules), '存在其他未完成等待')
-    if prior['at']:
-        matches = [w for w in rules if 'Kit wait ' + prior['run'] in (w.get('instruction') or '')]
-        require(len(matches) == 1 and matches[0]['agent_id'] == run['agent_id']
-                and matches[0]['id'] == run.get('wakeup_id'), '唤醒不属于本次等待')
-    else:
-        replies = client('issue', 'comment', 'list', uid, '--thread', prior['source'], '--full')
-        require(any(row['id'] == args.reply and row.get('actor_type', row.get('author_type')) == 'member'
-                    and row['issue_id'] == uid and row.get('parent_id') == prior['source']
-                    and datetime.fromisoformat(row['created_at'].replace('Z', '+00:00'))
-                    > datetime.fromisoformat(prior['registered']) for row in replies), '未找到原线程成员答复')
-    require(record(uid) == prior, '等待已变化')
-    # 先消耗等待再恢复。丢回执时必须查回，不得把同一回复用于下一次阻塞。
-    consumed = dict(prior, consumed=run['id'])
-    client('issue', 'metadata', 'set', uid, '--key', KEY, '--type', 'string',
-           '--value', json.dumps(consumed, ensure_ascii=False), output=False)
-    require(record(uid) == consumed, '等待消费结果未知，先核实原记录')
-    latest = current(uid)
-    require(latest[2] == digest and latest[0]['status'] == 'blocked' and latest[3]['id'] == run['id'],
-            '等待消费期间卡片变化，停止恢复')
-    return dict(status=move(uid, latest, prior['stage'])[0]['status'])
+    return resume(args, before, prior)
 
 
 def main():

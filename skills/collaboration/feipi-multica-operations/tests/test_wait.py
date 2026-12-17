@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
+import json
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -10,67 +11,258 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 import wait
 
 
+class Crash(BaseException):
+    """模拟进程在请求前后退出，不能被普通超时处理捕获。"""
+
+
 class Wait(unittest.TestCase):
     def setUp(self):
         self.stage, self.run = 'in_review', 'first'
-        self.value, self.rules = {}, []
+        self.revision, self.owner, self.blockers = 1, 'owner', 0
+        self.value, self.rules, self.active = {}, [], []
+        self.description, self.title = '授权范围', '任务'
+        self.events = [dict(id='start', action='created')]
+        self.writes, self.faults = [], {}
+        self.general = False
+        self.reply = dict(id='reply', issue_id='issue', author_type='member', author_id='member',
+                          parent_id='thread', content='证据可取回', revision=1)
+        self.root = dict(id='thread', issue_id='issue', author_type='agent', author_id='owner',
+                         content='等待证据', revision=1)
         self.args = SimpleNamespace(action='block', issue='issue', reason='缺权限', source='thread',
                                     verified=True, evidence='thread', at=None, reply='reply')
         self.enterContext(patch.object(wait, 'identity', side_effect=lambda: ('ws', 'owner', self.run)))
         self.enterContext(patch.object(wait, 'client', side_effect=self.call))
 
+    def inject(self, step):
+        if step in self.faults:
+            raise self.faults.pop(step)
+
     def call(self, *args, **kwargs):
         if args[:2] == ('issue', 'get'):
             return dict(id='issue', workspace_id='ws', project_id='project', status=self.stage,
-                        revision=2 if self.stage == 'blocked' else 1 if self.run == 'first' else 3,
-                        assignee_type='agent', assignee_id='owner', blocked_count=0)
+                        revision=self.revision, title=self.title, description=self.description,
+                        assignee_type='agent', assignee_id=self.owner, blocked_count=self.blockers)
         if args[:2] == ('issue', 'runs'):
             return [dict(id=self.run, status='running', issue_id='issue', workspace_id='ws',
-                         agent_id='owner', wakeup_id='wake')]
+                         agent_id='owner', wakeup_id='wake' if self.rules and self.run == 'second' else None)
+                    ] + self.active
+        if args[:2] == ('issue', 'timeline'):
+            self.assertEqual(args[3:], ('--action', 'created,status_changed,assignee_changed', '--tail', '3'))
+            return deepcopy(self.events[-3:])
+        if args[:2] == ('project', 'get'):
+            return dict(lead_type='agent', lead_id='owner')
         if args[:3] == ('project', 'workflow', 'get'):
+            if self.general:
+                return dict(workflow=dict(id='general', workspace_id='ws', is_default=False, steps=[
+                    dict(status_key=s, handler=dict(type='project_lead' if s == 'todo' else 'none'))
+                    for s in ('todo', 'in_progress', 'in_review', 'blocked')]))
             return dict(workflow=dict(id='flow', workspace_id='ws', is_default=False, steps=[
                 dict(status_key='in_review', handler=dict(type='agent', id='owner')),
+                dict(status_key='in_progress', handler=dict(type='agent', id='owner')),
                 dict(status_key='blocked', handler=dict(type='none'))]))
         if args[:3] == ('issue', 'metadata', 'list'):
             return self.value.copy()
         if args[:3] == ('issue', 'metadata', 'set'):
+            value = json.loads(args[-1])
+            step = 'dispatch' if 'dispatch' in value else 'consume' if 'consumed' in value else 'register'
+            self.inject('before_' + step)
+            self.writes.append(step)
             self.value[wait.KEY] = args[-1]
+            self.revision += 1
+            self.inject('after_' + step)
             return
         if args[:3] == ('issue', 'wakeup', 'list'):
             return deepcopy(self.rules)
         if args[:3] == ('issue', 'wakeup', 'create'):
-            self.rules.append(dict(id='wake', instruction=args[-1], agent_id='owner', enabled=True))
+            self.rules.append(dict(id='wake', instruction=args[-1], agent_id='owner', enabled=True,
+                                   issue_id='issue', source_task_id=self.run, mode='once', kind='at',
+                                   last_task_id='second', revision=1))
             raise TimeoutError()
         if args[:3] == ('issue', 'comment', 'list'):
-            return [dict(id='thread', issue_id='issue', author_type='agent', author_id='owner'),
-                    dict(id='reply', issue_id='issue', author_type='member', parent_id='thread',
-                         created_at=datetime.now(timezone.utc).isoformat())]
+            return deepcopy([self.root, self.reply])
         if args[:2] == ('issue', 'status'):
             self.assertEqual(args[-1], '--no-start')
+            self.writes.append(args[3])
+            self.inject('before_status')
+            self.events.append(dict(id=str(len(self.events)), action='status_changed', actor_type='agent',
+                                    actor_id='owner', details={'from': self.stage, 'to': args[3]}))
             self.stage = args[3]
+            self.revision += 1
+            self.inject('after_status')
             return
         raise AssertionError(args)
 
-    def test_reply(self):
-        self.assertEqual(wait.handle(self.args)['resume'], 'in_review')
-        self.assertFalse(self.rules)
+    def start(self, timer=False):
+        if timer:
+            self.args.reply = None
+            self.args.at = datetime.now(timezone.utc) + timedelta(hours=1)
+        result = wait.handle(self.args)
+        self.assertEqual((result['status'], result['resume']), ('blocked', 'in_review'))
         self.args.action, self.run = 'resume', 'second'
-        with patch.object(self.args, 'reply', 'other'), self.assertRaises(ValueError):
-            wait.handle(self.args)
-        self.assertEqual(wait.handle(self.args)['status'], 'in_review')
-        with self.assertRaises(ValueError):
-            wait.handle(self.args)
+        self.writes.clear()
+        if timer:
+            self.assertEqual(len(self.rules), 1)
+            self.rules[0]['enabled'] = False
+        else:
+            self.reply['created_at'] = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+            self.revision += 1
 
-        self.run, self.stage = 'third', 'blocked'
-        with self.assertRaises(ValueError):
+    def reject(self):
+        writes = self.writes.copy()
+        with self.assertRaises(wait.CommandError):
             wait.handle(self.args)
+        self.assertEqual(self.writes, writes)
+
+    def interrupt(self, step):
+        self.faults[step] = Crash()
+        with self.assertRaises(Crash):
+            wait.handle(self.args)
+        self.run = 'third'
+
+    def recovered(self):
+        result = wait.handle(self.args)
+        self.assertEqual((result['status'], result['transition'], result['revision']),
+                         ('in_review', '2', self.revision))
+        self.assertEqual(self.writes, ['consume', 'dispatch', 'in_review'])
+        self.run = 'fourth'
+        self.assertTrue(wait.handle(self.args)['read_only'])
+        self.assertEqual(self.writes, ['consume', 'dispatch', 'in_review'])
+
+    def test_reply(self):
+        self.start()
+        for attr, wrong in [('reply', 'other'), ('verified', False), ('evidence', 'another')]:
+            with patch.object(self.args, attr, wrong):
+                self.reject()
+        for field, wrong in [('author_type', 'agent'), ('issue_id', 'another'), ('parent_id', 'other'),
+                             ('deleted_at', 'now'), ('created_at', '2020-01-01T00:00:00Z')]:
+            with patch.dict(self.reply, {field: wrong}):
+                self.reject()
+        self.recovered()
+        self.stage = 'blocked'
+        self.reject()
+
+    def test_timeout_before_move(self):
+        self.start()
+        with patch.object(wait, 'move', side_effect=TimeoutError()), self.assertRaises(TimeoutError):
+            wait.handle(self.args)
+        self.assertEqual(self.writes, ['consume'])
+        self.run = 'third'
+        self.recovered()
+
+    def test_before_consume(self):
+        self.start()
+        self.interrupt('before_consume')
+        self.recovered()
+
+    def test_after_consume(self):
+        self.start()
+        self.interrupt('after_consume')
+        self.recovered()
+
+    def test_before_dispatch(self):
+        self.start()
+        self.interrupt('before_dispatch')
+        self.recovered()
+
+    def test_after_dispatch_unknown(self):
+        self.start()
+        self.interrupt('after_dispatch')
+        self.reject()
+        self.assertEqual(self.writes, ['consume', 'dispatch'])
+
+    def test_status_request_unknown(self):
+        self.start()
+        self.interrupt('before_status')
+        self.reject()
+        self.assertEqual(self.stage, 'blocked')
+        self.assertEqual(self.writes.count('in_review'), 1)
+
+    def test_crash_after_status(self):
+        self.start()
+        self.interrupt('after_status')
+        self.assertTrue(wait.handle(self.args)['read_only'])
+        self.recovered()
+        self.events[-1]['actor_id'] = 'other'
+        self.reject()
+
+    def test_lost_receipts(self):
+        self.start()
+        self.faults = {k: TimeoutError() for k in ('after_consume', 'after_dispatch', 'after_status')}
+        self.recovered()
+
+    def test_changed_while_consumed(self):
+        self.start()
+        self.interrupt('after_consume')
+        for attr, wrong in [('owner', 'other'), ('blockers', 1), ('revision', self.revision + 1),
+                            ('description', '新授权'), ('active', [dict(status='queued')]),
+                            ('rules', [dict(enabled=True)]), ('stage', 'done'), ('stage', 'cancelled')]:
+            with patch.object(self, attr, wrong):
+                self.reject()
+        for row in (self.reply, self.root):
+            with patch.dict(row, revision=2):
+                self.reject()
+        with patch.dict(self.reply, id='new'), patch.object(self.args, 'reply', 'new'):
+            self.reject()
+        for changes in (dict(stage='in_progress'), dict(proof='old'), dict(anchor='earlier')):
+            with patch.dict(self.value, {wait.KEY: json.dumps(dict(wait.record('issue'), **changes))}):
+                self.reject()
+        self.events.append(dict(id='other', action='assignee_changed'))
+        self.reject()
+
+    def test_general_lead_returns_to_review(self):
+        self.general = True
+        self.start()
+        self.interrupt('after_consume')
+        self.recovered()
+
+    def test_no_legacy_replay(self):
+        self.start()
+        old = wait.record('issue')
+        old.pop('anchor')
+        old['consumed'] = 'previous'
+        self.value[wait.KEY] = json.dumps(old)
+        self.reject()
+
+    def test_competing_request_wins_before_dispatch(self):
+        self.start()
+        self.interrupt('after_consume')
+        move = wait.move
+
+        def compete(*args):
+            with patch.object(wait, 'move', move):
+                wait.handle(self.args)
+            return move(*args)
+
+        with patch.object(wait, 'move', compete), self.assertRaises(wait.CommandError):
+            wait.handle(self.args)
+        self.recovered()
+
+    def test_unknown_metadata_does_not_move(self):
+        self.start()
+        self.faults['before_consume'] = TimeoutError()
+        self.reject()
+        self.assertEqual(self.writes, [])
+        self.run = 'third'
+        self.recovered()
+
+    def test_native_blocker_must_clear(self):
+        self.start()
+        self.blockers = 1
+        self.reject()
+        self.blockers = 0
+        self.recovered()
 
     def test_timer(self):
-        self.args.at = datetime.now(timezone.utc) + timedelta(days=1)
-        self.assertEqual(wait.handle(self.args)['status'], 'blocked')
-        self.assertEqual(len(self.rules), 1)
-        self.args.action, self.run = 'resume', 'second'
-        with self.assertRaises(ValueError):
-            wait.handle(self.args)
-        self.rules[0]['enabled'] = False
-        self.assertEqual(wait.handle(self.args)['status'], 'in_review')
+        self.start(timer=True)
+        self.reject()
+        now = self.args.at + timedelta(minutes=1)
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = now
+            for field, wrong in [('enabled', True), ('last_task_id', 'another'), ('id', 'wrong'),
+                                 ('timed_out_at', now.isoformat()), ('expires_at', now.isoformat())]:
+                with patch.dict(self.rules[0], {field: wrong}):
+                    self.reject()
+            self.interrupt('after_consume')
+            with patch.dict(self.rules[0], revision=2):
+                self.reject()
+            self.recovered()

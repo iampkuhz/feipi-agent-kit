@@ -69,3 +69,19 @@ python3 scripts/wait.py block "$issue" --source "$resource" --reason "$missing" 
 python3 scripts/wait.py resume "$issue" --evidence "$thread" --reply "$answer" --verified
 python3 scripts/wait.py resume "$issue" --evidence "$resource" --verified
 ~~~
+
+### 恢复中断时查回原卡
+
+在操作包根用本轮任务 CLI 核对同一张卡。仅查看当前等待所需字段，不公开记录中的来源或缺项。
+
+~~~sh
+"$MULTICA_CLI_PATH" issue get "$issue" --output json
+"$MULTICA_CLI_PATH" issue metadata list "$issue" --output json
+"$MULTICA_CLI_PATH" issue timeline "$issue" --action created,status_changed,assignee_changed --tail 3 --output json
+"$MULTICA_CLI_PATH" issue runs "$issue" --active --output json
+~~~
+
+- **先重新验证来源和交付。** 查看 `kit_external_wait`。原线程只能使用同一条有效成员答复，定时入口核对一次性唤醒和实际触发的 Run。不得将超时、旧答复、取消前置或其他入口当作已交付。仍有原生前置时按「单一恢复入口」办理。
+- **只有消费意图时可续做。** `consumed` 记录首次核实凭证的 Run，`proof` 绑定该版证据。仍在 Blocked 且没有 `dispatch` 时，原席在唯一在途 Run 重核同版授权和实物，按上一节原参数重跑对应的 `resume` 命令。未写入消费意图时仍须满足首次恢复条件。
+- **已有换列请求时只查结果。** `dispatch` 表示请求可能已经发出。原卡状态、原席换列轨迹及凭证一致时，同一命令返回 `read_only=true` 和换列事件 `transition`。使用首次恢复或查回结果继续原阶段验收，不重复执行已交付动作。常规交付仍经过 In Review。
+- **无法确认时保留记录。** 已有请求但仍在 Blocked、事件过期、易主、并发冲突或旧版缺少轨迹锚点时停止自动恢复。核对原 Run 和时间线，禁止补发换列、清空记录或再建唤醒。仅在原卡能确认缺项和实际落地后，按「单一恢复入口」继续处理。
