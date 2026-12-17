@@ -242,3 +242,20 @@ exec "{shutil.which('git')}" "$@"
         self.git('clone', '-q', '--bare', '--no-local', str(self.target), str(self.remote))
         self.step('A', PUSH, False)
         self.assertEqual(self.head(self.remote), self.base)
+
+    def test_local_receipt_prevents_replay_after_target_rollback(self):
+        snapshot = self.home / 'snapshot'
+        shutil.copytree(self.target, snapshot)
+        self.step('A', change('a', '甲'))
+        self.deliver('A', self.base)
+        receipt = self.repo.with_name('delivery-A.json')
+        original = receipt.read_bytes()
+        self.target.rename(self.home / 'delivered')
+        snapshot.rename(self.target)
+        self.deliver('A', self.base, False, RUN='next', MULTICA_TASK_ID='next')
+        self.assertEqual(receipt.read_bytes(), original)
+        self.unchanged(self.head())
+        self.step('A', change('b', '乙'))
+        self.deliver('A', self.base, False)
+        self.assertEqual(receipt.read_bytes(), original)
+        self.unchanged(self.head())

@@ -306,8 +306,15 @@ def deliver(repo, card, base, head, files, recheck):
         check_history(repo, card, base, head)
         proof = evidence(config, card, base, head, files)
         saved = receipt(repo, card)
-        old = private(saved) if current == head and saved.exists() else {}
-        if old.get('revision') == card['revision'] and old.get('binding') == proof['binding']:
+        old = private(saved) if os.path.lexists(saved) else None
+        if old is not None:
+            # 即使目标回到本次 base，也不能重发旧区间或用更长的区间覆盖旧回执。
+            require(old['issue'] == card['id'] and old['binding'] == proof['binding']
+                    and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', old['head'])
+                    and (old['head'] == current or
+                         (old['head'] != head and value(repo, 'merge-base', old['head'], current) == old['head'])),
+                    '目标与已有交付回执不符，保留现场，禁止重新交付')
+        if current == head and old and old['revision'] == card['revision']:
             previous = verify(repo, card)
             require(previous == dict(proof, test=previous['test'], receipt=previous['receipt']),
                     '已有回执的交付范围不同')
