@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-18
+
+- feipi-multica-operations v16：本地交付核验提交归属与隔离运行目录
+
 ## 2026-12-17
 
 - feipi-multica-operations v15：图标、等待、差异交付、返修封存与最新版 CLI 认证分工
