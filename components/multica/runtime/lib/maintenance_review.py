@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from lib.bindings import require
 from lib.cli import CommandError
-from lib.maintenance_recovery import DECISIONS, fingerprint, replayed, review_key
+from lib.maintenance_recovery import DECISIONS, fingerprint, replay_links, review_key
 
 
 def check_ids(record):
@@ -19,8 +19,13 @@ def card_key(card):
     return fingerprint({k: v for k, v in card.items() if k not in ('revision', 'updated_at', 'last_activity_at')})
 
 
+def submission_key(run):
+    return fingerprint([run['id'], run.get('attempt'), run.get('kind'), run.get('trigger_comment_id'),
+                        replay_links(run)])
+
+
 def review_receipt(record, run, binding, sources, retain, card, comments):
-    receipt = dict(run=run, binding=binding, artifact=review_key(record))
+    receipt = dict(run=run['id'], binding=binding, artifact=review_key(record))
     if (not retain or not isinstance(record['checks'], list)
             or not all(DECISIONS['text'](item) for item in record['checks'])):
         return receipt
@@ -35,7 +40,7 @@ def review_receipt(record, run, binding, sources, retain, card, comments):
     # 仅允许原等待移入历史。权限、其他决定和原帖内容必须保持不变。
     historical = dict(original, decisions=[], history=original.get('history', []) + original['decisions'])
     receipt['hold'] = dict(root=root, revision=original['revision'], member=record['decider'],
-                           submitted=card.get('updated_at'), card=card_key(card),
+                           submitted=card.get('updated_at'), card=card_key(card), submission=submission_key(run),
                            description=record['description'], authority=record['authority'],
                            others=fingerprint([s for s in sources if s['ref'] != root]),
                            historical=fingerprint(historical),
@@ -55,6 +60,7 @@ def instant(value):
 def check_trigger(run, reply, hold):
     root, member = hold['root'], hold['member']
     ref = reply['id']
+    require(not replay_links(run) and run.get('attempt', 1) == 1, '重试或重跑不能作为新的撤回事件')
     require(run.get('trigger_comment_id') == ref and run.get('kind') == 'comment'
             and run.get('trigger', 'comment') == 'comment' and run.get('trigger_thread_id', root) == root
             and run.get('trigger_author_type', 'member') == 'member'
@@ -100,12 +106,13 @@ def recheck(record, receipt, run, sources, comments, card):
     require(hold and hold['member'] == record['decider'] and hold['authority'] == record['authority']
             and hold['description'] == record['description'], '缺少同版原帖等待凭据，不能沿用旧验收')
     require(hold.get('card') == card_key(card), '验收期间原卡其他字段变化，须重新核对')
-    require(not replayed(run) and run.get('attempt', 1) == 1, '重试或重跑不能作为新的撤回事件')
+    if same:
+        require('pending' not in receipt and hold.get('submission') == submission_key(run),
+                '原运行归属变化或已经转交新运行')
     root, member = hold['root'], hold['member']
     original = comments.get(root)
     require(original and original['author_id'] == member and not original.get('deleted_at')
             and not original.get('parent_id'), '原验收帖已失效')
-    require(not same or 'pending' not in receipt, '已经转交新运行，禁止原运行复用')
     if same and original['revision'] == hold['revision'] + 1:
         require(fingerprint([s for s in sources if s['ref'] != root]) == hold['others'], '撤回期间其他来源变化')
         return dict(receipt, sending=True), None

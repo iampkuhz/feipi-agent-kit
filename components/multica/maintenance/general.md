@@ -104,7 +104,7 @@ advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查
 
 [OpenAI Agents SDK 的持久化审批与中断恢复](https://openai.github.io/openai-agents-python/human_in_the_loop/#long-running-approvals)要求从可信状态核对具体请求并协调消费。[LangGraph 的中断实践](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)建议写前重读外部状态。这里用本地回执、原生触发和两次核验实现。按 Multica 0.15.0 的 [Run 字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/agent.go#L520-L545)和[评论修订](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/comment.sql#L500-L530)核对。私有文件只在同一受信执行环境内有效，不能保证跨主机或末次读取与远端提交之间的原子性。可用[合成反例](../tests/test_maintenance_sources.py)复验错人、旧版、混合触发、重复提交和回执丢失。
 
-[Multica 的原生重试](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/agent.sql#L602-L636)会复制评论和触发证据。[运行归属字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/agent.go#L677-L698)中的 `retry_of_task_id` 或 `rerun_of_task_id` 即使只出现在 `attribution` 内，也不能签发或消费重验票据。顶层同名字段同样拦截。查回原始派发时沿用同一判定。
+[Multica 的原生重试](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/agent.sql#L602-L636)会复制评论和触发证据。[运行归属字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/agent.go#L677-L698)中的 `retry_of_task_id` 或 `rerun_of_task_id` 即使只出现在 `attribution` 内，也不能签发或消费重验票据。顶层同名字段同样拦截。若最初提交验收的运行本身是一次重试，仅当运行 ID 和原始触发归属均未变化时，可在本运行继续验收自己的提交，不签发跨运行票据。查回原始派发时沿用同一判定。
 
 ### 自动检查跨过截止时间
 

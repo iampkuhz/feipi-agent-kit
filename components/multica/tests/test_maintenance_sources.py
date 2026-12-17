@@ -357,6 +357,24 @@ class CurrentInputs(unittest.TestCase):
                     self.assertEqual(len(self.cli.writes), 1)
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
+    def test_initial_retry_can_review_its_own_submission_without_rebinding(self):
+        self.fx.run.update(attempt=2, attribution=dict(retry_of_task_id=fixtures.uid()))
+        self.member('review', '等我单独确认', question='接受预算')
+        self.r.update(binding=self.cli.invoke()['binding'])
+        msg = '撤回预算等待'
+        self.comments[-1].update(revision=2, content=msg)
+        self.sources[-1].update(revision=2, sha256=DECISIONS['digest'](msg), decisions=[])
+        with patch.dict(self.fx.run['attribution'], retry_of_task_id=fixtures.uid()), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_same_run_cannot_change_to_a_retry(self):
+        self.withdrawal(new_run=False)
+        for key in ('retry_of_task_id', 'rerun_of_task_id'):
+            with patch.dict(self.fx.run, attribution={key: fixtures.uid()}), self.assertRaises(CommandError):
+                self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+
     def test_changed_card_is_not_just_a_reply(self):
         self.withdrawal()
         with patch.dict(self.cli.card, title='已调整范围'), self.assertRaises(CommandError):
