@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -69,7 +70,8 @@ class LocalDelivery(unittest.TestCase):
         owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
         policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
         info = (self.target / '.git').stat()
-        targets = dict(local=policy, target=local.sha(json.dumps([info.st_dev, info.st_ino]).encode()), endpoint=None)
+        targets = dict(local=policy, target=local.sha(json.dumps([info.st_dev, info.st_ino]).encode()),
+                       push=local.sha(git(self.repo, 'remote', 'get-url', '--push', 'origin').encode()), endpoint='network')
         history = dict(owner=owner, base=self.base, head=self.head, local_floor=self.base, targets=targets)
         record = dict(version=2, pending=True, sending=False, history=history, owner=owner, destinations=targets,
                       state=dict(head=self.head))
@@ -264,8 +266,17 @@ print(json.dumps(result))
         self.assertNotEqual(run('finish', 'card').returncode, 0)
         self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
         received = json.loads(result.stdout)
+        delivered = self.root / 'confirmed'
+        self.target.rename(delivered)
+        shutil.copytree(delivered, self.target)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+        self.assertNotEqual(run('verify', 'card').returncode, 0)
         state.write_text(json.dumps(dict(json.loads(state.read_text()), revision=2)))
         (self.root / 'post').write_text(self.head + ' ' + received['receipt'])
+        self.assertNotEqual(run('finish', 'card').returncode, 0)
+        self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
+        self.target.rename(self.root / 'replacement')
+        delivered.rename(self.target)
         if isolated:
             drift = self.root / 'drift'
             for old in ('', str(self.repo)):

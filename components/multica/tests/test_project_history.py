@@ -360,3 +360,10 @@ exec "{shutil.which('git')}" "$@"
         shutil.copytree(saved, self.target)
         self.deliver('A', self.base, False)
         self.unchanged(self.head())
+
+    def test_multiple_push_destinations_before_commit(self):
+        self.git('remote', 'set-url', '--add', '--push', 'origin', str(self.target))
+        self.step('A', change('a', '甲'))
+        self.step('A', PUSH, False)
+        self.deliver('A', self.base, False)
+        self.unchanged(self.head())

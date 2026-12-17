@@ -259,6 +259,7 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
             and record['owner'] == owner and history and history['owner'] == owner
             and record['state']['head'] == history['head'] == head
             and history['targets'] == record['destinations']
+            and history['targets']['push'] and history['targets']['endpoint']
             and history['targets']['local'] == sha(policy.read_bytes())
             and history['targets']['target'] == target_id != history['targets']['endpoint']
             and not os.path.lexists(repo / '.git/info/grafts')
@@ -288,8 +289,19 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
 def evidence(config, card, base, head, files):
     require(card['project_id'] == config['project'] and card['workspace_id'] == config['workspace']
             and re.fullmatch('[a-zA-Z0-9_-]+', card['id']), '原卡归属不符')
-    version = dict(history_version=2) if card.get('status') == 'in_review' else {}
-    return dict(**version, project=config['project'], issue=card['id'], revision=card['revision'], stage=card.get('status'),
+    version = {}
+    if card.get('status') == 'in_review':
+        # 回执、核验和两条结卡路径都必须指向交付时的仓库，不能沿用同路径的副本。
+        repo = Path(config['source'])
+        target = Path(config['target'])
+        urls = git(repo, 'remote', 'get-url', '--all', '--push', 'origin').splitlines()
+        require(len(urls) == 1, '须核对唯一的推送目标和独立的本地交付仓')
+        ids = [(info.st_dev, info.st_ino) for folder in (repo, target)
+               for info in (folder.stat(), (folder / '.git').lstat())]
+        version = dict(history_version=2, checkout=sha(json.dumps(
+            [project_identity(repo), ids, sha(urls[0])], sort_keys=True).encode()))
+    return dict(**version, project=config['project'], issue=card['id'],
+                revision=card['revision'], stage=card.get('status'),
                 scope=sha(json.dumps({k: v for k, v in card.items() if k not in (
                     'revision', 'updated_at', 'last_activity_at', 'status', 'status_name',
                     'status_category', 'stage', 'position')}, sort_keys=True).encode()),
@@ -356,6 +368,7 @@ def deliver(repo, card, base, head, files, recheck):
         if old is not None:
             # 即使目标回到本次 base，也不能重发旧区间或用更长的区间覆盖旧回执。
             require(old['issue'] == card['id'] and old['binding'] == proof['binding']
+                    and old.get('checkout') == proof.get('checkout')
                     and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', old['head'])
                     and (old['head'] == current or
                          (old['head'] != head and value(repo, 'merge-base', old['head'], current) == old['head'])),
