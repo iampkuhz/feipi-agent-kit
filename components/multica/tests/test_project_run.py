@@ -68,6 +68,7 @@ class ProjectFixture(unittest.TestCase):
         self.root = self.home / '.local/share/multica/projects'
         role = fixture.agent_configs('codex')[fixture.MAINTAINER]
         client = fixture.Workspace(self.home, role)
+        self.client = client
         with patch.dict(os.environ, HOME=str(self.home)), patch('builtins.input', return_value='y'), \
                 fixture.redirect_stdout(fixture.StringIO()):
             for key in client.projects:
@@ -82,8 +83,8 @@ class ProjectFixture(unittest.TestCase):
         self.git('add', '--', 'AGENTS.md', project=project)
         self.git('commit', '-qm', '基线', project=project)
 
-    def launch(self, issue, script=WRITE, project='alpha', **extra):
-        repo = self.root / project / 'repo'
+    def launch(self, issue, script=WRITE, project='alpha', *, cwd=None, **extra):
+        repo = cwd or self.root / project / 'repo'
         env = dict(PATH=os.environ['PATH'], HOME=str(self.home), ISSUE=issue, MULTICA_AGENT_ID='a',
                    MULTICA_CLI_PATH=str(self.cli), MULTICA_SERVER_URL='https://example.test',
                    MULTICA_TASK_ID=issue, MULTICA_WORKSPACE_ID='ws')
