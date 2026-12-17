@@ -389,22 +389,41 @@ class CurrentInputs(unittest.TestCase):
         attr['initiator']['name'] = '显示名称变化'
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
-    def test_review_submission_rejects_trigger_drift_before_write(self):
-        self.member('review', '等我审核方案', question='方案')
+    def reject_run_drift(self, **changes):
+        path = self.cli.journal.with_name('intent.review')
+        before = path.read_bytes() if path.exists() else None
+        writes = list(self.cli.writes)
+
         def changing(*args):
             response = self.cli(*args)
             if args[1] == 'runs':
                 changing.calls += 1
                 if changing.calls == changing.drift:
-                    return [dict(self.fx.run, attribution=dict(retry_of_task_id=fixtures.uid()))]
+                    return [dict(self.fx.run, **changes)]
             return response
+
         changing.workspace = self.cli.workspace
         for changing.drift in (2, 3):
             changing.calls = 0
             with self.assertRaises(CommandError):
                 delivery.advance(changing, self.cli.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'),
                                  self.cli.write, self.cli.journal, sources=self.sources)
-            self.assertEqual(self.cli.writes, [])
+            self.assertEqual(self.cli.writes, writes)
+            self.assertEqual(path.read_bytes() if path.exists() else None, before)
+
+    def test_review_submission_rejects_trigger_drift_before_write(self):
+        self.member('review', '等我审核方案', question='方案')
+        self.reject_run_drift(attribution=dict(retry_of_task_id=fixtures.uid()))
+
+    def test_reply_rejects_null_instead_of_default_before_ticket_and_delivery(self):
+        self.withdrawal()
+        attr = dict(self.fx.run['attribution'], originator=dict(id=None))
+        for pending in (False, True):
+            if pending:
+                self.recheck()
+            self.reject_run_drift(trigger_comment_revision=None)
+            self.reject_run_drift(attribution=attr)
+        self.assertEqual(self.cli.invoke()['target'], 'done')
 
     def test_changed_card_is_not_just_a_reply(self):
         self.withdrawal()

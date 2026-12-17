@@ -23,12 +23,15 @@ def submission_key(run):
     # 成员资料中显示名称等展示字段会变化。归属只认原生 UUID 和触发依据。
     attr = dict(run.get('attribution') or {})
     for key in ('initiator', 'originator'):
-        attr[key] = (attr.get(key) or {}).get('id')
+        if key in attr:
+            member = attr[key] or {}
+            attr[key] = {'id': member['id']} if 'id' in member else {}
     keys = ('id', 'agent_id', 'workspace_id', 'issue_id', 'kind', 'attempt', 'created_at',
             'trigger', 'trigger_comment_id', 'trigger_thread_id', 'trigger_comment_revision',
             'trigger_author_type', 'wakeup_id', 'wakeup_system_rule', 'wakeup_joined',
             'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids')
-    return fingerprint([{k: run.get(k) for k in keys}, attr, replay_links(run)])
+    # check_trigger 只在字段缺省时使用默认值，显式空值必须保留。
+    return fingerprint([{k: run[k] for k in keys if k in run}, attr, replay_links(run)])
 
 
 def review_receipt(record, run, binding, sources, retain, card, comments, submission):
