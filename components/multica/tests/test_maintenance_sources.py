@@ -154,15 +154,32 @@ class CurrentInputs(unittest.TestCase):
                 item.pop('quote')
                 item['summary'] = '流程摘要'
                 fake.update(mode=mode, summary_sha256=DECISIONS['digest'](item['summary']))
-            self.assertFalse(DECISIONS['authority'](self.r, self.sources)['human_stop'])
-            with self.assertRaisesRegex(ValueError, '对应'):
-                DECISIONS['verify_intake'](self.r, self.sources, self.draft())
-            with self.assertRaisesRegex(ValueError, '重核'):
-                DECISIONS['report'](self.screen('decision'), self.sources)
+            for record in (self.r, {k: v for k, v in self.r.items() if k != 'workflow'}):
+                for attrs in ({}, dict(document_sha256=fake['sha256'])):
+                    with patch.dict(fake, attrs):
+                        self.assertFalse(DECISIONS['authority'](record, self.sources)['human_stop'])
+                        with self.assertRaisesRegex(ValueError, '对应'):
+                            DECISIONS['verify_intake'](record, self.sources, self.draft())
+                        with self.assertRaisesRegex(ValueError, '重核'):
+                            DECISIONS['report'](dict(self.screen('decision'), workflow=record.get('workflow')),
+                                                self.sources)
         with self.assertRaisesRegex(CommandError, '重核'):
             delivery.advance(self.cli, self.cli.checkpoint, 60, lambda c, p: (self.fx.lead, self.r['workflow']),
                              self.cli.write, self.cli.journal, sources=self.sources)
         self.assertEqual(self.cli.writes, [])
+
+    def test_unsolicited_acceptance_preserves_automatic_gates(self):
+        self.member('accept', '我只验收正文', questions=['接受正文'])
+        first = self.cli.invoke()
+        self.assertEqual(first['review_for'], 'local')
+        self.r.update(binding=first['binding'], review_for='acceptance')
+        for change in (dict(automatic=False), dict(risk='high'), dict(gates_passed=False)):
+            with patch.dict(self.r, change), self.assertRaises(CommandError):
+                self.assertEqual(self.fx.evaluate()['reason'], 'await_checks')
+                self.cli.invoke()
+        with patch.dict(self.r, artifact='另一产物'), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(self.cli.invoke()['reason'], 'verified')
 
     def test_withdrawal_reuses_only_the_same_review(self):
         self.member('review', '等我单独确认', question='接受预算')

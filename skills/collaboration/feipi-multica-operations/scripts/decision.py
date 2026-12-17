@@ -86,9 +86,11 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
                 continue
             # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
             linked = any(matches(item, original, decision, kind) for item in record.get('origins') or [])
-            if kind == 'rule' and action == 'review' and original['sha256'] == record.get('workflow'):
-                # 整个流程的指纹只能确认配置版本。即便引文或摘要吻合，也缺少具体审批条款。
-                linked = False
+            if kind == 'rule' and action == 'review':
+                # 条文与所属文件都由独立回查提供，不依赖交接是否保留了 workflow。
+                document = original.get('document_sha256')
+                linked = (linked and text(document) and bool(re.fullmatch('[0-9a-f]{64}', document))
+                          and original['sha256'] not in (document, record.get('workflow')))
             if action in ('deny', 'review', 'prerequisite') or boundary or linked:
                 yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
                            revision=original['revision'], linked=linked)

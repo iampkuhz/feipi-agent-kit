@@ -35,8 +35,12 @@ class Decisions(unittest.TestCase):
                 self.row['origins'] = [origin('review', **change), origin('authorize', **change)]
                 self.assertFalse(authority(self.row, self.sources)['human_stop'])
                 self.assertFalse(authority(self.row, self.sources)['authorized'])
-        self.sources = [evidence('review', author='policy'), evidence('prerequisite', ref='条件', author='system')]
-        self.row['origins'] = [origin('review', kind='rule'), origin('prerequisite', kind='fact', ref='条件')]
+        clause = '此项须经本人确认'
+        policy = dict(evidence('review', ref='规范第七条', author='policy', content=clause),
+                      document_sha256=digest('规范全文'))
+        self.sources = [policy, evidence('prerequisite', ref='条件', author='system')]
+        self.row['origins'] = [origin('review', kind='rule', ref='规范第七条', quote=clause),
+                               origin('prerequisite', kind='fact', ref='条件')]
         self.assertTrue(authority(self.row, self.sources)['human_stop'])
         self.assertTrue(authority(self.row, self.sources)['prerequisite'])
         self.assertFalse(authority(self.row, self.sources)['authorized'])

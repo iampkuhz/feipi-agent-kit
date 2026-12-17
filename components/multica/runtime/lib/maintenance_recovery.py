@@ -91,7 +91,9 @@ def finish(record, reason, sources):
 def review_route(record, sources):
     # 交接列名不能改变已核实决定的含义，也不能增设人工等待。
     action = (record.get('decision') or {}).get('action')
-    if DECISIONS['decided'](record, action, sources):
+    # 没有独立验收要求时，零散的 accept 不能替代自动验收、风险或原运行回执。
+    if ((action != 'accept' or DECISIONS['reviews'](record, sources))
+            and DECISIONS['decided'](record, action, sources)):
         return {'revise': 'changes', 'accept': 'acceptance', 'implement': 'implementation'}[action]
     if record['human_stop']:
         return 'acceptance'
