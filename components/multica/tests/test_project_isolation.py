@@ -68,6 +68,7 @@ print(json.dumps(row))
     def test_reentry_resume_commit_and_delivery(self):
         self.install()
         base = self.git('rev-parse', 'HEAD').decode().strip()
+        delivery = self.bind_delivery(base)
         self.inject()
         self.finish(self.launch('A', [], cwd=self.work))
         self.finish(self.launch('A', ['git', 'rev-parse', 'HEAD'], cwd=self.work))
@@ -89,14 +90,14 @@ print(json.dumps(row))
         self.assertEqual(self.git('status', '--porcelain'), b'')
         self.assertEqual(json.loads(self.receipt.read_text())['state']['changes'], '')
         self.assertEqual(self.git('log', '--format=', '--name-only', base + '..' + head).strip(), b'from_A.txt')
-        self.assert_delivery(base, head)
+        self.assert_delivery(base, head, *delivery)
         self.teardown_run()
         self.inject(b'another')
         self.finish(self.launch('B', ['git', 'rev-parse', 'HEAD']))
         self.teardown_run()
         self.assertEqual(self.git('status', '--porcelain'), b'')
 
-    def assert_delivery(self, base, head):
+    def bind_delivery(self, base):
         target = self.home / 'target'
         env = dict(PATH=os.environ['PATH'], HOME=str(self.home), GIT_ALLOW_PROTOCOL='file')
 
@@ -114,7 +115,10 @@ print(json.dumps(row))
             target=str(target), branch='main', paths=['from_A.txt'],
             check=[sys.executable, '-c', 'from pathlib import Path; assert list(Path().iterdir()) == [Path("from_A.txt")]'])))
         config.chmod(0o600)
-        card = dict(project_id='alpha', workspace_id='ws', id='A', status='in_review', assignee_id='a', revision=1)
+        return tool, git, target
+
+    def assert_delivery(self, base, head, tool, git, target):
+        card = dict(project_id='alpha', workspace_id='ws', id='A', status='in_review', assignee_id='a', revision=1, description_revision=0)
         # 在隔离合成平台中走实际交付端，核实可达提交和同轮结果门禁。
         script = f"""from runpy import run_path
 from pathlib import Path
