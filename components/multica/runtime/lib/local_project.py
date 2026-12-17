@@ -50,7 +50,7 @@ def prepare(client, project, resources, daemon):
         print(f'本机入口已是当前版本，未写入：{path}')
         return
     print(f'仅在本机{"更新" if current else "安装"}项目运行入口：{path}')
-    isolated = resources[0]['resource_ref']['local_path'] != str(path.parent / 'repo')
+    isolated = Path(resources[0]['resource_ref']['local_path']).name == 'run'
     if isolated:
         print('隔离预览：原生运行目录 run，命令及交付目录 repo。固定本机目录和资源标识。')
     print('不修改 Git、项目负责人、工作流、工单和 Agent。')

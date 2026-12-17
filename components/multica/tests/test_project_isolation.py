@@ -130,7 +130,12 @@ run_path({str(tool)!r})['deliver'](Path.cwd(), card, {base!r}, {head!r}, None, l
         self.assertFalse((target / RESOURCE).exists())
         self.assertEqual((target / 'AGENTS.md').read_bytes(), (self.repo / 'AGENTS.md').read_bytes())
 
+        active = dict(id='next', status='running', agent_id='a', issue_id='A', workspace_id='ws',
+                      work_dir=str(self.work))
+
         def client(*args):
+            if args == ('issue', 'runs', 'A', '--active'):
+                return [active]
             if args[:3] == ('issue', 'comment', 'list'):
                 return [dict(issue_id='A', source_task_id='next', author_id='a', author_type='agent',
                              revision=1, content=head + ' ' + proof['receipt'])]
@@ -140,6 +145,9 @@ run_path({str(tool)!r})['deliver'](Path.cwd(), card, {base!r}, {head!r}, None, l
         local_gate(client, dict(card, revision=2), 'next', record)
         with patch.dict(self.resource, id='replaced'), self.assertRaises(CommandError):
             local_gate(client, dict(card, revision=2), 'next', record)
+        for work_dir in (str(self.repo), None):
+            with patch.dict(active, work_dir=work_dir), self.assertRaisesRegex(CommandError, '实际目录'):
+                local_gate(client, dict(card, revision=2), 'next', record)
 
     def test_each_original_ending_survives_two_injections(self):
         self.install()
@@ -213,6 +221,15 @@ run_path({str(tool)!r})['deliver'](Path.cwd(), card, {base!r}, {head!r}, None, l
             self.install()
         self.assertEqual(previous, self.receipt.read_bytes())
         self.assertEqual(self.git('show', ':from_A.txt'), '第一张卡'.encode())
+
+    def test_original_resource_with_trailing_separator(self):
+        with patch.dict(self.resource['resource_ref'], local_path=str(self.repo) + '/'):
+            self.install()
+        self.cli.write_text(fixture.CLI.replace('local_path=str(Path.cwd())', "local_path=str(Path.cwd()) + '/'"))
+        self.finish(self.launch('A', ['git', 'rev-parse', 'HEAD']))
+        self.inject()
+        (self.repo / 'AGENTS.md').write_bytes((self.work / 'AGENTS.md').read_bytes())
+        self.denied()
 
     def test_release_and_install_validate_distinct_boundaries(self):
         def lead():

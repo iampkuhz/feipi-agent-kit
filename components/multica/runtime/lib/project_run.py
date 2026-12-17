@@ -153,10 +153,11 @@ def context(binding, issue, repo, watch=None):
 def checkout_path(resource):
     raw = resource['resource_ref']['local_path']
     path = Path(raw)
-    require(path.is_absolute() and str(path) == raw and '..' not in path.parts and path.name in ('repo', 'run'),
+    require(path.is_absolute() and '..' not in path.parts and path.name in ('repo', 'run'),
             '项目目录必须是固定副本或同级运行目录')
     if path.name == 'run':
-        require(resource.get('id') and path.parent.parent.parts[-4:] == ('.local', 'share', 'multica', 'projects')
+        require(str(path) == raw and resource.get('id')
+                and path.parent.parent.parts[-4:] == ('.local', 'share', 'multica', 'projects')
                 and re.fullmatch(r'[a-zA-Z0-9_-]+', path.parent.name), '无法定位隔离目录所属项目')
     return path.with_name('repo')
 
@@ -171,7 +172,7 @@ def resource_repo(resource, workspace, pid, daemon):
 
 def launch_id(repo, resource):
     """只信安装时固定的目录对象。运行目录中的文件不参与授权、Git 检查或交付。"""
-    if resource['resource_ref']['local_path'] == str(repo):
+    if Path(resource['resource_ref']['local_path']) == repo:
         return None
     work = repo.with_name('run')
     info = work.lstat()

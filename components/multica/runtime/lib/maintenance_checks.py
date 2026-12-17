@@ -11,7 +11,7 @@ from uuid import UUID
 
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
-from lib.project_run import checkout_path, current_task, launch_id
+from lib.project_run import checkout_path, current_task, launch_id, resource_repo
 from lib.maintenance_review import recheck, review_receipt, submission_key
 from lib.maintenance_recovery import (DECISIONS, SKILL, WAKE, binding, evaluate, fingerprint, registered_check,
                                       review_key, verified)
@@ -113,6 +113,16 @@ def local_gate(client, card, run, record):
         require(identity.get('launch') == launch_id(repo, bound[0]), '交付副本与运行目录不符')
         proof = delivery['gate'](repo, card, run, client)
         require(proof['head'] == record['artifact'], '验收候选与本地交付不符')
+        if identity.get('launch'):
+            latest = client('project', 'resource', 'list', card['project_id'])
+            require(len(latest) == 1 and latest == resources
+                    and resource_repo(latest[0], card['workspace_id'], card['project_id'], identity['daemon']) == repo
+                    and launch_id(repo, latest[0]) == identity['launch'], '验收期间隔离资源已变化')
+            active = client('issue', 'runs', card['id'], '--active')
+            require(len(active) == 1 and active[0]['id'] == run and active[0]['status'] == 'running'
+                    and active[0]['agent_id'] == card['assignee_id'] and active[0]['issue_id'] == card['id']
+                    and active[0]['workspace_id'] == card['workspace_id']
+                    and active[0].get('work_dir') == str(repo.with_name('run')), '交付运行或实际目录不符')
 
 
 def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
