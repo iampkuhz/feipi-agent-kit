@@ -2,7 +2,7 @@
 
 ## 2026-12-18
 
-- feipi-multica-operations v16：本地交付与结卡复查隔离运行目录
+- feipi-multica-operations v16：隔离交付目录，分项交办与核验跨项目返修
 
 ## 2026-12-17
 

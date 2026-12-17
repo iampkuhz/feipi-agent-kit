@@ -232,6 +232,11 @@ def timer_owner(rule, uid, wait, run):
 def evidence(uid, wait, run, args, transition=None, *, refresh=False):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
+    if getattr(args, 'upstream', None):
+        require(not wait['at'] and not args.reply and not run.get('wakeup_id')
+                and not any(w.get('enabled') is not False for w in wakeups(uid)), '已有其他恢复入口')
+        from upstream import verify_split
+        return verify_split(*args.upstream), None
     comment = run.get('trigger_comment_id')
     require((not comment or comment == args.reply) and (wait['at'] or not run.get('wakeup_id')),
             '当前运行与原凭证来源不符')
@@ -288,9 +293,16 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False):
     return proof(row, facts), None
 
 
-def reply_evidence(uid, wait, run, reply):
+SPLIT_MARK = 'Kit upstream v1 '
+
+
+def reply_evidence(uid, wait, run, reply, *, split=False):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     thread = thread_proof(replies, uid, wait)
+    if not split:
+        require(not any(r.get('parent_id') == wait['source'] and r['author_type'] == 'agent'
+                        and any(line.startswith(SPLIT_MARK) for line in r['content'].splitlines())
+                        for r in replies), '已有拆分重审，须核实全部缺项')
     if 'legacy' in wait:
         require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
                     and r['created_at'] == wait['posted'] and r.get('updated_at') == wait['post_updated']
