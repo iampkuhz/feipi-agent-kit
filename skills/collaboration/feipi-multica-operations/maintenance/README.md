@@ -13,6 +13,12 @@
 
 v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://openai.github.io/openai-agents-python/human_in_the_loop/#versioning-pending-tasks) 区分存量格式，按 [LangGraph 中断与重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 在恢复前查证副作用。只借用版本和重放原则，两个框架都不能验证 Multica 原卡授权。
 
-以 CLI [0.15.0 元数据写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue.sql#L708-L721)、[评论写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/comment.sql#L501-L531) 和 [定时事件](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L1402-L1426) 为适配边界。共享键可重写且没有独立写入历史，不能从旧修订号推算所有更新合法。只自动处理可逐项解释的轨迹。独立编辑、删帖、截断或早期记录缺字段可能需要同卡核查。服务端行为变化时复核上述契约。
+以 CLI [0.15.0 元数据写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue.sql#L708-L721)、[评论写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/comment.sql#L501-L531) 和 [定时事件](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L1402-L1426) 为适配边界。共享键可重写且没有独立写入历史，不能从旧修订号推算所有更新合法。只自动处理可逐项解释的轨迹。删帖、截断或早期记录缺字段可能需要同卡核查。服务端行为变化时复核上述契约。
 
-从包根运行 `python3 -m unittest discover -s tests -p 'test_wait*.py'`。合成夹具 `tests/wait_v14.json` 由 Kit `f6ccab428c789b11b09a02091946d9c1c5993d57` 的 `scripts/wait.py block` 配合模拟 CLI 生成，分别使用原帖和一次性定时。保持原摘要以检出格式漂移。回放覆盖长历史、非原生触发、同轮竞争、发送中断和重写修订。实际发布和存量接手须另核目标版本及原卡，离线结果不替代上线回读。
+从包根运行 `python3 -m unittest discover -s tests -p 'test_wait*.py'`。合成夹具 `tests/wait_v14.json` 由 Kit `f6ccab428c789b11b09a02091946d9c1c5993d57` 的 `scripts/wait.py block` 配合模拟 CLI 生成，覆盖原帖、一次性定时及登记前 r7、r82 两种修订历史。保持原摘要以检出格式漂移。回放覆盖长历史、非原生触发、同轮竞争、发送中断和重写修订。实际发布和存量接手须另核目标版本及原卡，离线结果不替代上线回读。
+
+### 0.15.0 修订对账
+
+- [普通字段更新](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue.sql#L280-L300) 一次只推进一个工单修订，描述变化另推一个描述修订。[活动监听器](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/server/activity_listeners.go#L66-L283) 同次先记换列后记描述，可能产生多行。没有事务号时，脚本仅接收能排除同人先换列再记描述的轨迹。协作编辑会按编辑者合并记录，不能按行推算。
+- [属性写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue_property.sql#L46-L74) 只在值实际变化时推进修订。[批量属性操作](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/issue_batch.go#L374-L438) 也逐键写入、按实际变化记录。[PR 自动结卡开关](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/pr_automation.sql#L11-L21) 写独立表，计零次。
+- 合成 r7 为创建、独立描述、四次换列和原帖。登记和阻塞后 r9，无关评论后 r10，新成员答复后 r11。合成 r82 在原可核实的 63 次上增加 17 次独立描述与两个有当前值可查的属性写入。这里只证明该结构可恢复，不能代替对存量卡的取证。

@@ -15,6 +15,7 @@ import wait_legacy
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
 KEY = 'kit_external_wait'
+SENDER = ('sender', 'sender_trigger', 'sealed_at')
 
 
 def require(ok, message):
@@ -108,6 +109,10 @@ def record(uid, *, previous=False):
         intent = rows[request['ticket']]
         if sealed:
             wait['sealed'] = sealed[0]
+            if 'legacy' in wait:
+                seal = next(r for r in rows.values() if 'sealed' in r)
+                require(all(k in seal for k in SENDER), '旧等待缺少发送窗口，禁止重发')
+                wait.update({k: seal[k] for k in SENDER})
         wait['dispatch'] = request['dispatch']
     else:
         require(len(rows) == 1, '多个消费意图，停止恢复')
@@ -158,7 +163,7 @@ def check_path(uid, wait, restored):
         require(row['action'] == 'status_changed' and row['actor_type'] == 'agent'
                 and row['actor_id'] == wait['owner'] and row['details']['from'] == src
                 and row['details']['to'] == dest, '未核实原席换列轨迹')
-    return rows[-1]['id']
+    return rows[-1]
 
 
 OTHER_TRIGGERS = ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopilot_run_id')
@@ -188,6 +193,8 @@ def save(uid, snapshot, prior, value, args):
         require(proof == value['proof'], '写入前凭证已变化')
         if 'sealed' in value:
             suffix, fields = uuid4().hex, ('sealed',)
+            if 'legacy' in value:
+                fields += SENDER
         elif 'dispatch' in value:
             suffix, fields = value['dispatch'], ('dispatch', 'ticket')
         else:
@@ -208,7 +215,7 @@ def instant(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
-def evidence(uid, wait, run, args):
+def evidence(uid, wait, run, args, transition=None):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
     comment = run.get('trigger_comment_id')
@@ -223,7 +230,10 @@ def evidence(uid, wait, run, args):
                 require(wait['answers'].get(source['id']) == fingerprint(facts), '原帖答复与换列后时间线不符')
             try:
                 runs = client('issue', 'runs', uid)
-                facts.append(wait_legacy.event(wait, run, runs, source, trigger, datetime.now(timezone.utc)))
+                now = datetime.now(timezone.utc)
+                facts.append(wait_legacy.event(wait, run, runs, source, trigger, now))
+                if transition:
+                    wait_legacy.confirm_sender(wait, transition, runs, run, trigger, now)
             except (KeyError, TypeError, AttributeError) as error:
                 raise CommandError('旧等待缺少原生运行或事件字段，保留原卡查证') from error
         return fingerprint(facts)
@@ -292,6 +302,9 @@ def move(uid, snapshot, dest, wait, args):
         snapshot = save(uid, snapshot, wait, sending, args)
         # 只有从同一消费修订恰好前进一次的请求能取得发送权，保留该 UUID 供跨进程查回。
         wait = dict(sending, sealed=sending['dispatch'])
+        if 'legacy' in wait:
+            wait.update(sender=snapshot[3]['id'], sender_trigger=list(trigger(snapshot[3])),
+                        sealed_at=datetime.now(timezone.utc).replace(microsecond=0).isoformat())
         snapshot = save(uid, snapshot, sending, wait, args)
         check_path(uid, wait, False)
         checked(uid, snapshot, wait)
@@ -320,10 +333,10 @@ def confirmed_result(args, snapshot, wait, read_only):
             '换列结果未知，只查原卡，禁止重发')
     event = check_path(uid, wait, True)
     latest = checked(uid, snapshot, wait)
-    proof, expires = evidence(uid, wait, latest[3], args)
+    proof, expires = evidence(uid, wait, latest[3], args, event)
     require(proof == wait['proof'], '换列后来源或凭证已变化，只查原卡')
     confirm_card(latest, expires)
-    return dict(status=card['status'], transition=event, revision=card['revision'], read_only=read_only)
+    return dict(status=card['status'], transition=event['id'], revision=card['revision'], read_only=read_only)
 
 
 def resume(args, before, wait):

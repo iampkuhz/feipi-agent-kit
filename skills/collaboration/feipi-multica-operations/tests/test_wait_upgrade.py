@@ -44,11 +44,11 @@ class Upgrade(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, dict(MULTICA_WORKSPACE_ID=WS, MULTICA_AGENT_ID=OWNER,
                                MULTICA_TASK_ENV_FILE=str(self.task), MULTICA_CLI_PATH='synthetic'), clear=True))
         self.enterContext(patch.object(wait, 'client', side_effect=self.call))
-        clock = self.enterContext(patch.object(wait, 'datetime', wraps=datetime))
-        clock.now.return_value = BASE + timedelta(hours=2)
+        self.clock = self.enterContext(patch.object(wait, 'datetime', wraps=datetime))
         self.start()
 
     def start(self, timer=False):
+        self.clock.now.return_value = BASE + timedelta(seconds=5000)
         self.old = json.loads(Path(__file__).with_name('wait_v14.json').read_text())[int(timer)]
         self.data = {wait.KEY: json.dumps(self.old, ensure_ascii=False)}
         self.card = dict(id=UID, workspace_id=WS, project_id=PID, assignee_type='agent', assignee_id=OWNER,
@@ -126,9 +126,11 @@ class Upgrade(unittest.TestCase):
             self.writes.append(next(k for k in ('consumed', 'dispatch', 'sealed') if k in value))
             self.data[key] = args[-1]
         elif command == 'status':
-            self.assertEqual(args, (UID, 'in_review', '--no-start'))
+            self.assertEqual(args, (UID, self.old['stage'], '--no-start'))
             self.writes.append('status')
-            self.events.append(activity('status_changed', 6000, **{'from': 'blocked', 'to': args[1]}))
+            seconds = 6800 if self.run['id'] == THIRD else 6000
+            self.clock.now.return_value = BASE + timedelta(seconds=seconds)
+            self.events.append(activity('status_changed', seconds, **{'from': 'blocked', 'to': args[1]}))
             self.card['status'] = args[1]
         else:
             raise AssertionError(command)
@@ -140,6 +142,8 @@ class Upgrade(unittest.TestCase):
             raise TimeoutError()
 
     def resume(self):
+        if self.run['id'] == THIRD:
+            self.clock.now.return_value = BASE + timedelta(seconds=7200 if self.card['status'] != 'blocked' else 6500)
         self.task.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID=self.run['id'],
                                                                    MULTICA_TOKEN='mat_synthetic'))))
         self.task.chmod(0o600)
@@ -152,6 +156,97 @@ class Upgrade(unittest.TestCase):
         with self.assertRaises(wait.CommandError):
             self.resume()
         self.assertEqual(self.writes, before)
+
+    def history(self, revision):
+        self.start()
+        self.old = json.loads(Path(__file__).with_name('wait_v14.json').read_text())[2 if revision == 7 else 3]
+        self.data[wait.KEY] = json.dumps(self.old, ensure_ascii=False)
+        self.block['details']['from'] = 'in_progress'
+        def move(at, src, dst):
+            return activity('status_changed', at, **{'from': src, 'to': dst})
+        rows = [activity('created', -100)]
+        properties = {}
+        descriptions = 1 if revision == 7 else 17
+        rows.extend(activity('description_updated', i - 96) for i in range(descriptions))
+        if revision == 82:
+            for i in range(2):
+                key = f'property-{i}'
+                properties[key] = str(i)
+                rows.append(dict(activity('property_changed', -77, property_id=key, op='set', value=str(i)), id=key))
+            rows.extend(dict(as_comment(self.root), created_at=stamp(i-70), id=f'comment-{i}',
+                             actor_type='member', actor_id=MEMBER, source_task_id=None) for i in range(57))
+        rows.extend([move(1, 'backlog', 'todo'), move(4, 'todo', 'in_progress'),
+                     activity('pr_auto_complete_changed', 5, disabled=True), move(6, 'in_progress', 'in_review'),
+                     move(7, 'in_review', 'in_progress'), as_comment(self.root), self.block,
+                     activity('task_completed', 14), dict(as_comment(self.reply), id='other', created_at=stamp(16),
+                                                           parent_id=None), as_comment(self.reply)])
+        self.card.update(revision=revision+4, description_revision=descriptions, properties=properties)
+        self.events = rows
+
+    def test_description_and_property_history(self):
+        for revision in (7, 82):
+            self.history(revision)
+            self.assertEqual(self.resume()['status'], 'in_progress')
+            self.assertTrue(self.resume()['read_only'])
+            self.assertEqual(self.writes, ['consumed', 'dispatch', 'sealed', 'status'])
+            self.history(revision)
+            self.data[wait.KEY] = json.dumps(dict(self.old, revision=revision+1, reason='改写'), ensure_ascii=False)
+            self.card['revision'] += 1
+            self.reject()
+
+    def test_unprovable_revision_budget(self):
+        self.history(7)
+        self.card['description_revision'] = 2
+        self.reject()
+        self.history(7)
+        self.events[1]['details'] = {'live': 'true'}
+        self.reject()
+        self.history(7)
+        # 同一次普通更新可同时产出换列和描述活动。多算一次会掩盖共享键改写。
+        self.events[1:3] = [self.events[2], dict(self.events[1], created_at=stamp(1))]
+        self.reject()
+        self.history(82)
+        self.events[19]['details']['property_id'] = 'unknown'
+        self.reject()
+        self.history(7)
+        self.events[1]['action'] = 'pr_auto_complete_changed'
+        self.reject()
+
+    def take_over(self):
+        self.run = dict(self.first, id=THIRD, status='running', created_at=stamp(6200), started_at=stamp(6201),
+                        kind='direct', attempt=1, completed_at=None,
+                        attribution=dict(precise=True, source='direct_human', initiator=dict(id=MEMBER),
+                                         originator=dict(id=MEMBER), evidence=dict(kind='issue_assignment', ref_id=UID)))
+        self.runs.insert(0, self.run)
+
+    def test_original_sender_window_and_recovery_run(self):
+        for timer in (False, True):
+            for step in ('sealed', 'consumed'):
+                self.start(timer)
+                self.fault = step
+                with self.assertRaises(Crash):
+                    self.resume()
+                self.run.update(status='failed', completed_at=stamp(6100))
+                self.take_over()
+                if step == 'sealed':
+                    self.card.update(status='in_review', revision=self.card['revision'] + 1)
+                    for at in (4000, 7000, 9000):
+                        self.events.append(activity('status_changed', at, **{'from': 'blocked', 'to': 'in_review'}))
+                        self.reject()
+                        self.events.pop()
+                else:
+                    with patch.dict(self.run, attribution={}):
+                        self.reject()
+                    with patch.dict(self.run, trigger_thread_id=ROOT):
+                        self.reject()
+                    request = self.request
+                    def mismatch(*args):
+                        rows = request(*args)
+                        if args[:2] == ('issue', 'runs') and '--active' not in args:
+                            return [dict(rows[0], agent_id=MEMBER)] + rows[1:]
+                        return rows
+                    with patch.object(self, 'request', side_effect=mismatch):
+                        self.reject()
 
     def test_both_sources(self):
         for timer in (False, True):
@@ -311,9 +406,7 @@ class Upgrade(unittest.TestCase):
             with self.assertRaises(Crash):
                 self.resume()
             self.run.update(status='failed', completed_at=stamp(15))
-            self.run = dict(self.first, id=THIRD, status='running', created_at=stamp(6200), started_at=stamp(6201),
-                            kind='direct', attempt=1, completed_at=None)
-            self.runs.insert(0, self.run)
+            self.take_over()
             self.reject()
 
     def test_interruption(self):
@@ -324,9 +417,7 @@ class Upgrade(unittest.TestCase):
                 with self.assertRaises(Crash):
                     self.resume()
                 self.run.update(status='failed', completed_at=stamp(6100))
-                self.run = dict(self.first, status='running', id=THIRD, created_at=stamp(6200),
-                                kind='direct', attempt=1, started_at=stamp(6201), completed_at=None)
-                self.runs.insert(0, self.run)
+                self.take_over()
                 if step in ('dispatch', 'sealed'):
                     self.reject()
                     self.assertNotIn('status', self.writes)

@@ -37,6 +37,38 @@ def parse(raw):
     return row
 
 
+def registration_revision(card, before):
+    # 普通字段更新只推进一次。0.15.0 先记录换列，再记录同一更新的描述。
+    # 没有事务 ID，不能从两行时间相近或相远猜测是否独立提交。
+    statuses = set()
+    count = descriptions = 0
+    properties = {}
+    for row in before:
+        action = row.get('action')
+        if row['type'] == 'comment' or action == 'created':
+            count += 1
+        elif action == 'status_changed':
+            statuses.add((row['actor_type'], row['actor_id']))
+            count += 1
+        elif action == 'description_updated':
+            require(not row['details'] and row['actor_id'] and (row['actor_type'], row['actor_id']) not in statuses,
+                    '无法排除合并更新或协作编辑，须查原卡写入回执')
+            descriptions += 1
+        elif action == 'property_changed':
+            # 批量写也对每个实际变更的键执行独立 UPDATE。无法用当前值印证时不计。
+            fields = row['details']
+            key, op = fields['property_id'], fields['op']
+            require(key and op in ('set', 'cleared') and key not in properties,
+                    '属性多次写入或来源不明，须查原卡写入回执')
+            properties[key] = op
+        # pr_auto_complete_changed 写在独立的 PR 设置表，不推进 issue.revision。
+    require(type(card.get('description_revision')) is int and card['description_revision'] == descriptions,
+            '描述修订与独立更新轨迹不符，须查原卡写入回执')
+    require(all((key in card['properties']) == (op == 'set') for key, op in properties.items()),
+            '属性现状与原卡轨迹不符')
+    return count + descriptions + len(properties)
+
+
 def bind(card, wait, history, fingerprint):
     # 0.15.0 每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
@@ -68,8 +100,8 @@ def bind(card, wait, history, fingerprint):
     require(not any(e.get('action') in ('assignee_changed', 'project_changed', 'title_changed',
                                          'description_updated') and instant(e['created_at']) >= start
                     for e in history), '旧等待后归属或原文有变化')
-    # 创建、逐次换列和新增评论各推进一次。其他无法证明的修订留给原卡查证。
-    count = sum(e['type'] == 'comment' or e.get('action') in ('created', 'status_changed') for e in before)
+    count = registration_revision(card, before)
+    require(not any(e.get('action') == 'property_changed' for e in after), '登记后属性已变化')
     receipts = sum(k in wait for k in ('consumed', 'dispatch', 'sealed'))
     comments = sum(e['type'] == 'comment' for e in after)
     require(count == wait['revision'] and card['revision'] == count + 2 + comments + receipts + int(restored),
@@ -129,15 +161,23 @@ def event(wait, run, runs, source, trigger, now):
             '未证实旧登记运行已完成及阻塞归属')
     require([r['id'] for r in runs if r['status'] in ('queued', 'dispatched', 'running',
             'waiting_local_directory')] == [run['id']], '查回时存在其他在途运行')
+    active = lookup(run['id'])
+    require(active['status'] == 'running' and not active.get('completed_at')
+            and trigger(active) == trigger(run), '在途运行和完整历史的当前归属或触发不符')
     original = lookup(wait.get('consumed', run['id']))
-    if original['id'] == run['id']:
-        require(trigger(original) == trigger(run) and original['status'] == 'running', '当前触发已变化')
-    else:
+    if original['id'] != run['id']:
+        attr = run.get('attribution') or {}
         completed = instant(original['completed_at'])
         require(original['status'] in ('completed', 'failed') and run.get('kind') == 'direct'
                 and instant(original.get('started_at', original['created_at'])) <= completed <= instant(run['created_at'])
                 and run.get('trigger', 'direct') == 'direct' and not run.get('wakeup_id')
-                and not run.get('trigger_comment_id'), '仅允许原席查回已消费事件')
+                and not any(run.get(k) for k in ('trigger_comment_id', 'trigger_thread_id',
+                             'trigger_author_type', 'trigger_comment_revision'))
+                and attr.get('precise') is True and attr.get('source') == 'direct_human'
+                and not attr.get('rule_version_id') and not attr.get('delegated_from_task_id')
+                and attr['initiator']['id'] and attr['initiator']['id'] == attr['originator']['id']
+                and attr.get('evidence') == dict(kind='issue_assignment', ref_id=run['issue_id']),
+                '仅允许原席查回已消费事件')
     for item in (original, run):
         attr = item.get('attribution') or {}
         created = instant(item['created_at'])
@@ -183,3 +223,19 @@ def event(wait, run, runs, source, trigger, now):
     return [wait['legacy'], wait['block'], wait['blocked_at'], wait['digest'], old['id'],
             old['started_at'], old['completed_at'], wait.get('posted'), wait.get('scheduled'),
             wait.get('fired_at'), trigger(original)]
+
+
+def confirm_sender(wait, transition, runs, current, trigger, now):
+    sender = one((r for r in runs if r['id'] == wait['sender']), '无法核实实际换列运行')
+    require(all(sender[k] == current[k] for k in ('workspace_id', 'issue_id', 'agent_id'))
+            and trigger(sender) == tuple(wait['sender_trigger']), '实际换列运行的来源已变化')
+    end = now
+    if sender['id'] != current['id']:
+        end = instant(sender['completed_at'])
+        require(sender['status'] in ('failed', 'completed') and end <= instant(current['created_at']),
+                '原换列运行尚未结束或接管时间矛盾')
+    else:
+        require(sender['status'] == 'running', '换列运行已结束')
+    require(instant(sender.get('started_at', sender['created_at'])).replace(microsecond=0)
+            <= instant(wait['sealed_at']) <= instant(transition['created_at']) <= end <= now,
+            '换列时间不在原发送窗口内，只查原卡，不得重发')
