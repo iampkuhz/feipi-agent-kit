@@ -69,10 +69,14 @@ class Notifications(unittest.TestCase):
         if args[:2] == ('issue', 'timeline'):
             return ([{'created_at': '2026-11-22T14:20:00Z'}, {'created_at': NEW}], '')
         if args[:3] == ('issue', 'comment', 'list'):
+            if '--thread' in args and args[args.index('--thread') + 1] == 'member-choice-17':
+                return [self.origin], ''
             return (self.comments, '')
         if args[:2] == ('project', 'list'):
             return ([{'id': 'p1', 'title': '词汇管理'}], '')
         if args[:2] == ('issue', 'get'):
+            if hasattr(self, 'live'):
+                return self.live, ''
             return (dict(snapshot('in_review')['issues']['i1'], id='i1', workspace_id='w1'), '')
         raise AssertionError(args)
 
@@ -108,89 +112,190 @@ class Notifications(unittest.TestCase):
         current['issues']['i1']['title'] = '[KIT-SYNTHETIC:123456789abc] 合成验收'
         self.tick(current)
         self.send.assert_not_called()
-        self.assertFalse(json.loads(self.state.read_text())['reviews'])
+        self.assertFalse(json.loads(self.state.read_text()).get('reviews'))
 
-    def test_review_contains_verified_fields_and_ignores_older_attempt(self):
+    def test_review_summary_is_preview_only_and_ignores_older_attempt(self):
         self.tick(snapshot())
         self.comments = [comment(REVIEW.replace('保留词汇', '旧交付'), 'old', created_at=CREATED),
                          comment(REVIEW + '\n内部日志与细节', created_at='2026-11-22T14:28:00Z')]
-        current = snapshot('in_review', NEW)
-        self.assertEqual(self.tick(current), {'delivered': 1})
-        text = markdown(self.send.call_args.args[1])
+        self.assertEqual(self.tick(snapshot('in_review', NEW)), {'delivered': 0})
+        self.send.assert_not_called()
+        with patch('builtins.print') as output:
+            notify.preview(self.config, 'TASK-1', None, False)
+        text = output.call_args.args[0]
         self.assertIn(r'## [词汇管理｜查看当前视频词汇｜Synthetic issue（TASK\-1）]'
                       '(https://multica.ai/synthetic/issues/i1)', text)
-        self.assertIn('**待验收** · 核对关闭增强后的记录。', text)
+        self.assertIn('**验收摘要** · 核对关闭增强后的记录。', text)
         self.assertIn('### 已完成\n\n1. **关闭增强后保留词汇。** 合成数据自测通过。', text)
-        self.assertIn('### 需要你支持\n\n1. **用真实视频验收。** 确认旧提示仍在。', text)
-        self.assertNotIn('### 验证情况', text)
+        self.assertNotIn('待验收', text)
         self.assertNotIn('内部日志', text)
         self.assertNotIn('旧交付', text)
-        self.tick(current)
-        self.send.assert_called_once()
 
-    def test_late_review_comment_can_be_delivered_on_next_check(self):
+    def test_machine_wait_and_late_template_never_escalate(self):
         self.tick(snapshot())
         current = snapshot('in_review', NEW)
-        with patch.object(notify.time, 'time', return_value=100):
-            self.tick(current)
+        for when in (100, 220, 500):
+            with patch.object(notify.time, 'time', return_value=when):
+                self.assertEqual(self.tick(current), {'delivered': 0})
+        self.comments = [comment(REVIEW), comment(DECISION)]
+        self.tick(snapshot('in_review', '2026-11-22T14:31:00Z'))
+        self.tick(snapshot('blocked', '2026-11-22T14:32:00Z'))
+        self.cli_mock.assert_not_called()
         self.send.assert_not_called()
-        self.assertIn('i1', json.loads(self.state.read_text())['reviews'])
-        self.comments = [comment(REVIEW)]
-        with patch.object(notify.time, 'time', return_value=160):
-            self.tick(current)
-        self.send.assert_called_once()
-        self.assertIn('1. **用真实视频验收。**', markdown(self.send.call_args.args[1]))
 
-    def test_missing_review_summary_falls_back_once(self):
+    def register(self):
+        self.clock = patch.object(notify.time, 'time', return_value=notify.instant(NEW).timestamp())
+        self.now = self.clock.start()
+        self.addCleanup(self.clock.stop)
+        self.source = self.state.with_name('verified.json')
+        self.config.update(decision_owner_id='owner', decision_source=str(self.source))
+        self.live = dict(snapshot('blocked', NEW)['issues']['i1'], id='i1', workspace_id='w1',
+                         revision=6, description_revision=3, blocked_count=0, blocked_by=[],
+                         description='请决定候选 v1.2 的保留范围。')
+        self.comments = [dict(comment('/note\n\n' + DECISION), author_id='coordinator', revision=2)]
+        self.origin = dict(comment('保留范围由我决定', 'member-choice-17', 'member'),
+                           author_id='owner', revision=1)
+        self.record = dict(workspace_id='w1', project_id='p1', issue_id='i1',
+                           source='binding_user_record', source_ref='member-choice-17', source_revision=1,
+                           decider_id='owner', chat_id='123', action='owner_choice',
+                           request_id='req-17', candidate='v1.2', current_candidate='v1.2',
+                           entry='https://multica.ai/synthetic/issues/i1', can_act=True, state='pending',
+                           checked_at=NEW, expires_at='2026-11-22T15:00:00Z', last_activity_at=NEW,
+                           revision=6, description_revision=3, author_id='coordinator',
+                           comment_id='c1', comment_revision=2)
+        self.save_source()
         self.tick(snapshot())
-        current = snapshot('in_review', NEW)
-        with patch.object(notify.time, 'time', return_value=100):
-            self.tick(current)
-        with patch.object(notify.time, 'time', return_value=220):
-            self.tick(current)
-        text = markdown(self.send.call_args.args[1])
-        self.assertIn('本轮交付摘要缺失', text)
-        self.assertNotIn('需要你支持', text)
-        self.assertNotIn('请先查看', text)
+        return snapshot('blocked', NEW)
+
+    def save_source(self, **updates):
+        notify.private_write(self.source, {'i1': dict(self.record, **updates)})
+
+    def test_source_arrives_late_and_reposted_request_survives_restart_without_duplicates(self):
+        current = self.register()
+        notify.private_write(self.source, {})
         self.tick(current)
-        self.send.assert_called_once()
-
-    def test_review_left_before_delivery_is_discarded(self):
-        self.tick(snapshot())
-        self.tick(snapshot('in_review', NEW))
-        self.comments = [comment(REVIEW)]
-        self.tick(snapshot('in_progress', NEW))
         self.send.assert_not_called()
-        self.assertEqual(json.loads(self.state.read_text())['reviews'], {})
-
-    def test_decision_notifies_without_status_transition_and_is_deduplicated(self):
-        self.tick(snapshot())
-        self.comments = [comment(DECISION, 'human', 'member'),
-                         comment('常规处理记录'), comment('/note\n\n' + DECISION, 'approved')]
-        self.tick(snapshot(activity=NEW))
-        self.tick(snapshot(activity='2026-11-22T14:30:00.5Z'))
+        self.save_source()
+        self.assertEqual(self.tick(current), {'delivered': 1})
+        self.tick(current)
+        self.tick({'issues': {}})
+        self.comments[0]['id'] = 'c2'
+        self.save_source(comment_id='c2')
+        self.tick(current)
         self.send.assert_called_once()
         text = markdown(self.send.call_args.args[1])
         self.assertIn('待你决策', text)
-        self.assertIn('### 当前情况', text)
         self.assertIn('选择仅保留当前视频', text)
-        self.assertNotIn('常规处理', text)
+        self.assertIn('https://multica.ai/synthetic/issues/i1', text)
+        self.assertNotIn('member-choice-17', text)
+        self.live.update(description='新候选 v1.3', revision=7, description_revision=4)
+        self.save_source(comment_id='c2', candidate='v1.3', current_candidate='v1.3',
+                         revision=7, description_revision=4)
+        self.assertEqual(self.tick(current), {'delivered': 1})
 
-    def test_project_override_applies_only_to_that_project(self):
-        self.config['notification_policy'] = {'projects': {'p1': {'events': ['review'],
-                                                                  'review_statuses': ['ready_qa']}}}
-        before = snapshot()
-        before['issues']['i2'] = dict(before['issues']['i1'], project_id='p2')
-        self.tick(before)
-        current = snapshot('ready_qa', NEW)
-        current['issues']['i2'] = dict(current['issues']['i1'], status='in_review',
-                                       identifier='TASK-2', project_id='p2')
-        self.comments = [comment(REVIEW), comment(DECISION, 'decision')]
+    def test_invalid_requests_cannot_promote_an_old_template(self):
+        current = self.register()
+        for change in (dict(workspace_id='other'), dict(project_id='other'), dict(issue_id='other'),
+                       dict(source='agent'), dict(source_ref=''), dict(decider_id='other'),
+                       dict(source_ref='c1'), dict(source_revision=2),
+                       dict(chat_id='456'), dict(action='machine_check'), dict(can_act=1),
+                       dict(state='approved'), dict(state='rejected'), dict(state='withdrawn'),
+                       dict(state='expired'), dict(current_candidate='v2'), dict(candidate=''),
+                       dict(request_id=''), dict(author_id='other'), dict(comment_id='wrong'),
+                       dict(comment_revision=1), dict(revision=7), dict(description_revision=2),
+                       dict(checked_at=OLD), dict(checked_at='2026-11-22T14:31:00Z'),
+                       dict(expires_at=NEW), dict(expires_at='invalid'), dict(expires_at=None),
+                       dict(expires_at='2026-11-22T15:00:00'), dict(entry=''),
+                       dict(entry='https://multica.ai/synthetic/issues/i2'),
+                       dict(entry='https://example.invalid/fake')):
+            with self.subTest(change=change):
+                self.save_source(**change)
+                self.assertEqual(self.tick(current), {'delivered': 0})
+        self.send.assert_not_called()
+
+    def test_live_issue_and_comment_must_still_match(self):
+        current = self.register()
+        for change in (dict(id='other'), dict(workspace_id='other'), dict(project_id='other'),
+                       dict(status='done'), dict(status='in_review'), dict(blocked_count=1),
+                       dict(last_activity_at=OLD), dict(revision=8), dict(description='新候选 v1.23'),
+                       dict(title='[KIT-SYNTHETIC:abcdef012345] 合成验收')):
+            with self.subTest(change=change), patch.dict(self.live, change):
+                self.assertEqual(self.tick(current), {'delivered': 0})
+        for change in (dict(author_type='member'), dict(content=REVIEW), dict(revision=3),
+                       dict(content=DECISION.replace('确认历史记录范围。', '密码：模拟内容'))):
+            with self.subTest(change=change), patch.dict(self.comments[0], change):
+                self.tick(current)
+        for change in (dict(author_type='agent'), dict(author_id='other'), dict(resolved_at=NEW)):
+            with self.subTest(change=change), patch.dict(self.origin, change):
+                self.tick(current)
+        self.comments.append(comment('已处理', 'reply', 'member'))
         self.tick(current)
-        text = markdown(self.send.call_args.args[1])
-        self.assertEqual(text.count('待验收'), 2)
-        self.assertEqual(text.count('待你决策'), 1)
-        self.assertEqual(text.count(r'（TASK\-1）]'), 1)
+        self.send.assert_not_called()
+
+    def test_approval_requires_named_reviewer_current_run_and_exact_entry(self):
+        current = self.register()
+        self.config.update(github_user_id=73)
+        sha = 'a' * 40
+        run = dict(repository='example/sample', id=77, run_attempt=2, status='waiting', head_sha=sha,
+                   user_id=73, reviewer_user_ids=[73], current_user_can_approve=True, environment_id=1)
+        link = 'https://github.com/example/sample/actions/runs/77/attempts/2'
+        self.record.update(action='github_deployment', source='live_protection_rule', run=run,
+                           source_ref='example/sample:77:2:1', candidate=sha, current_candidate=sha, entry=link)
+        self.live.update(description='待决定 ' + sha)
+        for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
+                       dict(current_user_can_approve=False), dict(reviewer_user_ids=[74]),
+                       dict(user_id=74), dict(repository='example/other'), dict(environment_id=2)):
+            with self.subTest(change=change):
+                self.save_source(run=dict(run, **change))
+                self.tick(current)
+        self.send.assert_not_called()
+        self.save_source()
+        self.tick(current)
+        self.tick(current)
+        self.send.assert_called_once()
+        self.assertIn('[打开本次审批](' + link + ')', markdown(self.send.call_args.args[1]))
+
+    def test_project_override_cannot_bypass_or_enable_decisions(self):
+        current = self.register()
+        self.config['notification_policy'] = {'projects': {'p1': {'events': ['review'],
+                                                                  'review_statuses': ['blocked']}}}
+        self.tick(current)
+        self.send.assert_not_called()
+        self.config['notification_policy']['projects'] = {'p2': {'events': []}}
+        self.tick(current)
+        self.send.assert_called_once()
+
+    def test_source_must_be_private_and_checked_again_before_send(self):
+        current = self.register()
+        self.source.chmod(0o644)
+        with self.assertRaises(notify.Unavailable):
+            self.tick(current)
+        self.source.chmod(0o600)
+        with patch.object(notify, 'decision_records', side_effect=[{'i1': self.record}, {}]):
+            self.tick(current)
+        self.send.assert_not_called()
+
+    def test_repeated_client_launches_use_one_durable_receipt(self):
+        current = self.register()
+        config = self.state.with_name('config.json')
+        notify.private_write(config, dict(self.config, enabled=True))
+
+        def source(settings, *args):
+            if args[:2] == ('issue', 'list'):
+                return {'issues': [dict(current['issues']['i1'], id='i1')]}, ''
+            return self.cli(settings, *args)
+
+        self.cli_mock.side_effect = source
+        argv = ['notify', '--config', str(config), '--state', str(self.state)]
+        with (patch.object(sys, 'argv', argv), patch('builtins.print'),
+              patch.object(notify, 'telegram', return_value={'message_id': 7, 'chat': {'id': 123}}) as api):
+            notify.main()
+            notify.main()
+        api.assert_called_once()
+        self.assertEqual(api.call_args.args[1], 'sendRichMessage')
+        self.assertIn('候选 v1\\.2', markdown(api.call_args.args[2]))
+        saved = json.loads(self.state.read_text())
+        self.assertEqual(list(saved['receipts'].values()), [{'state': 'sent', 'message_id': 7}])
 
     def test_invalid_or_private_summary_is_ignored(self):
         for data in ('正文\n' + REVIEW, REVIEW.replace('1. 用真实视频验收。', '2. 用真实视频验收。'),
@@ -329,45 +434,144 @@ class Notifications(unittest.TestCase):
         self.assertTrue(json.loads(output.call_args.args[0])['layout_verified'])
         self.assertFalse(self.state.exists())
 
-    def test_failed_delivery_retries_original_payload_and_commits_decision_cursor(self):
-        self.tick(snapshot())
-        current = snapshot(activity=NEW)
-        self.comments = [comment(DECISION)]
-        self.send.side_effect = notify.Unavailable('offline')
-        with patch.object(notify.time, 'time', return_value=100):
-            with self.assertRaises(notify.Unavailable):
-                self.tick(current)
-        saved = json.loads(self.state.read_text())
-        self.assertEqual(saved['snapshot'], snapshot())
-        self.assertEqual(saved['pending']['decisions'], {'i1': ['c1']})
-        self.assertEqual(saved['pending']['next'], 0)
+    def test_explicit_rejection_backs_off_and_revalidates(self):
+        current = self.register()
+        self.send.side_effect = notify.Rejected('拒收')
+        with self.assertRaises(notify.Rejected):
+            self.tick(current)
         self.send.side_effect = None
-        collect = Mock(side_effect=AssertionError('retry before query'))
-        self.assertEqual(notify.tick(self.config, self.state, collect, self.send), {'delivered': 1})
-        collect.assert_not_called()
-        self.assertEqual(self.send.call_args_list[0], self.send.call_args_list[1])
-        self.assertEqual(json.loads(self.state.read_text())['decisions'], {'i1': ['c1']})
+        self.assertTrue(self.tick(current)['backoff'])
+        self.now.return_value += 61
+        self.save_source(state='withdrawn')
+        self.tick(current)
+        self.send.assert_called_once()
+        self.save_source(request_id='req-18')
+        self.assertEqual(self.tick(current), {'delivered': 1})
 
-    def test_successful_chunks_are_not_replayed_after_partial_failure(self):
-        state = {'snapshot': snapshot(), 'pending': {'messages': ['first', 'second'],
-                 'next': 0, 'snapshot': snapshot('in_review'), 'batch_id': 'synthetic'}}
-        self.state.write_text(json.dumps(state))
-        with patch.object(notify.time, 'time', return_value=100), patch.object(notify.time, 'sleep'):
-            with self.assertRaises(notify.Unavailable):
-                notify.tick(self.config, self.state, deliver=Mock(side_effect=[1, notify.Unavailable('offline')]))
-        self.assertEqual(json.loads(self.state.read_text())['pending']['next'], 1)
-        with patch.object(notify.time, 'time', return_value=120):
-            self.assertTrue(notify.tick(self.config, self.state, deliver=self.send)['backoff'])
+    def test_unknown_outcome_requires_reconciliation(self):
+        current = self.register()
+        self.send.side_effect = notify.Unavailable('结果不明')
+        with self.assertRaises(notify.Unavailable):
+            self.tick(current)
+        self.now.return_value += 61
+        self.tick(current)
+        self.send.assert_called_once()
+        receipts = json.loads(self.state.read_text())['receipts']
+        self.assertEqual(list(receipts.values()), [{'state': 'unknown'}])
+
+    def two_requests(self):
+        current = self.register()
+        current['issues']['i2'] = dict(current['issues']['i1'], identifier='TASK-2')
+        second = dict(self.record, issue_id='i2', entry='https://multica.ai/synthetic/issues/i2')
+        notify.private_write(self.source, {'i1': self.record, 'i2': second})
+
+        def source(settings, *args):
+            if args[:3] == ('issue', 'get', 'i2'):
+                return dict(self.live, id='i2', identifier='TASK-2'), ''
+            return self.cli(settings, *args)
+
+        self.cli_mock.side_effect = source
+        return current
+
+    def test_partial_failure_retries_only_the_still_eligible_request(self):
+        current = self.two_requests()
+        self.send.side_effect = [1, notify.Rejected('拒收'), 2]
+        with patch.object(notify.time, 'sleep'), self.assertRaises(notify.Rejected):
+            self.tick(current)
+        self.now.return_value += 61
+        self.assertEqual(self.tick(current), {'delivered': 1})
+        self.assertEqual(self.send.call_count, 3)
+        self.assertIn('/issues/i2)', markdown(self.send.call_args.args[1]))
+
+    def test_first_rejection_does_not_starve_second_before_expiry(self):
+        current = self.two_requests()
+        records = notify.decision_records(self.config)
+        attempts = []
+
+        def transport(settings, message):
+            if '/issues/i1)' in markdown(message):
+                attempts.append('A')
+                raise notify.Rejected('单条拒收', 60)
+            attempts.append('B')
+            return 123
+
+        self.send.side_effect = transport
+        start = self.now.return_value
+        for seconds in (0, 30, 61, 122, 183):
+            self.now.return_value = start + seconds
+            refreshed = notify.datetime.fromtimestamp(start + seconds, notify.timezone.utc).isoformat()
+            for record in records.values():
+                record.update(checked_at=refreshed, expires_at='2026-11-22T14:33:00Z')
+            notify.private_write(self.source, records)
+            with patch.object(notify.time, 'sleep'):
+                if seconds in (0, 61, 122):
+                    with self.assertRaises(notify.Rejected):
+                        self.tick(current)
+                else:
+                    self.assertEqual(self.tick(current)['delivered'], 0)
+            if seconds == 0:
+                self.assertEqual(attempts, ['A', 'B'])
+                state = json.loads(self.state.read_text())
+                self.assertNotIn('retry_at', state)
+                self.assertEqual(list(state['retries'].values()), [start + 60])
+        self.assertEqual(attempts, ['A', 'B', 'A', 'A'])
+        self.assertFalse(json.loads(self.state.read_text())['retries'])
+
+    def test_rate_limit_and_authentication_stop_the_whole_channel(self):
+        current = self.two_requests()
+        for code in (401, 403, 429):
+            with self.subTest(code=code):
+                self.send.reset_mock()
+                error = notify.telegram_failure(code, {'parameters': {'retry_after': 93}} if code == 429 else {})
+                self.send.side_effect = error
+                with self.assertRaises(notify.ChannelRejected):
+                    self.tick(current)
+                self.now.return_value += 92 if code == 429 else 59
+                self.assertTrue(self.tick(current)['backoff'])
+                self.send.assert_called_once()
+                self.now.return_value += 2
+                rows = notify.decision_records(self.config)
+                for row in rows.values():
+                    row['checked_at'] = notify.datetime.fromtimestamp(self.now.return_value,
+                                                                     notify.timezone.utc).isoformat()
+                notify.private_write(self.source, rows)
+
+    def test_ambiguous_http_response_never_becomes_retryable(self):
+        for code in (408, 500, 503, None):
+            with self.subTest(code=code):
+                error = notify.telegram_failure(code, {'parameters': {'retry_after': 60}})
+                self.assertIs(type(error), notify.Unavailable)
+        self.assertIsInstance(notify.telegram_failure(400, {'error_code': 400}), notify.Rejected)
+        self.assertIsInstance(notify.telegram_failure(400, {'error_code': 429}), notify.ChannelRejected)
+
+    def test_legacy_pending_payloads_are_quarantined(self):
+        pending = {'messages': ['first', 'second'], 'next': 1, 'snapshot': snapshot('in_review')}
+        self.state.write_text(json.dumps({'snapshot': snapshot(), 'pending': pending,
+                                          'reviews': {'i1': {'deadline': 0}}}))
+        self.tick(snapshot('in_review', NEW))
+        saved = json.loads(self.state.read_text())
+        self.assertEqual(saved['legacy_pending'], pending)
+        self.assertNotIn('pending', saved)
+        self.assertFalse(saved['reviews'])
         self.send.assert_not_called()
-        notify.tick(self.config, self.state, deliver=self.send)
-        self.send.assert_called_once_with(self.config, 'second')
+
+    def test_legacy_receipt_blocks_repost_with_new_comment_id(self):
+        current = self.register()
+        saved = json.loads(self.state.read_text())
+        saved['pending'] = {'messages': ['old'], 'decisions': {'i1': ['c1']}, 'next': 0}
+        notify.private_write(self.state, saved)
+        self.tick(current)
+        self.comments[0]['id'] = 'c2'
+        self.save_source(comment_id='c2')
+        self.tick(current)
+        self.send.assert_not_called()
 
     def test_query_failure_preserves_cursor(self):
-        self.tick(snapshot())
+        current = self.register()
         before = self.state.read_bytes()
         self.cli_mock.side_effect = notify.Unavailable('offline')
         with self.assertRaises(notify.Unavailable):
-            self.tick(snapshot(activity=NEW))
+            self.tick(current)
         self.assertEqual(before, self.state.read_bytes())
         self.send.assert_not_called()
 
