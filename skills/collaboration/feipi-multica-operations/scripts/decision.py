@@ -52,21 +52,22 @@ def matches(item, original, decision, kind):
                 and digest(item['quote']) == original['sha256'])
     # 受限摘要仅用于展示。动作取自另行回查的原件。
     summary = item.get('summary')
-    return (original.get('mode') == 'summary' and text(summary) and len(summary.splitlines()) == 1
-            and not summary.lstrip().startswith('>') and digest(summary) != original['sha256'])
+    return (original.get('mode') == 'summary' and text(summary) and summary == summary.strip()
+            and len(summary.splitlines()) == 1 and not summary.startswith('>')
+            and digest(summary) == original.get('summary_sha256') != original['sha256'])
 
 
-def source(record, action, scope=None, kinds=('user',), *, sources=(), ref=None, boundary=False):
+def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=None, boundary=False):
     scope = scope or record.get('scope')
     version = record.get('version')
     if not text(scope) or not text(version) or not text(action):
-        return None
+        return
     if action in ('authorize', 'implement', 'accept', 'revise') and source(
             record, 'deny', scope, ('user', 'rule'), sources=sources):
-        return None
+        return
     if scope != record.get('scope') and action in ('authorize', 'implement') and source(
             record, 'prerequisite', scope, ('fact',), sources=sources):
-        return None
+        return
     for original in current_sources(sources):
         if ref is not None and original['ref'] != ref:
             continue
@@ -78,44 +79,68 @@ def source(record, action, scope=None, kinds=('user',), *, sources=(), ref=None,
             if (decision.get('scope') != scope or decision.get('version') != version
                     or decision.get('action') != action):
                 continue
+            if action == 'review' and 'artifact' in decision and decision['artifact'] != record.get('artifact'):
+                continue
             if action in ('accept', 'revise', 'implement') and (
                     not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
                 continue
             # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
             if action in ('deny', 'review', 'prerequisite') or (action == 'revise' and boundary) or any(
                     matches(item, original, decision, kind) for item in record.get('origins') or []):
-                return dict(decision, ref=original['ref'], kind=kind, author_id=author,
-                            revision=original['revision'])
-    return None
+                yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
+                           revision=original['revision'])
+
+
+def source(record, action, scope=None, kinds=('user',), **options):
+    return next(matches_for(record, action, scope, kinds, **options), None)
+
+
+def reviews(record, sources):
+    return list(matches_for(record, 'review', kinds=('user', 'rule'), sources=sources))
 
 
 def authority(record, sources=()):
     permit = source(record, 'authorize', sources=sources, ref=record.get('authority'))
-    review = source(record, 'review', kinds=('user', 'rule'), sources=sources)
+    review = reviews(record, sources)
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
     revise = source(record, 'revise', sources=sources, boundary=True)
     return dict(authorized=bool(permit), scope=record.get('scope'), version=record.get('version'),
                 authority=permit['ref'] if permit else None,
-                human_stop=bool(review), review_source=review['ref'] if review else None,
+                human_stop=bool(review), review_source=review[0]['ref'] if review else None,
+                review_sources=sorted({r['ref'] for r in review}),
                 restriction=denied['ref'] if denied else None,
                 revision_source=revise['ref'] if revise else None,
                 prerequisite=wait['ref'] if wait else None)
 
 
-def decided(record, action, sources=()):
+def bound_decisions(record, action, sources):
     decision = record.get('decision') or {}
-    if action not in ('accept', 'revise', 'implement'):
-        return False
+    if (action not in ('accept', 'revise', 'implement') or decision.get('action') != action
+            or decision.get('current') is not True or decision.get('version') != record.get('version')
+            or decision.get('actor_type') != 'member' or not text(record.get('decider'))
+            or decision.get('member') != record['decider'] or not text(decision.get('comment_id'))
+            or not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
+        return []
     scope = 'implement' if action == 'implement' else record.get('scope')
-    origin = source(record, action, scope, sources=sources, ref=decision.get('comment_id'))
-    return bool(origin and decision.get('action') == action and decision.get('current') is True
-                and decision.get('version') == record.get('version')
-                and decision.get('actor_type') == 'member' and text(record.get('decider'))
-                and decision.get('member') == record['decider']
-                and decision.get('comment_id') == origin['ref']
-                and text(record.get('artifact')) and origin.get('artifact') == record['artifact']
-                and decision.get('artifact') == record['artifact'])
+    return list(matches_for(record, action, scope, sources=sources, ref=decision['comment_id']))
+
+
+def pending_reviews(record, sources, answers):
+    requests = reviews(record, sources)
+    if not answers:
+        return requests
+    # 同版多项确认只扣除已明确覆盖的事项。
+    if len({r.get('question') for r in requests}) <= 1 and all('questions' not in a for a in answers):
+        return []
+    covered = {q for row in answers if isinstance(row.get('questions'), list)
+               for q in row['questions'] if text(q)}
+    return [r for r in requests if r.get('question') not in covered]
+
+
+def decided(record, action, sources=()):
+    answers = bound_decisions(record, action, sources)
+    return bool(answers) and (action != 'accept' or not pending_reviews(record, sources, answers))
 
 
 def independent_passed(record, review):
@@ -177,10 +202,11 @@ def report(record, sources=()):
     impact, action = RESULTS[result]
     ask = '无需用户操作'
     if result == 'decision':
-        reason = source(record, 'review', kinds=('user', 'rule'), sources=sources)
-        if not reason or decided(record, 'accept', sources) or actual not in ('in_review', 'blocked'):
+        reasons = pending_reviews(record, sources, bound_decisions(record, 'accept', sources))
+        if not reasons or actual not in ('in_review', 'blocked'):
             raise ValueError('缺少本版本、本动作的原始审批依据')
-        ask = '需用户决定是否' + label(reason.get('question')) + '，依据 ' + label(reason['ref'])
+        prompts = {(label(r.get('question')), label(r['ref'])) for r in reasons}
+        ask = '。'.join(f'需用户决定是否{q}，依据 {ref}' for q, ref in sorted(prompts))
     elif record.get('request') or record.get('question'):
         raise ValueError('不能附加审批要求')
     if actual == 'blocked' and observed.get('wait'):

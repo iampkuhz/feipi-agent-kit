@@ -85,7 +85,7 @@ def review_route(record, sources):
         return {'revise': 'changes', 'accept': 'acceptance', 'implement': 'implementation'}[action]
     if record['human_stop']:
         return 'acceptance'
-    if record.get('check_source') or record.get('review_for') == 'checks':
+    if record.get('check_source'):
         return 'checks'
     return 'local' if record.get('independent') is False else 'independent'
 

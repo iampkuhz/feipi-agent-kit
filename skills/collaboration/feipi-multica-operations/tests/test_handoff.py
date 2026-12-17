@@ -42,6 +42,8 @@ class Handoff(unittest.TestCase):
                 if restricted:
                     source['decisions'].append(dict(action='deny', scope='real_data', version='v2'))
                 summary = '仅做合成方案，保留真实资料限制。'
+                if restricted:
+                    source['summary_sha256'] = decision.digest(summary)
                 item = claim(summary=summary) if restricted else claim(quote=content)
                 title, lines = ('受限来源摘要', summary) if restricted else ('逐字原文', '> ' + content)
                 draft = f'## 用户来源\n\n**{title}** 入口 · r1 · v2\n\n{lines}\n\n## Agent 派生内容\n'
@@ -96,6 +98,14 @@ class Handoff(unittest.TestCase):
         self.assertTrue(decision.authority(self.record, [latest, hold])['authorized'])
         hard = dict(original('禁止接触原件', 'deny'), author_type='policy', ref='强制规则')
         self.assertFalse(decision.authority(self.record, [latest, hard])['authorized'])
+
+    def test_summary_must_match_independently_redacted_text(self):
+        source = dict(self.source, mode='summary', summary_sha256=decision.digest('仅合成方案'))
+        for summary in (self.text, self.text + ' ', '附注' + self.text, '摘要\n' + self.text):
+            self.record['origins'] = [claim(summary=summary)]
+            with self.subTest(summary=summary), self.assertRaises(ValueError):
+                decision.verify_intake(self.record, [source],
+                                       '## 用户来源\n\n**受限来源摘要** 入口 · r1 · v2\n\n' + summary)
 
     def test_draft_and_restricted_index(self):
         body = f'## 用户来源\n\n**逐字原文** 入口 · r1 · v2\n\n> {self.text}'

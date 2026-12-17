@@ -115,7 +115,7 @@ class Recovery(unittest.TestCase):
 
     def test_wrong_relay_keeps_local_and_independent_gates(self):
         self.step('in_review')
-        for route in ('acceptance', 'implementation', 'changes'):
+        for route in ('acceptance', 'implementation', 'changes', 'checks', 'independent'):
             self.record.update(review_for=route)
             self.assertEqual(self.evaluate()['review_for'], 'local')
             for change in (dict(automatic=False), dict(independent=True), dict(risk='high'),

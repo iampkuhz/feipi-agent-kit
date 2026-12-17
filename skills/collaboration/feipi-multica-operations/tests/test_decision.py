@@ -129,6 +129,32 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(self.row, self.sources)
 
+    def test_all_current_review_questions_survive_reordering(self):
+        self.row['result'] = self.row['observed']['stage'] = 'decision'
+        hold = evidence('review', question='确认方案', ref='原始要求')
+        hold['decisions'].append(dict(hold['decisions'][0], question='确认预算'))
+        self.sources.append(hold)
+        body = report(self.row, self.sources)
+        self.assertIn('确认方案', body)
+        self.assertIn('确认预算', body)
+        hold['decisions'].reverse()
+        self.assertEqual(body, report(self.row, self.sources))
+        self.row.update(status='done', result='delivered', artifact='current',
+                        decision=dict(action='accept', version='v3', actor_type='member', member='reader',
+                                      comment_id='choice', current=True, artifact='current'))
+        self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        self.row['origins'].append(origin('accept', ref='choice'))
+        answer = evidence('accept', ref='choice', artifact='current', questions=['确认方案'])
+        self.sources.append(answer)
+        with self.assertRaises(ValueError):
+            report(self.row, self.sources)
+        pending = dict(self.row, status='in_review', result='decision',
+                       observed=dict(self.row['observed'], status='in_review', stage='decision'))
+        self.assertNotIn('确认方案', report(pending, self.sources))
+        self.assertIn('确认预算', report(pending, self.sources))
+        answer['decisions'][0]['questions'].append('确认预算')
+        self.assertIn('已验收', report(self.row, self.sources))
+
     def test_blocked_impact_before_evidence(self):
         self.row['observed']['wait'] = dict(missing='发布权限', impact='线上尚未生效', provider='平台',
                                             source='原卡', condition='权限回执到达', stage='in_progress')
