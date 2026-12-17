@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from delivery import client, CommandError
 from project import task_identity
+import archive
 import wait_legacy
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
@@ -119,7 +120,10 @@ def fingerprint(value):
 
 def wait_digest(digest, wait):
     fields = ('stage', 'source', 'registered', 'run', 'at', 'anchor', 'revision', 'reason')
-    return fingerprint([digest, *(wait[k] for k in fields), wait.get('thread')])
+    payload = [digest, *(wait[k] for k in fields), wait.get('thread')]
+    if 'until' in wait:
+        payload.append(wait['until'])
+    return fingerprint(payload)
 
 
 def read_wait(snapshot, observed_path=None):
@@ -209,7 +213,20 @@ def instant(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
-def evidence(uid, wait, run, args, transition=None):
+def timer_instruction(run):
+    return ('Kit wait ' + run + '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。')
+
+
+def timer_owner(rule, uid, wait, run):
+    return (rule['issue_id'] == uid and rule['workspace_id'] == run['workspace_id']
+            and rule['created_by_agent'] is True and rule['source_agent_id'] == rule['agent_id'] == wait['owner']
+            and rule['source_task_id'] == wait['run'] and rule['revision'] == 1
+            and rule['instruction'] == timer_instruction(wait['run'])
+            and rule['mode'] == 'once' and rule['kind'] == 'at'
+            and not any(rule.get(k) for k in ('disabled_at', 'last_error', 'paused_reason', 'parent_comment_id')))
+
+
+def evidence(uid, wait, run, args, transition=None, *, refresh=False):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
     comment = run.get('trigger_comment_id')
@@ -247,7 +264,22 @@ def evidence(uid, wait, run, args, transition=None):
                 and (not rule.get('expires_at') or now < instant(rule['expires_at'])),
                 '唤醒未到期、已失效或不属于本次等待')
         expires = rule.get('expires_at')
-        return proof(rule, [rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]), expires
+        facts = [rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]
+        if 'legacy' not in wait:
+            events = client('issue', 'wakeup', 'runs', uid, rule['id'])
+            require(timer_owner(rule, uid, wait, run) and not rule.get('next_fire_at') and rule['fire_count'] == 1
+                    and len(events) == 1 and events[0]['id'] == rule['last_task_id']
+                    and events[0]['triggers'] == ['time.due']
+                    and instant(wait['at']) <= instant(events[0]['created_at']) <= now,
+                    '须核实唯一的原生 time.due 及原席定时规则')
+            if wait['source'].startswith('actions:'):
+                require(wait.get('until') and now < instant(wait['until']), '封存核查已超时，只诊断')
+                if refresh:
+                    args.receipt = archive.verify(wait['source'], args, now)
+                facts.append(args.receipt)
+                expires = min(filter(None, [expires, wait['until'], args.receipt['expires_at']]), key=instant)
+                check_expiry(expires)
+        return proof(rule, facts), expires
 
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     root = thread_root(replies, uid, wait['source'], wait['owner'])
@@ -306,7 +338,7 @@ def move(uid, snapshot, dest, wait, args):
         snapshot = save(uid, snapshot, sending, wait, args)
         check_path(uid, wait, False)
         checked(uid, snapshot, wait)
-        proof, expires = evidence(uid, wait, snapshot[3], args)
+        proof, expires = evidence(uid, wait, snapshot[3], args, refresh=True)
         require(proof == wait['proof'], '消费后证据已变化')
     else:
         require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
@@ -337,10 +369,13 @@ def confirmed_result(args, snapshot, wait, read_only):
     history = check_path(uid, wait, True)
     event = history[-1]
     latest = checked(uid, snapshot, wait, 0, history)
-    proof, expires = evidence(uid, wait, latest[3], args, event)
+    proof, expires = evidence(uid, wait, latest[3], args, event, refresh=True)
     require(proof == wait['proof'], '换列后来源或凭证已变化，只查原卡')
     confirm_card(latest, expires)
-    return dict(status=card['status'], transition=event['id'], revision=card['revision'], read_only=read_only)
+    result = dict(status=card['status'], transition=event['id'], revision=card['revision'], read_only=read_only)
+    if wait['source'].startswith('actions:') and 'until' in wait:
+        result['archive'] = args.receipt
+    return result
 
 
 def resume(args, before, wait):
@@ -356,7 +391,7 @@ def resume(args, before, wait):
         return confirmed_result(args, before, wait, True)
     require(stage == 'blocked', '原阶段已变化')
     check_path(uid, wait, False)
-    proof, _ = evidence(uid, wait, run, args)
+    proof, _ = evidence(uid, wait, run, args, refresh=True)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
@@ -403,6 +438,11 @@ def handle_locked(args):
         intent = dict(registered=datetime.now(timezone.utc).isoformat(), stage=stage, owner=run['agent_id'],
                       run=run['id'], source=args.source, reason=args.reason, revision=card['revision'],
                       anchor=history[-1]['id'], at=args.at.isoformat() if args.at else None)
+        if args.source.startswith('actions:'):
+            archive.source(args.source)
+            require(args.at and args.until and args.until.tzinfo and args.until > args.at,
+                    '封存须提供一次核查时间和更晚的失效时间')
+            intent['until'] = args.until.isoformat()
         if not args.at:
             thread = client('issue', 'comment', 'list', uid, '--thread', args.source, '--full')
             intent['thread'] = thread_root(thread, uid, args.source, run['agent_id'])
@@ -413,18 +453,20 @@ def handle_locked(args):
         after, _ = move(uid, fresh, 'blocked', intent, args)
         check_path(uid, intent, False)
         if args.at:
-            marker = 'Kit wait ' + run['id']
             require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
+            confirm_card(after, intent['at'])
             policy = POLICY['external']
             try:
                 client('issue', 'wakeup', 'create', uid, '--kind', policy['kind'], '--at', intent['at'],
                        '--mode', policy['mode'], '--agent-id', run['agent_id'], '--instruction',
-                       marker + '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。')
+                       timer_instruction(run['id']))
             except (ValueError, OSError, subprocess.SubprocessError):
                 pass
-            matches = [w for w in wakeups(uid) if marker in (w.get('instruction') or '')]
-            require(len(matches) == 1 and matches[0]['agent_id'] == run['agent_id']
-                    and matches[0]['enabled'], '唤醒登记结果未知，请查原操作，保留等待记录')
+            matches = [w for w in wakeups(uid) if w.get('enabled') is not False]
+            require(len(matches) == 1 and timer_owner(matches[0], uid, intent, run)
+                    and matches[0]['enabled'] and matches[0]['fire_count'] == 0
+                    and instant(matches[0]['next_fire_at']) == args.at,
+                    '唤醒登记结果未知，请查原操作，保留等待记录')
         confirm_card(after)
         return dict(status=after[0]['status'], resume=stage, via='at' if args.at else POLICY['reply'])
     return resume(args, before, read_wait(before))
@@ -436,11 +478,17 @@ def main():
     parser.add_argument('issue')
     parser.add_argument('--source', help='答复用原卡等待评论 UUID，定时用可复查资源标识')
     parser.add_argument('--reason', help='脱敏缺项')
-    parser.add_argument('--at', type=datetime.fromisoformat)
+    parser.add_argument('--at', type=instant)
+    parser.add_argument('--until', type=instant, help='封存核查失效时间')
+    parser.add_argument('--attempt', type=int, help='实际成功的封存 attempt')
+    parser.add_argument('--artifact-id', type=int, help='该次生成的制品 ID')
+    parser.add_argument('--archive', type=Path, help='下载的原始 ZIP')
     parser.add_argument('--reply', type=lambda s: str(UUID(s)))
     parser.add_argument('--evidence')
     parser.add_argument('--verified', action='store_true', help='当前 Agent 已核实同版真实交付')
     args = parser.parse_args()
+    if args.until and (args.action != 'block' or not (args.source or '').startswith('actions:')):
+        parser.error('--until 只用于登记 actions: 封存')
     if args.action == 'block' and not args.at:
         require(args.source and str(UUID(args.source)) == args.source, '缺少原卡评论 UUID')
     print(json.dumps(handle(args), ensure_ascii=False))
