@@ -45,7 +45,7 @@ class LocalDelivery(unittest.TestCase):
         (repo / 'src/old').unlink()
         (repo / 'src/模块.py').write_text('assert not __import__("os").path.exists("archive")')
         self.head = self.commit(repo)
-        self.card = dict(id='card', revision=1, workspace_id='w', project_id='p', assignee_id='lead')
+        self.card = dict(id='card', status='in_review', revision=1, workspace_id='w', project_id='p', assignee_id='lead')
         identity = dict(workspace='w', project='p', origin=local.sha(origin.encode()))
         (root / 'project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
         self.config = dict(workspace='w', project='p', source=str(repo), target=str(target),
@@ -81,10 +81,14 @@ class LocalDelivery(unittest.TestCase):
         self.assertEqual((self.target / 'notes').read_text(), 'local')
         self.assertFalse((self.target / 'src/old').exists())
         self.assertEqual((self.target / 'src/模块.py').read_bytes(), (self.repo / 'src/模块.py').read_bytes())
-        with self.assertRaises(ValueError):
-            local.gate(self.repo, self.card, 'other', lambda *args: [])
-        post = dict(issue_id='card', author_type='agent', author_id='lead', source_task_id='run', content=self.head)
-        self.assertEqual(local.gate(self.repo, self.card, 'run', lambda *args: [post]), proof)
+        published = dict(self.card, revision=2)
+        post = dict(issue_id='card', author_type='agent', author_id='lead', source_task_id='run',
+                    revision=1, content=self.head + ' ' + proof['receipt'])
+        self.assertEqual(local.gate(self.repo, published, 'run', lambda *args: [post]), proof)
+        for card, comment in [(dict(published, revision=3), post), (dict(published, title='changed'), post),
+                              (published, dict(post, content=self.head)), (published, dict(post, source_task_id='old'))]:
+            with self.assertRaises(ValueError):
+                local.gate(self.repo, card, 'run', lambda *args: [comment])
         with self.assertRaises(ValueError):
             local.verify(self.repo, dict(self.card, revision=2))
         (self.target / 'src/run.py').write_text('new local edit')
@@ -187,10 +191,10 @@ elif action == 'runs':
 elif action == 'comment':
     post = state.parent / 'post'
     result = [dict(issue_id='card', source_task_id='run', author_id='lead',
-                   author_type='agent', content=post.read_text())] if post.exists() else []
+                   author_type='agent', revision=1, content=post.read_text())] if post.exists() else []
 elif action == 'status':
     assert sys.argv[3:6] == ['card', 'done', '--no-start']
-    result = dict(card, status='done', revision=2)
+    result = dict(card, status='done', revision=card['revision'] + 1)
     state.write_text(json.dumps(result))
 print(json.dumps(result))
 ''')
@@ -206,7 +210,9 @@ print(json.dumps(result))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(run('finish', 'card').returncode, 0)
         self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
-        (self.root / 'post').write_text(self.head)
+        received = json.loads(result.stdout)
+        state.write_text(json.dumps(dict(json.loads(state.read_text()), revision=2)))
+        (self.root / 'post').write_text(self.head + ' ' + received['receipt'])
         result = run('finish', 'card')
         self.assertEqual(result.returncode, 0, result.stderr)
         after = json.loads(state.read_text())

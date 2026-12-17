@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import tempfile
 
@@ -161,7 +162,9 @@ def evidence(config, card, base, head, files):
     require(card['project_id'] == config['project'] and card['workspace_id'] == config['workspace']
             and re.fullmatch('[a-zA-Z0-9_-]+', card['id']), '原卡归属不符')
     return dict(project=config['project'], issue=card['id'], revision=card['revision'], stage=card.get('status'),
-                description=sha(card.get('description', '').encode()),
+                scope=sha(json.dumps({k: v for k, v in card.items() if k not in (
+                    'revision', 'updated_at', 'last_activity_at', 'status', 'status_name',
+                    'status_category', 'stage', 'position')}, sort_keys=True).encode()),
                 branch=config['branch'], binding=sha(json.dumps(config, sort_keys=True).encode()),
                 base=base, head=head, files=paths(files))
 
@@ -170,13 +173,18 @@ def receipt(repo, card):
     return repo.parent / ('delivery-' + card['id'] + '.json')
 
 
-def verify(repo, card):
+def verify(repo, card, *, posted=False):
     config = binding(repo)
     proof = private(receipt(repo, card))
-    if card.get('status') == 'done' and card['revision'] == proof['revision'] + 1 and proof.get('stage') == 'in_review':
-        card = dict(card, status='in_review', revision=proof['revision'])
+    # 原生结果评论及其后的换列各推进一次修订。只有 gate 会消费评论这一步。
+    if proof.get('stage') == 'in_review' and card.get('status') == 'done':
+        card = dict(card, status='in_review', revision=card['revision'] - 2)
+    elif posted:
+        require(card.get('status') == 'in_review', '须在原卡验收阶段核实结果')
+        card = dict(card, revision=card['revision'] - 1)
     expected = evidence(config, card, proof['base'], proof['head'], proof['files'])
-    require(proof == dict(expected, test=proof['test']) and re.fullmatch('[a-f0-9]{64}', proof['test']),
+    require(proof == dict(expected, test=proof['test'], receipt=proof['receipt'])
+            and re.fullmatch('[a-f0-9]{64}', proof['test']) and re.fullmatch('[a-f0-9]{24}', proof['receipt']),
             '回执、绑定或原卡修订已变化')
     target = Path(config['target'])
     require(value(target, 'rev-parse', 'HEAD') == proof['head'], '目标主干尚未交付或已变化')
@@ -195,8 +203,10 @@ def deliver(repo, card, base, head, files, recheck):
         current = inspect(repo, config, base, head, files)
         if current == head and receipt(repo, card).exists() and private(receipt(repo, card)).get('revision') == card['revision']:
             previous = verify(repo, card)
-            require(previous == dict(proof, test=previous['test']), '已有回执的交付范围不同')
+            require(previous == dict(proof, test=previous['test'], receipt=previous['receipt']),
+                    '已有回执的交付范围不同')
             return previous
+        proof['receipt'] = secrets.token_hex(12)
         proof['test'] = test_commit(repo, config, head, files)
         if current != head:
             git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
@@ -215,11 +225,13 @@ def deliver(repo, card, base, head, files, recheck):
 
 
 def gate(repo, card, run, query):
-    proof = verify(repo, card)
+    proof = verify(repo, card, posted=True)
     posts = query('issue', 'comment', 'list', card['id'])
     require(any(p.get('issue_id') == card['id'] and p.get('source_task_id') == run
                 and p.get('author_id') == card['assignee_id'] and p.get('author_type') == 'agent'
-                and proof['head'] in p['content'] for p in posts), '缺少同卡本轮交付结果，先回写并读回完整提交号')
+                and p.get('revision') == 1 and not p.get('deleted_at')
+                and proof['head'] in p['content'] and proof['receipt'] in p['content'] for p in posts),
+            '缺少同卡本轮交付结果，先回写并读回完整提交号和回执号')
     return proof
 
 
@@ -283,10 +295,10 @@ def main():
         return verify(repo, card)
     if args.action == 'finish':
         proof = gate(repo, card, task, query)
-        require(read() == card and verify(repo, card) == proof, '结卡前原卡或交付状态已变化')
+        require(read() == card and verify(repo, card, posted=True) == proof, '结卡前原卡或交付状态已变化')
         query('issue', 'status', card['id'], 'done', '--no-start')
         after = query('issue', 'get', card['id'])
-        require(after['status'] == 'done' and after['revision'] > card['revision']
+        require(after['status'] == 'done' and after['revision'] == card['revision'] + 1
                 and all(after[k] == card[k] for k in ('id', 'project_id', 'workspace_id', 'assignee_id', 'description')),
                 '原卡回读不符，核查状态且不重发')
         return dict(proof, status='done')
