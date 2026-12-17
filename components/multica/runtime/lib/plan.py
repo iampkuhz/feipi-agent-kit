@@ -166,15 +166,34 @@ def choose_group(label, changes, *, runtime_name=None):
     return True
 
 
+def choose_missing_agents(label, missing):
+    print(f'\n{label}缺少已登记且可用的 Agent')
+    for change in missing:
+        detail = f'{change.name} · {change.version_label()} · {change.reason}'
+        print(f'  {action_line(change.action, detail)}')
+    can_add = all(change.selectable for change in missing)
+    if can_add:
+        print('补选后，发布时会更新以上角色的配置和技能，并恢复其中已归档的角色。')
+    else:
+        print('存在不可选的 Agent，需先解决上述问题再重新运行 apply。')
+    prompt = '输入 add 补选以上所有 Agent，' if can_add else ''
+    while True:
+        choice = read_selection(f'{prompt}输入 skip 仅跳过 {label}，回车取消本次发布：')
+        if not choice or choice == 'cancel':
+            return None
+        if choice == 'skip' or (choice == 'add' and can_add):
+            return choice
+        print('无法识别此选择。')
+
+
 def include_dependencies(skills, agents, roles, squads, squad, workflows, workflow):
-    blocked = []
-    squad_roles = set(squad['members'])
-    dependencies = [(squads[squad['key']], squad_roles)]
+    skipped = []
+    dependencies = [('Squad', squads[squad['key']], squad['members'])]
     for item in workflow:
         required = {step['handler']['id'] for step in item['steps']
                     if (step.get('handler') or {}).get('type') == 'agent'}
-        dependencies.append((workflows[item['key']], required))
-    for change, required in dependencies:
+        dependencies.append(('Workflow', workflows[item['key']], required))
+    for kind, change, required in dependencies:
         if not change.selected:
             continue
         missing = []
@@ -185,11 +204,18 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
             current = dependency.current or {}
             role, version = agent_identity(current)
             if role != key or version is None or current.get('archived_at'):
-                missing.append(dependency.name)
+                missing.append(dependency)
         if missing:
-            change.block(f'缺少已登记且可用的 Agent，请先选择新建、登记或恢复：{", ".join(missing)}')
-            blocked.append(change)
-            continue
+            label = f'{kind}「{change.name}」'
+            choice = choose_missing_agents(label, missing)
+            if choice is None:
+                return None
+            if choice == 'skip':
+                change.selected = False
+                skipped.append(label)
+                continue
+            for dependency in missing:
+                dependency.selected = dependency.required = True
         for key in sorted(required):
             dependency = agents[key]
             if dependency.action == '新建' and not dependency.selected:
@@ -201,7 +227,7 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
             dependency = skills[name]
             if dependency.action == '新建' and not dependency.selected:
                 dependency.selected = dependency.required = True
-    return blocked
+    return skipped
 
 
 def choose_rebind(client, agents, *, sync=False):

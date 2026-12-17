@@ -51,7 +51,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         from lib.skills import refresh_platform_skill
         refresh_platform_skill(client, skills, sources)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
-    blocked = []
+    skipped = []
     if not sync:
         for label, changes in groups:
             if not choose_group(label, changes):
@@ -60,7 +60,10 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         if not choose_group('Agent', agents, runtime_name=client.runtime_name):
             print('已取消发布。')
             return
-        blocked = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+        skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+        if skipped is None:
+            print('已取消发布。')
+            return
     rebind = choose_rebind(client, agents, sync=sync)
     if rebind is None:
         print('已取消发布。')
@@ -74,18 +77,18 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
     chosen_flows = [(item, workflows[item['key']]) for item in workflow if workflows[item['key']].selected]
-    for change in blocked:
-        detail = f'{change.name} · {change.reason}'
-        print(f'  {action_line(change.action, detail)}')
+    if skipped:
+        print(f'\n本次已跳过：{"、".join(skipped)}')
     if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
         print('没有选中的变更。')
         return
 
-    print('\n发布计划')
+    print('\n发布计划（部分发布）' if skipped else '\n发布计划')
     for label, changes in groups:
         print_group_plan(label, changes)
     print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
-    if read_selection('\n确认发布以上变更？[y/N] ') not in ('y', 'yes'):
+    prompt = '确认仅发布以上剩余变更？' if skipped else '确认发布以上变更？'
+    if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
         return
 
