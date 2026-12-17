@@ -353,17 +353,47 @@ HISTORY_ERROR = ('本次交付含其他工单或无法证明归属的提交，�
                  '保留现场，原卡核对实际目标与提交范围，禁止重置或补推。')
 
 
+def directory_id(folder):
+    if not folder.is_dir():
+        return None
+    info = folder.stat()
+    return digest([info.st_dev, info.st_ino])
+
+
+def push_identity(url):
+    # 本机路径、file URI、.git 及工作树别名均按实际共享 Git 目录核对。
+    address = os.fsdecode(url)
+    if address.startswith('file://'):
+        address = unquote(urlsplit(address).path)
+    elif '://' in address or re.match(r'^[^/]+:', address):
+        # 网络端的磁盘身份不在客户端可见范围，绑定时须另核两端独立。
+        return 'network'
+    folder = Path(address).expanduser()
+    if not folder.is_dir():
+        return None
+    # pre-push 继承的是源仓库的 GIT_DIR，不能用它解析另一个仓库。
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+    result = subprocess.run([*GIT, '-C', str(folder), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+                            capture_output=True, timeout=30, env=env)
+    if result.returncode or result.stderr:
+        return None
+    return directory_id(Path(os.fsdecode(result.stdout.rstrip(b'\n'))))
+
+
 def targets(repo):
     # 只存有效 push URL 与私有交付规则的摘要，不把凭据写入记录。
     urls = inspect_git('remote', 'get-url', '--push', '--all', 'origin').splitlines()
     policy = repo.with_name('local-delivery.json')
-    local = None
+    local = target = None
     if os.path.lexists(policy):
         info = policy.lstat()
         require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
                 and not info.st_mode & 0o077, '本地交付绑定不安全。' + RECOVERY)
-        local = hashlib.sha256(policy.read_bytes()).hexdigest()
-    return dict(push=hashlib.sha256(urls[0]).hexdigest() if len(urls) == 1 else None, local=local)
+        content = policy.read_bytes()
+        local = hashlib.sha256(content).hexdigest()
+        target = directory_id(Path(json.loads(content)['target']) / '.git')
+    return dict(push=hashlib.sha256(urls[0]).hexdigest() if len(urls) == 1 else None,
+                endpoint=push_identity(urls[0]) if len(urls) == 1 else None, local=local, target=target)
 
 
 def complete_graph(repo):
@@ -394,28 +424,16 @@ def commit_range(repo, log, old, new, history, owner, destinations):
     return dict(owner=owner, targets=destinations, base=old, head=new, floor=old, local_floor=old)
 
 
-def separate_targets(repo, url):
-    # 本机路径、file URI、.git 及工作树别名均按实际共享 Git 目录核对。
-    address = os.fsdecode(url)
-    if address.startswith('file://'):
-        address = unquote(urlsplit(address).path)
-    elif '://' in address or re.match(r'^[^/]+:', address):
-        # 网络端的磁盘身份不在客户端可见范围，绑定时须另核两端独立。
-        return
-    config = json.loads(repo.with_name('local-delivery.json').read_bytes())
-    target = Path(config['target']) / '.git'
-    require(target.is_dir() and not target.is_symlink(), '无法核实本地交付目标，暂停推送')
-    common = inspect_git('-C', str(Path(address).expanduser()), 'rev-parse',
-                         '--path-format=absolute', '--git-common-dir')
-    require(not target.samefile(os.fsdecode(common.rstrip(b'\n'))),
-            '推送与本地交付指向同一仓库，暂停推送，请核实绑定。')
-
-
 def remote_head(repo, history, verify):
-    require(history['targets']['push'] and targets(repo) == history['targets'], HISTORY_ERROR)
+    live = targets(repo)
+    expected = history['targets']
+    require(live['push'] and live['endpoint'] and all(live[k] == expected[k] for k in ('push', 'endpoint', 'local')),
+            HISTORY_ERROR)
+    if live['local']:
+        require(live['target'] and expected['target'], '无法核实本地交付目标，暂停推送')
+        require(live['endpoint'] not in (expected['target'], live['target']),
+                '推送与本地交付指向同一仓库，暂停推送，请核实绑定。')
     url = inspect_git('remote', 'get-url', '--push', 'origin').rstrip(b'\n')
-    if history['targets']['local']:
-        separate_targets(repo, url)
     try:
         line = output('git', 'ls-remote', '--refs', '--exit-code', '--', os.fsdecode(url), MAIN,
                       watch=verify)
@@ -453,6 +471,7 @@ def run_hook(folder, name, *args):
         expected = [history['head'].encode(), MAIN.encode(), tip.encode()]
         if (len(args) != 2 or args[0] != 'origin'
                 or hashlib.sha256(os.fsencode(args[1])).hexdigest() != history['targets']['push']
+                or push_identity(args[1]) != history['targets']['endpoint']
                 or len(rows) != 1 or rows[0].split()[1:] != expected):
             sys.exit('推送目的地、引用或历史已变化，拒绝交付')
     elif (Path.cwd() == Path(info['repo'])
@@ -533,7 +552,7 @@ def begin_command(repo, owner, command, verify, folder, env):
         env['GIT_ALLOW_PROTOCOL'] = ''
         command_hooks(repo, folder, env)
     pending = dict(version=2, owner=owner, state=state, pending=True, commit=last,
-                   history=history, sending=push)
+                   history=history, sending=push, destinations=destinations)
     verify()
     save_receipt(path, previous, pending)
 

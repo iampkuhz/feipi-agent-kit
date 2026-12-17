@@ -224,7 +224,25 @@ exec "{shutil.which('git')}" "$@"
         self.step('A', ['git', 'rev-parse', 'HEAD'])
         self.step('A', ['git', 'status', '--short'])
 
+    def swap_contents(self, target, snapshot):
+        # 只在合成仓交换快照内容，保留仓库及 .git 目录本身，单独验证防重。
+        temp = self.home / 'swap'
+        temp.mkdir()
+        for src, dst in ((target, temp), (snapshot, target), (temp, snapshot)):
+            for item in list(src.iterdir()):
+                if item.name == '.git':
+                    (dst / '.git').mkdir(exist_ok=True)
+                    for child in list(item.iterdir()):
+                        child.rename(dst / '.git' / child.name)
+                else:
+                    item.rename(dst / item.name)
+        if (temp / '.git').exists():
+            (temp / '.git').rmdir()
+        temp.rmdir()
+
     def test_original_hooks_and_no_resend_after_target_rollback(self):
+        snapshot = self.home / 'snapshot'
+        shutil.copytree(self.remote, snapshot)
         hooks = self.home / 'custom hooks'
         hooks.mkdir()
         self.git('config', 'core.hooksPath', str(hooks))
@@ -238,8 +256,7 @@ exec "{shutil.which('git')}" "$@"
         self.assertEqual((self.home / 'pre-push').read_text().split()[1:],
                          [self.head(), 'refs/heads/main', self.base])
         # 模拟服务器切回旧快照。禁止重试补推。
-        self.remote.rename(self.home / 'old.git')
-        self.git('clone', '-q', '--bare', '--no-local', str(self.target), str(self.remote))
+        self.swap_contents(self.remote, snapshot)
         self.step('A', PUSH, False)
         self.assertEqual(self.head(self.remote), self.base)
 
@@ -250,8 +267,7 @@ exec "{shutil.which('git')}" "$@"
         self.deliver('A', self.base)
         receipt = self.repo.with_name('delivery-A.json')
         original = receipt.read_bytes()
-        self.target.rename(self.home / 'delivered')
-        snapshot.rename(self.target)
+        self.swap_contents(self.target, snapshot)
         self.deliver('A', self.base, False, RUN='next', MULTICA_TASK_ID='next')
         self.assertEqual(receipt.read_bytes(), original)
         self.unchanged(self.head())
@@ -282,9 +298,7 @@ exec "{shutil.which('git')}" "$@"
         self.assertEqual(self.head(self.target), self.head())
         saved = self.repo.with_name('delivery-A.json')
         self.assertFalse(saved.exists())
-        confirmed = self.home / 'confirmed'
-        self.target.rename(confirmed)
-        snapshot.rename(self.target)
+        self.swap_contents(self.target, snapshot)
         self.deliver('A', self.base, False, RUN='retry', MULTICA_TASK_ID='retry', **env)
         self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
         self.unchanged(self.head())
@@ -296,8 +310,7 @@ exec "{shutil.which('git')}" "$@"
         self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
         self.unchanged(self.head())
         lost.rename(pending)
-        self.target.rename(snapshot)
-        confirmed.rename(self.target)
+        self.swap_contents(self.target, snapshot)
         self.deliver('A', self.base, RUN='recover', MULTICA_TASK_ID='recover', **env)
         self.assertEqual(json.loads(saved.read_text())['head'], self.head())
         self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
@@ -308,8 +321,7 @@ exec "{shutil.which('git')}" "$@"
         self.step('A', change('a', '甲'))
         self.deliver('A', self.base)
         self.repo.with_name('delivery-A.json').rename(self.home / 'lost')
-        self.target.rename(self.home / 'delivered')
-        snapshot.rename(self.target)
+        self.swap_contents(self.target, snapshot)
         self.deliver('A', self.base, False, RUN='retry', MULTICA_TASK_ID='retry')
         self.unchanged(self.head())
         # 本地进度不能冒充远端进度，反之同理。
@@ -327,4 +339,24 @@ exec "{shutil.which('git')}" "$@"
             self.git('remote', 'set-url', '--push', 'origin', url)
             self.step('A', change('a', str(index)))
             self.assertIn('同一仓库', self.step('A', PUSH, False))
+            self.deliver('A', self.base, False)
             self.assertEqual(self.head(self.target), self.base)
+
+    def test_push_alias_and_local_target_replaced_before_delivery(self):
+        alias = self.home / 'selected'
+        alias.symlink_to(self.remote, target_is_directory=True)
+        other = self.home / 'other.git'
+        shutil.copytree(self.remote, other)
+        self.git('remote', 'set-url', '--push', 'origin', str(alias))
+        self.step('A', change('a', '甲'))
+        alias.unlink()
+        alias.symlink_to(other, target_is_directory=True)
+        self.step('A', PUSH, False)
+        self.assertEqual(self.head(other), self.base)
+        alias.unlink()
+        alias.symlink_to(self.remote, target_is_directory=True)
+        saved = self.home / 'saved'
+        self.target.rename(saved)
+        shutil.copytree(saved, self.target)
+        self.deliver('A', self.base, False)
+        self.unchanged(self.head())

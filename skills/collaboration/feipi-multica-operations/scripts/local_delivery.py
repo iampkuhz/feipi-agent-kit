@@ -246,6 +246,10 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
     record = private(path)
     checksum = record.pop('checksum')
     history = record.get('history')
+    policy = repo.with_name('local-delivery.json')
+    target = Path(private(policy)['target']) / '.git'
+    info = target.stat()
+    target_id = sha(json.dumps([info.st_dev, info.st_ino]).encode())
     ids = [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
     revision = card.get('description_revision', card.get('revision'))
     scope = [project_identity(repo), card['assignee_id'], revision, card.get('description'), ids]
@@ -254,7 +258,9 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
             and path.stat().st_nlink == 1 and record['pending'] is True and record['sending'] is False
             and record['owner'] == owner and history and history['owner'] == owner
             and record['state']['head'] == history['head'] == head
-            and history['targets']['local'] == sha(repo.with_name('local-delivery.json').read_bytes())
+            and history['targets'] == record['destinations']
+            and history['targets']['local'] == sha(policy.read_bytes())
+            and history['targets']['target'] == target_id != history['targets']['endpoint']
             and not os.path.lexists(repo / '.git/info/grafts')
             and value(repo, 'rev-parse', '--is-shallow-repository') == 'false'
             and history['base'] == value(repo, 'merge-base', history['base'], base)
