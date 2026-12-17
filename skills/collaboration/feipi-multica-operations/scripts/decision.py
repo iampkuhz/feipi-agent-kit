@@ -101,7 +101,7 @@ def reviews(record, sources):
 
 def authority(record, sources=()):
     permit = source(record, 'authorize', sources=sources, ref=record.get('authority'))
-    review = reviews(record, sources)
+    review = pending_reviews(record, sources)
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
     revise = source(record, 'revise', sources=sources, boundary=True)
@@ -123,14 +123,17 @@ def bound_decisions(record, action, sources):
             or not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
         return []
     scope = 'implement' if action == 'implement' else record.get('scope')
-    answers = list(matches_for(record, action, scope, sources=sources))
-    bound = [a for a in answers if a['ref'] == decision['comment_id']]
-    # 当前回执必须能定位。逐项验收可由同一决定人对同版产物的多条已核实评论共同覆盖。
-    return answers if bound and action == 'accept' else bound
+    return list(matches_for(record, action, scope, sources=sources, ref=decision['comment_id']))
 
 
-def pending_reviews(record, sources, answers):
+def pending_reviews(record, sources):
     requests = reviews(record, sources)
+    if not requests:
+        return []
+    # 当前回执必须能定位。实施许可不能替代验收，只扣除同版产物另有明确确认的事项。
+    if not (bound_decisions(record, 'accept', sources) or bound_decisions(record, 'implement', sources)):
+        return requests
+    answers = list(matches_for(record, 'accept', sources=sources))
     if not answers:
         return requests
     # 同版多项确认只扣除已明确覆盖的事项。
@@ -142,13 +145,8 @@ def pending_reviews(record, sources, answers):
 
 
 def decided(record, action, sources=()):
-    answers = bound_decisions(record, action, sources)
-    if not answers or action == 'revise':
-        return bool(answers)
-    # 实施许可不能替代方案验收。原件中另有明确的同版验收时才扣除停点。
-    if action == 'implement':
-        answers = list(matches_for(record, 'accept', sources=sources))
-    return not pending_reviews(record, sources, answers)
+    return bool(bound_decisions(record, action, sources)) and (
+        action == 'revise' or not pending_reviews(record, sources))
 
 
 def independent_passed(record, review):
@@ -198,20 +196,22 @@ def report(record, sources=()):
         raise ValueError('首屏最多一项新增进展')
     auth = authority(record, sources)
     if result == 'delivered':
-        if auth['human_stop'] and not decided(record, 'accept', sources):
+        if record.get('scope') == 'proposal' and bound_decisions(record, 'implement', sources):
+            raise ValueError('仍有已授权的实施阶段，不能按方案结案')
+        if auth['human_stop']:
             raise ValueError('实测完成与人工停点冲突，须核实本版本有权人的验收决定')
         if record.get('independent') is not False and not independent_passed(record, observed.get('review')):
             raise ValueError('须核实独立复核结果，不向用户转派')
         if (observed.get('accepted') is not True or not auth['authorized']
                 or auth['prerequisite'] or auth['revision_source'] or record.get('remaining')):
             raise ValueError('须核实授权、未完成阶段或验收证据')
-    elif auth['human_stop'] and not decided(record, 'accept', sources) and result == 'recovered':
+    elif auth['human_stop'] and result == 'recovered':
         raise ValueError('查回执行不能解除人工停点，须核实决定')
     impact, action = RESULTS[result]
     ask = '无需用户操作'
     if result == 'decision':
-        reasons = pending_reviews(record, sources, bound_decisions(record, 'accept', sources))
-        if not reasons or actual not in ('in_review', 'blocked'):
+        reasons = pending_reviews(record, sources)
+        if not reasons or auth['revision_source'] or actual not in ('in_review', 'blocked'):
             raise ValueError('缺少本版本、本动作的原始审批依据')
         prompts = {(label(r.get('question')), label(r['ref'])) for r in reasons}
         ask = '。'.join(f'需用户决定是否{q}，依据 {ref}' for q, ref in sorted(prompts))

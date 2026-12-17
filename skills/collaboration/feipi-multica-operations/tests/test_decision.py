@@ -169,6 +169,32 @@ class Decisions(unittest.TestCase):
         with self.assertRaises(ValueError):
             report(self.row, self.sources)
 
+    def test_implementation_receipt_does_not_reopen_accepted_items(self):
+        self.row.update(result='decision', artifact='current', decision=dict(action='implement',
+                        scope='implement', version='v3', actor_type='member', member='reader',
+                        comment_id='go', current=True, artifact='current'))
+        self.row['observed']['stage'] = 'decision'
+        permit = evidence('implement', ref='go', artifact='current')
+        permit['decisions'][0]['scope'] = 'implement'
+        self.sources.extend([permit, evidence('review', ref='one', question='确认方案'),
+                             evidence('review', ref='two', question='确认预算')])
+        self.row['origins'].append(origin('implement', ref='go', scope='implement'))
+        self.assertIn('确认方案', report(self.row, self.sources))
+        for ref, question in [('yes', '确认方案'), ('ok', '确认预算')]:
+            self.sources.append(evidence('accept', ref=ref, artifact='current', questions=[question]))
+            self.row['origins'].append(origin('accept', ref=ref))
+            if ref == 'yes':
+                partial = report(self.row, self.sources)
+                self.assertNotIn('确认方案', partial)
+                self.assertIn('确认预算', partial)
+        self.assertFalse(authority(self.row, self.sources)['human_stop'])
+        with self.assertRaises(ValueError):
+            verify(self.row, partial, self.sources)
+        self.row.update(status='done', result='delivered')
+        self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        with self.assertRaisesRegex(ValueError, '实施阶段'):
+            report(self.row, self.sources)
+
     def test_blocked_impact_before_evidence(self):
         self.row['observed']['wait'] = dict(missing='发布权限', impact='线上尚未生效', provider='平台',
                                             source='原卡', condition='权限回执到达', stage='in_progress')
