@@ -187,6 +187,9 @@ class Decisions(unittest.TestCase):
                 partial = report(self.row, self.sources)
                 self.assertNotIn('确认方案', partial)
                 self.assertIn('确认预算', partial)
+        wait = evidence('prerequisite', author='system', ref='机器前置')
+        wait['decisions'][0]['scope'] = 'implement'
+        self.sources.append(wait)
         self.assertFalse(authority(self.row, self.sources)['human_stop'])
         with self.assertRaises(ValueError):
             verify(self.row, partial, self.sources)

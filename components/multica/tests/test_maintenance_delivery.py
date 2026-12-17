@@ -124,6 +124,7 @@ class CheckEvent(unittest.TestCase):
         self.record.update(gates_passed=False, check_source=self.source, check_expires=120,
                            workflow='v2', description=fingerprint('合成'), scope='proposal')
         self.record['origins'] = [self.fx.origin('authorize')]
+        self.fx.sources = [self.fx.original('authorize', 'proposal')]
         self.other = dict(self.card, id=self.source)
         self.wakes, self.writes = [], []
         self.comment = dict(id=self.fx.request, issue_id=self.card['id'], revision=1, content='合成请求',
@@ -216,6 +217,7 @@ class CheckEvent(unittest.TestCase):
 
     def test_verified_check_returns_to_execution(self):
         self.record.update(remaining=['implement'])
+        self.fx.sources[0] = self.fx.original('authorize', 'proposal', 'implement')
         self.record['origins'].append(self.fx.origin('authorize', scope='implement'))
         step = self.invoke()
         self.wakes[0]['enabled'] = False

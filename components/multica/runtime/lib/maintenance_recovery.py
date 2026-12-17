@@ -64,6 +64,13 @@ def verified(record):
             and bool(record.get('checks')) and record.get('gates_passed') is True)
 
 
+def implementation_limit(record, sources):
+    if DECISIONS['source'](record, 'deny', 'implement', ('user', 'rule'), sources=sources):
+        return outcome('uncovered_stage', completed=record['scope'])
+    if DECISIONS['source'](record, 'prerequisite', 'implement', ('fact',), sources=sources):
+        return outcome('check_prerequisite')
+
+
 def finish(record, reason, sources):
     if not verified(record):
         return outcome('await_evidence')
@@ -73,8 +80,11 @@ def finish(record, reason, sources):
     if record.get('remaining'):
         next_stage = record['remaining'][0]
         if next_stage == 'implement' and DECISIONS['source'](record, 'authorize', 'implement', sources=sources):
-            return outcome('continue_stage', 'in_progress', completed=record['scope'], scope=next_stage)
+            return implementation_limit(record, sources) or outcome(
+                'continue_stage', 'in_progress', completed=record['scope'], scope=next_stage)
         return outcome('uncovered_stage', completed=record['scope'])
+    if record['implementation_source']:
+        return implementation_limit(record, sources) or outcome('check_next_stage')
     return outcome(reason, 'done')
 
 
@@ -118,7 +128,8 @@ def review(record, now, sources):
     if (action == 'implement' and record['scope'] == 'proposal' and decision.get('scope') == 'implement'
             and verified(record) and (record.get('independent') is False or
                                       DECISIONS['independent_passed'](record, record.get('review')))):
-        return outcome('new_scope', 'in_progress', scope='implement', completed='proposal')
+        return implementation_limit(record, sources) or outcome(
+            'new_scope', 'in_progress', scope='implement', completed='proposal')
     if action == 'revise' and str(decision.get('reason') or '').strip():
         count = record.get('returns')
         if type(count) is not int or count < 0 or count >= MAX_RETURNS:
@@ -225,7 +236,7 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None, *, sources=
                and record.get('authority') == auth['authority'] and record.get('retry_pending') is False)
     if trusted and auth['prerequisite']:
         return outcome('check_prerequisite')
-    record = {**record, 'human_stop': auth['human_stop']}
+    record = {**record, 'human_stop': auth['human_stop'], 'implementation_source': auth['implementation_source']}
     if trusted and record.get('intent'):
         return reconcile(card, lead, runs, record['intent'], version)
     if record.get('receipt') and current_run and record['receipt'].get('result') != 'resolved':

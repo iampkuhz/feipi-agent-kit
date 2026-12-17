@@ -62,12 +62,6 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
     version = record.get('version')
     if not text(scope) or not text(version) or not text(action):
         return
-    if action in ('authorize', 'implement', 'accept', 'revise') and source(
-            record, 'deny', scope, ('user', 'rule'), sources=sources):
-        return
-    if scope != record.get('scope') and action in ('authorize', 'implement') and source(
-            record, 'prerequisite', scope, ('fact',), sources=sources):
-        return
     for original in current_sources(sources):
         if ref is not None and original['ref'] != ref:
             continue
@@ -85,7 +79,7 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
                     not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
                 continue
             # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
-            if action in ('deny', 'review', 'prerequisite') or (action == 'revise' and boundary) or any(
+            if action in ('deny', 'review', 'prerequisite') or boundary or any(
                     matches(item, original, decision, kind) for item in record.get('origins') or []):
                 yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
                            revision=original['revision'])
@@ -105,7 +99,15 @@ def authority(record, sources=()):
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
     revise = source(record, 'revise', sources=sources, boundary=True)
-    return dict(authorized=bool(permit), scope=record.get('scope'), version=record.get('version'),
+    # 记录实施决定和可执行性两件事实。机器前置不能撤销已核实的答复。
+    implementation = None
+    if record.get('scope') == 'proposal':
+        implementation = (source(record, 'implement', 'implement', sources=sources, boundary=True)
+                          or source(record, 'authorize', 'implement', sources=sources, boundary=True))
+    if denied:
+        permit = None
+    return dict(implementation_source=implementation['ref'] if implementation else None,
+                authorized=bool(permit), scope=record.get('scope'), version=record.get('version'),
                 authority=permit['ref'] if permit else None,
                 human_stop=bool(review), review_source=review[0]['ref'] if review else None,
                 review_sources=sorted({r['ref'] for r in review}),
@@ -196,7 +198,7 @@ def report(record, sources=()):
         raise ValueError('首屏最多一项新增进展')
     auth = authority(record, sources)
     if result == 'delivered':
-        if record.get('scope') == 'proposal' and bound_decisions(record, 'implement', sources):
+        if auth['implementation_source']:
             raise ValueError('仍有已授权的实施阶段，不能按方案结案')
         if auth['human_stop']:
             raise ValueError('实测完成与人工停点冲突，须核实本版本有权人的验收决定')

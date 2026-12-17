@@ -113,6 +113,14 @@ class Recovery(unittest.TestCase):
         self.record.update(review_for='acceptance', human_stop=True)
         self.assertEqual(self.evaluate(), outcome('check_sources'))
 
+    def test_hidden_implementation_stage_cannot_close_or_grant_permission(self):
+        self.step('in_review')
+        self.record.update(scope='proposal', review_for='local')
+        self.record['origins'] = [self.origin('authorize')]
+        self.assertEqual(self.evaluate(), outcome('check_next_stage'))
+        self.sources.append(dict(self.original('prerequisite', 'implement', ref='check'), author_type='system'))
+        self.assertEqual(self.evaluate(), outcome('check_prerequisite'))
+
     def test_wrong_relay_keeps_local_and_independent_gates(self):
         self.step('in_review')
         for route in ('acceptance', 'implementation', 'changes', 'checks', 'independent'):
@@ -130,7 +138,10 @@ class Recovery(unittest.TestCase):
         for action, actor in [('deny', 'member'), ('deny', 'policy'), ('prerequisite', 'system')]:
             self.sources = [self.original('authorize', 'proposal', 'implement'),
                             dict(self.original(action, 'implement', ref='boundary'), author_type=actor)]
-            self.assertEqual(self.evaluate()['reason'], 'uncovered_stage')
+            expected = 'check_prerequisite' if action == 'prerequisite' else 'uncovered_stage'
+            self.assertEqual(self.evaluate()['reason'], expected)
+            with patch.dict(self.record, remaining=[]):
+                self.assertEqual(self.evaluate()['reason'], expected)
 
     def test_stages_are_separate(self):
         self.record.update(scope='proposal', remaining=['implement'])
@@ -181,6 +192,9 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(self.evaluate()['target'])
         grant['decisions'][0]['questions'].append('确认范围')
         self.assertEqual(self.evaluate()['scope'], 'implement')
+        self.sources.append(dict(self.original('prerequisite', 'implement', ref='check'), author_type='system'))
+        self.assertEqual(self.evaluate(), outcome('check_prerequisite'))
+        self.sources.pop()
         self.sources.pop()
         self.record['origins'].pop(1)
         d['action'] = 'revise'
@@ -216,6 +230,7 @@ class Recovery(unittest.TestCase):
                 self.assertEqual(self.evaluate()['reason'], 'check_revision')
 
     def test_automatic_checks_resume(self):
+        self.sources = [self.original('authorize', 'proposal')]
         self.record.update(scope='proposal', gates_passed=False)
         self.record['origins'] = [self.origin('authorize')]
         held = self.evaluate()
