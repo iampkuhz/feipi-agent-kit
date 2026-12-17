@@ -1,11 +1,11 @@
 """只读观察平台路由。选定单个项目时可准备其本机执行入口。"""
-from copy import deepcopy
 import subprocess
 
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declarations, identity,
                           load_state, render, require)
 from lib.cli import CommandError, select
+from lib.engineering_check import EngineeringCheck, engineering_tag
 from lib.local_project import local_plan, prepare
 from lib.maintenance_release import validate_flow
 from lib.project_display import checking, summary
@@ -20,42 +20,14 @@ def scoped(client, rows):
     return result
 
 
-def existing_row(p, flow, agents, roles, engineering, statuses):
+def existing_row(p, flow, agents):
     if flow['is_default']:
         lead = agents.get(p.get('lead_id'))
         receiver = lead['name'] if lead else ('其他负责人' if p.get('lead_id') else '手动指派')
         manual = all((x.get('handler') or {}).get('type', 'none') == 'none' for x in flow['steps'])
         return (p['title'], flow['name'], receiver, '平台默认', '手动指派' if manual else '请核对')
-    elif last_description_line(flow) == workflow_marker(engineering):
-        keys = [s['handler']['id'] for s in engineering['steps'] if s.get('handler')]
-        receiver, label = '按阶段分派', '工程四席'
-    else:
-        return (p['title'], flow['name'], agents.get(p.get('lead_id'), {}).get('name', '见平台'), '自定义', '仅展示')
-    ids = {}
-    ready = True
-    for k in keys:
-        matches = [a for a in agents.values() if agent_identity(a)[0] == k]
-        require(len(matches) == 1, f'未找到唯一的 {k}，请先运行 multica apply')
-        a = matches[0]
-        ids[k] = a['id']
-        ready &= (agent_identity(a)[1] == roles[k]['version'] and a['instructions'] == roles[k]['instructions']
-                  and {s['name'] for s in a['skills'] if s['enabled']} == set(roles[k]['workspace_skills']))
-    expected = deepcopy(engineering['steps'])
-    for step in expected:
-        if step.get('handler'):
-            step['handler']['id'] = ids[step['handler']['id']]
-        if step.get('new_status'):
-            row = select(statuses, step['new_status']['name'], ('name',), '工程状态')
-            # 仅解析已有状态，预览不得调用建状态接口。
-            alias = step.pop('new_status')['key']
-            step['status_key'] = row['key']
-            for other in expected:
-                for field in ('next_status_key', 'back_status_key'):
-                    if other.get(field) == alias:
-                        other[field] = row['key']
-    ready &= (workflow_version(flow) == engineering['version']
-              and step_settings(expected) == step_settings(flow['steps']))
-    return (p['title'], flow['name'], receiver, label, '一致' if ready else '待发布')
+    lead = agents.get(p.get('lead_id'), {}).get('name', '见平台')
+    return p['title'], flow['name'], lead, '自定义', '仅展示'
 
 
 def maintenance_row(client, p, flow, agents, roles, templates, definition, daemon, skill_id):
@@ -139,7 +111,8 @@ def projects(client, args, roles, engineering, versions):
     flows = scoped(client, client('workflow', 'list'))
     check_operators(items, agents, flows, load_state(client)['projects'])
     default = next((w for w in flows.values() if w['is_default']), None)
-    statuses, daemon, skill_id = None, None, None
+    daemon, skill_id = None, None
+    checks = EngineeringCheck(client, roles, engineering, versions)
     scope = chosen or list(items.values())
     print(f'正在核对 {len(scope)} 个项目的实际关联…', flush=True)
     rows = []
@@ -161,13 +134,15 @@ def projects(client, args, roles, engineering, versions):
                         skill_id = skill['id']
                 row = maintenance_row(client, p, flow, agents, roles, templates, actual, daemon, skill_id)
             else:
-                if statuses is None and last_description_line(flow) == workflow_marker(engineering):
-                    statuses = client('issue-status', 'list')
-                row = existing_row(p, flow, agents, roles, engineering, statuses)
+                tag = engineering_tag(flow, engineering)
+                if tag is None:
+                    row = existing_row(p, flow, agents)
+                else:
+                    row = checks.row(p, flow, agents, tag)
         except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             reason = str(exc) if type(exc) in (ValueError, CommandError) else '数据或本机目录异常'
             lead = agents.get(p.get('lead_id'), {}).get('name', '见平台')
             row = p['title'], (flow or {}).get('name', '未知'), lead, '待核对', reason
         rows.append(row)
-    summary(rows)
+    summary(rows, checks.details)
     return int(any(row[-1] not in ('一致', '手动指派', '仅展示') for row in rows))
