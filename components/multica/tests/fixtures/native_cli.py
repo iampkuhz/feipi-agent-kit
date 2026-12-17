@@ -152,7 +152,17 @@ elif args[:3] == ['project', 'workflow', 'get']:
     response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
                                        {'status_key': 'started_2', 'next_status_key': 'done'}]}}
 elif command == ('issue-status', 'list'):
-    response = [{'key': 'started_2', 'name': 'Delivery', 'category': 'in_progress'}]
+    response = state.get('statuses', [{'key': 'started_2', 'name': 'Delivery', 'category': 'in_progress'}])
+elif command == ('issue-status', 'update'):
+    row, = [r for r in state['statuses'] if r['key'] == args[2]]
+    assert args[3:] == ['--name', 'Delivery']
+    row['name'] = args[4]
+    state['writes'].append(['rename', args[2]])
+    response = row
+elif command == ('issue-status', 'create'):
+    response = {k: args[args.index('--' + k) + 1] for k in ('name', 'key', 'category', 'color')}
+    state['statuses'].append(response)
+    state['writes'].append(['create-status', response['key']])
 elif command[0] == 'squad':
     squads = state['squads']
     if command == ('squad', 'list'):
@@ -204,6 +214,8 @@ elif command == ('workflow', 'get'):
     response = state['workflows'][args[2]]
 elif command == ('workflow', 'list'):
     response = list(state['workflows'].values())
+    if 'first_projects' in state:
+        response = [dict(response[0], project_ids=state.pop('first_projects'))]
 elif command in (('workflow', 'create'), ('workflow', 'update')):
     if state.get('fail_workflow'):
         sys.exit(3)
@@ -222,4 +234,7 @@ elif command in (('workflow', 'create'), ('workflow', 'update')):
 else:
     sys.exit(f'Fixture 不支持命令：{args[:3]}')
 path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+if (command == ('workflow', 'get') and 'projects_after_update' in state
+        and ['update-workflow', args[2]] in state['writes']):
+    response = dict(response, project_ids=state['projects_after_update'])
 print(json.dumps(response, ensure_ascii=False))
