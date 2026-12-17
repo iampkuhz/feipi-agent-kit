@@ -459,7 +459,7 @@ class Notifications(unittest.TestCase):
         receipts = json.loads(self.state.read_text())['receipts']
         self.assertEqual(list(receipts.values()), [{'state': 'unknown'}])
 
-    def test_partial_failure_retries_only_the_still_eligible_request(self):
+    def two_requests(self):
         current = self.register()
         current['issues']['i2'] = dict(current['issues']['i1'], identifier='TASK-2')
         second = dict(self.record, issue_id='i2', entry='https://multica.ai/synthetic/issues/i2')
@@ -471,6 +471,10 @@ class Notifications(unittest.TestCase):
             return self.cli(settings, *args)
 
         self.cli_mock.side_effect = source
+        return current
+
+    def test_partial_failure_retries_only_the_still_eligible_request(self):
+        current = self.two_requests()
         self.send.side_effect = [1, notify.Rejected('拒收'), 2]
         with patch.object(notify.time, 'sleep'), self.assertRaises(notify.Rejected):
             self.tick(current)
@@ -478,6 +482,67 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.tick(current), {'delivered': 1})
         self.assertEqual(self.send.call_count, 3)
         self.assertIn('/issues/i2)', markdown(self.send.call_args.args[1]))
+
+    def test_first_rejection_does_not_starve_second_before_expiry(self):
+        current = self.two_requests()
+        records = notify.decision_records(self.config)
+        attempts = []
+
+        def transport(settings, message):
+            if '/issues/i1)' in markdown(message):
+                attempts.append('A')
+                raise notify.Rejected('单条拒收', 60)
+            attempts.append('B')
+            return 123
+
+        self.send.side_effect = transport
+        start = self.now.return_value
+        for seconds in (0, 30, 61, 122, 183):
+            self.now.return_value = start + seconds
+            refreshed = notify.datetime.fromtimestamp(start + seconds, notify.timezone.utc).isoformat()
+            for record in records.values():
+                record.update(checked_at=refreshed, expires_at='2026-11-22T14:33:00Z')
+            notify.private_write(self.source, records)
+            with patch.object(notify.time, 'sleep'):
+                if seconds in (0, 61, 122):
+                    with self.assertRaises(notify.Rejected):
+                        self.tick(current)
+                else:
+                    self.assertEqual(self.tick(current)['delivered'], 0)
+            if seconds == 0:
+                self.assertEqual(attempts, ['A', 'B'])
+                state = json.loads(self.state.read_text())
+                self.assertNotIn('retry_at', state)
+                self.assertEqual(list(state['retries'].values()), [start + 60])
+        self.assertEqual(attempts, ['A', 'B', 'A', 'A'])
+        self.assertFalse(json.loads(self.state.read_text())['retries'])
+
+    def test_rate_limit_and_authentication_stop_the_whole_channel(self):
+        current = self.two_requests()
+        for code in (401, 403, 429):
+            with self.subTest(code=code):
+                self.send.reset_mock()
+                error = notify.telegram_failure(code, {'parameters': {'retry_after': 93}} if code == 429 else {})
+                self.send.side_effect = error
+                with self.assertRaises(notify.ChannelRejected):
+                    self.tick(current)
+                self.now.return_value += 92 if code == 429 else 59
+                self.assertTrue(self.tick(current)['backoff'])
+                self.send.assert_called_once()
+                self.now.return_value += 2
+                rows = notify.decision_records(self.config)
+                for row in rows.values():
+                    row['checked_at'] = notify.datetime.fromtimestamp(self.now.return_value,
+                                                                     notify.timezone.utc).isoformat()
+                notify.private_write(self.source, rows)
+
+    def test_ambiguous_http_response_never_becomes_retryable(self):
+        for code in (408, 500, 503, None):
+            with self.subTest(code=code):
+                error = notify.telegram_failure(code, {'parameters': {'retry_after': 60}})
+                self.assertIs(type(error), notify.Unavailable)
+        self.assertIsInstance(notify.telegram_failure(400, {'error_code': 400}), notify.Rejected)
+        self.assertIsInstance(notify.telegram_failure(400, {'error_code': 429}), notify.ChannelRejected)
 
     def test_legacy_pending_payloads_are_quarantined(self):
         pending = {'messages': ['first', 'second'], 'next': 1, 'snapshot': snapshot('in_review')}

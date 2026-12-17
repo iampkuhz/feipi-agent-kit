@@ -80,7 +80,11 @@ class Unavailable(RuntimeError):
 
 
 class Rejected(Unavailable):
-    """明确未被接收，可退避后重新核实。"""
+    """仅此条消息被明确拒收。"""
+
+
+class ChannelRejected(Unavailable):
+    """鉴权、限流等通道级拒收，暂停整个私聊。"""
 
 
 def cli(config, *args):
@@ -455,6 +459,20 @@ def messages(config, issues, events, projects, preview=False):
     return [{'rich_message': {'markdown': chunk, 'skip_entity_detection': True}} for chunk in chunks]
 
 
+def telegram_failure(code, body):
+    """只保留错误类别，不将请求地址或原始应答写入日志。"""
+    body = body if isinstance(body, dict) else {}
+    params = body.get('parameters')
+    delay = params.get('retry_after') if isinstance(params, dict) else None
+    if not positive(code) or code == 408 or not 400 <= code < 500:
+        return Unavailable('Telegram 投递结果不明')
+    if code == 429 or body.get('error_code') == 429 or positive(delay):
+        return ChannelRejected('Telegram 限流', max(60, delay) if positive(delay) else 60)
+    if code in (400, 413, 422) and body.get('error_code', code) == code:
+        return Rejected('Telegram 拒收该条消息')
+    return ChannelRejected('Telegram 通道拒收')
+
+
 def telegram(config, method, payload):
     values = read_values((Path.home() / '.env').resolve(strict=True),
                          {'MULTICA_TELEGRAM_BOT_TOKEN'})
@@ -477,18 +495,17 @@ def telegram(config, method, payload):
         with opener.open(request, timeout=15) as response:
             data = json.load(response)
     except urllib.error.HTTPError as exc:
-        retry_after = 60
-        if exc.code == 429:
-            try:
-                retry_after = max(60, int(json.load(exc).get('parameters', {}).get('retry_after', 60)))
-            except (OSError, ValueError, TypeError):
-                pass
-        failure = Rejected if 400 <= exc.code < 500 and exc.code != 408 else Unavailable
-        raise failure('Telegram request rejected: HTTP ' + str(exc.code), retry_after) from None
+        try:
+            error = json.load(exc)
+        except (OSError, ValueError, TypeError):
+            error = {}
+        raise telegram_failure(exc.code, error) from None
     except (OSError, ValueError):
         raise Unavailable('Telegram ' + method + ' unavailable or outcome unknown') from None
-    if not data.get('ok'):
-        raise Unavailable('Telegram did not acknowledge delivery; batch retained')
+    if data.get('ok') is False:
+        raise telegram_failure(data.get('error_code'), data)
+    if data.get('ok') is not True:
+        raise Unavailable('Telegram 投递结果不明')
     return data['result']
 
 
@@ -521,8 +538,14 @@ def tick(config, state_path, collect=snapshot, deliver=send):
         return {'initialized': True, 'delivered': 0}
 
     defaults, projects = policies(config)
+    now = time.time()
+    if state.get('retry_at', 0) > now:
+        return {'delivered': 0, 'backoff': True}
+    retries = {key: until for key, until in state.get('retries', {}).items() if until > now}
     receipts = dict(state.get('receipts', {}))
     delivered = 0
+    rejection = None
+    deferred = False
     names = None
     for key, record in decision_records(config).items():
         issue = current['issues'].get(key)
@@ -536,9 +559,10 @@ def tick(config, state_path, collect=snapshot, deliver=send):
                 or record['comment_id'] in legacy.get('decisions', {}).get(key, [])):
             receipts[token] = {'state': 'legacy'}
             continue
-        if state.get('retry_at', 0) > time.time():
-            return {'delivered': delivered, 'backoff': True}
-        if delivered:
+        if retries.get(token, 0) > time.time():
+            deferred = True
+            continue
+        if delivered or rejection:
             time.sleep(1.1)
         if names is None:
             names = project_names(config, current['issues'], [(key, 'decision', None)])
@@ -550,10 +574,19 @@ def tick(config, state_path, collect=snapshot, deliver=send):
         # main 在同一状态文件上持有互斥锁。先落盘再投递，崩溃或回执不明须对账。
         receipts[token] = {'state': 'unknown'}
         state['receipts'] = receipts
+        retries.pop(token, None)
+        state['retries'] = retries
         private_write(state_path, state)
         try:
             message_id = deliver(config, message)
         except Rejected as exc:
+            del receipts[token]
+            retries[token] = time.time() + exc.retry_after
+            private_write(state_path, state)
+            # 同批其他请求仍可送达。最后再报告本次拒收，避免调用者误判全批成功。
+            rejection = exc
+            continue
+        except ChannelRejected as exc:
             del receipts[token]
             state['retry_at'] = time.time() + exc.retry_after
             private_write(state_path, state)
@@ -566,6 +599,8 @@ def tick(config, state_path, collect=snapshot, deliver=send):
     updated = dict(state, workspace_id=workspace, snapshot=current)
     if receipts:
         updated['receipts'] = receipts
+    if 'retries' in updated:
+        updated['retries'] = retries
     updated.pop('retry_at', None)
     if 'pending' in updated:
         updated['legacy_pending'] = updated.pop('pending')
@@ -573,6 +608,10 @@ def tick(config, state_path, collect=snapshot, deliver=send):
         updated['reviews'] = {}
     if updated != state:
         private_write(state_path, updated)
+    if rejection:
+        raise rejection
+    if deferred and not delivered:
+        return {'delivered': 0, 'backoff': True}
     return {'delivered': delivered}
 
 
