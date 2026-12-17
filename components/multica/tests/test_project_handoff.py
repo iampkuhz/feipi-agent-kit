@@ -1,5 +1,6 @@
 """经安装后的入口和合成平台切换工单，不接触本机项目。"""
 import json
+import os
 import shutil
 import stat
 
@@ -187,6 +188,33 @@ git('add', '--', 'from_A.txt')
         self.denied()
         self.finish(self.launch('A', COMMIT, RUN='new', MULTICA_TASK_ID='new'))
         self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'2\n')
+
+    def test_revoke_during_slow_snapshot_before_release(self):
+        self.finish(self.launch('A', STAGE))
+        entry = self.repo.parent / 'project-run'
+        entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 0.2'))
+        # 快照期间仅改变合成平台的指派，本地租约保持不变。
+        self.cli.write_text(fixture.CLI.replace('print(json.dumps(row))', """
+if cmd == ['issue', 'get'] and (root / 'revoked').exists():
+    row['assignee_id'] = 'other'
+print(json.dumps(row))
+"""))
+        wrapper = self.home / 'git'
+        wrapper.write_text(f"""#!/usr/bin/env python3
+import os, sys, time
+from pathlib import Path
+if 'status' in sys.argv and not Path('../revoked').exists():
+    Path('../revoked').touch()
+    time.sleep(0.3)
+os.execv({shutil.which('git')!r}, sys.argv)
+""")
+        wrapper.chmod(0o700)
+        env = dict(PATH=str(self.home) + os.pathsep + os.environ['PATH'])
+        self.assertIn('指派', self.denied('A', COMMIT, **env))
+        self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'1\n')
+        self.assertEqual(self.git('show', ':from_A.txt'), '第一张卡'.encode())
+        (self.repo.parent / 'revoked').unlink()
+        self.finish(self.launch('A', COMMIT, RUN='new', MULTICA_TASK_ID='new'))
 
     def test_supervisor_lost_after_commit(self):
         self.finish(self.launch('A', STAGE))

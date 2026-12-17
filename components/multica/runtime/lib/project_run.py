@@ -345,10 +345,18 @@ os.execvp(sys.argv[2], sys.argv[2:])
 """
 
 
-def supervise(marker, command, env, task, issue, check, owner):
+def supervise(marker, command, env, task, issue, check, owner, check_at):
     def verify_local():
         check()
         require(current_task() == task, '任务已失效')
+
+    def verify_due():
+        nonlocal check_at
+        verify_local()
+        if time.monotonic() >= check_at:
+            require(context(BINDING, issue, Path.cwd(), verify_local)[2:] == (task, owner),
+                    '运行归属已变化')
+            check_at = time.monotonic() + RECHECK_INTERVAL
 
     # 仅允许固定的诊断参数，不把任意脚本、别名或追加参数当成只读。
     diagnostic = command[:2] == ['git', 'status'] and command[2:] in ([], ['-s'], ['--short'], ['--porcelain'])
@@ -366,21 +374,16 @@ def supervise(marker, command, env, task, issue, check, owner):
             reader.close()
             with marker.open('x') as record:
                 record.write(str(child.pid))
-            require(current_task() == task, '任务已切换')
-            check()
+            # 快照、落盘和启动子进程都消耗复核周期。超期先查原卡，再放行。
+            verify_due()
             writer.write(b'1')
             writer.close()
-            check_at = time.monotonic() + RECHECK_INTERVAL
             while True:
                 try:
                     code = child.wait(timeout=POLL_INTERVAL)
                     break
                 except subprocess.TimeoutExpired:
-                    verify_local()
-                    if time.monotonic() >= check_at:
-                        require(context(BINDING, issue, Path.cwd(), verify_local)[2:] == (task, owner),
-                                '运行归属已变化')
-                        check_at = time.monotonic() + RECHECK_INTERVAL
+                    verify_due()
         except BaseException:
             # 只终止本次仍由我们持有的子进程组。绝不按磁盘旧记录发信号。
             if child.returncode is None:
@@ -416,11 +419,12 @@ def main():
         return
     task = current_task()
     with write_domain(repo) as check:
+        check_at = time.monotonic() + RECHECK_INTERVAL
         _, values, verified, owner = context(BINDING, sys.argv[1], repo)
         require(task == verified, '任务已切换')
         check()
         return supervise(check_previous(repo), sys.argv[2:], child_environment(values, task),
-                         task, sys.argv[1], check, owner)
+                         task, sys.argv[1], check, owner, check_at)
 
 
 def child_environment(values, task):
