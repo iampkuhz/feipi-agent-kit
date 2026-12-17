@@ -62,6 +62,7 @@ class Repair(unittest.TestCase):
         self.run = self.task(QA)
         self.run['id'] = 'run'
         self.queue, self.rules, self.history, self.comments, self.keys = [], [], [], {}, {}
+        self.delayed = {}
 
     def task(self, actor, trigger=None):
         return dict(id=str(uuid4()), issue_id=CARD, workspace_id=WS, agent_id=actor, attempt=1,
@@ -105,7 +106,9 @@ class Repair(unittest.TestCase):
                     cid = self.comments[cid]['parent_id']
                 return cid
             key = args[args.index('--thread') + 1]
-            return [row for cid, row in self.comments.items() if root(cid) == root(key)]
+            # CLI 0.15.0 的分页结果可能滞后，即使同时传了 --full。
+            stale = self.delayed if '--tail' in args or '--full' not in args else {}
+            return [stale.get(cid, row) for cid, row in self.comments.items() if root(cid) == root(key)]
         if args[:3] == ('issue', 'comment', 'add'):
             key = args[args.index('--idempotency-key') + 1]
             if key in self.keys:
@@ -185,16 +188,20 @@ class Repair(unittest.TestCase):
 
     def check_withdrawals(self, ids, operation):
         for name, cid in ids.items():
-            self.card['revision'] += 1
-            before = deepcopy((self.card, self.history, self.queue, self.comments))
-            with self.subTest(withdrawn=name), patch.dict(self.comments[cid], revision=2, content='/note 撤回'):
-                with self.assertRaises(repair.CommandError):
-                    operation()
-            self.assertEqual((self.card, self.history, self.queue, self.comments), before)
+            for delayed in (False, True):
+                self.card['revision'] += 1
+                before = deepcopy((self.card, self.history, self.queue, self.comments))
+                preview = {cid: self.comments[cid].copy()} if delayed else {}
+                with self.subTest(withdrawn=name, delayed=delayed), patch.dict(self.delayed, preview), \
+                        patch.dict(self.comments[cid], revision=2, content='/note 撤回'):
+                    with self.assertRaises(repair.CommandError):
+                        operation()
+                self.assertEqual((self.card, self.history, self.queue, self.comments), before)
 
     def test_recheck_each_replan_source(self):
         request = self.cycle()
         ids = {k: request[k] for k in ('previous', 'failure')}
+        self.check_withdrawals(ids, lambda: self.invoke('request', request))
         ids['request'] = self.invoke('request', request)
         self.receive()
         plan = dict(candidate='v2', scope='统一双向更新', retest='解除、改名')
@@ -270,7 +277,7 @@ class Repair(unittest.TestCase):
         source = self.post_wait()
         self.wait_command(*self.block_and_answer(source))
         self.assertFalse(self.queue)
-        self.check_withdrawals(dict(source=source, reply=self.run['trigger_comment_id']),
+        self.check_withdrawals(dict(failure=failure, source=source, reply=self.run['trigger_comment_id']),
                                lambda: self.submit(failure, 'v2'))
         receipts = self.card['metadata']
         seal = next(key for key, value in receipts.items() if 'sealed' in json.loads(value))

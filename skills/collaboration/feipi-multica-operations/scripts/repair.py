@@ -77,7 +77,8 @@ def context(uid, action):
 
 
 def comment(uid, cid):
-    rows = client('issue', 'comment', 'list', uid, '--thread', full_uuid(cid), '--tail', '30')
+    # CLI 0.15.0 的分页读取可能仍显示撤回前的修订。交接依据和发布回读都取当前原件。
+    rows = client('issue', 'comment', 'list', uid, '--thread', full_uuid(cid), '--full')
     matches = [row for row in rows if row['id'] == cid and row['issue_id'] == uid]
     require(len(matches) == 1 and matches[0]['revision'] == 1 and not matches[0].get('deleted_at'),
             '原交接缺失或被修改，复查原线程')
