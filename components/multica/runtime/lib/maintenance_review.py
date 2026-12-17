@@ -20,12 +20,19 @@ def card_key(card):
 
 
 def submission_key(run):
-    return fingerprint([run['id'], run.get('attempt'), run.get('kind'), run.get('trigger_comment_id'),
-                        replay_links(run)])
+    # 成员资料中显示名称等展示字段会变化。归属只认原生 UUID 和触发依据。
+    attr = dict(run.get('attribution') or {})
+    for key in ('initiator', 'originator'):
+        attr[key] = (attr.get(key) or {}).get('id')
+    keys = ('id', 'agent_id', 'workspace_id', 'issue_id', 'kind', 'attempt', 'created_at',
+            'trigger', 'trigger_comment_id', 'trigger_thread_id', 'trigger_comment_revision',
+            'trigger_author_type', 'wakeup_id', 'wakeup_system_rule', 'wakeup_joined',
+            'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids')
+    return fingerprint([{k: run.get(k) for k in keys}, attr, replay_links(run)])
 
 
-def review_receipt(record, run, binding, sources, retain, card, comments):
-    receipt = dict(run=run['id'], binding=binding, artifact=review_key(record))
+def review_receipt(record, run, binding, sources, retain, card, comments, submission):
+    receipt = dict(run=run, binding=binding, artifact=review_key(record))
     if (not retain or not isinstance(record['checks'], list)
             or not all(DECISIONS['text'](item) for item in record['checks'])):
         return receipt
@@ -40,7 +47,7 @@ def review_receipt(record, run, binding, sources, retain, card, comments):
     # 仅允许原等待移入历史。权限、其他决定和原帖内容必须保持不变。
     historical = dict(original, decisions=[], history=original.get('history', []) + original['decisions'])
     receipt['hold'] = dict(root=root, revision=original['revision'], member=record['decider'],
-                           submitted=card.get('updated_at'), card=card_key(card), submission=submission_key(run),
+                           submitted=card.get('updated_at'), card=card_key(card), submission=submission,
                            description=record['description'], authority=record['authority'],
                            others=fingerprint([s for s in sources if s['ref'] != root]),
                            historical=fingerprint(historical),
@@ -136,7 +143,7 @@ def recheck(record, receipt, run, sources, comments, card):
         return dict(receipt, sending=True), None
 
     check_trigger(run, reply, hold)
-    event = fingerprint([run['id'], run['created_at'], tied, reply['created_at'],
+    event = fingerprint([submission_key(run), tied, reply['created_at'],
                          {k: v for k, v in row.items() if k != 'recheck'}])
     pending = receipt.get('pending')
     if not pending:

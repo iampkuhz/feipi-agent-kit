@@ -375,6 +375,37 @@ class CurrentInputs(unittest.TestCase):
                 self.cli.invoke()
         self.assertEqual(len(self.cli.writes), 1)
 
+    def test_same_retry_rechecks_responsible_member_and_evidence(self):
+        attr = dict(source='direct_human', precise=True, retry_of_task_id=fixtures.uid(),
+                    initiator=dict(id=self.r['decider']), originator=dict(id=self.r['decider']),
+                    evidence=dict(kind='comment', ref_id=self.fx.request))
+        self.fx.run.update(attempt=2, attribution=attr)
+        self.withdrawal(new_run=False)
+        for fields in (dict(precise=False), dict(source='delegation'), dict(initiator=dict(id=fixtures.uid())),
+                       dict(originator=dict(id=fixtures.uid())), dict(evidence=dict(kind='comment', ref_id=fixtures.uid()))):
+            with self.subTest(fields=fields), patch.dict(attr, fields), self.assertRaises(CommandError):
+                self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+        attr['initiator']['name'] = '显示名称变化'
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_review_submission_rejects_trigger_drift_before_write(self):
+        self.member('review', '等我审核方案', question='方案')
+        def changing(*args):
+            response = self.cli(*args)
+            if args[1] == 'runs':
+                changing.calls += 1
+                if changing.calls == changing.drift:
+                    return [dict(self.fx.run, attribution=dict(retry_of_task_id=fixtures.uid()))]
+            return response
+        changing.workspace = self.cli.workspace
+        for changing.drift in (2, 3):
+            changing.calls = 0
+            with self.assertRaises(CommandError):
+                delivery.advance(changing, self.cli.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'),
+                                 self.cli.write, self.cli.journal, sources=self.sources)
+            self.assertEqual(self.cli.writes, [])
+
     def test_changed_card_is_not_just_a_reply(self):
         self.withdrawal()
         with patch.dict(self.cli.card, title='已调整范围'), self.assertRaises(CommandError):

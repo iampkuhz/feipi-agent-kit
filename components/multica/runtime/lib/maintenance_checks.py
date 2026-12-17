@@ -11,7 +11,7 @@ from uuid import UUID
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
 from lib.project_run import current_task
-from lib.maintenance_review import recheck, review_receipt
+from lib.maintenance_review import recheck, review_receipt, submission_key
 from lib.maintenance_recovery import (DECISIONS, WAKE, binding, evaluate, fingerprint, registered_check,
                                       review_key, verified)
 
@@ -131,6 +131,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     card = read()
     require(card['status'] in ('todo', 'in_progress', 'in_review', 'blocked'), '原卡阶段不允许推进')
     active = sole_run()
+    submission = submission_key(active[0])
     wakes = wakeups()
     sources = DECISIONS['current_sources'](sources)
     comments = verify_sources(client, card, sources, version)
@@ -230,12 +231,13 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         intent = dict(issue=key, owner=lead, source=source, stage='in_review', run=run,
                       expires=expires, marker=marker, state='prepared')
         save_intent(journal, intent)
-    require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
-            and read() == card, '写入前发生漂移')
+    require(scope(client, pid) == (lead, version) and submission_key(sole_run()[0]) == submission
+            and wakeups() == wakes and read() == card, '写入前发生漂移')
     require(verify_sources(client, card, sources, version) == comments, '写入前原始评论变化')
+    if retain or updated:
+        require(submission_key(sole_run()[0]) == submission and read() == card, '触发归属或原卡变化')
     if updated:
-        require(sole_run() == active and read() == card and json.loads(path.read_text()) == prior,
-                '撤回触发、原卡或验收记录发生变化')
+        require(json.loads(path.read_text()) == prior, '验收记录发生变化')
         if updated != prior:
             save_intent(path, updated)
         if pause:
@@ -257,7 +259,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             and after['description'] == card['description'], '状态回执不符，不重发')
     result = dict(decision, binding=binding(after, lead))
     if (local or retain) and target == 'in_review':
-        receipt = review_receipt(record, active[0], result['binding'], sources, retain, after, comments)
+        receipt = review_receipt(record, run, result['binding'], sources, retain, after, comments, submission)
         save_intent(path, receipt)
     if updated:
         save_intent(path, dict(updated, confirmed=result['binding']))
