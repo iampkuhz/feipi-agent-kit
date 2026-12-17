@@ -13,6 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
+from urllib.parse import unquote, urlsplit
 
 
 BINDING = None  # 本机安装时写入无凭据的项目标识和来源摘要
@@ -393,9 +394,28 @@ def commit_range(repo, log, old, new, history, owner, destinations):
     return dict(owner=owner, targets=destinations, base=old, head=new, floor=old, local_floor=old)
 
 
+def separate_targets(repo, url):
+    # 本机路径、file URI、.git 及工作树别名均按实际共享 Git 目录核对。
+    address = os.fsdecode(url)
+    if address.startswith('file://'):
+        address = unquote(urlsplit(address).path)
+    elif '://' in address or re.match(r'^[^/]+:', address):
+        # 网络端的磁盘身份不在客户端可见范围，绑定时须另核两端独立。
+        return
+    config = json.loads(repo.with_name('local-delivery.json').read_bytes())
+    target = Path(config['target']) / '.git'
+    require(target.is_dir() and not target.is_symlink(), '无法核实本地交付目标，暂停推送')
+    common = inspect_git('-C', str(Path(address).expanduser()), 'rev-parse',
+                         '--path-format=absolute', '--git-common-dir')
+    require(not target.samefile(os.fsdecode(common.rstrip(b'\n'))),
+            '推送与本地交付指向同一仓库，暂停推送，请核实绑定。')
+
+
 def remote_head(repo, history, verify):
     require(history['targets']['push'] and targets(repo) == history['targets'], HISTORY_ERROR)
     url = inspect_git('remote', 'get-url', '--push', 'origin').rstrip(b'\n')
+    if history['targets']['local']:
+        separate_targets(repo, url)
     try:
         line = output('git', 'ls-remote', '--refs', '--exit-code', '--', os.fsdecode(url), MAIN,
                       watch=verify)

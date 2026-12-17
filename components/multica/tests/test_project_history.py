@@ -318,3 +318,13 @@ exec "{shutil.which('git')}" "$@"
         self.step('A', change('b', '乙'))
         self.deliver('A', self.base, False)
         self.assertEqual(self.head(self.target), self.base)
+
+    def test_push_cannot_double_as_local_delivery(self):
+        self.git('-C', str(self.target), 'config', 'receive.denyCurrentBranch', 'updateInstead')
+        alias = self.home / 'another name'
+        alias.symlink_to(self.target, target_is_directory=True)
+        for index, url in enumerate((str(self.target), str(self.target / '.git'), alias.as_uri())):
+            self.git('remote', 'set-url', '--push', 'origin', url)
+            self.step('A', change('a', str(index)))
+            self.assertIn('同一仓库', self.step('A', PUSH, False))
+            self.assertEqual(self.head(self.target), self.base)
