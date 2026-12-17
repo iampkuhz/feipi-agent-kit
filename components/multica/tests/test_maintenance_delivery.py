@@ -12,13 +12,27 @@ from unittest.mock import patch
 import test_maintenance as fixtures
 from lib.cli import CommandError
 from lib.maintenance import _run
-from lib.maintenance_checks import advance
+from lib.maintenance_checks import advance, local_gate
 from lib.maintenance_delivery import DefinitionWriter, deliver
 from lib.maintenance_recovery import binding, fingerprint
 from lib.maintenance_release import preview
 
 
 class Delivery(unittest.TestCase):
+    def test_local_code_delivery_cannot_close_from_artifact_alone(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / 'local-delivery.json').write_text('{}')
+            def resources(*args):
+                return [dict(resource_type='local_directory', resource_ref=dict(local_path=str(root / 'repo')))]
+            card = dict(project_id='project')
+            record = dict(scope='implement', artifact='candidate')
+            with self.assertRaises(ValueError):
+                local_gate(resources, card, 'run', record)
+            local_gate(resources, card, 'run', dict(record, delivery='non_code'))
+            with self.assertRaises(CommandError):
+                local_gate(lambda *args: [], card, 'run', dict(record, delivery='local'))
+
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -144,6 +158,8 @@ class CheckEvent(unittest.TestCase):
         self.addCleanup(current.stop)
 
     def __call__(self, *args, **kwargs):
+        if args[:3] == ('project', 'resource', 'list'):
+            return []
         if not args or args[0] != 'issue':
             return super().__call__(*args, **kwargs)
         if args[1] == 'get':
