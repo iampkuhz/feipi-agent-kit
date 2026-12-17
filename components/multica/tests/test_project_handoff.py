@@ -189,31 +189,52 @@ git('add', '--', 'from_A.txt')
         self.finish(self.launch('A', COMMIT, RUN='new', MULTICA_TASK_ID='new'))
         self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'2\n')
 
-    def test_revoke_during_slow_snapshot_before_release(self):
+    def slow_snapshot(self):
         self.finish(self.launch('A', STAGE))
         entry = self.repo.parent / 'project-run'
-        entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 0.2'))
-        # 快照期间仅改变合成平台的指派，本地租约保持不变。
-        self.cli.write_text(fixture.CLI.replace('print(json.dumps(row))', """
-if cmd == ['issue', 'get'] and (root / 'revoked').exists():
-    row['assignee_id'] = 'other'
-print(json.dumps(row))
-"""))
+        entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 1'))
         wrapper = self.home / 'git'
         wrapper.write_text(f"""#!/usr/bin/env python3
 import os, sys, time
 from pathlib import Path
-if 'status' in sys.argv and not Path('../revoked').exists():
-    Path('../revoked').touch()
-    time.sleep(0.3)
+if 'status' in sys.argv:
+    Path('../snapshot').touch()
+    time.sleep(1.1)
 os.execv({shutil.which('git')!r}, sys.argv)
 """)
         wrapper.chmod(0o700)
-        env = dict(PATH=str(self.home) + os.pathsep + os.environ['PATH'])
+        return dict(PATH=str(self.home) + os.pathsep + os.environ['PATH'])
+
+    def test_revoke_during_slow_snapshot_before_release(self):
+        env = self.slow_snapshot()
+        # 快照期间仅改变合成平台的指派，本地租约保持不变。
+        self.cli.write_text(fixture.CLI.replace('print(json.dumps(row))', """
+if cmd == ['issue', 'get'] and (root / 'snapshot').exists():
+    row['assignee_id'] = 'other'
+print(json.dumps(row))
+"""))
         self.assertIn('指派', self.denied('A', COMMIT, **env))
         self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'1\n')
         self.assertEqual(self.git('show', ':from_A.txt'), '第一张卡'.encode())
-        (self.repo.parent / 'revoked').unlink()
+        self.cli.write_text(fixture.CLI)
+        self.finish(self.launch('A', COMMIT, RUN='new', MULTICA_TASK_ID='new'))
+
+    def test_recheck_itself_expires_before_release(self):
+        env = self.slow_snapshot()
+        self.cli.write_text(fixture.CLI.replace('print(json.dumps(row))', """
+if cmd == ['issue', 'get'] and (root / 'revoked').exists():
+    row['assignee_id'] = 'other'
+if cmd == ['project', 'resource'] and (root / 'snapshot').exists():
+    import time
+    (root / 'revoked').touch()
+    time.sleep(1.2)
+print(json.dumps(row))
+"""))
+        self.assertIn('复核超时', self.denied('A', COMMIT, **env))
+        self.assertTrue((self.repo.parent / 'revoked').exists())
+        self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'1\n')
+        self.assertEqual(self.git('show', ':from_A.txt'), '第一张卡'.encode())
+        self.cli.write_text(fixture.CLI)
         self.finish(self.launch('A', COMMIT, RUN='new', MULTICA_TASK_ID='new'))
 
     def test_supervisor_lost_after_commit(self):

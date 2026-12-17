@@ -354,9 +354,16 @@ def supervise(marker, command, env, task, issue, check, owner, check_at):
         nonlocal check_at
         verify_local()
         if time.monotonic() >= check_at:
-            require(context(BINDING, issue, Path.cwd(), verify_local)[2:] == (task, owner),
-                    '运行归属已变化')
+            # 归属查询本身也可能卡住。不能把早已读到的指派当作刚刚核实的结果。
             check_at = time.monotonic() + RECHECK_INTERVAL
+
+            def verify_deadline():
+                verify_local()
+                require(time.monotonic() < check_at, '平台归属复核超时。' + RECOVERY)
+
+            require(context(BINDING, issue, Path.cwd(), verify_deadline)[2:] == (task, owner),
+                    '运行归属已变化')
+            verify_deadline()
 
     # 仅允许固定的诊断参数，不把任意脚本、别名或追加参数当成只读。
     diagnostic = command[:2] == ['git', 'status'] and command[2:] in ([], ['-s'], ['--short'], ['--porcelain'])
@@ -380,7 +387,7 @@ def supervise(marker, command, env, task, issue, check, owner, check_at):
             writer.close()
             while True:
                 try:
-                    code = child.wait(timeout=POLL_INTERVAL)
+                    code = child.wait(timeout=max(0, min(POLL_INTERVAL, check_at - time.monotonic())))
                     break
                 except subprocess.TimeoutExpired:
                     verify_due()

@@ -168,7 +168,8 @@ class ProjectRun(ProjectFixture):
         self.baseline()
         root = self.root / 'alpha'
         entry = root / 'project-run'
-        entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 0.1'))
+        # 给正常 CLI 往返留出完整周期，仍短于 3 秒的合成慢查询。
+        entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 1'))
         self.cli.write_text(CLI + """
 if cmd == ['issue', 'get'] and issue == 'old' and (root / 'running').exists():
     import time
