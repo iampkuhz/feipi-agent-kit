@@ -209,7 +209,8 @@ class Wait(unittest.TestCase):
         with patch.dict(self.reply, id='new'), patch.object(self.args, 'reply', 'new'):
             self.reject()
         for changes in (dict(stage='in_progress'), dict(proof='old'), dict(anchor='earlier')):
-            with patch.dict(self.value, {wait.KEY: json.dumps(dict(wait.record('issue'), **changes))}):
+            key = next(k for k, raw in self.value.items() if changes.keys() <= json.loads(raw).keys())
+            with patch.dict(self.value, {key: json.dumps(dict(json.loads(self.value[key]), **changes))}):
                 self.reject()
         self.events.append(dict(id='other', action='assignee_changed'))
         self.reject()
@@ -225,7 +226,7 @@ class Wait(unittest.TestCase):
         old = wait.record('issue')
         old.pop('anchor')
         old['consumed'] = 'previous'
-        self.value[wait.KEY] = json.dumps(old)
+        self.value = {wait.KEY: json.dumps(old)}
         self.reject()
 
     def test_unrelated_trigger_after_consume(self):
@@ -269,6 +270,45 @@ class Wait(unittest.TestCase):
         self.assertEqual(self.stage, 'cancelled')
         self.assertEqual(self.writes, ['consume', 'dispatch', 'seal'])
         self.reject()
+
+    def test_late_registration_after_unknown_request(self):
+        def delay(*args, **kwargs):
+            if args[:3] == ('issue', 'metadata', 'set'):
+                with patch.object(wait, 'client', side_effect=self.call):
+                    wait.handle_locked(self.args)
+                    self.args.action, self.run = 'resume', 'second'
+                    self.reply['created_at'] = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
+                    self.revision += 1
+                    self.faults['before_status'] = TimeoutError()
+                    with self.assertRaisesRegex(wait.CommandError, '禁止重发'):
+                        wait.handle_locked(self.args)
+                    self.assertTrue(wait.record('issue')['sealed'])
+            return self.call(*args, **kwargs)
+
+        with patch.object(wait, 'client', side_effect=delay), self.assertRaises(wait.CommandError):
+            wait.handle(self.args)
+        self.run = 'third'
+        self.assertEqual(sum(k.startswith(wait.KEY + '.') for k in self.value), 2)
+        self.assertEqual(self.stage, 'blocked')
+        self.reject()
+        self.assertEqual(self.writes.count('in_review'), 1)
+
+    def test_new_wait_rejects_last_answer(self):
+        self.start()
+        self.recovered()
+        self.args.action = 'block'
+        self.run = 'next'
+        self.args.source = self.root['id'] = 'new-thread'
+        wait.handle(self.args)
+        self.run, self.args.action = 'later', 'resume'
+        self.reject()
+        self.args.evidence = 'new-thread'
+        self.reject()
+        self.reply.update(id='new', parent_id='new-thread',
+                          created_at=(datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat())
+        self.args.reply = 'new'
+        self.assertEqual(wait.handle(self.args)['status'], 'in_review')
+        self.assertEqual(self.writes.count('in_review'), 2)
 
     def test_late_consume_cannot_replace_sender(self):
         self.late_writer('consumed')
@@ -320,6 +360,23 @@ class Wait(unittest.TestCase):
                 wait.handle(self.args)
             self.assertEqual(self.stage, 'blocked')
             self.assertNotIn('in_review', self.writes)
+
+    def test_timer_expires_during_readback(self):
+        self.start(timer=True)
+        expires = self.args.at + timedelta(minutes=1)
+        self.rules[0]['expires_at'] = expires.isoformat()
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            self.recovered()
+            check = wait.checked
+
+            def expire(*args):
+                result = check(*args)
+                clock.now.return_value = expires
+                return result
+
+            with patch.object(wait, 'checked', side_effect=expire):
+                self.reject()
 
     def test_unknown_metadata_does_not_move(self):
         self.start()

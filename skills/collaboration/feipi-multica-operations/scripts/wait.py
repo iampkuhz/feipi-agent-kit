@@ -70,16 +70,20 @@ def receipt_prefix(wait):
 
 def record(uid):
     metadata = client('issue', 'metadata', 'list', uid)
-    raw = metadata.get(KEY)
-    wait = json.loads(raw) if isinstance(raw, str) else raw
-    if not wait or not wait.get('anchor'):
-        return wait
+    # 旧登记没有独立操作依据，不能从被覆盖的共享键推断可重试。
+    registrations = [json.loads(v) for k, v in metadata.items() if k.startswith(KEY + '.')]
+    if not registrations:
+        raw = metadata.get(KEY)
+        return json.loads(raw) if isinstance(raw, str) else raw
+    wait = max(registrations, key=lambda row: row['revision'])
+    require(sum(r['anchor'] == wait['anchor'] or r['revision'] == wait['revision']
+                for r in registrations) == 1, '同一阶段存在竞争登记，保留全部记录，停止恢复')
     prefix = receipt_prefix(wait)
     # 每个候选独立留证。迟到的写入不能替换已核实的发送者。
     rows = {key[len(prefix):]: json.loads(value) for key, value in metadata.items() if key.startswith(prefix)}
     if not rows:
         return wait
-    require(not {'consumed', 'dispatch', 'sealed'}.intersection(wait), '登记记录与消费凭证冲突')
+    require(not {'consumed', 'consumed_revision', 'ticket', 'proof', 'dispatch', 'sealed'}.intersection(wait), '登记记录与消费凭证冲突')
     sealed = [r['sealed'] for r in rows.values() if 'sealed' in r]
     requests = [r for r in rows.values() if 'dispatch' in r]
     if sealed:
@@ -147,7 +151,7 @@ def checked(uid, snapshot, expected, delta=0):
 
 def save(uid, snapshot, prior, value):
     checked(uid, snapshot, prior)
-    key, payload = KEY, value
+    key, payload = KEY + '.' + uuid4().hex, value
     if 'consumed' in value:
         if 'sealed' in value:
             suffix, fields = uuid4().hex, ('sealed',)
@@ -213,6 +217,10 @@ def thread_root(rows, uid, source, owner):
     return fingerprint([roots[0]['revision'], roots[0]['content']])
 
 
+def check_expiry(expires):
+    require(not expires or datetime.now(timezone.utc) < instant(expires), '定时凭证已过期，停止恢复')
+
+
 def move(uid, snapshot, dest, wait, args):
     expires = None
     if dest != 'blocked':
@@ -231,7 +239,7 @@ def move(uid, snapshot, dest, wait, args):
     fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
               'revision', 'blocked_count')
     require(all(card[k] == snapshot[0][k] for k in fields), '发送前原卡已变化，禁止换列')
-    require(not expires or datetime.now(timezone.utc) < instant(expires), '发送前定时凭证已过期')
+    check_expiry(expires)
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
     except (ValueError, OSError, subprocess.SubprocessError):
@@ -254,7 +262,7 @@ def resume(args, before, wait):
     restored = stage == wait['stage']
     require(stage == 'blocked' or restored, '原阶段已变化')
     event = check_path(uid, wait, restored)
-    proof, _ = evidence(uid, wait, run, args)
+    proof, expires = evidence(uid, wait, run, args)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
         if 'dispatch' in wait:
@@ -262,6 +270,7 @@ def resume(args, before, wait):
                     and card['revision'] >= wait['consumed_revision'] + 3,
                     '换列结果未知，只查原卡，禁止重发')
             checked(uid, before, wait)
+            check_expiry(expires)
             return dict(status=stage, transition=event, revision=card['revision'], read_only=True)
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
     else:
@@ -275,7 +284,9 @@ def resume(args, before, wait):
     check_path(uid, wait, False)
     require(evidence(uid, wait, run, args)[0] == proof, '消费后证据已变化')
     after = move(uid, before, wait['stage'], wait, args)
-    return dict(status=after[0]['status'], transition=check_path(uid, wait, True),
+    event = check_path(uid, wait, True)
+    check_expiry(expires)
+    return dict(status=after[0]['status'], transition=event,
                 revision=after[0]['revision'], read_only=False)
 
 
