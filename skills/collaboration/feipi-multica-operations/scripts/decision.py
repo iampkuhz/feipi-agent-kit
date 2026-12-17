@@ -32,26 +32,20 @@ def current_sources(sources):
         if (not text(row.get('author_id')) or not text(row.get('sha256'))
                 or not re.fullmatch('[0-9a-f]{64}', row['sha256'])
                 or (row.get('author_type') == 'member' and row.get('mode') not in ('quote', 'summary'))
-                or not isinstance(row.get('decisions'), list)
+                or not isinstance(row.get('decisions'), list) or not isinstance(row.get('history', []), list)
                 or any(not isinstance(d, dict) or not all(text(d.get(k)) for k in ('action', 'scope', 'version'))
-                       for d in row['decisions'])):
+                       for d in row['decisions'] + row.get('history', []))):
             raise ValueError('原始来源缺少身份、指纹或决定范围')
     return [latest[ref] for ref in sorted(latest)]
 
 
-def matches(item, original, decision, kind):
-    if not isinstance(item, dict) or item.get('kind') != kind:
-        return False
+def same_action(item, decision):
+    return all(item.get(k) == decision[k] for k in ('action', 'scope', 'version'))
+
+
+def faithful(item, original):
     if (item.get('ref') != original['ref'] or type(item.get('revision')) is not int
-            or item['revision'] != original['revision']
-            or any(item.get(k) != decision[k] for k in ('action', 'scope', 'version'))
-            or ('question' in item and item['question'] != decision.get('question'))
-            or any(item.get(k, True) is not True for k in ('direct', 'verified', 'current'))):
-        return False
-    if (decision['action'] == 'review' and 'question' not in item and 'question' in decision
-            and any(d.get('question') != decision['question']
-                    and all(d[k] == decision[k] for k in ('action', 'scope', 'version'))
-                    for d in original['decisions'])):
+            or item['revision'] != original['revision']):
         return False
     if 'quote' in item:
         return (original.get('mode') == 'quote' and 'summary' not in item and text(item['quote'])
@@ -61,6 +55,21 @@ def matches(item, original, decision, kind):
     return (original.get('mode') == 'summary' and text(summary) and summary == summary.strip()
             and len(summary.splitlines()) == 1 and not summary.startswith('>')
             and digest(summary) == original.get('summary_sha256') != original['sha256'])
+
+
+def matches(item, original, decision, kind):
+    if not isinstance(item, dict) or item.get('kind') != kind:
+        return False
+    if (not same_action(item, decision)
+            or ('question' in item and item['question'] != decision.get('question'))
+            or any(item.get(k, True) is not True for k in ('direct', 'verified', 'current'))):
+        return False
+    if (decision['action'] == 'review' and 'question' not in item and 'question' in decision
+            and any(d.get('question') != decision['question']
+                    and all(d[k] == decision[k] for k in ('action', 'scope', 'version'))
+                    for d in original['decisions'])):
+        return False
+    return faithful(item, original)
 
 
 def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=None, boundary=False):
@@ -268,6 +277,14 @@ def verify(record, body, sources=()):
     return body
 
 
+def intake_entry(item, row):
+    # 历史原话仍须保真。旧清单只清空了 decisions 时可展示原件，不产生任何动作。
+    history = row.get('history', [])
+    if (not row['decisions'] and not history) or any(same_action(item, d) for d in history):
+        return faithful(item, row)
+    return any(matches(item, row, d, 'user') for d in row['decisions'])
+
+
 def verify_intake(record, sources, body):
     """仅比对用户来源段的传递保真度，不从正文选动作。"""
     indexed = {s['ref']: s for s in current_sources(sources)}
@@ -278,7 +295,7 @@ def verify_intake(record, sources, body):
         row = indexed.get(item.get('ref'))
         if (not row or row.get('author_type') != 'member' or not text(record.get('decider'))
                 or row.get('author_id') != record['decider'] or item.get('version') != record.get('version')
-                or not any(matches(item, row, d, 'user') for d in row['decisions'])):
+                or not intake_entry(item, row)):
             raise ValueError('用户来源未对应当前原件，请核实或移入派生内容')
         ref = row['ref']
         index = f"{ref} · r{row['revision']} · {record['version']}"
@@ -291,7 +308,7 @@ def verify_intake(record, sources, body):
             raise ValueError('同一来源重复且内容冲突')
     required = {ref for ref, row in indexed.items()
                 if row.get('author_type') == 'member' and row['author_id'] == record.get('decider')
-                and any(d['version'] == record.get('version') for d in row['decisions'])}
+                and any(d['version'] == record.get('version') for d in row['decisions'] + row.get('history', []))}
     if required - blocks.keys():
         raise ValueError('用户来源段漏交了本版原件')
     if any(not r['linked'] for r in reviews(record, sources)):

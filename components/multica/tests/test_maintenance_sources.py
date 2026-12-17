@@ -272,3 +272,28 @@ class CurrentInputs(unittest.TestCase):
             sources.write_text(json.dumps([relay, *self.sources]))
             self.assertEqual(_run(args)['review_for'], 'acceptance')
             self.assertEqual([w[2] for w in self.cli.writes], ['in_review'])
+
+    def test_history_preserves_both_messages_without_reactivating_them(self):
+        self.member('review', '预算先等我确认', question='接受预算')
+        self.member('withdraw', '撤回预算确认要求')
+        hold, withdrawal = self.sources[-2:]
+        old = [row.pop('decisions') for row in (hold, withdrawal)]
+        for row in (hold, withdrawal):
+            row['decisions'] = []
+        draft = self.draft()
+        DECISIONS['verify_intake'](self.r, self.sources, draft)
+        hold['history'], withdrawal['history'] = old
+        with patch.dict(self.r, origins=self.r['origins'][:-2]), self.assertRaisesRegex(ValueError, '漏交'):
+            DECISIONS['verify_intake'](self.r, self.sources, self.draft())
+        with self.assertRaises(ValueError):
+            DECISIONS['verify_intake'](self.r, self.sources, draft.replace('撤回预算确认要求', '执行迁移'))
+        self.sources.append(self.fx.original('authorize', ref=fixtures.uid()))
+        self.comments.append(dict(self.cli.comment, id=self.sources[-1]['ref'], content='合成请求'))
+        DECISIONS['verify_intake'](self.r, self.sources, draft)
+        self.assertFalse(DECISIONS['authority'](self.r, self.sources)['human_stop'])
+        with patch.dict(self.sources[0], decisions=[], history=self.sources[0]['decisions']):
+            self.assertFalse(DECISIONS['authority'](self.r, self.sources)['authorized'])
+        first = self.cli.invoke()
+        self.assertEqual(first['review_for'], 'local')
+        self.r.update(binding=first['binding'])
+        self.assertEqual(self.cli.invoke()['target'], 'done')
