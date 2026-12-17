@@ -82,9 +82,6 @@ def verify_sources(client, card, sources, workflow):
     for row in sources:
         if row.get('author_type') == 'policy':
             require(row.get('sha256') == workflow, '须重新核对当前强制规则')
-            # 当前 General 定义没有结构化人工审批条款，整体指纹不能为任意提问背书。
-            require(not any(d['action'] == 'review' for d in row['decisions']),
-                    '流程指纹不能证明人工审批条款，须另核具体规则')
         if row.get('author_type') == 'member':
             ref = row['ref']
             if ref == card['id'] and row['decisions']:

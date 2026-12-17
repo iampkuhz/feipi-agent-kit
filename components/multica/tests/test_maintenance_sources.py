@@ -107,6 +107,36 @@ class CurrentInputs(unittest.TestCase):
             self.cli.invoke()
         self.assertEqual(self.cli.writes, [])
 
+    def test_unbound_legacy_answer_needs_operator_reconciliation(self):
+        self.fx.step('in_review')
+        hold = self.member('review', '预算须等我单独验收', question='接受预算')
+        reply = self.member('accept', '我确认预算。', questions=['接受预算'])
+        answer = self.sources[-1]['decisions'][0]
+        for extra in ({}, dict(review_ref=hold), dict(review_revision=1), dict(review_revision=True)):
+            with self.subTest(extra=extra), patch.dict(answer, extra):
+                DECISIONS['verify_intake'](self.r, self.sources, self.draft())
+                auth = DECISIONS['authority'](self.r, self.sources)
+                self.assertEqual(auth['recheck_sources'], [reply])
+                self.assertFalse(auth['human_stop'])
+                for stage in ('decision', 'delivered'):
+                    with self.assertRaisesRegex(ValueError, '重核'):
+                        DECISIONS['report'](self.screen(stage), self.sources)
+                self.assertEqual(self.fx.evaluate()['reason'], 'check_sources')
+                with self.assertRaisesRegex(CommandError, '重核'):
+                    self.cli.invoke()
+        self.assertEqual(self.cli.writes, [])
+        for other in (dict(review_ref=fixtures.uid(), review_revision=1),
+                      dict(review_ref=hold, review_revision=0), dict(questions=['接受正文'])):
+            with self.subTest(other=other), patch.dict(answer, other):
+                auth = DECISIONS['authority'](self.r, self.sources)
+                self.assertEqual(auth['recheck_sources'], [])
+                self.assertEqual(auth['review_sources'], [hold])
+                self.assertIn('接受预算', DECISIONS['report'](self.screen('decision'), self.sources))
+        answer.update(review_ref=hold, review_revision=1)
+        DECISIONS['verify_intake'](self.r, self.sources, self.draft())
+        self.assertIn('已验收', DECISIONS['report'](self.screen('delivered'), self.sources))
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
     def test_workflow_hash_cannot_create_a_policy(self):
         self.r['workflow'] = DECISIONS['digest']('当前 General 流程')
         fake = dict(self.fx.original('review', 'proposal', ref='不存在的条款'),
@@ -117,7 +147,19 @@ class CurrentInputs(unittest.TestCase):
         self.assertFalse(DECISIONS['authority'](self.r, self.sources)['human_stop'])
         with self.assertRaisesRegex(ValueError, '重核'):
             DECISIONS['report'](self.screen('decision'), self.sources)
-        with self.assertRaisesRegex(CommandError, '条款'):
+        item = self.fx.origin('review', kind='rule', ref=fake['ref'], quote='当前 General 流程')
+        self.r['origins'].append(item)
+        for mode in ('quote', 'summary'):
+            if mode == 'summary':
+                item.pop('quote')
+                item['summary'] = '流程摘要'
+                fake.update(mode=mode, summary_sha256=DECISIONS['digest'](item['summary']))
+            self.assertFalse(DECISIONS['authority'](self.r, self.sources)['human_stop'])
+            with self.assertRaisesRegex(ValueError, '对应'):
+                DECISIONS['verify_intake'](self.r, self.sources, self.draft())
+            with self.assertRaisesRegex(ValueError, '重核'):
+                DECISIONS['report'](self.screen('decision'), self.sources)
+        with self.assertRaisesRegex(CommandError, '重核'):
             delivery.advance(self.cli, self.cli.checkpoint, 60, lambda c, p: (self.fx.lead, self.r['workflow']),
                              self.cli.write, self.cli.journal, sources=self.sources)
         self.assertEqual(self.cli.writes, [])

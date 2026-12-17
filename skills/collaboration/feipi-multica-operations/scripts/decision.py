@@ -86,6 +86,9 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
                 continue
             # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
             linked = any(matches(item, original, decision, kind) for item in record.get('origins') or [])
+            if kind == 'rule' and action == 'review' and original['sha256'] == record.get('workflow'):
+                # 整个流程的指纹只能确认配置版本。即便引文或摘要吻合，也缺少具体审批条款。
+                linked = False
             if action in ('deny', 'review', 'prerequisite') or boundary or linked:
                 yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
                            revision=original['revision'], linked=linked)
@@ -107,7 +110,7 @@ def authority(record, sources=()):
     recheck = {r['ref'] for r in pending if not r['linked']}
     review = []
     for request in pending:
-        answered = {a['ref'] for a in answers if covers(a, request)}
+        answered = {a['ref'] for a in answers if coverage(a, request) != 'unrelated'}
         if answered:
             recheck.update(answered)
         elif request['linked']:
@@ -145,18 +148,21 @@ def bound_decisions(record, action, sources):
     return list(matches_for(record, action, scope, sources=sources, ref=decision['comment_id']))
 
 
-def covers(answer, request):
-    # 问题名可重复。定位和修订区分同一问题的不同轮次，不按清单顺序推断先后。
-    if 'review_ref' in answer or 'review_revision' in answer or 'question' in request:
-        if (answer.get('review_ref') != request['ref']
-                or type(answer.get('review_revision')) is not int
-                or answer['review_revision'] != request['revision']):
-            return False
-    if 'question' not in request:
-        return 'questions' not in answer
-    questions = answer.get('questions')
-    return (text(request['question']) and isinstance(questions, list)
-            and request['question'] in questions)
+def coverage(answer, request):
+    """同名旧答缺少定位时先查回。已明确属于另一轮的答复与本轮无关。"""
+    if 'question' in request:
+        questions = answer.get('questions')
+        if not (text(request['question']) and isinstance(questions, list) and request['question'] in questions):
+            return 'unrelated'
+    elif 'questions' in answer:
+        return 'unrelated'
+    elif 'review_ref' not in answer and 'review_revision' not in answer:
+        return 'covered'
+    ref, revision = answer.get('review_ref'), answer.get('review_revision')
+    if ((text(ref) and ref != request['ref'])
+            or (type(revision) is int and revision != request['revision'])):
+        return 'unrelated'
+    return 'covered' if text(ref) and type(revision) is int else 'recheck'
 
 
 def pending_reviews(record, sources):
@@ -167,7 +173,7 @@ def pending_reviews(record, sources):
     if not (bound_decisions(record, 'accept', sources) or bound_decisions(record, 'implement', sources)):
         return requests
     answers = list(matches_for(record, 'accept', sources=sources))
-    return [r for r in requests if not r['linked'] or not any(covers(a, r) for a in answers)]
+    return [r for r in requests if not r['linked'] or not any(coverage(a, r) == 'covered' for a in answers)]
 
 
 def decided(record, action, sources=()):
@@ -286,7 +292,7 @@ def verify_intake(record, sources, body):
                 and any(d['version'] == record.get('version') for d in row['decisions'])}
     if required - blocks.keys():
         raise ValueError('用户来源段漏交了本版原件')
-    if authority(record, sources)['recheck_sources']:
+    if any(not r['linked'] for r in reviews(record, sources)):
         raise ValueError('验收依据与原件未对应，运行方须重新核实')
     for ref in required:
         row = indexed[ref]
