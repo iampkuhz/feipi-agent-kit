@@ -86,6 +86,8 @@ hold、old_decision、return、accept 用同卡，stage、feedback 用同卡，c
 
 从 [原始来源规则](../../../skills/collaboration/feipi-multica-operations/references/decisions.md) 构造已核实的 origins。proposal 与 implement 分别绑定授权。保留 authority 为对应原始 ref。后续已授权阶段写入 remaining。旧 human_stop 布尔值不能独立建立或解除门禁。独立复核单独传 review 与 operator。实际原卡和验收来源由运行方查验，不信任外来检查点。
 
+每棒重读后将私有 sources 清单放在检查点顶层，与 record 分开。evaluate 使用离线快照，scan 的 records 按原卡 UUID 对应 record 和 sources。旧布尔字段单独出现时只诊断。advance 在判断和写前核实原卡成员评论的 UUID、作者、修订及正文指纹。原始 Description 只能用未编辑过的成员建卡记录（ref 为原卡 UUID，revision 为 0），成员代录不得充当原始决定。policy 绑定当前 workflow 指纹。外部受限原件或评论超出读取窗口时，按原有权限在原渠道核实，沿原生 CLI 规则执行，不用代录补证。
+
 可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
 ## 只读对账

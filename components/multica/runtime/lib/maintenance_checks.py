@@ -10,7 +10,7 @@ from uuid import UUID
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
 from lib.project_run import current_task
-from lib.maintenance_recovery import WAKE, binding, evaluate, fingerprint, registered_check, review_key
+from lib.maintenance_recovery import DECISIONS, WAKE, binding, evaluate, fingerprint, registered_check, review_key
 
 
 def update(client, *args):
@@ -24,6 +24,33 @@ def save_intent(path, data):
         out.flush()
         os.fsync(out.fileno())
     os.replace(out.name, path)
+
+
+def verify_sources(client, card, sources, workflow):
+    """只读原卡。对代录语义的复核仍由运行方对照原决定完成。"""
+    for row in sources:
+        if row.get('author_type') == 'policy':
+            require(row.get('sha256') == workflow, '须重新核对当前强制规则')
+            continue
+        if row.get('author_type') != 'member':
+            continue
+        key, ref = card['id'], row['ref']
+        if ref == key:
+            # 编辑后的 Description 不能从建卡人反推本次编辑人。
+            require(card.get('description_revision') == 0 and row['revision'] == 0
+                    and card.get('creator_type') == 'member' and card.get('creator_id') == row.get('author_id')
+                    and DECISIONS['digest'](card['description']) == row.get('sha256'),
+                    '建卡原件已变或作者不符，须重新查证')
+            continue
+        require(str(UUID(ref)) == ref, '须提供原卡评论定位')
+        comments = client('issue', 'comment', 'list', key, '--thread', ref, '--tail', '30')
+        matches = [c for c in comments if c.get('id') == ref and c.get('issue_id') == key]
+        require(len(matches) == 1, '未读到唯一原始评论，须重新查证')
+        comment = matches[0]
+        require(comment.get('author_type') == 'member' and comment.get('author_id') == row.get('author_id')
+                and comment.get('revision') == row['revision'] and not comment.get('content_truncated')
+                and DECISIONS['digest'](comment['content']) == row.get('sha256'),
+                '原始评论的身份、修订或正文已变')
 
 
 def advance(client, checkpoint, now, scope, write=update, journal=None):
@@ -56,7 +83,9 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
             and fingerprint(card['description']) == record['description'], '旧阶段、旧正文或旧版本')
     active = sole_run()
     wakes = wakeups()
-    decision = evaluate(card, lead, active, wakes, record, now, run)
+    sources = DECISIONS['current_sources'](checkpoint.get('sources', []))
+    verify_sources(client, card, sources, version)
+    decision = evaluate(card, lead, active, wakes, record, now, run, sources=sources)
     target = decision.get('target')
     source = record.get('check_source')
     # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
@@ -117,6 +146,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
                     and other['status'] == 'done' and event['revision'] == other['revision']
                     and event['expires'] == record['check_expires'] and event.get('evidence')
                     and event['evidence'] in record['checks'], '前置尚未验收或已变化')
+    verify_sources(client, card, sources, version)
     if register and journal:
         journal = Path(journal)
         if journal.exists():
@@ -129,7 +159,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
         save_intent(journal, dict(issue=key, owner=lead, source=source, stage='in_review',
                                   expires=expires, marker=marker, state='prepared'))
     require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
-            and binding(read(), lead) == tied, '写入前发生漂移')
+            and read() == card, '写入前发生漂移')
     if consuming:
         require(client('issue', 'get', source) == other, '写入前检查来源变化')
     try:
@@ -143,6 +173,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
     if local and target == 'in_review':
         save_intent(path, dict(run=run, binding=result['binding'], artifact=review_key(record)))
     if register:
+        verify_sources(client, after, sources, version)
         require(sole_run() and wakeups() == wakes and scope(client, pid) == (lead, version)
                 and binding(read(), lead) == result['binding'], '登记前阶段或接手者变化')
         try:

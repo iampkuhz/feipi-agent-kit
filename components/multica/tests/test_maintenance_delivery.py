@@ -126,7 +126,9 @@ class CheckEvent(unittest.TestCase):
         self.record['origins'] = [self.fx.origin('authorize')]
         self.other = dict(self.card, id=self.source)
         self.wakes, self.writes = [], []
-        self.checkpoint = dict(current_run=self.fx.run['id'], record=self.record)
+        self.comment = dict(id=self.fx.request, issue_id=self.card['id'], revision=1, content='合成请求',
+                            author_type='member', author_id=self.record['decider'])
+        self.checkpoint = dict(current_run=self.fx.run['id'], record=self.record, sources=self.fx.sources)
         env = patch.dict(os.environ, MULTICA_AGENT_ID=self.fx.lead, MULTICA_TASK_ID=self.fx.run['id'])
         env.start()
         self.addCleanup(env.stop)
@@ -139,6 +141,9 @@ class CheckEvent(unittest.TestCase):
             return super().__call__(*args, **kwargs)
         if args[1] == 'get':
             return deepcopy(self.card if args[2] == self.card['id'] else self.other)
+        if args[1:3] == ('comment', 'list'):
+            self.assertEqual(args[3:], (self.card['id'], '--thread', self.fx.request, '--tail', '30'))
+            return [deepcopy(self.comment)]
         if args[1] == 'runs':
             return [self.fx.run]
         if args[1:3] == ('wakeup', 'runs'):
@@ -162,6 +167,23 @@ class CheckEvent(unittest.TestCase):
 
     def invoke(self):
         return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
+
+    def test_source_drift_and_agent_impersonation_stop_before_write(self):
+        for change in (dict(author_type='agent'), dict(author_id=fixtures.uid()), dict(revision=2),
+                       dict(content='修订'), dict(issue_id=fixtures.uid()), dict(content_truncated=True)):
+            with self.subTest(change=change), patch.dict(self.comment, change), self.assertRaises(CommandError):
+                self.invoke()
+        with patch.dict(self.checkpoint, sources=[]), self.assertRaises(CommandError):
+            self.invoke()
+        def drift(*args):
+            result = self(*args)
+            if args[1:3] == ('comment', 'list'):
+                self.comment['revision'] += 1
+            return result
+        drift.workspace = self.workspace
+        with self.assertRaises(CommandError):
+            advance(drift, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
+        self.assertEqual(self.writes, [])
 
     def test_actual_commands_rebound_gate(self):
         step = self.invoke()

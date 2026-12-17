@@ -53,7 +53,7 @@ class Reader:
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')
-                or args[:3] in (('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
+                or args[:3] in (('issue', 'comment', 'list'), ('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
                                 ('project', 'workflow', 'get'),
                                 ('project', 'resource', 'list'), ('squad', 'member', 'list'))
                 or (args[:3] == ('project', 'workflow', 'set') and args[-1] == '--dry-run'),
@@ -88,7 +88,9 @@ def scan(client, pid, records, ledger, now):
         wakes = client('issue', 'wakeup', 'list', key)
         require(isinstance(runs, list) and isinstance(wakes, list), '执行或唤醒清单不可用')
         runs.sort(key=lambda r: r['created_at'], reverse=True)
-        finding = evaluate(card, owner, runs, wakes, records.get(key, {}), now)
+        entry = records.get(key, {})
+        finding = evaluate(card, owner, runs, wakes, entry.get('record', entry), now,
+                           sources=entry.get('sources', []) if 'record' in entry else [])
         if finding['reason'] == 'await_decision' and key not in records:
             finding = {'reason': 'review_without_record'}
         observations.append((card, finding))
@@ -122,7 +124,7 @@ def _run(args):
     elif task == 'evaluate':
         data = load_json(args.checkpoint)
         result = evaluate(data['card'], data['lead'], data['runs'], data['wakes'], data['record'],
-                          now, data.get('current_run'))
+                          now, data.get('current_run'), sources=data.get('sources', []))
     elif task == 'advance':
         require(in_task_context() and args.checkpoint.is_file() and not args.checkpoint.is_symlink()
                 and not args.checkpoint.stat().st_mode & 0o077, '须由原任务提供私有检查点')
