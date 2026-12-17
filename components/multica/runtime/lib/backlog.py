@@ -33,7 +33,6 @@ RECOVERY = {
     'parked': '由项目负责人解除停放或等待到起始日，再核对授权。',
     'approval_required': '由有权负责人复核并登记逐卡审批。',
     'admission_required': '由项目负责人核实规则、来源和依据版本。',
-    'dependencies_pending': '等待未完成的依赖关闭，再读回资格。',
     'assigned': '由现负责人交还卡片并重新确认授权。',
     'workflow_mismatch': '由项目负责人核对项目绑定和 Todo 的分析席。',
     WRITE_GATE: '待 Multica 提供同时保护资格、在途工作和共享容量的原子入口，再通过隔离验收。',
@@ -170,28 +169,44 @@ class BacklogReads:
             offset += len(rows)
 
 
+def dependency_snapshot(issue):
+    details = issue.get('blocked_by')
+    if not isinstance(details, list):
+        return None, None
+    try:
+        blockers = sorted(([uuid(ref['id']), ref['status'], ref['closed'], ref['via']]
+                           for ref in details), key=canonical)
+    except (KeyError, TypeError, ValueError):
+        return None, None
+    if any(type(closed) is not bool for _, _, closed, _ in blockers):
+        return blockers, None
+    unresolved = {key for key, _, closed, _ in blockers if not closed}
+    closed = {key for key, _, closed, _ in blockers if closed}
+    return blockers, None if unresolved & closed else sorted(unresolved)
+
+
 def classify(issue, project, platform, workflow_matches, today):
     metadata = issue['metadata']
     rule_name = metadata.get(RULE)
     rule = project.rules.get(rule_name) if isinstance(rule_name, str) else None
     start = issue['start_date']
-    blockers = sorted(([uuid(ref['id']), ref['status'], ref['closed'], ref['via']]
-                       for ref in issue['blocked_by']), key=canonical)
-    blocked_count = issue['blocked_count']
-    require(type(blocked_count) is int and blocked_count >= 0, '工单缺少有效的依赖计数')
+    blockers, unresolved = dependency_snapshot(issue)
+    blocked_count = issue.get('blocked_count')
     version = sha256(canonical([
         issue['title'], issue['description'], start, issue['due_date'], issue['parent_issue_id'], issue['stage'],
         blockers, blocked_count, project.marker_key, project.workflow_id, project.analyst_id, rule,
         {key: metadata.get(key) for key in (APPROVAL, RULE, SOURCE, EVIDENCE, REOPEN, PARKED)},
     ]).encode()).hexdigest()
     runs = []
-    if metadata.get(PARKED) is True or (start and date.fromisoformat(start) > today):
+    if unresolved is None or type(blocked_count) is not int or blocked_count != len(unresolved):
+        reason = 'dependency_snapshot_inconsistent'
+    elif metadata.get(PARKED) is True or (start and date.fromisoformat(start) > today):
         reason = 'parked'
     elif metadata.get(APPROVAL) is not True:
         reason = 'approval_required'
     elif not rule or rule != {'source': metadata.get(SOURCE), 'evidence': metadata.get(EVIDENCE)}:
         reason = 'admission_required'
-    elif blocked_count:
+    elif unresolved:
         reason = 'dependencies_pending'
     elif issue['assignee_id'] is not None:
         reason = 'assigned'
@@ -204,8 +219,9 @@ def classify(issue, project, platform, workflow_matches, today):
         reason = 'active_run' if runs else WRITE_GATE
     return version, reason, {
         'issue': issue['identifier'], 'backlog_status': issue['status'], 'workflow_id': project.workflow_id,
-        'rule': rule_name, 'start_date': start, 'dependency_ids': [ref[0] for ref in blockers],
-        'blocked_count': blocked_count, 'assignee_id': issue['assignee_id'], 'active_run_ids': runs,
+        'rule': rule_name, 'start_date': start, 'dependency_ids': [ref[0] for ref in blockers or ()],
+        'blocked_count': blocked_count, 'unresolved_dependency_ids': unresolved,
+        'assignee_id': issue['assignee_id'], 'active_run_ids': runs,
     }
 
 

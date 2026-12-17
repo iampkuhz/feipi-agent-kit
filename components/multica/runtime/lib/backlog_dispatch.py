@@ -3,10 +3,10 @@ from datetime import timedelta
 import json
 import sqlite3
 import subprocess
-from uuid import UUID, uuid4
+from uuid import uuid4
 
-from lib.backlog_admission import PROTOCOL, RECOVERY, check_snapshot
-from lib.backlog_receipts import Intent, inspect
+from lib.backlog_admission import PROTOCOL, check_snapshot
+from lib.backlog_receipts import Intent, TakeReceipt, inspect
 from lib.cli import run_json
 
 
@@ -17,6 +17,7 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS dispatch_attempts (
     expected_revision INTEGER NOT NULL, prepared_at TEXT NOT NULL, status TEXT NOT NULL,
     next_attempt_at TEXT, run_id TEXT, reason TEXT, owner TEXT NOT NULL,
     intent_json TEXT, replay_used INTEGER NOT NULL DEFAULT 0, runtime_id TEXT,
+    receipt_verified INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (workspace_id, project_id, issue_id, version, attempt)
 )'''
 SCOPE = 'workspace_id = ? AND project_id = ?'
@@ -50,6 +51,12 @@ class Dispatch:
                 db.execute('ALTER TABLE dispatch_attempts ADD COLUMN replay_used INTEGER NOT NULL DEFAULT 0')
             if 'runtime_id' not in columns:
                 db.execute('ALTER TABLE dispatch_attempts ADD COLUMN runtime_id TEXT')
+            if 'receipt_verified' not in columns:
+                db.execute('ALTER TABLE dispatch_attempts ADD COLUMN receipt_verified INTEGER NOT NULL DEFAULT 0')
+                # 早期记录缺少回执关联证据。仅重新核对每卡最后一次操作，避免复活已被后续操作取代的键。
+                db.execute("""UPDATE dispatch_attempts SET status='pending', next_attempt_at=NULL,
+                    reason='receipt_unverified' WHERE status IN ('retry_due', 'exhausted', 'rejected')
+                    AND rowid IN (SELECT max(rowid) FROM dispatch_attempts GROUP BY workspace_id, project_id, issue_id)""")
 
     def call(self, issue_id, *args, payload=None, protocols=(PROTOCOL,)):
         try:
@@ -69,17 +76,16 @@ class Dispatch:
             if self.project.issue_ids and issue_id not in self.project.issue_ids:
                 continue
             result = self.call(issue_id, '--marker', marker, protocols=(PROTOCOL, RECEIPT_PROTOCOL))
-            if result.get('result') == 'dispatched':
-                self.finish(issue_id, marker, row['attempt'], result, recovery=True)
+            receipt = TakeReceipt.matching(result, issue_id, marker)
+            if receipt and receipt.run_id:
+                self.finish(marker, row['attempt'], receipt, recovery=True)
                 continue
             intent = Intent(issue_id, marker, row['version'], row['expected_revision'], row['prepared_at'])
             status, run_id, evidence = inspect(self.project, self.platform, intent)
             if run_id:
-                self.finish(issue_id, marker, row['attempt'],
-                            {'result': 'dispatched', 'issue_id': issue_id, 'marker': marker, 'run_id': run_id},
-                            recovery=True)
+                self.finish(marker, row['attempt'], TakeReceipt('dispatched', run_id=run_id), recovery=True)
                 continue
-            if (result.get('result') == 'unknown' and result.get('reason') == 'receipt_missing'
+            if (receipt and receipt.outcome == 'unknown'
                     and status == 'outcome_unknown' and not evidence['matching_runs']):
                 if row['replay_used']:
                     status = 'replay_limit_reached'
@@ -89,6 +95,8 @@ class Dispatch:
                     status = 'original_runtime_unavailable'
                 else:
                     self.replayable.add(marker)
+            elif status == 'outcome_unknown' and (row['reason'] == 'receipt_unverified' or (result and not receipt)):
+                status = 'receipt_unverified'
             with self.db:
                 self.note_pending(marker, status)
 
@@ -96,36 +104,31 @@ class Dispatch:
         self.db.execute('''UPDATE dispatch_attempts SET reason=?
             WHERE marker=? AND status='pending' AND reason IS NOT ?''', (reason, marker, reason))
 
-    def finish(self, issue_id, marker, attempt, result, *, recovery=False):
-        outcome = result.get('result')
-        run = retry_at = None
-        reason = result.get('reason')
-        if not isinstance(reason, str) or not reason:
-            reason = 'receipt_unavailable'
-        if outcome == 'dispatched' and result.get('issue_id') == issue_id and result.get('marker') == marker:
-            try:
-                run = str(UUID(result['run_id']))
-            except (KeyError, ValueError, TypeError, AttributeError):
-                pass
+    def finish(self, marker, attempt, receipt, *, recovery=False):
+        retry_at = None
+        run = receipt.run_id if receipt else None
+        reason = receipt.reason if receipt else 'receipt_unverified'
+        rolled_back = bool(receipt and receipt.outcome == 'retryable_not_applied')
         if run:
             status, reason = 'dispatched', None
         elif recovery:
             return
-        elif outcome == 'retryable_not_applied':
+        elif rolled_back:
             if attempt <= len(self.project.retry_delays):
                 status = 'retry_due'
                 retry_at = (self.clock() + timedelta(minutes=self.project.retry_delays[attempt - 1])).isoformat()
             else:
                 status = 'exhausted'
-        elif outcome == 'rejected':
+        elif receipt and receipt.outcome == 'rejected':
             status = 'rejected'
         else:
             status = 'pending'
         with self.db:
             # 领取同键补送后，只有找到成功回执才能确定原操作的结果。
-            self.db.execute('''UPDATE dispatch_attempts SET status=?, next_attempt_at=?, run_id=?, reason=?
+            self.db.execute('''UPDATE dispatch_attempts SET status=?, next_attempt_at=?, run_id=?, reason=?,
+                receipt_verified=?
                 WHERE marker=? AND status='pending' AND (replay_used=0 OR ? IS NOT NULL)''',
-                            (status, retry_at, run, reason, marker, run))
+                            (status, retry_at, run, reason, receipt is not None, marker, run))
 
     def take(self, issue, version):
         issue_id = issue['id']
@@ -163,11 +166,10 @@ class Dispatch:
         # 旧 CLI 必须拒绝此参数，不能把事务内准入降级为普通换列。
         result = self.call(issue_id, '--submit', '--require-admission', '--runtime-id', runtime_id,
                            payload=payload)
-        denied = result.get('reason')
-        if (result.get('result') == 'not_admitted' and result.get('issue_id') == issue_id
-                and result.get('marker') == marker and isinstance(denied, str) and denied in RECOVERY):
-            return outcome, denied, dict(evidence, admission_stage='submit', operation_marker=marker)
-        self.finish(issue_id, marker, attempt, result, recovery=pending is not None)
+        receipt = TakeReceipt.matching(result, issue_id, marker)
+        if receipt and receipt.outcome == 'not_admitted':
+            return outcome, receipt.reason, dict(evidence, admission_stage='submit', operation_marker=marker)
+        self.finish(marker, attempt, receipt, recovery=pending is not None)
         return outcome, None, {}
 
     def release_unadmitted(self, marker):
@@ -181,6 +183,8 @@ class Dispatch:
         last = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
             AND issue_id=? AND version=? ORDER BY attempt DESC LIMIT 1''',
                                (*self.scope, issue_id, version)).fetchone()
+        if last and not last['receipt_verified']:
+            return None
         if last and last['status'] == 'retry_due' and last['attempt'] > len(self.project.retry_delays):
             self.db.execute('''UPDATE dispatch_attempts SET status='exhausted', next_attempt_at=NULL
                 WHERE marker=?''', (last['marker'],))

@@ -13,6 +13,8 @@ RECOVERY = {
     'effective_wakeup': '等待有效唤醒处理完毕，再核对本卡。',
     'write_domain_busy': '等待重叠写入范围释放，再核对本卡。',
     'qualification_changed': '重新读取工单版本、授权、依赖与 Workflow。',
+    'dependencies_pending': '等待未完成的依赖关闭，再读回资格。',
+    'dependency_snapshot_inconsistent': '核对未结依赖明细与平台计数，待两者一致后再读回资格。',
 }
 
 

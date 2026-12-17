@@ -17,7 +17,7 @@
 | `kit.backlog.parked`、卡片起始日 | 可选。停放标记或未来起始日均跳过 |
 | `kit.backlog.reopen` | 有权负责人重新开放时填新的唯一标识，并重新核对逐卡授权 |
 
-缺审批、规则或来源不匹配、存在未结束依赖、有负责人或活动 Run、Workflow 不匹配均留下对应停点。时间以项目时区判断，默认 UTC。扫描按创建时间升序和服务端分页读取，对每项重读卡片资格。CLI v0.15.0 对相同创建时间以工单 ID 打破平局。并发编辑可能使 offset 分页漏过一项，下轮从首页重查。 [列表排序源码](https://github.com/multica-ai/multica/blob/v0.15.0/server/internal/handler/issue.go#L1913-L1943)
+缺审批、规则或来源不匹配、存在未结束依赖、有负责人或活动 Run、Workflow 不匹配均留下对应停点。扫描对照 `blocked_count` 与 `blocked_by` 中尚未关闭的依赖。明细缺失、无效或与计数矛盾时记录 `dependency_snapshot_inconsistent` 并跳过。时间以项目时区判断，默认 UTC。扫描按创建时间升序和服务端分页读取，对每项重读卡片资格。CLI v0.15.0 对相同创建时间以工单 ID 打破平局。并发编辑可能使 offset 分页漏过一项，下轮从首页重查。 [列表排序源码](https://github.com/multica-ai/multica/blob/v0.15.0/server/internal/handler/issue.go#L1913-L1943)
 
 ## 启停和记录
 
@@ -44,9 +44,9 @@ Multica CLI 0.15.0 的状态命令没有 `expected_revision` 参数。原生条�
 
 `dispatch_enabled` 默认关闭。当前 Kit Cloud 使用只读入口。启用前须以获准隔离卡实测平台能力，覆盖跨项目独立状态库争用、最后一次读取后的人工启动、有效 Wakeup、待启动或延迟 Run、重叠写域、依赖重开和撤权。容量不可核或已满时，`records` 保留拒绝原因。有明确准入拒绝的提交不消耗业务重试次数，下一轮按最新容量复核。
 
-派发前 SQLite 原子登记工作区、项目、工单、有效版本、唯一操作标记、原始提交内容和目标 Runtime。`records --attempts` 可读回状态、原始 `runtime_id`、Run ID、尝试序号、下次时间及同键补送是否已领取（`replay_used`）。每轮先核对待定回执。找到原始 Run 后直接绑定。原生接口明确返回 `receipt_missing`，且工单状态、版本、时间线、Run、原始 Runtime 绑定和当前准入全部核对通过时，才可用原标记、原提交内容和原 Runtime 补送一次。扫描输出以 `new_replays` 单独计数，原业务尝试序号保持不变。
+派发前 SQLite 原子登记工作区、项目、工单、有效版本、唯一操作标记、原始提交内容和目标 Runtime。`records --attempts` 可读回状态、原始 `runtime_id`、Run ID、尝试序号、下次时间及同键补送是否已领取（`replay_used`）。每轮先核对待定回执。找到原始 Run 后直接绑定。平台返回匹配 `issue_id` 和 `marker` 的 `unknown / receipt_missing` 且无 Run ID，再核对工单状态、版本、时间线、Run、原始 Runtime 绑定和当前准入，全部通过后可用原标记、原提交内容和原 Runtime 补送一次。扫描输出以 `new_replays` 单独计数，原业务尝试序号保持不变。
 
-回执或资格仍有疑问时保留 `pending`。Runtime 换绑记录为 `runtime_changed`，补送等待原绑定恢复并再次通过准入。历史领取缺少原始 Runtime 时记录 `original_runtime_unavailable`。补送额度用完或历史领取缺少原始提交内容或 Runtime 时，只读回原回执，由项目负责人核对停点。服务端明确拒绝的首次提交记为 `rejected`，相关资格或有效版本变化后再评估。只有服务端确认首次提交事务已回滚且故障可恢复，才安排下一轮到期业务重试。默认 `retry_delays_minutes` 为 `[15, 60]`，总业务尝试数为退避项数加一，最后一次仍失败记为 `exhausted`。
+回执或资格仍有疑问时保留原键和 `pending`。Runtime 换绑记录为 `runtime_changed`，补送等待原绑定恢复并再次通过准入。历史领取缺少原始 Runtime 时记录 `original_runtime_unavailable`。补送额度用完或历史领取缺少原始提交内容或 Runtime 时，只读回原回执，由项目负责人核对停点。匹配本次提交的 `rejected` 需要可识别原因且无 Run ID，相关资格或有效版本变化后再评估。新键业务重试要求首次提交返回匹配本次的 `retryable_not_applied / transaction_rolled_back` 且无 Run ID。升级后，每卡最后一次因未核实回执安排重试或进入终态的操作，恢复为原键待核对。默认 `retry_delays_minutes` 为 `[15, 60]`，总业务尝试数为退避项数加一，最后一次仍失败记为 `exhausted`。
 
 ### 核对已知派发意图
 
@@ -84,4 +84,4 @@ Multica CLI 0.15.0 的状态命令没有 `expected_revision` 参数。原生条�
 python3 -m unittest discover -s components/multica/tests -p test_backlog.py
 ```
 
-测试经公开命令覆盖禁用、准入、活动 Run、分页上限与跨轮发现、版本变更、并发扫描、重启和读回变化。回执测试覆盖读失败后用同一意图继续、已换列但缺 Run、归因冲突和并发核对。测试替身只接受 Multica 读取命令。需要实测项目身份时，另用隔离卡比较扫描前后的状态和实际 Run 列表。
+测试经公开命令覆盖禁用、准入、活动 Run、分页、并发扫描、重启和回执恢复。合成平台同时模拟读回与提交，覆盖依赖计数矛盾、同一版本内依赖重开、异卡异键回执及有界重放。实测项目身份须用获准隔离卡比较扫描前后的状态和实际 Run 列表。

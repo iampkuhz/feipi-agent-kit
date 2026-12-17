@@ -7,6 +7,33 @@ import re
 import sqlite3
 from uuid import UUID
 
+from lib.backlog_admission import RECOVERY
+
+
+@dataclass(frozen=True)
+class TakeReceipt:
+    outcome: str
+    reason: str | None = None
+    run_id: str | None = None
+
+    @classmethod
+    def matching(cls, data, issue_id, marker):
+        if data.get('issue_id') != issue_id or data.get('marker') != marker:
+            return None
+        outcome, reason, raw_run = data.get('result'), data.get('reason'), data.get('run_id')
+        if outcome == 'dispatched':
+            try:
+                run = UUID(raw_run)
+            except (ValueError, TypeError, AttributeError):
+                return None
+            return cls(outcome, run_id=str(run)) if run.int and reason in (None, '') else None
+        if raw_run is not None:
+            return None
+        if ((outcome, reason) in (('unknown', 'receipt_missing'), ('retryable_not_applied', 'transaction_rolled_back'))
+                or (outcome in ('rejected', 'not_admitted') and isinstance(reason, str) and reason in RECOVERY)):
+            return cls(outcome, reason=reason)
+        return None
+
 
 @dataclass(frozen=True)
 class Intent:

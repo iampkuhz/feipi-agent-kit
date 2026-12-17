@@ -164,12 +164,34 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(self.scan()['new_records'], {'active_run': 1})
         self.assertNotIn('--submit', self.calls.read_text())
 
+    def test_inconsistent_dependencies_do_not_submit(self):
+        self.enable_dispatch('success')
+        dependency = {'id': issue(2)['id'], 'status': 'todo', 'closed': False, 'via': 'direct'}
+        for details, count, unresolved in [
+            ([dependency], 0, [dependency['id']]),
+            ([], 1, []),
+            ([dict(dependency, closed='false')], 0, None),
+        ]:
+            with self.subTest(details=details, count=count):
+                self.fixture['issues'][0].update(blocked_by=details, blocked_count=count)
+                scan = self.scan()
+                self.assertEqual(scan['new_records'], {'dependency_snapshot_inconsistent': 1})
+                self.assertEqual(scan['new_attempts'], 0)
+                self.assertIn(unresolved, [row['evidence']['unresolved_dependency_ids']
+                                           for row in self.cli('records')])
+        self.assertNotIn('--submit', self.calls.read_text())
+
     def test_changes_after_admission_read_are_denied_at_submit(self):
         self.enable_dispatch('success')
         self.fixture['shared_admission_db'] = str(self.directory / 'platform.sqlite3')
         card, = self.fixture['issues']
         self.fixture['submit_issue'] = {'metadata': dict(card['metadata'], **{'kit.backlog.approved': False})}
         self.assertEqual(self.scan()['new_records'], {'qualification_changed': 1})
+        self.fixture['submit_issue'] = {
+            'blocked_by': [{'id': issue(2)['id'], 'status': 'todo', 'closed': False, 'via': 'direct'}],
+            'blocked_count': 1,
+        }
+        self.assertEqual(self.scan()['new_records'], {'dependencies_pending': 1})
         del self.fixture['submit_issue']
         for change, reason in [
             ({'effective_wakeup': True}, 'effective_wakeup'),
@@ -444,6 +466,58 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(self.scan(), {'status': 'disabled'})
         self.assertEqual(self.cli('records', '--attempts'), [pending])
         self.assertEqual(self.calls.read_text(), calls)
+
+    def test_unverified_submit_receipt_preserves_claim_and_key(self):
+        run_id = str(UUID(int=111))
+        for reply in [
+            {'issue_id': issue(2)['id'], 'marker': 'another-operation'},
+            {'reason': None},
+            {'run_id': run_id},
+            {'result': 'rejected', 'reason': 'qualification_changed', 'issue_id': None},
+            {'result': 'not_admitted', 'reason': 'runtime_changed', 'run_id': run_id},
+            {'result': 'dispatched', 'reason': 'qualification_changed', 'run_id': run_id},
+        ]:
+            with self.subTest(reply=reply):
+                probe = BacklogTest()
+                probe.setUp()
+                self.addCleanup(probe.doCleanups)
+                probe.enable_dispatch('retry')
+                probe.fixture['receipt_override'] = {'--submit': reply}
+                self.assertEqual(probe.scan()['new_attempts'], 1)
+                scan = probe.scan('2026-12-14T16:15:00Z')
+                self.assertEqual((scan['new_attempts'], scan['new_replays']), (0, 0))
+                pending, = probe.cli('records', '--attempts')
+                self.assertEqual((pending['status'], pending['reason']), ('pending', 'receipt_unverified'))
+                self.assertIsNone(pending['next_attempt_at'])
+                self.assertEqual(pending['replay_used'], 0)
+                self.assertEqual([row['marker'] for row in probe.submissions()], [pending['marker']])
+
+    def test_unverified_missing_receipt_does_not_spend_same_key_replay(self):
+        self.enable_dispatch('presend')
+        self.assertEqual(self.scan()['new_attempts'], 1)
+        self.fixture['receipt_missing'] = True
+        self.fixture['dispatch'] = 'success'
+        for reply in [{'marker': 'another-operation'}, {'run_id': str(UUID(int=111))}]:
+            with self.subTest(reply=reply):
+                self.fixture['receipt_override'] = {'--marker': reply}
+                self.assertEqual(self.scan()['new_replays'], 0)
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual((pending['status'], pending['replay_used']), ('pending', 0))
+        del self.fixture['receipt_override']
+        self.assertEqual(self.scan()['new_replays'], 1)
+        self.assertEqual([row['marker'] for row in self.submissions()], [pending['marker']] * 2)
+
+    def test_legacy_retry_without_correlation_stays_pending(self):
+        self.enable_dispatch('retry')
+        self.assertEqual(self.scan('2026-12-14T16:00:00Z')['new_attempts'], 1)
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('ALTER TABLE dispatch_attempts DROP COLUMN receipt_verified')
+        self.fixture['dispatch'] = 'success'
+        self.assertEqual(self.scan('2026-12-14T16:15:00Z')['new_attempts'], 0)
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual((pending['status'], pending['reason']), ('pending', 'receipt_unverified'))
+        self.assertIsNone(pending['next_attempt_at'])
+        self.assertEqual([row['marker'] for row in self.submissions()], [pending['marker']])
 
     def test_confirmed_failures_stop_after_three_attempts(self):
         self.enable_dispatch('retry')

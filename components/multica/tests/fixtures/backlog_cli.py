@@ -57,6 +57,21 @@ def rejection(data):
     return None
 
 
+def dependency_rejection(card):
+    details, count = card['blocked_by'], card['blocked_count']
+    if not isinstance(details, list) or type(count) is not int:
+        return 'dependency_snapshot_inconsistent'
+    states = {}
+    for ref in details:
+        if not isinstance(ref, dict) or not isinstance(ref.get('id'), str) or type(ref.get('closed')) is not bool:
+            return 'dependency_snapshot_inconsistent'
+        if states.setdefault(ref['id'], ref['closed']) != ref['closed']:
+            return 'dependency_snapshot_inconsistent'
+    if count != sum(not closed for closed in states.values()):
+        return 'dependency_snapshot_inconsistent'
+    return 'dependencies_pending' if count else None
+
+
 def shared_reply(path, fixture, card, args, intent=None):
     with closing(sqlite3.connect(path, timeout=15)) as db, db:
         db.execute('''CREATE TABLE IF NOT EXISTS runs (
@@ -76,7 +91,7 @@ def shared_reply(path, fixture, card, args, intent=None):
         if checked:
             data.update(fixture.get('submit_admission', {}))
             current = dict(card, **fixture.get('submit_issue', {}))
-            reason = rejection(data)
+            reason = dependency_rejection(current) or rejection(data)
             if current['revision'] != intent['expected_revision'] or not current['metadata']['kit.backlog.approved']:
                 reason = 'qualification_changed'
             if args[-1] != data['runtime_id']:
@@ -163,13 +178,14 @@ elif args[:2] == ['issue', 'backlog-take'] and 'dispatch' in fixture:
             if mode == 'lost':
                 sys.exit(1)
         elif mode == 'retry':
-            result = {'protocol': protocol, 'result': 'retryable_not_applied', 'reason': 'transaction_rolled_back'}
+            result = {'protocol': protocol, 'result': 'retryable_not_applied', 'reason': 'transaction_rolled_back',
+                      'issue_id': args[2], 'marker': intent['marker']}
         else:
             sys.exit(1)
     elif args[3:4] == ['--marker']:
         result = json.loads(receipt_file.read_text(encoding='utf-8')) if receipt_file.exists() else {}
         if result.get('marker') != args[4]:
-            result = {'protocol': protocol, 'result': 'unknown'}
+            result = {'protocol': ADMISSION, 'result': 'unknown', 'issue_id': args[2], 'marker': args[4]}
             if fixture.get('receipt_missing'):
                 result['reason'] = 'receipt_missing'
     else:
@@ -187,6 +203,7 @@ elif args[:2] == ['issue', 'backlog-take'] and 'dispatch' in fixture:
                     if monotonic() > deadline:
                         sys.exit('并发夹具未到达容量查询')
                     sleep(0.02)
+    result.update(fixture.get('receipt_override', {}).get(args[3], {}))
 else:
     sys.exit('只读替身拒绝未知命令')
 print(json.dumps(result))
