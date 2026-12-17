@@ -59,15 +59,17 @@ def visible_projects(flow):
     return sorted(ids)
 
 
-def check_projects(current, flows, saved=None):
+def check_projects(current, flows, *details):
     # v0.15.0 的详情查询在可见性查询失败时可能少报项目，用列表独立查回。
     listed = [flow for flow in flows if flow['id'] == current['id']]
     before = visible_projects(current)
-    if (len(listed) != 1 or visible_projects(listed[0]) != before
-            or (saved is not None and (saved.get('id') != current['id']
-                                       or saved.get('workspace_id') != current.get('workspace_id')
-                                       or visible_projects(saved) != before))):
-        raise CommandError('无法确认工程 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
+    if len(listed) != 1:
+        raise CommandError('无法从列表核实工程 Workflow 项目关联，请先查回')
+    for item in (listed[0], *details):
+        if (not isinstance(item, dict) or item.get('id') != current['id']
+                or item.get('workspace_id') != current.get('workspace_id')
+                or visible_projects(item) != before):
+            raise CommandError('无法确认工程 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
 
 
 def check_delivery_status(client, current, steps, catalog, row):
@@ -173,9 +175,11 @@ def workflow_version(workflow):
     return int(marker[1]) if marker and lines[-1].startswith(WORKFLOW_KEY_PREFIX) else None
 
 
-def resolve_workflow(client, definition, workflows=None):
+def resolve_workflow(client, definition, workflows=None, *, project_baseline=None):
     if workflows is None:
         workflows = client('workflow', 'list')
+    if project_baseline is not None:
+        check_projects(project_baseline, workflows)
     marker = workflow_marker(definition)
     matches = [row for row in workflows if last_description_line(row) == marker]
     legacy_name = LEGACY_NAMES.get(definition['key'], '').casefold()
@@ -192,7 +196,8 @@ def resolve_workflow(client, definition, workflows=None):
     if workflow_id is None:
         return None
     saved = client('workflow', 'get', workflow_id)
-    if (saved.get('id') != workflow_id or saved.get('workspace_id') != client.workspace
+    if (not isinstance(saved, dict) or saved.get('id') != workflow_id
+            or saved.get('workspace_id') != client.workspace
             or saved.get('is_default')):
         raise CommandError(f'无法核实此工作区的工程 Workflow：{definition["name"]}')
     projects = saved.get('project_ids')
@@ -217,7 +222,7 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None):
     description = (f'{definition["description"]}\n\n[workbench workflow version: {definition["version"]}]\n'
                    f'{workflow_marker(definition)}')
     steps = workflow_steps(definition, agents)
-    if status_plan and resolve_workflow(client, definition) != current:
+    if status_plan and resolve_workflow(client, definition, project_baseline=current) != current:
         raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
     resolve_statuses(client, steps, current, status_plan)
     if (current and current['name'] == name and current.get('description') == description

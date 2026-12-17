@@ -95,8 +95,9 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     if general_selected and engineering.action == '受阻':
         raise CommandError(f'无法核实工程 Workflow，暂停发布 General：{engineering.reason}')
     resume_general = general_selected and engineering.installed == engineering.version
-    if engineering.current and (engineering.selected or resume_general):
-        check_projects(engineering.current, workflow_rows)
+    project_baseline = engineering.current if engineering.selected or resume_general else None
+    if project_baseline:
+        check_projects(project_baseline, workflow_rows)
     status_plans = {}
     for definition, change in chosen_flows:
         steps = workflow_steps(definition, agent_ids, planning=True)
@@ -120,7 +121,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     for definition, change in chosen_flows:
         agent_refs.update(step['handler']['id'] for step in definition['steps']
                           if (step.get('handler') or {}).get('type') == 'agent')
-        if resolve_workflow(client, definition) != change.current:
+        if resolve_workflow(client, definition, project_baseline=project_baseline) != change.current:
             raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan_statuses(client, steps, change.current, status_plans[change.key])

@@ -59,7 +59,7 @@ class Change:
         return previous
 
 
-def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows):
+def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows=None):
     skill_rows = client('skill', 'list')
     skills, receipts = {}, {}
     for key, version in sorted(versions.items()):
@@ -86,6 +86,8 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow, workfl
         except CommandError as error:
             change.block(str(error))
 
+    if workflow_rows is None and workflow:
+        workflow_rows = client('workflow', 'list')
     groups = {'Squad': {}, 'Workflow': {}}
     for label, definition, resolve, get_version in (
         ('Squad', squad, resolve_squad, lambda row: squad_identity(row)[1]),

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.routes import ROUTES, automation, route
 from lib.config import CONFIG, agent_configs, load_json, workflow_config
-from lib.workflow import check_projects, plan_statuses, resolve_statuses
+from lib.workflow import check_projects, plan_statuses, resolve_statuses, resolve_workflow
 
 
 def legacy_flow(steps, key):
@@ -98,9 +98,19 @@ class Routes(unittest.TestCase):
                 with self.subTest(projects=projects), self.assertRaisesRegex(CommandError, '项目关联'):
                     check_projects(before, rows, saved)
         missing = dict(id='engineering')
-        for first, rows, saved in ((missing, [empty], empty), (empty, [], empty), (empty, [empty], missing)):
+        for first, rows, saved in ((missing, [empty], empty), (empty, [], empty),
+                                   (empty, [empty], missing), (empty, [empty], None)):
             with self.assertRaisesRegex(CommandError, '项目关联'):
                 check_projects(first, rows, saved)
+
+    def test_intermediate_list_drift_even_while_resolving_general(self):
+        before = dict(id='engineering', name='工程审查与交付', project_ids=['a', 'b'])
+        for key in ('kit-engineering', 'kit-general'):
+            def client(*args):
+                self.assertEqual(args, ('workflow', 'list'))
+                return [dict(before, project_ids=['a', 'b', 'c'])]
+            with self.subTest(key=key), self.assertRaisesRegex(CommandError, '项目关联'):
+                resolve_workflow(client, dict(key=key, name=key), project_baseline=before)
 
     def test_existing_delivery_never_replaces_an_unrelated_column(self):
         steps = workflow_config(agent_configs('codex'))['steps']
