@@ -5,11 +5,12 @@ from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declarations, identity,
                           load_state, render, require)
 from lib.cli import CommandError, select
-from lib.engineering_check import EngineeringCheck, engineering_tag
+from lib.config import concurrency_problem, maintainer_limit
+from lib.engineering_check import READ_ERRORS, EngineeringCheck, engineering_tag, runtime_problem
 from lib.local_project import local_plan, prepare
 from lib.maintenance_release import validate_flow
 from lib.project_display import checking, summary
-from lib.skills import resolve_skill, skill_receipts
+from lib.skills import resolve_skill
 from lib.workflow import last_description_line, step_settings, workflow_marker, workflow_version
 
 
@@ -30,7 +31,57 @@ def existing_row(p, flow, agents):
     return p['title'], flow['name'], lead, '自定义', '仅展示'
 
 
-def maintenance_row(client, p, flow, agents, roles, templates, definition, daemon, skill_id):
+def operation_package(checks):
+    """版本和绑定分别核对，版本不同也保留实际技能 ID。"""
+    try:
+        catalog = checks.inventory[2]
+        skill, receipt = resolve_skill(checks.client, catalog.values(), SKILL, {})
+        if not skill or not skill.get('id') or skill.get('workspace_id') != checks.client.workspace:
+            return None, '平台操作包缺失，请核对工作区发布记录'
+        expected = checks.versions[SKILL]
+        actual = receipt['version']
+        if type(actual) is not int:
+            reason = '平台操作包版本未知，请复查发布回执'
+        elif actual != expected:
+            reason = f'平台操作包版本不同（Kit v{expected}，Cloud v{actual}），请核对发布批次'
+        else:
+            reason = checks.package(SKILL, skill)
+        return skill['id'], reason
+    except READ_ERRORS:
+        return None, '无法核实平台操作包，请复查版本和发布回执'
+
+
+def general_problems(checks, agent, resources, key, package):
+    skill_id, problem = package
+    problems = [problem] if problem else []
+    attached = agent.get('skills') or []
+    single = key != 'general-task-executor'
+    if ((single and len(attached) != 1)
+            or not any(s.get('name') == SKILL and s.get('enabled') is True
+                       and (not skill_id or s.get('id') == skill_id) for s in attached)):
+        problems.append('操作包绑定异常，请核对技能身份和启用状态')
+    devices, runtimes, _ = checks.inventory
+    required = {r['resource_ref']['daemon_id'] for r in resources if r['resource_type'] == 'local_directory'}
+    runtime = runtime_problem(agent, runtimes, devices, '', required)
+    if not runtime and single and not any(
+            connection.daemon_id == runtimes[agent['runtime_id']]['daemon_id']
+            and agent['runtime_id'] in connection.runtime_ids for connection in checks.client.connections):
+        runtime = '执行机初始绑定与当前回执不符'
+    if runtime:
+        problems.append(runtime + '，请核对执行机回执')
+    if (agent.get('visibility') != 'private' or agent.get('permission_mode') != 'private'
+            or agent.get('invocation_targets')):
+        problems.append('权限异常，请核对私有范围和调用对象')
+    if single:
+        limit = maintainer_limit(checks.roles[key]) if key == MAINTAINER else 1
+        if issue := concurrency_problem(agent, limit):
+            problems.append(issue + '，请复核现场设置')
+    return problems
+
+
+def maintenance_row(client, p, flow, agents, checks, templates, definition, package):
+    roles = checks.roles
+    skill_id, _ = package
     pid = p['id']
     agent = agents.get(p.get('lead_id'))
     require(agent and p['lead_type'] == 'agent', '请在平台核对负责人')
@@ -38,20 +89,15 @@ def maintenance_row(client, p, flow, agents, roles, templates, definition, daemo
             and flow['name'] == definition['name']
             and step_settings(flow['steps']) == step_settings(definition['steps']), '维护流程有差异')
     key, version = agent_identity(agent)
+    if key not in (MAINTAINER, f'{OPERATOR}-{pid}', 'general-task-executor'):
+        return p['title'], flow['name'], agent['name'], '其他负责人', '仅展示'
+    resources = client('project', 'resource', 'list', pid)
+    problems = general_problems(checks, agent, resources, key, package)
+    require(not problems, '；'.join(problems))
     if key == 'general-task-executor':
         from lib.routes import executor
-        resources = client('project', 'resource', 'list', pid)
         executor(client, p, agent, resources, 'daily' if resources else 'news')
-        require(skill_id and any(s['id'] == skill_id for s in agent['skills']), '平台操作包待更新')
         return p['title'], flow['name'], agent['name'], f'{key} v{version}', '一致'
-    if key != MAINTAINER and key != f'{OPERATOR}-{pid}':
-        return p['title'], flow['name'], agent['name'], '其他负责人', '仅展示'
-    require(skill_id and agent['runtime_id'] in client.runtime_candidates and agent['runtime_bound']
-            and agent['runtime_mode'] == 'local' and agent['visibility'] == agent['permission_mode'] == 'private'
-            and agent['max_concurrent_tasks'] == 1 and not agent.get('invocation_targets')
-            and len(agent['skills']) == 1 and agent['skills'][0]['enabled']
-            and agent['skills'][0]['id'] == skill_id, '执行机、权限或技能异常')
-    resources = client('project', 'resource', 'list', pid)
     if key == MAINTAINER:
         role = roles[key]
         shared = resolve_agent(client, list(agents.values()), key, role)
@@ -59,6 +105,7 @@ def maintenance_row(client, p, flow, agents, roles, templates, definition, daemo
         require(version == role['version'] and agent['name'] == role['name']
                 and role['workspace_skills'] == [SKILL] and not agent.get('custom_env_key_count')
                 and agent['instructions'] == role['instructions'], '共享角色有差异')
+        daemon = checks.inventory[1][agent['runtime_id']]['daemon_id']
         _, current, content = local_plan(client, p, resources, daemon)
         require(current == content, '本机入口待准备')
     else:
@@ -111,7 +158,7 @@ def projects(client, args, roles, engineering, versions):
     flows = scoped(client, client('workflow', 'list'))
     check_operators(items, agents, flows, load_state(client)['projects'])
     default = next((w for w in flows.values() if w['is_default']), None)
-    daemon, skill_id = None, None
+    package = None
     checks = EngineeringCheck(client, roles, engineering, versions)
     scope = chosen or list(items.values())
     print(f'正在核对 {len(scope)} 个项目的实际关联…', flush=True)
@@ -126,13 +173,9 @@ def projects(client, args, roles, engineering, versions):
                 actual = definition
                 if '[maintenance scope:' in flow['description']:
                     validate_flow(flow, definition)
-                if daemon is None:
-                    daemon = client('daemon', 'status')['daemon_id']
-                    client.load_runtimes()
-                    skill, receipt = resolve_skill(client, client('skill', 'list'), SKILL, skill_receipts(client)[1])
-                    if skill and skill['workspace_id'] == client.workspace and receipt['version'] == versions[SKILL]:
-                        skill_id = skill['id']
-                row = maintenance_row(client, p, flow, agents, roles, templates, actual, daemon, skill_id)
+                if package is None:
+                    package = operation_package(checks)
+                row = maintenance_row(client, p, flow, agents, checks, templates, actual, package)
             else:
                 tag = engineering_tag(flow, engineering)
                 if tag is None:

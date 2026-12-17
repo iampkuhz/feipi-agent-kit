@@ -132,7 +132,8 @@ def checked_sources(args):
 
 def _run(args):
     task = args.operation
-    now = int(time.time())
+    started = time.monotonic()
+    now = time.time()
     if task == 'preview':
         result = definition()
     elif task == 'evaluate':
@@ -142,7 +143,7 @@ def _run(args):
     elif task == 'advance':
         require(in_task_context() and args.checkpoint.is_file() and not args.checkpoint.is_symlink()
                 and not args.checkpoint.stat().st_mode & 0o077, '须由原任务提供私有检查点')
-        result = advance(Reader(), load_json(args.checkpoint), now, scope,
+        result = advance(Reader(), load_json(args.checkpoint), now, scope, started=started,
                          journal=args.checkpoint.with_suffix('.wait.json'), sources=checked_sources(args))
     elif task == 'deliver':
         require(in_task_context() and not args.request.is_symlink() and args.request.is_file()

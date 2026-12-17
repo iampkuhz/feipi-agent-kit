@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import subprocess
+import time
 from uuid import UUID
 
 from lib.bindings import require
@@ -92,7 +93,14 @@ def verify_sources(client, card, sources, workflow):
             + '、'.join(ref for ref in changed if ref in observed))
 
 
-def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=()):
+def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
+    if started is None:
+        started = time.monotonic()
+
+    def unexpired(deadline):
+        # 系统时钟前跳立即生效，回拨不能延长本轮凭证。保留起点的亚秒精度。
+        return max(now + (time.monotonic() - started), time.time()) < deadline
+
     record = checkpoint['record']
     tied = record['binding']
     pid, key, run = tied['project_id'], tied['id'], checkpoint['current_run']
@@ -146,6 +154,19 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
                'blocked': {'resume': ('todo', 'in_progress', 'in_review')}}
     require(target in allowed[card['status']].get(decision['reason'], ()),
             '没有可自动执行的状态变更，核实决定或门禁')
+    resuming = decision['reason'] == 'resume'
+    if resuming:
+        # 外部答复和定时事件由操作包 wait.py 独占消费，不能凭离线 event 另行恢复。
+        wait, event = record['wait'], record['event']
+        require(wait['kind'] == 'dependency' and not source, '答复和定时等待须从原登记入口恢复')
+        source = wait['source']
+        require(str(UUID(source)) == source and source != key and event.get('issue') == key
+                and event.get('run') == run, '恢复凭证不属于原卡或当前运行')
+        other = client('issue', 'get', source)
+        require(other['workspace_id'] == client.workspace and other['id'] == source
+                and other['project_id'] == pid and other['status'] == 'done'
+                and type(event.get('revision')) is int and event['revision'] == other['revision'],
+                '前置卡归属、交付或修订不符')
     if target == 'in_review' and decision.get('review_for') == 'checks':
         require(register, '须先确定唯一自动检查来源，其他检查沿原项目门禁')
     local = route == 'local' and card['status'] in ('in_progress', 'in_review')
@@ -190,7 +211,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             require(other['status'] == 'done' and event['revision'] == other['revision']
                     and event['expires'] == record['check_expires'] and event.get('evidence')
                     and event['evidence'] in record['checks'], '前置尚未验收或已变化')
-    if register and journal:
+    if register:
+        require(journal, '须提供私有登记文件以查回换列和唤醒')
         verify_sources(client, card, sources, version)
         journal = Path(journal)
         if journal.exists():
@@ -200,13 +222,20 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             require(prior['state'] == 'registered' and prior['issue'] == key and prior['marker'] != marker
                     and any(w['id'] == prior['wakeup'] and w['enabled'] is False for w in wakes),
                     '已有等待意图，先核对登记和 Run，不重复写入')
-        save_intent(journal, dict(issue=key, owner=lead, source=source, stage='in_review',
-                                  expires=expires, marker=marker, state='prepared'))
+        intent = dict(issue=key, owner=lead, source=source, stage='in_review', run=run,
+                      expires=expires, marker=marker, state='prepared')
+        save_intent(journal, intent)
     require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
             and read() == card, '写入前发生漂移')
-    if consuming:
-        require(client('issue', 'get', source) == other, '写入前检查来源变化')
     verify_sources(client, card, sources, version)
+    if consuming or resuming:
+        require(client('issue', 'get', source) == other, '写入前检查来源变化')
+    if consuming or resuming or register:
+        deadline_epoch = wait['expires'] if resuming else record['check_expires']
+        if not unexpired(deadline_epoch):
+            if register:
+                save_intent(journal, dict(intent, state='expired_before_status'))
+            raise CommandError('写入前凭证已过期，未提交换列')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):
@@ -218,9 +247,14 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     if (local or retain) and target == 'in_review':
         save_intent(path, dict(run=run, binding=result['binding'], artifact=review_key(record)))
     if register:
+        intent.update(binding=result['binding'])
+        save_intent(journal, intent)
         verify_sources(client, after, sources, version)
         require(sole_run() and wakeups() == wakes and scope(client, pid) == (lead, version)
                 and binding(read(), lead) == result['binding'], '登记前阶段或接手者变化')
+        if not unexpired(expires):
+            save_intent(journal, dict(intent, state='expired_before_wakeup'))
+            raise CommandError('已确认换列至 in_review，凭证过期未创建唤醒。查回原卡和登记记录，禁止重发')
         try:
             write(client, 'wakeup', 'create', key, '--agent-id', lead, '--mode', WAKE['checks']['mode'],
                   '--until-issue', source, '--until-issue-state', WAKE['checks']['until'], '--expires-at', deadline,
@@ -231,6 +265,5 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         require(len(matches) == 1 and matches[0]['agent_id'] == lead and matches[0]['mode'] == 'once',
                 '未核实唯一原生唤醒，查回原登记，禁止重复创建')
         result.update(wakeup=matches[0]['id'], binding=binding(read(), lead))
-        if journal:
-            save_intent(journal, dict(issue=key, marker=marker, state='registered', wakeup=result['wakeup']))
+        save_intent(journal, dict(intent, state='registered', wakeup=result['wakeup']))
     return result

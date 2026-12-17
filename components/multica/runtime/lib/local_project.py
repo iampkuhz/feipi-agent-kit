@@ -50,18 +50,22 @@ def prepare(client, project, resources, daemon):
         print('已取消。')
         return
     pid = project['id']
-    latest = local_plan(client, client('project', 'get', pid),
-                        client('project', 'resource', 'list', pid), client('daemon', 'status')['daemon_id'])
-    if latest != (path, current, content):
-        raise CommandError('确认后本机绑定或入口发生变化，取消安装')
-    with TemporaryDirectory(dir=path.parent) as folder:
-        staged = Path(folder) / path.name
-        staged.write_text(content, encoding='utf-8')
-        os.chmod(staged, 0o700)
-        if current is None:
-            os.link(staged, path)
-        else:
-            staged.replace(path)
-    if path.read_text(encoding='utf-8') != content:
-        raise CommandError('项目入口读回失败')
+    repo = path.parent / 'repo'
+    with project_run.write_domain(repo) as check:
+        latest = local_plan(client, client('project', 'get', pid),
+                            client('project', 'resource', 'list', pid), client('daemon', 'status')['daemon_id'])
+        if latest != (path, current, content):
+            raise CommandError('确认后本机绑定或入口发生变化，取消安装')
+        check()
+        project_run.check_previous(repo)
+        with TemporaryDirectory(dir=path.parent) as folder:
+            staged = Path(folder) / path.name
+            staged.write_text(content, encoding='utf-8')
+            os.chmod(staged, 0o700)
+            if current is None:
+                os.link(staged, path)
+            else:
+                staged.replace(path)
+        if path.read_text(encoding='utf-8') != content:
+            raise CommandError('项目入口读回失败')
     print('已核对本机入口。请在 Multica 项目页面选择负责人和工作流。')

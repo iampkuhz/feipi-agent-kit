@@ -146,7 +146,7 @@ def resume(record, version):
     origin = wait.get('stage')
     if (origin not in ('todo', 'in_progress', 'in_review') or wait.get('kind') not in
             ('dependency', 'once', 'reply') or wait.get('owner') != record['binding']['owner']
-            or wait.get('version') != version or wait.get('entries') != 1
+            or wait.get('version') != version or type(wait.get('entries')) is not int or wait['entries'] != 1
             or not all(wait.get(k) for k in ('missing', 'evidence', 'condition', 'source', 'on_expiry'))):
         return outcome('invalid_wait')
     if (not event or any(event.get(k) != wait[k] for k in ('source', 'version', 'condition', 'kind'))

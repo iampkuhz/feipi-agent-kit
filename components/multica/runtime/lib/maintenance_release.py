@@ -6,7 +6,7 @@ from uuid import UUID
 
 from lib.agents import agent_identity
 from lib.bindings import MAINTAINER, SKILL, declarations, require
-from lib.config import CONFIG, load_json
+from lib.config import CONFIG, concurrency_problem, load_json, maintainer_limit
 from lib.maintenance_recovery import WATCH, fingerprint
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_marker
 
@@ -108,12 +108,14 @@ def lead_for(client, project, agents, resources, runtimes):
         from lib.routes import operator
         operator(client, project, a, resources)
         return a
+    problem = concurrency_problem(a, maintainer_limit())
+    require(not problem, problem + '，请先复核现场设置')
     require(version and key in (MAINTAINER, f'{MAINTAINER}-{pid}')
             and a['visibility'] == a['permission_mode'] == 'private'
-            and a['max_concurrent_tasks'] == 1 and not a.get('invocation_targets')
+            and not a.get('invocation_targets')
             and a['runtime_mode'] == 'local' and a['runtime_bound']
             and len(a['skills']) == 1 and a['skills'][0]['name'] == SKILL
-            and a['skills'][0]['enabled'] is True, '维护员身份、权限、并发、技能或运行时异常')
+            and a['skills'][0]['enabled'] is True, '维护员身份、权限、技能或运行时异常')
     runtime = runtimes[a['runtime_id']]
     require(runtime['provider'] == 'codex' and runtime['status'] == 'online'
             and len(resources) == 1 and resources[0]['resource_type'] == 'local_directory'

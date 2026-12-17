@@ -4,11 +4,14 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import test_maintenance as fixtures
 from lib.cli import CommandError
+from lib.maintenance import _run
 from lib.maintenance_checks import advance
 from lib.maintenance_delivery import DefinitionWriter, deliver
 from lib.maintenance_recovery import binding, fingerprint
@@ -113,6 +116,8 @@ class Delivery(unittest.TestCase):
 
 class CheckEvent(unittest.TestCase):
     def setUp(self):
+        self.clock = self.enterContext(patch('lib.maintenance_checks.time', wraps=time))
+        self.clock.time.return_value = 60
         self.fx = fixtures.Recovery()
         self.fx.setUp()
         self.card = self.fx.card
@@ -182,6 +187,38 @@ class CheckEvent(unittest.TestCase):
         return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal,
                        sources=self.fx.sources)
 
+    def test_recovery_rechecks_dependency_and_cannot_consume_twice(self):
+        self.fx.step('blocked')
+        self.record.pop('check_source')
+        self.other.update(status='done', revision=8)
+        wait = dict(stage='in_progress', owner=self.fx.lead, entries=1, version='v3', source=self.source,
+                    kind='dependency', expires=80, on_expiry='diagnose', condition='done',
+                    missing='report', evidence='receipt')
+        event = dict(source=self.source, version='v3', issue=self.card['id'], run=self.fx.run['id'],
+                     revision=8, kind='dependency', condition='done', delivered=True, evidence='receipt',
+                     state='done', current=True, cancelled=False)
+        self.record.update(wait=wait, event=event)
+        for key, value in [('status', 'cancelled'), ('status', 'in_review'), ('revision', 9),
+                           ('project_id', fixtures.uid())]:
+            with patch.dict(self.other, {key: value}), self.assertRaises(CommandError):
+                self.invoke()
+        for change in (dict(run=fixtures.uid()), dict(issue=fixtures.uid()), dict(timeout=True)):
+            with patch.dict(event, change), self.assertRaises(CommandError):
+                self.invoke()
+        for kind in ('once', 'reply'):
+            with patch.dict(event, kind=kind), patch.dict(wait, kind=kind), self.assertRaises(CommandError):
+                self.invoke()
+        for change in (dict(owner=fixtures.uid()), dict(entries=True), dict(entries=2)):
+            with patch.dict(wait, change), self.assertRaises(CommandError):
+                self.invoke()
+        with patch('lib.maintenance_checks.time.monotonic', side_effect=[0, 20]), self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.invoke()['target'], 'in_progress')
+        with self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(len(self.writes), 1)
+
     def test_source_drift_and_agent_impersonation_stop_before_write(self):
         for change in (dict(author_type='agent'), dict(author_id=fixtures.uid()), dict(revision=2),
                        dict(content='修订'), dict(issue_id=fixtures.uid()), dict(content_truncated=True)):
@@ -215,6 +252,10 @@ class CheckEvent(unittest.TestCase):
                                       expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))
         with patch.dict(self.other, status='cancelled'), self.assertRaises(CommandError):
             self.invoke()
+        with patch.object(self.clock, 'time', return_value=120), self.assertRaisesRegex(CommandError, '过期'):
+            self.invoke()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 2)
         self.assertEqual(self.invoke()['binding']['status'], 'done')
         self.assertEqual(len(self.writes), 3)
 
@@ -252,6 +293,36 @@ class CheckEvent(unittest.TestCase):
         next_step = self.invoke()
         self.record.update(binding=next_step['binding'], review_for='local')
         self.assertEqual(self.invoke()['binding']['status'], 'done')
+
+    def test_command_keeps_fractional_start_when_wall_clock_rolls_back(self):
+        args = SimpleNamespace(operation='advance', checkpoint=self.journal.with_name('checkpoint.json'),
+                               sources=self.journal.with_name('sources.json'))
+        for path, data in [(args.checkpoint, self.checkpoint), (args.sources, self.fx.sources)]:
+            path.write_text(json.dumps(data))
+            path.chmod(0o600)
+        self.clock.time.side_effect = [119.875, 115]
+        self.clock.monotonic.side_effect = [10, 10.125]
+        with patch('lib.maintenance.time', self.clock), patch('lib.maintenance.Reader', return_value=self), \
+                patch('lib.maintenance.scope', return_value=(self.fx.lead, 'v2')), \
+                patch('lib.maintenance.advance', side_effect=lambda *a, **kw: advance(*a, write=self.write, **kw)), \
+                self.assertRaisesRegex(CommandError, '未提交换列'):
+            _run(args)
+        self.assertFalse(self.writes)
+        self.assertEqual(json.loads(args.checkpoint.with_suffix('.wait.json').read_text())['state'],
+                         'expired_before_status')
+
+    def test_expired_after_status_keeps_receipt_without_wakeup_or_replay(self):
+        self.clock.time.side_effect = lambda: 120 if self.card['status'] == 'in_review' else 60
+        with self.assertRaisesRegex(CommandError, '未创建唤醒'):
+            self.invoke()
+        receipt = json.loads(self.journal.read_text())
+        self.assertEqual(receipt['state'], 'expired_before_wakeup')
+        self.assertEqual(receipt['binding'], binding(self.card, self.fx.lead))
+        self.assertEqual(receipt['run'], self.fx.run['id'])
+        with self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(self.writes, [('status', self.card['id'], 'in_review', '--no-start')])
+        self.assertEqual(self.wakes, [])
 
     def test_wait_intent_survives_registration_failure(self):
         with TemporaryDirectory() as directory:

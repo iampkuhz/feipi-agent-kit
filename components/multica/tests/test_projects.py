@@ -15,7 +15,9 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.bindings import MAINTAINER, SKILL, declarations
 from lib.cli import CommandError
-from lib.config import agent_configs
+from lib.config import agent_configs, maintainer_limit
+from lib.agents import apply_agents, prepare_agents
+from lib.plan import Change, inspect_workspace
 from lib import project_run
 from lib.projects import projects
 from lib.maintenance_release import definition, pinned
@@ -28,7 +30,10 @@ from retire import no_references, recent_proof, record
 class Workspace:
     workspace = 'ws'
     server = 'https://example.test'
-    runtime_candidates = {'r'}
+    connections = [SimpleNamespace(daemon_id='d', runtime_ids={'r'})]
+
+    def use_connection(self, connection):
+        pass
 
     def __init__(self, home, role):
         _, flow = declarations()
@@ -54,13 +59,14 @@ class Workspace:
             self.resources[key] = [dict(project_id=key, workspace_id='ws', resource_type='local_directory',
                                         resource_ref=dict(local_path=str(repo), daemon_id='d', execution_mode='in_place'))]
 
-    def load_runtimes(self):
-        pass
-
     def __call__(self, *cmd):
         # 未列出的请求（尤其是写操作）一律使测试失败。
         commands = {('project', 'list'): list(self.projects.values()), ('agent', 'list'): [self.agent, *getattr(self, 'extra', [])],
-                    ('workflow', 'list'): [self.flow], ('daemon', 'status'): dict(daemon_id='d'),
+                    ('workflow', 'list'): [self.flow], ('daemon', 'status'): dict(
+                        daemon_id='d', status='running', server_url=self.server,
+                        workspaces=[dict(id='ws', runtimes=['r'])]),
+                    ('runtime', 'list'): [dict(id='r', workspace_id='ws', status='online', provider='codex',
+                                               runtime_mode='local', daemon_id='d')],
                     ('skill', 'list'): []}
         for pid in self.projects:
             commands['project', 'resource', 'list', pid] = self.resources[pid]
@@ -78,7 +84,8 @@ class ProjectTests(unittest.TestCase):
         self.client = Workspace(self.home, self.roles[MAINTAINER])
         self.repo = self.home / '.local/share/multica/projects/alpha/repo'
         self.entry = self.repo.parent / 'project-run'
-        self.enterContext(patch('lib.projects.resolve_skill', return_value=(
+        self.enterContext(patch('lib.projects.EngineeringCheck.package', return_value=''))
+        self.resolve = self.enterContext(patch('lib.projects.resolve_skill', return_value=(
             dict(workspace_id='ws', id='s'), {'version': 1})))
 
     def execute(self, *names, prepare=False, confirm='yes'):
@@ -114,11 +121,103 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.execute('alpha', prepare=True)
 
+    def test_prepare_excludes_writers_and_stale_runtime_cannot_replace_binding(self):
+        with project_run.write_domain(self.repo), self.assertRaisesRegex(ValueError, '写入中'):
+            self.execute('alpha', prepare=True)
+        self.assertFalse(self.entry.exists())
+        self.execute('alpha', prepare=True)
+        with patch.object(self.client.connections[0], 'runtime_ids', {'prior'}):
+            self.assertIn('初始绑定', self.execute('alpha')[1])
+        self.assertEqual(self.execute('alpha')[0], 0)
+
     def test_unmanaged_and_manual_connections_are_observed(self):
         self.client.agent['description'] = '外部角色'
         self.assertIn('2 个仅展示', self.execute()[1])
         self.client.flow.update(is_default=True, description='', steps=[])
         self.assertIn('2 个手动指派', self.execute()[1])
+
+    def test_concurrency_contract_from_plan_through_readback(self):
+        self.assertEqual(maintainer_limit({}), 1)
+        self.assertEqual(maintainer_limit(dict(max_concurrent_tasks=None)), 1)
+        for invalid in (True, 2, 0, '1'):
+            with self.assertRaises(CommandError):
+                maintainer_limit(dict(max_concurrent_tasks=invalid))
+        agent = self.client.agent
+        roles = {MAINTAINER: self.roles[MAINTAINER]}
+        targets = {MAINTAINER: 'r'}
+        agent['max_concurrent_tasks'] = 2
+
+        def read(*cmd):
+            return {('skill', 'list'): [], ('squad', 'list'): [],
+                    ('agent', 'list', '--include-archived'): [agent]}[cmd]
+
+        read.workspace = self.client.workspace
+        with patch('lib.plan.resolve_skill', return_value=(None, None)), \
+                patch('lib.plan.resolve_squad', return_value=None):
+            planned = inspect_workspace(read, roles, {SKILL: 1}, {}, dict(key='squad', name='s', version=1), [])[1]
+        self.assertEqual(planned[MAINTAINER].action, '受阻')
+        with self.assertRaisesRegex(CommandError, '并发上限'):
+            prepare_agents(read, roles, planned, (), targets)
+        changes = {MAINTAINER: Change(MAINTAINER, '共享', 2, current=dict(agent, max_concurrent_tasks=1))}
+        with self.assertRaisesRegex(CommandError, '读回'):
+            apply_agents(read, roles, changes, (), {MAINTAINER: (read, [], None, None, [])}, {}, targets)
+
+    def test_agent_final_read_rejects_revocation_without_rewriting(self):
+        agent = self.client.agent
+        change = Change(MAINTAINER, '共享', 2, current=agent, selected=True, action='升级')
+        writes = []
+
+        def client(*cmd, **kwargs):
+            if cmd[:4] == ('agent', 'update', 'a', '--description'):
+                writes.append(cmd)
+                return
+            self.assertEqual(cmd, ('agent', 'list', '--include-archived'))
+            return [dict(agent, **fault)]
+
+        client.workspace = self.client.workspace
+        def apply():
+            return apply_agents(client, self.roles, {MAINTAINER: change}, (),
+                                {MAINTAINER: (client, [], None, None, [])}, {SKILL: 's'}, {MAINTAINER: 'r'})
+
+        fault = {}
+        with redirect_stdout(StringIO()):
+            self.assertEqual(apply(), {MAINTAINER: 'a'})
+        for fault in [dict(enabled=False), dict(status='disabled'), dict(runtime_bound=False),
+                      dict(skills=[]), dict(skills=None), dict(skills=agent['skills'] * 2),
+                      dict(skills=[dict(id='s')]), dict(skills=[dict(id='s', enabled=False)]),
+                      dict(skills=[dict(id='other', enabled=True)])]:
+            writes.clear()
+            with self.subTest(fault=fault), redirect_stdout(StringIO()) as output:
+                with self.assertRaisesRegex(CommandError, '读回'):
+                    apply()
+                self.assertEqual(len(writes), 1)
+                self.assertEqual(output.getvalue(), '')
+
+    def test_general_reports_independent_failures(self):
+        self.execute('alpha', prepare=True)
+        agent = self.client.agent
+        self.resolve.return_value = dict(id='s', workspace_id='ws'), {'version': 2}
+        code, text = self.execute('alpha')
+        self.assertEqual(code, 1)
+        self.assertIn('Kit v1，Cloud v2', text)
+        for reason in ('执行机未绑定', '权限异常', '操作包绑定异常', '并发上限'):
+            self.assertNotIn(reason, text)
+        self.resolve.return_value = dict(id='s', workspace_id='ws'), {'version': 1}
+        faults = dict(runtime_bound=False, permission_mode=None, max_concurrent_tasks=2, skills=[])
+        for name, reason in zip(faults, ('执行机未绑定', '权限异常', '并发上限', '操作包绑定异常')):
+            with self.subTest(name=name), patch.dict(agent, {name: faults[name]}):
+                code, text = self.execute('alpha')
+                self.assertEqual(code, 1)
+                self.assertIn(reason, text)
+                self.assertNotIn('版本不同', text)
+        self.resolve.return_value = dict(id='s', workspace_id='ws'), {'version': 2}
+        agent.update(faults)
+        before = deepcopy(agent)
+        code, text = self.execute('alpha')
+        self.assertEqual(code, 1)
+        for reason in ('版本不同', '权限异常', '执行机未绑定', '并发上限', '操作包绑定异常'):
+            self.assertIn(reason, text)
+        self.assertEqual(agent, before)
 
     def test_role_and_route_drift(self):
         self.execute('alpha', prepare=True)
@@ -160,7 +259,7 @@ class ProjectTests(unittest.TestCase):
             os.environ['MULTICA_CLI_PATH'] = sys.executable
             output.return_value = '{}'
             self.assertEqual(project_run.query('issue', 'get', 'W-1'), {})
-            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json')
+            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json', watch=None)
             output.side_effect = ValueError('private')
             with self.assertRaisesRegex(ValueError, 'issue runs 查询失败'):
                 project_run.query('issue', 'runs', 'i')
@@ -181,12 +280,13 @@ class ProjectTests(unittest.TestCase):
         env = dict(MULTICA_WORKSPACE_ID='ws', MULTICA_AGENT_ID='a', MULTICA_TASK_ID='t',
                    MULTICA_SERVER_URL=self.client.server, MULTICA_TOKEN='mat_fixture')
         self.enterContext(patch.dict(os.environ, env))
-        card = dict(id='i', project_id='alpha', workspace_id='ws', assignee_type='agent', assignee_id='a')
+        os.environ.pop('MULTICA_TASK_ENV_FILE', None)
+        card = dict(id='i', status='in_progress', project_id='alpha', workspace_id='ws', assignee_type='agent', assignee_id='a')
         run = dict(id='t', workspace_id='ws', issue_id='i', agent_id='a', status='running')
         results = {('issue', 'get', 'W-1'): card, ('issue', 'runs', 'i', '--active'): [run],
                    ('project', 'get', 'alpha'): self.client.projects['alpha'],
                    ('project', 'resource', 'list', 'alpha'): self.client.resources['alpha']}
-        self.enterContext(patch('lib.project_run.query', side_effect=lambda *args: results[args]))
+        self.enterContext(patch('lib.project_run.query', side_effect=lambda *args, watch=None: results[args]))
         binding = json.loads(self.entry.read_text().splitlines()[0].split(' v1 ')[1])
         return lambda: project_run.context(binding, 'W-1', self.repo), card, run
 
@@ -202,7 +302,7 @@ class ProjectTests(unittest.TestCase):
             path.write_text('{"active":false}')
             with self.assertRaises(ValueError):
                 load()
-        for obj, field in ((card, 'project_id'), (run, 'id'), (run, 'agent_id'), (card, 'assignee_id'),
+        for obj, field in ((card, 'status'), (card, 'project_id'), (run, 'id'), (run, 'agent_id'), (card, 'assignee_id'),
                            (self.client.projects['alpha'], 'lead_id'), (run, 'status')):
             with self.subTest(field=field), patch.dict(obj, {field: 'other'}), self.assertRaises(ValueError):
                 load()
@@ -313,7 +413,10 @@ class ProjectTests(unittest.TestCase):
         path = self.home / 'turn.json'
         path.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='t', MULTICA_TOKEN='mat_turn'))))
         path.chmod(0o600)
-        with patch.dict(os.environ, MULTICA_TASK_ENV_FILE=str(path), MULTICA_TASK_ID='previous'),                 patch.object(project_run, 'BINDING', binding), patch.object(project_run, '__file__', str(self.entry)),                 patch('pathlib.Path.cwd', return_value=self.repo), patch('os.execvpe') as spawn,                 patch('os.umask'), patch.object(sys, 'argv', ['project-run', 'W-1', 'true']):
+        with (patch.dict(os.environ, MULTICA_TASK_ENV_FILE=str(path), MULTICA_TASK_ID='previous'),
+              patch.object(project_run, 'BINDING', binding), patch.object(project_run, '__file__', str(self.entry)),
+              patch('pathlib.Path.cwd', return_value=self.repo), patch.object(project_run, 'supervise') as spawn,
+              patch('os.umask'), patch.object(sys, 'argv', ['project-run', 'W-1', 'true'])):
             project_run.main()
             env = spawn.call_args.args[2]
             self.assertEqual(env['MULTICA_TASK_ID'], 't')
