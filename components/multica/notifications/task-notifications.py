@@ -420,21 +420,28 @@ def same_source_scope(config, key, record):
             and record.get('chat_id') == config['telegram_chat_id'])
 
 
-def release_tokens(text):
-    # Markdown 的下划线强调符是分隔符。保留标识符内部的下划线，避免拼出候选。
-    text = re.sub(r'(?<!\w)_+|_+(?!\w)', ' ', text, flags=re.ASCII)
-    commits = re.findall(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)', text, re.ASCII)
-    tags = re.findall(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)',
-                      text, re.ASCII)
-    return set(commits), set(tags)
+def release_tokens(first, following):
+    # 用等长空格替换下划线强调符，保留内部下划线及首屏边界。
+    text = re.sub(r'(?<!\w)_+|_+(?!\w)', lambda m: ' ' * len(m[0]), first + following, flags=re.ASCII)
+
+    def tokens(pattern):
+        return {m[0] for m in re.finditer(pattern, text, re.ASCII) if m.start() < len(first)}
+
+    commits = tokens(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)')
+    tags = tokens(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)')
+    return commits, tags
 
 
-def checked_refs(first):
-    commits, tags = release_tokens(first)
-    # 局部强调、代码、链接文字或字符实体可能将另一个标识分隔成多个片段。
-    plain = re.sub(r'<!--.*?-->|</?[A-Za-z][^<>]*>|\]\([^()\n]*\)', '', unescape(first), flags=re.S)
-    plain = re.sub(r'[*_`~\\\[\]\u200b-\u200f\ufeff]', '', plain)
-    other_commits, other_tags = release_tokens(plain)
+def inline_text(text):
+    # 仅剥离具有标签名边界的 HTML，保留尖括号内的普通文本供冲突检查。
+    plain = re.sub(r'<!--.*?-->|</?[A-Za-z][A-Za-z0-9-]*(?:\s+[^<>]*)?/?>|\]\([^()\n]*\)',
+                   '', unescape(text), flags=re.S)
+    return re.sub(r'[*_`~\\\[\]\u200b-\u200f\ufeff]', '', plain)
+
+
+def checked_refs(first, following=''):
+    commits, tags = release_tokens(first, following)
+    other_commits, other_tags = release_tokens(inline_text(first), inline_text(following))
     if other_commits - commits or other_tags - tags:
         return set(), set()
     return commits, tags
@@ -447,10 +454,9 @@ def release_refs(card):
     refs = checked_refs(first)
     # 2000 字符不是词界。比较跨界标识，不能把 v1.2.30 截成 v1.2.3，
     # 也不能用首屏外的字符补齐一个 SHA。
-    if len(text) > len(first):
-        adjacent = re.match(r'[\w.+*~`&;#\\-]{2,}', text[FIRST_SCREEN-1:FIRST_SCREEN+256], re.ASCII)
-        if adjacent and checked_refs(first[:-1] + adjacent[0]) != refs:
-            return set(), set()
+    following = text[FIRST_SCREEN:FIRST_SCREEN + 256]
+    if following and checked_refs(first, following) != refs:
+        return set(), set()
     return refs
 
 

@@ -122,6 +122,19 @@ class Deployment(unittest.TestCase):
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(verify.Unverified):
                 self.preview()
 
+    def check_angle_conflicts_and_offscreen_identifiers(self):
+        tag = self.release['tag']
+        other = 'fe22' * 10
+        for extra in ('v**2.4.91**', other[:8] + '**' + other[8:] + '**'):
+            for angled in ('<' + extra + '>', '&lt;' + extra + '&gt;'):
+                with self.subTest(angled=angled), patch.dict(self.card, description=tag + ' ' + SHA + ' 当前 ' + angled):
+                    with self.assertRaises(verify.Unverified):
+                        self.preview()
+        edge = tag.ljust(1959) + SHA + '.'
+        for outside in (other, 'v2.4.91'):
+            with self.subTest(outside=outside), patch.dict(self.card, description=edge + outside):
+                self.assertEqual(self.preview()['count'], 1)
+
     def test_native_merged_pr_can_locate_but_cannot_authorize_promotion(self):
         self.dispatch()
         self.responses[REF.replace('v1.0', 'v1.2.30')] = dict(ref='refs/tags/v1.2.30', object=dict(type='commit', sha=SHA))
@@ -141,6 +154,7 @@ class Deployment(unittest.TestCase):
 
         self.read = read
         self.assertEqual(self.preview()['count'], 1)
+        self.check_angle_conflicts_and_offscreen_identifiers()
         competing = dict(self.run, id=48, event='push', path='.github/workflows/publish.yml')
         with patch.dict(self.responses[LIST], workflow_runs=[competing]), self.assertRaisesRegex(verify.Unverified, '唯一'):
             self.preview()
@@ -218,6 +232,7 @@ class Deployment(unittest.TestCase):
         for event in ('push', 'workflow_dispatch'):
             if event == 'workflow_dispatch':
                 self.dispatch()
+            self.check_angle_conflicts_and_offscreen_identifiers()
             tag = self.release['tag']
             edge = SHA.ljust(2000 - len(tag)) + tag
             for description in (edge + '1', edge + '-rc.1', edge + '.3', edge + '**1**',
