@@ -27,6 +27,8 @@ def local_plan(client, project, resources, daemon):
     original = prefix + json.dumps(binding, sort_keys=True)
     launch = project_run.launch_id(repo, resources[0])
     if launch:
+        # v1 交付工具不核对实际 Run 目录，不能让旧版接收隔离项目。
+        prefix = '# FeiPi project-run v2 '
         binding['launch'] = launch
     header = prefix + json.dumps(binding, sort_keys=True)
     source = Path(project_run.__file__).read_text(encoding='utf-8')

@@ -146,7 +146,7 @@ run_path({str(tool)!r})['deliver'](Path.cwd(), card, {base!r}, {head!r}, None, l
         with patch.dict(self.resource, id='replaced'), self.assertRaises(CommandError):
             local_gate(client, dict(card, revision=2), 'next', record)
         for work_dir in (str(self.repo), None):
-            with patch.dict(active, work_dir=work_dir), self.assertRaisesRegex(CommandError, '实际目录'):
+            with patch.dict(active, work_dir=work_dir), self.assertRaisesRegex(ValueError, '实际目录'):
                 local_gate(client, dict(card, revision=2), 'next', record)
 
     def test_each_original_ending_survives_two_injections(self):
