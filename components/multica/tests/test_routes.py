@@ -53,7 +53,6 @@ class Routes(unittest.TestCase):
         for key in ('started_2', 'engineering_merge_ready'):
             with self.subTest(key=key):
                 target = deepcopy(steps)
-                target[-2]['back_status_key'] = 'delivery'
                 current = legacy_flow(steps, key)
                 catalog = [dict(key=key, category='started', name='待合入')]
                 default = dict(id='default', is_default=True, steps=[dict(status_key=key)])
@@ -62,9 +61,12 @@ class Routes(unittest.TestCase):
                 self.assertEqual(client.writes, [('issue-status', 'update', key, '--name', 'Delivery')])
                 self.assertEqual(target[4]['status_key'], key)
                 self.assertEqual(target[3]['next_status_key'], key)
-                self.assertEqual(target[-2]['back_status_key'], key)
                 self.assertEqual(target[4]['back_status_key'], 'in_review')
                 resolve_statuses(client, deepcopy(steps), current)
+                fresh = deepcopy(steps)
+                fresh[-2]['back_status_key'] = 'delivery'
+                resolve_statuses(client, fresh)
+                self.assertEqual(fresh[-2]['back_status_key'], key)
                 self.assertEqual(len(client.writes), 1)
 
     def test_catalog_conflicts_stop_before_writes(self):
@@ -94,7 +96,10 @@ class Routes(unittest.TestCase):
             if key == 'unknown':
                 with self.assertRaises(CommandError):
                     resolve_statuses(client, deepcopy(steps), current)
-            for index, field, value in ((3, 'next_status_key', 'done'), (4, 'next_status_key', 'todo'),
+            for index, field, value in ((1, 'handler', current['steps'][2]['handler']),
+                                        (2, 'handler', current['steps'][1]['handler']),
+                                        (2, 'next_status_key', 'done'), (2, 'back_status_key', 'backlog'),
+                                        (3, 'next_status_key', 'done'), (4, 'next_status_key', 'todo'),
                                         (3, 'back_status_key', 'todo'), (4, 'back_status_key', 'todo'),
                                         (4, 'route_by_instructions', True), (3, 'handler', None),
                                         (4, 'handler', dict(type='agent', id='other')),

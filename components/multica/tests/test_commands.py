@@ -338,8 +338,16 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(self.state(), saved)
 
         initial.pop('fail_workflow')
-        initial['statuses'][0]['category'] = 'done'
         initial['expected_runtime'] = RUNTIME
+        for change in (dict(handler=workflow['steps'][1]['handler']), dict(next_status_key='done')):
+            with patch.dict(workflow['steps'][2], change):
+                self.save(initial)
+                result = self.apply('apply', stdin='\nall\ny\n', status=1)
+                self.assertIn('路由或接手人不符', result.stderr)
+                self.assertEqual(self.state()['writes'], [])
+                self.assertEqual(self.state()['agents'], initial['agents'])
+
+        initial['statuses'][0]['category'] = 'done'
         self.save(initial)
         result = self.apply('apply', stdin='\nall\ny\n', status=1)
         self.assertIn('类别冲突', result.stderr)

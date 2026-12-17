@@ -17,20 +17,21 @@ ROUTE_FIELDS = ('next_status_key', 'back_status_key')
 
 
 def check_delivery_route(current, steps, actual):
-    route = {s['status_key']: s for s in current['steps']}
-    if len(route) != len(current['steps']) or not {'in_progress', 'done'} <= route.keys():
-        raise CommandError('原工程 Workflow 缺少步骤或有重复步骤')
-    handlers = {s.get('status_key') or s['new_status']['key']: s.get('handler') for s in steps}
-    for key, role, target, back in (('in_review', 'in_review', actual, 'in_progress'),
-                                    (actual, 'delivery', 'done', 'in_review')):
-        saved = route.get(key, {})
-        handler = handlers.get(role) or {}
-        if (not handler.get('id') or saved.get('handler') != handler or saved.get('route_by_instructions')
-                or saved.get('next_status_key') != target or saved.get('back_status_key') != back):
-            raise CommandError('原工程 Workflow 的交付路由或接手人不符')
-    if any(s['status_key'] != 'in_review' and actual in (s.get(k) for k in ROUTE_FIELDS)
-           for s in current['steps']):
-        raise CommandError('原工程 Workflow 有其他步骤指向交付列')
+    # 旧工程声明和 v4 的四席路由一致。指令文本随版本变化，不用它判断归属。
+    def routes(items, aliases):
+        result = []
+        for step in items:
+            key = step.get('status_key') or step['new_status']['key']
+            handler = step.get('handler') or {}
+            kind = handler.get('type', 'none')
+            if step.get('route_by_instructions') or (kind == 'agent' and not handler.get('id')):
+                raise CommandError('无法核实工程 Workflow 的固定路由和接手人')
+            links = [aliases.get(step.get(k), step.get(k)) for k in ROUTE_FIELDS]
+            result.append((aliases.get(key, key), kind, handler.get('id'), *links))
+        return result
+
+    if routes(current['steps'], {}) != routes(steps, {'delivery': actual}):
+        raise CommandError('原工程 Workflow 的步骤、路由或接手人不符')
 
 
 def check_status_references(client, current, actual):
