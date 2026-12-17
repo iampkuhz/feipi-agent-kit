@@ -15,7 +15,7 @@ from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect
 from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
-from lib.workflow import apply_workflow, plan_statuses, resolve_workflow, workflow_steps
+from lib.workflow import apply_workflow, check_projects, plan_statuses, resolve_workflow, workflow_steps
 
 
 def apply_fields(client):
@@ -45,8 +45,9 @@ def apply_fields(client):
 
 def publish(client, roles, sources, versions, squad, workflow, *, sync=False, refresh=False):
     path, previous = skill_receipts(client)
+    workflow_rows = client('workflow', 'list')
     skills, agents, squads, workflows, receipts = inspect_workspace(
-        client, roles, versions, previous, squad, workflow)
+        client, roles, versions, previous, squad, workflow, workflow_rows)
     if refresh:
         from lib.skills import refresh_platform_skill
         refresh_platform_skill(client, skills, sources)
@@ -89,6 +90,13 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
     agent_ids = {key: change.current['id'] for key, change in agents.items()
                  if change.current and (change.selected or not change.current.get('archived_at'))}
+    engineering = workflows['kit-engineering']
+    general_selected = workflows['kit-general'].selected
+    if general_selected and engineering.action == '受阻':
+        raise CommandError(f'无法核实工程 Workflow，暂停发布 General：{engineering.reason}')
+    resume_general = general_selected and engineering.installed == engineering.version
+    if engineering.current and (engineering.selected or resume_general):
+        check_projects(engineering.current, workflow_rows)
     status_plans = {}
     for definition, change in chosen_flows:
         steps = workflow_steps(definition, agent_ids, planning=True)
@@ -142,6 +150,11 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         detail = f'{squad_change.name} · {squad_change.version_label()}'
         print(f'Squad  {action_line(squad_change.action, detail)}')
     for definition, workflow_change in chosen_flows:
+        # 工程更新已提交但回读失败时，重试会按版本跳过工程流程。
+        if resume_general and workflow_change.key == 'kit-general':
+            current = engineering.current
+            saved = client('workflow', 'get', current['id'])
+            check_projects(current, client('workflow', 'list'), saved)
         apply_workflow(client, agent_ids, definition, workflow_change.current,
                        status_plan=status_plans[workflow_change.key])
         detail = f'{workflow_change.name} · {workflow_change.version_label()}'

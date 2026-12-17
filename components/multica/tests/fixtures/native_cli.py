@@ -214,6 +214,8 @@ elif command == ('workflow', 'get'):
     response = state['workflows'][args[2]]
 elif command == ('workflow', 'list'):
     response = list(state['workflows'].values())
+    if 'first_projects' in state:
+        response = [dict(response[0], project_ids=state.pop('first_projects'))]
 elif command in (('workflow', 'create'), ('workflow', 'update')):
     if state.get('fail_workflow'):
         sys.exit(3)

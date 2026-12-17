@@ -64,7 +64,9 @@ def check_projects(current, flows, saved=None):
     listed = [flow for flow in flows if flow['id'] == current['id']]
     before = visible_projects(current)
     if (len(listed) != 1 or visible_projects(listed[0]) != before
-            or (saved is not None and visible_projects(saved) != before)):
+            or (saved is not None and (saved.get('id') != current['id']
+                                       or saved.get('workspace_id') != current.get('workspace_id')
+                                       or visible_projects(saved) != before))):
         raise CommandError('无法确认工程 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
 
 
@@ -171,8 +173,9 @@ def workflow_version(workflow):
     return int(marker[1]) if marker and lines[-1].startswith(WORKFLOW_KEY_PREFIX) else None
 
 
-def resolve_workflow(client, definition):
-    workflows = client('workflow', 'list')
+def resolve_workflow(client, definition, workflows=None):
+    if workflows is None:
+        workflows = client('workflow', 'list')
     marker = workflow_marker(definition)
     matches = [row for row in workflows if last_description_line(row) == marker]
     legacy_name = LEGACY_NAMES.get(definition['key'], '').casefold()

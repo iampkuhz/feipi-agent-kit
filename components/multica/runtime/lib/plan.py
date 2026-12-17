@@ -59,7 +59,7 @@ class Change:
         return previous
 
 
-def inspect_workspace(client, roles, versions, previous, squad, workflow):
+def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows):
     skill_rows = client('skill', 'list')
     skills, receipts = {}, {}
     for key, version in sorted(versions.items()):
@@ -95,9 +95,12 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow):
         change = Change(key, definition['name'], definition['version'])
         groups[label][key] = change
         try:
-            current = resolve(client, definition)
+            if label == 'Workflow':
+                current = resolve(client, definition, workflow_rows)
+            else:
+                current = resolve(client, definition)
             if key == 'kit-general' and any((f.get('description') or '').endswith(
-                    '[workbench workflow key: project-maintenance]') for f in client('workflow', 'list')):
+                    '[workbench workflow key: project-maintenance]') for f in workflow_rows):
                 change.block('原流程仍在工作区，须经 maintenance plan 和 release 分批切换')
                 continue
             managed = label == 'Workflow' or not current or bool(

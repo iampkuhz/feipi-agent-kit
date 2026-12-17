@@ -327,6 +327,11 @@ class MulticaCase(unittest.TestCase):
                 self.apply('apply', stdin='\n')
                 self.assertEqual(self.state(), saved)
 
+        self.save(dict(initial, first_projects=[PROJECT, '00000000-0000-4000-8002-000000000019']))
+        drift = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('项目关联', drift.stderr)
+        self.assertEqual(self.state()['writes'], [])
+
         self.save(dict(initial, projects_after_update=[]))
         result = self.apply('apply', stdin='\ny\n', status=1)
         self.assertIn('项目关联', result.stderr)
@@ -334,6 +339,15 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(set(self.state()['workflows']), {flow_id})
         self.assertEqual(self.state()['workflows'][flow_id]['project_ids'], [PROJECT])
         self.assertEqual(self.state()['agents'], initial['agents'])
+
+        interrupted = self.state()
+        retry = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('项目关联', retry.stderr)
+        self.assertEqual(self.state(), interrupted)
+        interrupted.pop('projects_after_update')
+        self.save(interrupted)
+        self.apply('apply', stdin='\ny\n')
+        self.assertEqual(self.state(), saved)
 
         initial['fail_workflow'] = True
         self.save(initial)
