@@ -182,6 +182,38 @@ class CheckEvent(unittest.TestCase):
         return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal,
                        sources=self.fx.sources)
 
+    def test_recovery_rechecks_dependency_and_cannot_consume_twice(self):
+        self.fx.step('blocked')
+        self.record.pop('check_source')
+        self.other.update(status='done', revision=8)
+        wait = dict(stage='in_progress', owner=self.fx.lead, entries=1, version='v3', source=self.source,
+                    kind='dependency', expires=80, on_expiry='diagnose', condition='done',
+                    missing='report', evidence='receipt')
+        event = dict(source=self.source, version='v3', issue=self.card['id'], run=self.fx.run['id'],
+                     revision=8, kind='dependency', condition='done', delivered=True, evidence='receipt',
+                     state='done', current=True, cancelled=False)
+        self.record.update(wait=wait, event=event)
+        for key, value in [('status', 'cancelled'), ('status', 'in_review'), ('revision', 9),
+                           ('project_id', fixtures.uid())]:
+            with patch.dict(self.other, {key: value}), self.assertRaises(CommandError):
+                self.invoke()
+        for change in (dict(run=fixtures.uid()), dict(issue=fixtures.uid()), dict(timeout=True)):
+            with patch.dict(event, change), self.assertRaises(CommandError):
+                self.invoke()
+        for kind in ('once', 'reply'):
+            with patch.dict(event, kind=kind), patch.dict(wait, kind=kind), self.assertRaises(CommandError):
+                self.invoke()
+        for change in (dict(owner=fixtures.uid()), dict(entries=True), dict(entries=2)):
+            with patch.dict(wait, change), self.assertRaises(CommandError):
+                self.invoke()
+        with patch('lib.maintenance_checks.time.monotonic', side_effect=[0, 20]), self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.invoke()['target'], 'in_progress')
+        with self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(len(self.writes), 1)
+
     def test_source_drift_and_agent_impersonation_stop_before_write(self):
         for change in (dict(author_type='agent'), dict(author_id=fixtures.uid()), dict(revision=2),
                        dict(content='修订'), dict(issue_id=fixtures.uid()), dict(content_truncated=True)):

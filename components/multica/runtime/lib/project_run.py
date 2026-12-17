@@ -1,11 +1,15 @@
 """Workbench 复制到项目私有目录。仅对通过核对的当前工单子进程设置环境。"""
+from contextlib import ExitStack, contextmanager, suppress
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
 
 
 BINDING = None  # 本机安装时写入无凭据的项目标识和来源摘要
@@ -92,12 +96,13 @@ def context(binding, issue, repo):
             '执行身份、服务或工作区不符')
     require(re.fullmatch(r'[a-zA-Z0-9_-]+', issue) and not issue.startswith('-'), '工单号无效')
     card = query('issue', 'get', issue)
+    require(card.get('status') in ('todo', 'in_progress', 'in_review', 'blocked'), '工单不在可执行阶段')
     require(card['workspace_id'] == ws and card['project_id'] == pid
             and card['assignee_type'] == 'agent' and card['assignee_id'] == agent,
             '工单归属或指派不符')
     runs = query('issue', 'runs', card['id'], '--active')
-    require(any(r['id'] == task and r['issue_id'] == card['id'] and r['workspace_id'] == ws
-                and r['agent_id'] == agent and r['status'] == 'running' for r in runs),
+    require(len(runs) == 1 and runs[0]['id'] == task and runs[0]['issue_id'] == card['id']
+            and runs[0]['workspace_id'] == ws and runs[0]['agent_id'] == agent and runs[0]['status'] == 'running',
             '当前执行不属于这张工单')
     project = query('project', 'get', pid)
     require(project['workspace_id'] == ws and project['id'] == pid and not project.get('archived_at')
@@ -118,6 +123,105 @@ def resource_repo(resource, workspace, pid, daemon):
     return Path(ref['local_path'])
 
 
+@contextmanager
+def write_domain(repo):
+    # 锁住目录对象，入口脚本原子替换或路径别名不会产生第二把锁。
+    paths = [repo.parent, repo, *(repo.parent / name for name in ('data', 'cache', 'tmp'))]
+    with ExitStack() as stack:
+        opened = {}
+        for path in paths:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise ValueError('项目写入中，请先核对原任务结果，禁止重复派发') from None
+            opened[path] = os.fstat(fd)
+
+        def check():
+            require(all(os.path.samestat(stat, path.lstat()) for path, stat in opened.items()), '项目目录已切换')
+
+        check()
+        yield check
+
+
+def check_previous(repo):
+    marker = repo.parent / '.project-run.pgid'
+    if marker.is_symlink() or marker.exists():
+        require(not marker.is_symlink() and marker.is_file() and marker.stat().st_uid == os.getuid()
+                and marker.stat().st_nlink == 1 and not marker.stat().st_mode & 0o077,
+                '项目进程记录异常')
+        saved = marker.read_text()
+        require(re.fullmatch('[1-9][0-9]{0,9}', saved) and 1 < int(saved) < 2**31,
+                '项目进程记录损坏，须核实残留进程')
+        require(not group_alive(int(saved)), '上次命令仍有残留进程，请核实后再执行')
+        marker.unlink()
+    return marker
+
+
+def group_alive(group):
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+# 父进程登记独立进程组后才放行。父进程意外退出时，未放行的子进程读到 EOF。
+START = """
+import os, sys
+fd = int(sys.argv[1])
+if os.read(fd, 1) != b'1':
+    sys.exit(1)
+os.close(fd)
+os.execvp(sys.argv[2], sys.argv[2:])
+"""
+
+
+def supervise(marker, command, env, task, issue, check):
+    with ExitStack() as stack:
+        read_fd, write_fd = os.pipe()
+        reader = stack.enter_context(os.fdopen(read_fd, 'rb'))
+        writer = stack.enter_context(os.fdopen(write_fd, 'wb', buffering=0))
+        child = subprocess.Popen([sys.executable, '-I', '-c', START, str(read_fd), *command],
+                                 start_new_session=True, pass_fds=(read_fd,), env=env)
+        try:
+            reader.close()
+            with marker.open('x') as record:
+                record.write(str(child.pid))
+            require(current_task() == task, '任务已切换')
+            check()
+            writer.write(b'1')
+            writer.close()
+            check_at = time.monotonic() + 15
+            while True:
+                try:
+                    code = child.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    check()
+                    require(current_task() == task, '任务已失效')
+                    if time.monotonic() >= check_at:
+                        require(context(BINDING, issue, Path.cwd())[2] == task, '运行归属已变化')
+                        check_at = time.monotonic() + 15
+        except BaseException:
+            # 只终止本次仍由我们持有的子进程组。绝不按磁盘旧记录发信号。
+            if child.poll() is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(child.pid, signal.SIGKILL)
+                child.wait()
+            raise
+        require(not group_alive(child.pid), '命令已退出但仍有残留进程，暂停后续写入')
+        check()
+        marker.unlink()
+        require(current_task() == task, '任务已失效')
+        return code if code >= 0 else 128 - code
+
+
+def interrupted(signum, frame):
+    raise SystemExit(128 + signum)
+
+
 def main():
     os.umask(0o077)
     require(BINDING and len(sys.argv) >= 2, '用法：python3 -I ../project-run 工单号 [命令 参数…]')
@@ -126,11 +230,21 @@ def main():
     require(script.resolve() == repo.parent / 'project-run' and not script.is_symlink()
             and script.stat().st_uid == os.getuid() and not script.stat().st_mode & 0o077,
             '请在已配置的项目根目录执行')
-    project, values, task = context(BINDING, sys.argv[1], repo)
     if len(sys.argv) == 2:
+        project, values, _ = context(BINDING, sys.argv[1], repo)
         print(project['title'], values['FEIPI_PROJECT_KEY'], 'main · 当前工单和目录已核对')
         print(project['description'])
         return
+    task = current_task()
+    with write_domain(repo) as check:
+        _, values, verified = context(BINDING, sys.argv[1], repo)
+        require(task == verified, '任务已切换')
+        check()
+        return supervise(check_previous(repo), sys.argv[2:], child_environment(values, task),
+                         task, sys.argv[1], check)
+
+
+def child_environment(values, task):
     clean = {k: v for k, v in os.environ.items() if not k.startswith('FEIPI_')}
     require(current_task() == task, '任务已切换')
     if clean.get('MULTICA_TASK_ENV_FILE'):
@@ -138,12 +252,14 @@ def main():
                      'MULTICA_AUTOPILOT_RUN_ID', 'MULTICA_AUTOPILOT_ID'):
             clean.pop(name, None)
     clean['MULTICA_TASK_ID'] = task
-    os.execvpe(sys.argv[2], sys.argv[2:], {**clean, **values})
+    return {**clean, **values}
 
 
 if __name__ == '__main__':
     try:
-        main()
+        for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+            signal.signal(sig, interrupted)
+        sys.exit(main())
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         message = str(error) if type(error) is ValueError else '请核查本机目录、CLI 和本轮任务'
-        sys.exit('项目环境校验失败，未执行命令。' + message)
+        sys.exit('项目命令未完成，请核实已发生的写入。' + message)

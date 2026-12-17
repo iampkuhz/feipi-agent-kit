@@ -5,7 +5,7 @@ import re
 from uuid import UUID
 
 from lib.cli import CommandError, select
-from lib.config import AGENT_FIELDS
+from lib.config import AGENT_FIELDS, MAINTAINER, concurrency_problem, maintainer_limit
 from lib.terminal import action_line
 
 SKILL_ROOTS = {'provider', 'universal', 'plugin'}
@@ -49,7 +49,7 @@ def recheck_agents(client, roles, changes):
     rows = client('agent', 'list', '--include-archived')
     for change in changes:
         current = resolve_agent(client, rows, change.key, roles[change.key])
-        fields = ('id', 'name', 'runtime_id', 'archived_at', 'updated_at', 'description')
+        fields = ('id', 'name', 'runtime_id', 'archived_at', 'updated_at', 'description', 'max_concurrent_tasks')
         if any((current or {}).get(field) != (change.current or {}).get(field) for field in fields):
             raise CommandError(f'Agent 在确认后发生变化，请重新运行 apply：{change.name}')
 
@@ -168,6 +168,10 @@ def prepare_agents(client, roles, changes, rebind, targets):
         desired = roles[key]
         target = targets[key]
         current = change.current
+        if key == MAINTAINER and current is not None:
+            problem = concurrency_problem(current, maintainer_limit(desired))
+            if problem:
+                raise CommandError(problem + '，保留现场设置')
         if not target:
             raise CommandError(f'Agent {change.name} 缺少 Runtime 绑定，请先选择切换 Runtime')
         runtime = target if key in rebind or current is None else None
@@ -247,6 +251,7 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             change = changes[key]
             if (row.get('workspace_id') != client.workspace or row.get('runtime_id') != targets[key]
                     or row.get('archived_at')
+                    or (key == MAINTAINER and concurrency_problem(row, maintainer_limit(roles[key])))
                     or (change.selected and agent_identity(row) != (key, change.version))):
                 raise CommandError(f'Agent 发布读回与计划不符：{change.name}')
     return applied

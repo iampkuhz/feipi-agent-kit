@@ -11,6 +11,7 @@ from lib import skills
 from lib.agents import agent_identity
 from lib.bindings import require
 from lib.cli import CommandError, select
+from lib.config import concurrency_problem
 from lib.device import check_flow, device_tag, engineering_steps
 from lib.maintenance_release import index
 from lib.workflow import last_description_line, workflow_marker
@@ -191,12 +192,8 @@ class EngineeringCheck:
                     or agent.get('invocation_targets') or agent.get('custom_env_key_count')):
             problems.append('设备角色权限有差异')
         limit = 1 if tag else role.get('max_concurrent_tasks')
-        actual = agent.get('max_concurrent_tasks')
-        if limit is not None:
-            if type(actual) is not int:
-                problems.append('无法核实并发上限')
-            elif actual != limit:
-                problems.append(f'并发上限现场覆盖（声明 {limit}，实际 {actual}）')
+        if limit is not None and (reason := concurrency_problem(agent, limit)):
+            problems.append(reason)
         return problems + self.skill_problems(agent, role['workspace_skills'], catalog)
 
     def row(self, project, flow, agents, tag):

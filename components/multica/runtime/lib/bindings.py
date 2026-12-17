@@ -5,13 +5,12 @@ import json
 from lib.agents import agent_identity, description_with_release
 from lib.cli import CommandError
 from lib.workflow import step_settings
-from lib.config import CONFIG, load_json
+from lib.config import CONFIG, MAINTAINER, concurrency_problem, load_json
 
 ROLES = CONFIG / 'project-roles'
 SKILL = 'feipi-multica-operations'
 LEGACY = 'feipi-multica-manage-tasks'
 OPERATOR = 'multica-operator'
-MAINTAINER = 'project-maintainer'
 
 
 def require(condition, message):
@@ -67,7 +66,7 @@ def identity(project, agent, resources, role):
     require(project['visibility'] == 'private' and project['lead_type'] == 'agent'
             and project['lead_id'] == agent['id'] and not project.get('archived_at'), '项目必须有独立的 Agent 负责人')
     require(not agent.get('archived_at') and agent['permission_mode'] == agent['visibility'] == 'private'
-            and agent['max_concurrent_tasks'] == 1 and agent['runtime_bound'] and agent['runtime_mode'] == 'local'
+            and not concurrency_problem(agent, 1) and agent['runtime_bound'] and agent['runtime_mode'] == 'local'
             and agent['custom_env_key_count'] and not agent.get('invocation_targets')
             and all(s.get('enabled') for s in agent['skills']), '维护员权限、并发、环境或运行时不符')
     require(len(resources) == 1 and resources[0]['resource_type'] == role['resource']

@@ -4,6 +4,7 @@ import re
 
 from lib.agents import agent_identity, resolve_agent
 from lib.cli import CommandError
+from lib.config import MAINTAINER, concurrency_problem, maintainer_limit
 from lib.skills import resolve_skill
 from lib.squads import resolve_squad, squad_identity
 from lib.terminal import action_line, table
@@ -80,6 +81,10 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow):
             current = resolve_agent(client, agent_rows, key, desired)
             role, version = agent_identity(current or {})
             change.assess(current, version, managed=role == key, archived=bool((current or {}).get('archived_at')))
+            if key == MAINTAINER and current is not None:
+                problem = concurrency_problem(current, maintainer_limit(desired))
+                if problem:
+                    change.block(problem + '，保留现场设置')
             missing = [name for name in desired['workspace_skills'] if skills[name].action == '受阻']
             if change.selectable and missing:
                 change.block(f'所需工作区 Skill 受阻：{", ".join(missing)}')
@@ -235,7 +240,8 @@ def choose_rebind(client, agents, *, sync=False):
     eligible = 0
     client.load_runtimes()
     for number, change in numbered_changes(agents):
-        if not change.current or (change.current.get('archived_at') and not change.selected):
+        if change.action == '受阻' or not change.current or (
+                change.current.get('archived_at') and not change.selected):
             continue
         if not change.selected and change.installed != change.version:
             continue

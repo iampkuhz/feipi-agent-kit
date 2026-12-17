@@ -6,6 +6,7 @@ from uuid import UUID
 
 from lib.cli import CommandError
 
+MAINTAINER = 'project-maintainer'
 CONFIG = Path(__file__).resolve().parents[1] / 'config'
 AGENT_FIELDS = {
     'name': str,
@@ -51,6 +52,27 @@ def load_skill_policy(path):
             'inherit_runtime_skills': policy['inherit_runtime_skills']}
 
 
+def maintainer_limit(role=None):
+    """旧声明未设置时仍限单席。不得仅编辑声明就扩大共享身份的写入范围。"""
+    if role is None:
+        role = load_json(CONFIG / 'agents' / MAINTAINER / 'agent.json')
+    limit = role.get('max_concurrent_tasks')
+    if limit is None:
+        return 1
+    if type(limit) is not int or limit != 1:
+        raise CommandError('共享维护员尚未验证跨设备写入隔离，须保留单席')
+    return limit
+
+
+def concurrency_problem(agent, limit):
+    actual = agent.get('max_concurrent_tasks')
+    if type(actual) is not int:
+        return '无法核实并发上限'
+    if actual != limit:
+        return f'并发上限现场覆盖（声明 {limit}，实际 {actual}）'
+    return ''
+
+
 def agent_configs(provider):
     roles = {}
     for path in sorted((CONFIG / 'agents').glob('*/agent.json')):
@@ -67,6 +89,8 @@ def agent_configs(provider):
         if data['provider'] != provider:
             continue
         role = path.parent.name
+        if role == MAINTAINER:
+            data['max_concurrent_tasks'] = maintainer_limit(data)
         instructions = path.with_name('instructions.md').read_text(encoding='utf-8').strip()
         if not instructions:
             raise CommandError(f'{role} 缺少角色指令')

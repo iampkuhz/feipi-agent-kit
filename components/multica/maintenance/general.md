@@ -92,6 +92,12 @@ advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查
 
 可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint" --sources "$sources"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
+### Blocked 的唯一恢复入口
+
+- **原线程回复和一次定时等待沿用[平台操作包](../../../skills/collaboration/feipi-multica-operations/references/engineering-waits.md)。** 按原登记使用 `wait.py resume` 复查原帖、成员答复或唤醒回执。离线判断不能作为第二条消费路径。
+- **原生依赖完成后重新核实成果。** 确有 Blocked 记录且从 `advance` 恢复时，`wait.kind` 为 `dependency`，`wait.source` 为同项目独立前置卡 UUID。除[恢复记录](../tests/test_maintenance.py)已有字段外，`event.issue`、`event.run`、`event.revision` 分别绑定原卡、当前唯一运行和已验前置卡修订。写前重查前置卡仍为 done 且未变化，过期只诊断。保留原阶段和责任人。短暂失败先查平台重试与副作用，查不到回执不能补发。
+- **按线程保存并复核。** [LangGraph 检查点](https://docs.langchain.com/oss/python/langgraph/persistence)支持同一线程的中断续接。这里复用原卡、版本及唯一运行，实际动作仍以平台回读为准。重放旧检查点、取消前置或在回查期间过期均不得换列。
+
 ## 只读对账
 
 ```sh

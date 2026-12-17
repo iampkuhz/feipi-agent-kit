@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 import subprocess
+import time
 from uuid import UUID
 
 from lib.bindings import require
@@ -93,6 +94,7 @@ def verify_sources(client, card, sources, workflow):
 
 
 def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=()):
+    started = time.monotonic()
     record = checkpoint['record']
     tied = record['binding']
     pid, key, run = tied['project_id'], tied['id'], checkpoint['current_run']
@@ -146,6 +148,19 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
                'blocked': {'resume': ('todo', 'in_progress', 'in_review')}}
     require(target in allowed[card['status']].get(decision['reason'], ()),
             '没有可自动执行的状态变更，核实决定或门禁')
+    resuming = decision['reason'] == 'resume'
+    if resuming:
+        # 外部答复和定时事件由操作包 wait.py 独占消费，不能凭离线 event 另行恢复。
+        wait, event = record['wait'], record['event']
+        require(wait['kind'] == 'dependency' and not source, '答复和定时等待须从原登记入口恢复')
+        source = wait['source']
+        require(str(UUID(source)) == source and source != key and event.get('issue') == key
+                and event.get('run') == run, '恢复凭证不属于原卡或当前运行')
+        other = client('issue', 'get', source)
+        require(other['workspace_id'] == client.workspace and other['id'] == source
+                and other['project_id'] == pid and other['status'] == 'done'
+                and type(event.get('revision')) is int and event['revision'] == other['revision'],
+                '前置卡归属、交付或修订不符')
     if target == 'in_review' and decision.get('review_for') == 'checks':
         require(register, '须先确定唯一自动检查来源，其他检查沿原项目门禁')
     local = route == 'local' and card['status'] in ('in_progress', 'in_review')
@@ -204,9 +219,12 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
                                   expires=expires, marker=marker, state='prepared'))
     require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
             and read() == card, '写入前发生漂移')
-    if consuming:
-        require(client('issue', 'get', source) == other, '写入前检查来源变化')
     verify_sources(client, card, sources, version)
+    if consuming or resuming:
+        require(client('issue', 'get', source) == other, '写入前检查来源变化')
+    if consuming or resuming or register:
+        deadline_epoch = wait['expires'] if resuming else record['check_expires']
+        require(now + time.monotonic() - started < deadline_epoch, '写入前凭证已过期')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):
