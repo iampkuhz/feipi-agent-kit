@@ -342,6 +342,92 @@ class Wait(unittest.TestCase):
         self.reject()
         self.assertEqual(self.stage, 'blocked')
 
+    def test_interrupted_registration_is_not_repeated(self):
+        self.interrupt('after_register')
+        self.reject()
+        self.assertEqual(self.writes, ['register'])
+        self.assertEqual(self.stage, 'in_review')
+
+    def test_timer_missing_wakeup_after_consume(self):
+        self.missing_wakeup('after_consume')
+
+    def test_timer_missing_wakeup_after_status(self):
+        self.missing_wakeup('after_status')
+
+    def missing_wakeup(self, step):
+        self.start(timer=True)
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            self.interrupt(step)
+            self.run = 'second'
+            with patch.dict(self.trigger, wakeup_id=None):
+                self.reject()
+            self.run = 'third'
+            self.recovered()
+
+    def test_timer_expires_before_consume(self):
+        self.expire_during_save([])
+
+    def test_timer_expires_before_dispatch(self):
+        self.expire_during_save(['consume'])
+
+    def test_timer_expires_before_seal(self):
+        self.expire_during_save(['consume', 'dispatch'])
+
+    def expire_during_save(self, prior):
+        self.start(timer=True)
+        expires = self.args.at + timedelta(minutes=1)
+        self.rules[0]['expires_at'] = expires.isoformat()
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            check, save = wait.checked, wait.save
+
+            def expire(*args):
+                result = check(*args)
+                clock.now.return_value = expires
+                return result
+
+            def delayed(*args):
+                if self.writes == prior:
+                    with patch.object(wait, 'checked', side_effect=expire):
+                        return save(*args)
+                return save(*args)
+
+            with patch.object(wait, 'save', side_effect=delayed), self.assertRaises(wait.CommandError):
+                wait.handle(self.args)
+            self.assertEqual(self.stage, 'blocked')
+            self.assertEqual(self.writes, prior)
+            self.run = 'next'
+            self.reject()
+
+    def test_second_run_during_sender_check(self):
+        self.start()
+        self.run_change('seal', lambda: self.active.append(dict(id='other')))
+        self.assertEqual(self.writes, ['consume', 'dispatch', 'seal'])
+
+    def test_join_during_success_check(self):
+        self.start()
+        self.run_change('in_review', lambda: self.trigger.update(wakeup_joined=True))
+        self.assertEqual(self.writes.count('in_review'), 1)
+
+    def test_join_during_read_only_check(self):
+        self.start()
+        self.recovered()
+        self.run_change('in_review', lambda: self.trigger.update(wakeup_joined=True))
+        self.assertEqual(self.writes.count('in_review'), 1)
+
+    def run_change(self, phase, mutate):
+        evidence = wait.evidence
+
+        def change(*args):
+            result = evidence(*args)
+            if self.writes[-1:] == [phase]:
+                mutate()
+            return result
+
+        with patch.object(wait, 'evidence', side_effect=change), self.assertRaises(wait.CommandError):
+            wait.handle(self.args)
+
     def test_timer_expires_during_last_read(self):
         self.start(timer=True)
         expires = self.args.at + timedelta(minutes=1)
@@ -351,7 +437,7 @@ class Wait(unittest.TestCase):
             confirm = wait.confirm_card
 
             def expire(snapshot, deadline=None):
-                if deadline:
+                if deadline and self.writes[-1:] == ['seal']:
                     clock.now.return_value = expires
                 return confirm(snapshot, deadline)
 

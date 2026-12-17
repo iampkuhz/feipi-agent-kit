@@ -36,16 +36,21 @@ def identity():
     return os.environ['MULTICA_WORKSPACE_ID'], os.environ['MULTICA_AGENT_ID'], task
 
 
+def active_run(uid, ws, owner, run):
+    active = client('issue', 'runs', uid, '--active')
+    require(len(active) == 1 and active[0]['id'] == run and active[0]['status'] == 'running' and
+            active[0]['issue_id'] == uid and active[0]['workspace_id'] == ws and active[0]['agent_id'] == owner,
+            '身份或唯一运行不符')
+    return active[0]
+
+
 def current(key):
     ws, owner, run = identity()
     issue = client('issue', 'get', key)
     uid, pid = issue['id'], issue['project_id']
-    active = client('issue', 'runs', uid, '--active')
     require(issue['workspace_id'] == ws and issue['assignee_id'] == owner and
-            issue['assignee_type'] == 'agent' and issue['blocked_count'] == 0 and
-            len(active) == 1 and active[0]['id'] == run and active[0]['status'] == 'running' and
-            active[0]['issue_id'] == uid and active[0]['workspace_id'] == ws and active[0]['agent_id'] == owner,
-            '身份、依赖或唯一运行不符')
+            issue['assignee_type'] == 'agent' and issue['blocked_count'] == 0, '身份或依赖不符')
+    active = active_run(uid, ws, owner, run)
     flow = client('project', 'workflow', 'get', pid)['workflow']
     require(flow['workspace_id'] == ws and not flow['is_default'], '工作流归属不符')
     steps = {row['status_key']: row.get('handler') or {} for row in flow['steps']}
@@ -57,7 +62,7 @@ def current(key):
         owned = ['todo'] + [s for s in ('in_progress', 'in_review') if steps.get(s) == {'type': 'none'}]
     digest = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('title'),
                           issue.get('description_revision'), issue.get('description')])
-    return issue, owned, digest, active[0]
+    return issue, owned, digest, active
 
 
 def wakeups(uid):
@@ -149,11 +154,13 @@ def checked(uid, snapshot, expected, delta=0):
     return latest
 
 
-def save(uid, snapshot, prior, value):
+def save(uid, snapshot, prior, value, args):
     checked(uid, snapshot, prior)
-    confirm_card(snapshot)
+    expires = None
     key, payload = KEY + '.' + uuid4().hex, value
     if 'consumed' in value:
+        proof, expires = evidence(uid, value, snapshot[3], args)
+        require(proof == value['proof'], '写入前凭证已变化')
         if 'sealed' in value:
             suffix, fields = uuid4().hex, ('sealed',)
         elif 'dispatch' in value:
@@ -162,6 +169,7 @@ def save(uid, snapshot, prior, value):
             suffix, fields = value['ticket'], ('ticket', 'consumed', 'consumed_revision', 'proof')
         key = receipt_prefix(value) + suffix
         payload = {k: value[k] for k in fields}
+    confirm_card(snapshot, expires)
     try:
         client('issue', 'metadata', 'set', uid, '--key', key, '--type', 'string',
                '--value', json.dumps(payload, ensure_ascii=False), output=False)
@@ -193,7 +201,7 @@ def evidence(uid, wait, run, args):
                 and rule['kind'] == POLICY['external']['kind'] and rule['mode'] == POLICY['external']['mode']
                 and rule['last_task_id'] == wait.get('consumed', run['id'])
                 and ((run.get('wakeup_id') == rule['id'] and rule['last_task_id'] == run['id'])
-                     or (wait.get('consumed') and not run.get('wakeup_id')))
+                     or (wait.get('consumed') and run['id'] != wait['consumed'] and not run.get('wakeup_id')))
                 and not rule.get('timed_out_at') and now >= instant(wait['at'])
                 and (not rule.get('expires_at') or now < instant(rule['expires_at'])),
                 '唤醒未到期、已失效或不属于本次等待')
@@ -225,6 +233,9 @@ def check_expiry(expires):
 def confirm_card(snapshot, expires=None):
     # 时间线、凭证和运行查询结束后再读原卡，使决定使用最后观察到的修订。
     original = snapshot[0]
+    run = active_run(original['id'], *identity())
+    require(trigger(run) == trigger(snapshot[3]) and run['agent_id'] == original['assignee_id']
+            and run['workspace_id'] == original['workspace_id'], '核实期间运行或触发来源已变化')
     card = client('issue', 'get', original['id'])
     fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
               'revision', 'blocked_count', 'title', 'description_revision', 'description')
@@ -238,10 +249,10 @@ def move(uid, snapshot, dest, wait, args):
     if dest != 'blocked':
         # 记录可能发出的请求。此边界后的结果未知时只对账，不再发出换列。
         sending = dict(wait, dispatch=uuid4().hex)
-        snapshot = save(uid, snapshot, wait, sending)
+        snapshot = save(uid, snapshot, wait, sending, args)
         # 只有从同一消费修订恰好前进一次的请求能取得发送权，保留该 UUID 供跨进程查回。
         wait = dict(sending, sealed=sending['dispatch'])
-        snapshot = save(uid, snapshot, sending, wait)
+        snapshot = save(uid, snapshot, sending, wait, args)
         check_path(uid, wait, False)
         checked(uid, snapshot, wait)
         proof, expires = evidence(uid, wait, snapshot[3], args)
@@ -297,7 +308,7 @@ def resume(args, before, wait):
                 '无法核实消费记录')
         consumed = dict(wait, consumed=run['id'], proof=proof, ticket=uuid4().hex,
                         consumed_revision=card['revision'] + 1)
-        before = save(uid, before, wait, consumed)
+        before = save(uid, before, wait, consumed, args)
         wait = consumed
     check_path(uid, wait, False)
     require(evidence(uid, wait, run, args)[0] == proof, '消费后证据已变化')
@@ -339,8 +350,9 @@ def handle_locked(args):
             thread = client('issue', 'comment', 'list', uid, '--thread', args.source, '--full')
             intent['thread'] = thread_root(thread, uid, args.source, run['agent_id'])
         intent['digest'] = wait_digest(digest, intent)
-        require(not prior or prior['run'] != run['id'], '已登记等待，先核对原记录')
-        fresh = save(uid, before, prior, intent)
+        require(not prior or (prior['run'] != run['id'] and prior.get('anchor') != intent['anchor']),
+                '本次运行或原阶段已登记等待，先核对原记录')
+        fresh = save(uid, before, prior, intent, args)
         after, _ = move(uid, fresh, 'blocked', intent, args)
         check_path(uid, intent, False)
         if args.at:
