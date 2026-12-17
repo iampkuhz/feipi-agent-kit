@@ -20,12 +20,14 @@ from pathlib import Path
 root = Path.cwd().parent
 pid = root.name
 issue = os.environ['ISSUE']
+card = os.environ.get('CARD', issue)
 a = dict(workspace_id='ws')
 cmd = sys.argv[1:3]
 if cmd == ['issue', 'get']:
-    row = dict(a, id=issue, project_id=pid, status='in_progress', assignee_type='agent', assignee_id='a')
+    row = dict(a, id=card, project_id=pid, status='in_progress', assignee_type='agent', assignee_id='a',
+               description_revision=int(os.environ.get('REVISION', '0')))
 elif cmd == ['issue', 'runs']:
-    row = [dict(a, id=issue, agent_id='a', issue_id=issue, status='running')]
+    row = [dict(a, id=os.environ.get('RUN', issue), agent_id='a', issue_id=card, status='running')]
 elif cmd == ['project', 'get']:
     row = dict(a, id=pid, title=pid, description='合成', visibility='private', lead_type='agent', lead_id='a')
 elif cmd == ['project', 'resource']:
@@ -45,7 +47,8 @@ for name, key in [('data','FEIPI_DATA_DIR'), ('cache','FEIPI_CACHE_DIR'), ('tmp'
     assert Path(os.environ[key]) == root / name
 assert os.environ['FEIPI_PROJECT_KEY'] == root.name
 start = time.time_ns()
-Path(issue).touch()
+# 同步信号放在临时目录，避免留下业务副本改动。
+(root / 'tmp' / issue).touch()
 until = time.monotonic() + 12
 while not (root / 'go').exists():
     assert time.monotonic() < until
@@ -55,7 +58,7 @@ with (root / 'data' / 'writes').open('a') as stream:
 """
 
 
-class ProjectRun(unittest.TestCase):
+class ProjectFixture(unittest.TestCase):
     def setUp(self):
         temp = self.enterContext(TemporaryDirectory())
         self.home = Path(temp).resolve()
@@ -70,12 +73,22 @@ class ProjectRun(unittest.TestCase):
             for key in client.projects:
                 prepare(client, client.projects[key], client.resources[key], 'd')
 
+    def git(self, *args, project='alpha'):
+        return subprocess.check_output(['git', '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+                                        *args], cwd=self.root / project / 'repo',
+                                       env=dict(HOME=str(self.home), PATH=os.environ['PATH']))
+
+    def baseline(self, project='alpha'):
+        self.git('add', '--', 'AGENTS.md', project=project)
+        self.git('commit', '-qm', '基线', project=project)
+
     def launch(self, issue, script=WRITE, project='alpha', **extra):
         repo = self.root / project / 'repo'
         env = dict(PATH=os.environ['PATH'], HOME=str(self.home), ISSUE=issue, MULTICA_AGENT_ID='a',
                    MULTICA_CLI_PATH=str(self.cli), MULTICA_SERVER_URL='https://example.test',
                    MULTICA_TASK_ID=issue, MULTICA_WORKSPACE_ID='ws')
-        child = subprocess.Popen([sys.executable, '-I', '../project-run', issue, sys.executable, '-I', '-c', script],
+        command = script if isinstance(script, list) else [sys.executable, '-I', '-c', script]
+        child = subprocess.Popen([sys.executable, '-I', '../project-run', issue, *command],
                                  cwd=repo, env={**env, **extra}, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.collect, child)
         return child
@@ -97,16 +110,20 @@ class ProjectRun(unittest.TestCase):
         self.assertEqual(process.returncode == 0, ok, error)
         return error
 
+
+class ProjectRun(ProjectFixture):
     def test_independent_and_contended(self):
+        self.baseline()
+        self.baseline('other')
         alpha, other = self.root / 'alpha', self.root / 'other'
         alias = self.home / 'alias'
         alias.symlink_to(alpha, target_is_directory=True)
         left, right = self.launch('one'), self.launch('two', project='other')
-        self.until(lambda: (alpha / 'repo/one').exists() and (other / 'repo/two').exists())
+        self.until(lambda: (alpha / 'tmp/one').exists() and (other / 'tmp/two').exists())
         start = time.time_ns()
         self.assertIn('写入中', self.finish(self.launch('three', project=alias), False))
         end = time.time_ns()
-        self.assertFalse((alpha / 'repo/three').exists())
+        self.assertFalse((alpha / 'tmp/three').exists())
         for folder in (alpha, other):
             (folder / 'go').touch()
         for child in (left, right):
@@ -121,6 +138,7 @@ class ProjectRun(unittest.TestCase):
         self.assertEqual(len((alpha / 'data/writes').read_text().splitlines()), 2)
 
     def test_concurrent_start(self):
+        self.baseline()
         root = self.root / 'alpha'
         tasks = [self.launch(name) for name in ('a', 'b')]
         self.until(lambda: sum(t.poll() is not None for t in tasks) == 1)
@@ -131,21 +149,23 @@ class ProjectRun(unittest.TestCase):
         self.assertEqual(len((root / 'data/writes').read_text().splitlines()), 1)
 
     def test_lease_loss_and_wrong_identity(self):
+        self.baseline()
         root = self.root / 'alpha'
         path = self.home / 'turn'
         path.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='old'))))
         path.chmod(0o600)
         process = self.launch('old', MULTICA_TASK_ENV_FILE=str(path))
-        self.until((root / 'repo/old').exists)
+        self.until((root / 'tmp/old').exists)
         path.write_text('{"active":false}')
         self.assertIn('失效', self.finish(process, False))
         self.finish(self.launch('wrong', MULTICA_AGENT_ID='foreign'), False)
-        self.assertFalse((root / 'repo/wrong').exists())
+        self.assertFalse((root / 'tmp/wrong').exists())
         self.assertFalse((root / 'data/writes').exists())
         (root / 'go').touch()
         self.finish(self.launch('fresh'))
 
     def test_lease_loss_while_rechecking_slow_cli(self):
+        self.baseline()
         root = self.root / 'alpha'
         entry = root / 'project-run'
         entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 0.1'))
@@ -181,9 +201,10 @@ time.sleep(1.2)
             self.assertFalse(group_alive(123))
 
     def test_supervisor_lost_and_directory_reused(self):
+        self.baseline()
         root = self.root / 'alpha'
         process = self.launch('original')
-        self.until((root / 'repo/original').exists)
+        self.until((root / 'tmp/original').exists)
         group = int((root / '.project-run.pgid').read_text())
         process.kill()
         process.wait(timeout=5)
@@ -195,15 +216,17 @@ time.sleep(1.2)
         self.finish(self.launch('next', 'pass'))
 
     def test_replaced_directory_fails_closed(self):
+        self.baseline()
         root = self.root / 'alpha'
         child = self.launch('one')
-        self.until((root / 'repo/one').exists)
+        self.until((root / 'tmp/one').exists)
         (root / 'cache').rename(root / 'old-cache')
         (root / 'cache').mkdir(mode=0o700)
         self.finish(child, False)
         self.assertFalse((root / 'data/writes').exists())
 
     def test_orphan_without_inherited_fds(self):
+        self.baseline()
         # 退出的主命令不持有任何锁，孙进程也已关闭文件描述符。
         root = self.root / 'alpha'
         orphan = """import subprocess, sys
