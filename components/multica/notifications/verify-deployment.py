@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """在本轮身份下只读核对一张卡的待部署请求。仅输出预览，不写通知来源。"""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import http.client
 import importlib.util
 import json
@@ -66,102 +66,143 @@ def subject(read, view_id, workspace):
     return profile, view['query']['projectFilters']
 
 
-def binding(read, card, owner):
-    # 视图仅用于核对私有主体和项目范围。绑定来自原卡本人置顶的同版记录。
-    pins = [p for p in card.get('pinned_comments', []) if p.get('author_type') == 'member'
-            and p.get('author_id') == owner and p.get('content', '').startswith('kit-deployment-v1\n')]
-    require(len(pins) == 1, '原卡缺少唯一的本人部署绑定')
-    pin, = pins
-    rows = read('issue', 'comment', 'list', card['id'], '--thread', pin['id'], '--tail', '1')
-    require(len(rows) == 1, '绑定已有回复或不可回读')
-    root, = rows
-    require(all(root[k] == pin[k] for k in ('id', 'content', 'revision', 'author_id', 'author_type'))
-            and root['issue_id'] == card['id'] and root.get('pinned_at')
-            and root.get('pinned_by_type') == 'member' and root.get('pinned_by_id') == owner
-            and not root.get('parent_id') and not root.get('resolved_at'), '本人绑定已变化或失效')
-    link = json.loads(root['content'].split('\n', 1)[1])
-    require(link['issue_id'] == card['id'] and link['project_id'] == card['project_id']
-            and link['workspace_id'] == card['workspace_id'] and link['member_id'] == owner
-            and number(link['description_revision']) and link['description_revision'] == card['description_revision']
-            and all(number(link[k]) for k in ('github_user_id', 'repository_id', 'run_id', 'run_attempt',
-                                              'environment_id', 'comment_revision'))
-            and re.fullmatch('[0-9a-f]{40}', link['candidate'])
-            and re.fullmatch(r'[\w-]+/[\w-][\w.-]*', link['repository'], re.ASCII)
-            and all(isinstance(link[k], str) and link[k].strip()
-                    for k in ('environment', 'comment_id', 'author_id')), '卡片与绑定不符')
+def release_target(read, card):
+    """发行字段只定位查询。批准标记、评论及标签不参与判定。"""
+    release = (card.get('metadata') or {}).get('git.release.authorization')
+    require(release, '缺少现有发行定位信息')
+    if isinstance(release, str):
+        release = json.loads(release)
+    require(release.get('schema') == 'release-tag-authorization.v1'
+            and release.get('issue_id') == card['id']
+            and re.fullmatch(r'[\w-]+/[\w-][\w.-]*', release.get('repository', ''), re.ASCII)
+            and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', release.get('tag', ''))
+            and re.fullmatch('[0-9a-f]{40}', release.get('target_sha', ''))
+            and isinstance(release.get('release_environment'), str) and release['release_environment'].strip(),
+            '原卡发行定位字段不完整或不匹配')
     resources = read('project', 'resource', 'list', card['project_id'])
     matches = [r for r in resources if r['resource_type'] == 'github_repo'
                and r['project_id'] == card['project_id'] and r['workspace_id'] == card['workspace_id']
-               and r['resource_ref']['url'].removesuffix('.git') == 'https://github.com/' + link['repository']]
-    require(len(matches) == 1, '项目未绑定对应仓库')
-    # 已有发行元数据仅作否决条件，永不凭该字段放行。
-    release = card.get('metadata', {}).get('git.release.authorization')
-    if release is not None:
-        release = json.loads(release) if isinstance(release, str) else release
-        require(release['issue_id'] == card['id'] and release['repository'] == link['repository']
-                and release['target_sha'] == link['candidate'] and release['decision'] == 'approved'
-                and release['release_environment'] == link['environment'], '发行范围与卡片冲突')
-    return link
+               and r['resource_ref']['url'].removesuffix('.git') == 'https://github.com/' + release['repository']]
+    require(len(matches) == 1, '项目未唯一绑定对应仓库')
+    return release
 
 
-def pending(get, link, login):
-    require(isinstance(login, str) and login.strip(), '当前 Multica 成员没有可核对的 GitHub 绑定')
-    actor = get('/user')
-    uid = link['github_user_id']
-    require(actor['type'] == 'User' and number(actor['id']) and actor['id'] == uid
-            and actor['login'].casefold() == login.casefold(), 'GitHub 当前身份不符')
-    path = f"/repos/{link['repository']}/actions/runs/{link['run_id']}"
+def linked_id(profile):
+    # Multica 0.15.0 服务端从 OAuth 取得的数字 ID 和登录名派生。忽略可编辑的 git_email。
+    login = profile.get('github_login')
+    address = profile.get('github_noreply_email') or ''
+    if isinstance(login, str) and re.fullmatch('[a-zA-Z0-9-]+', login):
+        match = re.fullmatch(r'([1-9][0-9]*)\+' + re.escape(login) + r'@users\.noreply\.github\.com', address)
+        if match:
+            return int(match[1])
+    return None
+
+
+def waiting_run(get, target):
+    repo, tag, sha = target['repository'], target['tag'], target['target_sha']
+    base = '/repos/' + repo
+    ref = get(base + '/git/ref/tags/' + tag)
+    require(ref['ref'] == 'refs/tags/' + tag, '发行标签不匹配')
+    obj = ref['object']
+    if obj['type'] == 'tag':
+        require(re.fullmatch('[0-9a-f]{40}', obj['sha']), '标签标识无效')
+        annotated = get(base + '/git/tags/' + obj['sha'])
+        require(annotated['sha'] == obj['sha'] and annotated['tag'] == tag, '附注标签已变化')
+        obj = annotated['object']
+    require(obj['type'] == 'commit' and obj['sha'] == sha, '发行标签与候选不符')
+
+    path = base + '/actions/runs'
+    rows = get(path + '?event=push&status=waiting&head_sha=' + sha + '&per_page=100')
+    runs = rows['workflow_runs']
+    require(type(rows['total_count']) is int and rows['total_count'] == len(runs) <= 100,
+            '待部署运行列表不完整')
+    matches = [r for r in runs if r['event'] == 'push' and r['head_branch'] == tag and r['head_sha'] == sha]
+    require(len(matches) == 1, '发行没有唯一的当前等待运行')
+    item, = matches
+    require(number(item['id']) and number(item['run_attempt']) and item['status'] == 'waiting'
+            and item['conclusion'] is None, '运行未处在审批等待阶段')
+    path += '/' + str(item['id'])
     run = get(path)
-    require(run['status'] == 'waiting' and run['conclusion'] is None, '运行未处在审批等待阶段')
-    require(number(run['id']) and run['id'] == link['run_id'] and number(run['run_attempt'])
-            and run['run_attempt'] == link['run_attempt'] and run['head_sha'] == link['candidate']
-            and all(number(run[k]['id']) and run[k]['id'] == link['repository_id']
-                    and run[k]['full_name'] == link['repository'] for k in ('repository', 'head_repository')),
+    require(all(run[k] == item[k] for k in ('id', 'run_attempt', 'head_sha', 'head_branch', 'event',
+                                             'status', 'conclusion'))
+            and number(run['id']) and number(run['run_attempt'])
+            and all(number(r[k]['id']) and r[k]['id'] == run['repository']['id'] and r[k]['full_name'] == repo
+                    for r in (item, run) for k in ('repository', 'head_repository')),
             '仓库、候选或运行尝试已变化')
+    return path, run
+
+
+def pending(get, target, profile, checks):
+    actor = get('/user')
+    uid = actor['id']
+    require(actor['type'] == 'User' and number(uid) and actor['login'], 'GitHub 当前用户不可核实')
+    checks['same_user'] = uid == linked_id(profile) and actor['login'].casefold() == profile['github_login'].casefold()
+    # 即使尚未关联两端身份，也可以独立核查已授权仓库，不输出动作链接。
+    path, run = waiting_run(get, target)
+    checks['waiting_run'] = True
     deployments = get(path + '/pending_deployments')
-    matches = [d for d in deployments if number(d['environment']['id'])
-               and d['environment']['id'] == link['environment_id']]
-    require(len(matches) == 1, '待部署已撤回、已处理或环境不唯一')
+    matches = [d for d in deployments if d['environment']['name'] == target['release_environment']]
+    require(len(matches) == 1 and number(matches[0]['environment']['id']), '待部署已撤回、已处理或环境不唯一')
     deployment, = matches
-    require(deployment['environment']['name'] == link['environment']
-            and deployment['current_user_can_approve'] is True, '环境不符或当前无法操作')
-    require(any(r['type'] == 'User' and number(r['reviewer']['id'])
-                and r['reviewer']['id'] == uid for r in deployment['reviewers']), '本人不是具名审核人')
-    return dict(repository=link['repository'], id=run['id'], run_attempt=run['run_attempt'],
-                environment_id=link['environment_id'], head_sha=run['head_sha'], status=run['status'],
-                conclusion=run['conclusion'], user_id=uid, reviewer_user_ids=[uid], current_user_can_approve=True)
+    checks['can_approve'] = deployment['current_user_can_approve'] is True
+    checks['named_user'] = any(r['type'] == 'User' and number(r['reviewer']['id'])
+                               and r['reviewer']['id'] == uid for r in deployment['reviewers'])
+    require(checks['same_user'], '两端本人身份未核实')
+    require(checks['can_approve'] and checks['named_user'], '当前用户不是可操作的具名审核人')
+    return dict(repository=target['repository'], repository_id=run['repository']['id'],
+                id=run['id'], run_attempt=run['run_attempt'], environment_id=deployment['environment']['id'],
+                head_sha=run['head_sha'], status=run['status'], conclusion=run['conclusion'],
+                user_id=uid, reviewer_user_ids=[uid], current_user_can_approve=True)
 
 
-def verify(read, get, workspace, view_id, issue):
+def presentation(read, card):
+    # 客户端仍会取回原文、核对作者和修订。只使用当前负责席的最新顶层待决摘要。
+    rows = read('issue', 'comment', 'list', card['id'], '--roots-only', '--summary', '--compact')
+    latest = max(rows, key=lambda row: (row['created_at'], row['id']), default={})
+    heading = latest.get('content', '').strip().removeprefix('/note').strip().splitlines()
+    require(card.get('assignee_type') == 'agent' and card.get('assignee_id')
+            and latest.get('author_type') == 'agent' and latest['author_id'] == card['assignee_id']
+            and not latest.get('reply_count') and heading and heading[0] == '### 待你决策',
+            '缺少客户端要求的当前负责席待决摘要')
+    return dict(author_id=latest['author_id'], comment_id=latest['id'], comment_revision=latest['revision'])
+
+
+def verify(read, get, workspace, view_id, issue, client, checks):
     profile, projects = subject(read, view_id, workspace)
-    owner = profile['id']
+    checks['profile_link'] = linked_id(profile) is not None
     card = read('issue', 'get', issue)
-    require(card['id'] == issue and card['workspace_id'] == workspace and card['project_id'] in projects
-            and card['status'] == 'blocked' and card['blocked_count'] == 0 and not card['blocked_by'],
-            '非目标 Blocked 卡或存在依赖记录')
-    link = binding(read, card, owner)
-    expiry = datetime.fromisoformat(link['expires_at'].replace('Z', '+00:00'))
-    require(expiry.tzinfo and time.time() < expiry.timestamp(), '原卡绑定已过期')
+    require(card['id'] == issue and card['workspace_id'] == workspace and card['project_id'] in projects,
+            '卡片不属于私有视图项目范围')
+    checks['blocked'] = card['status'] == 'blocked'
+    target = release_target(read, card)
+    checks['project_repository'] = True
+    require(checks['blocked'], '原卡当前未处于 Blocked')
+    require(client.dependencies_satisfied(card, lambda dep: read('issue', 'get', dep)),
+            '前置仍未解除或无法核实成功结果')
     checked = datetime.now(timezone.utc)
-    run = pending(get, link, profile.get('github_login'))
-    require(time.time() < expiry.timestamp(), '查询期间原卡绑定已过期')
+    run = pending(get, target, profile, checks)
     source = f"{run['repository']}:{run['id']}:{run['run_attempt']}:{run['environment_id']}"
     entry = f"https://github.com/{run['repository']}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
     record = {k: card[k] for k in ('workspace_id', 'project_id', 'revision', 'description_revision',
                                     'last_activity_at')}
-    record.update({k: link[k] for k in ('candidate', 'author_id', 'comment_id', 'comment_revision', 'expires_at')})
+    record.update(presentation(read, card))
+    expiry = checked + timedelta(seconds=client.MAX_EVIDENCE_AGE)
+    require(time.time() < expiry.timestamp(), '本次核验证据已过期')
     record.update(issue_id=issue, request_id=source, source='live_protection_rule', source_ref=source,
-                  decider_id=owner, action='github_deployment', current_candidate=run['head_sha'], entry=entry,
-                  checked_at=checked.isoformat(), state='pending', can_act=True, run=run, chat_id='preview-only')
+                  decider_id=profile['id'], action='github_deployment', current_candidate=run['head_sha'],
+                  candidate=target['target_sha'], entry=entry, checked_at=checked.isoformat(),
+                  expires_at=expiry.isoformat(), state='pending', can_act=True, run=run, chat_id='preview-only')
     return card, record
 
 
-def preview(read, get, workspace, view_id, issue, scratch):
-    card, record = verify(read, get, workspace, view_id, issue)
+def preview(read, get, workspace, view_id, issue, scratch, checks=None):
+    if checks is None:
+        checks = {}
     spec = importlib.util.spec_from_file_location('preview_client', Path(__file__).with_name('task-notifications.py'))
     client = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(client)
     client.cli = lambda config, *args: (read(*args), '')
+    card, record = verify(read, get, workspace, view_id, issue, client, checks)
     config = dict(workspace_id=workspace, workspace_slug='preview', web_url='https://multica.ai',
                   decision_source=str(scratch / 'verified.json'), decision_owner_id=record['decider_id'],
                   telegram_chat_id='preview-only', github_user_id=record['run']['user_id'])
@@ -174,9 +215,9 @@ def preview(read, get, workspace, view_id, issue, scratch):
 
     def capture(_, message):
         # 只保存动作入口。再次向两端求证，绝不调用正式发送器。
-        fresh, proof = verify(read, get, workspace, view_id, issue)
-        require(fresh == card and all(v == proof[k] for k, v in record.items() if k != 'checked_at')
-                and client.eligible(config, issue, fresh, proof, time.time())
+        fresh, proof = verify(read, get, workspace, view_id, issue, client, checks)
+        require(fresh == card and all(v == proof[k] for k, v in record.items() if k not in ('checked_at', 'expires_at'))
+                and client.eligible(config, issue, fresh, record, time.time())
                 and f"[打开本次审批]({proof['entry']})" in message['rich_message']['markdown'],
                 '预览前请求已变化')
         actions.append(proof['entry'])
@@ -193,16 +234,19 @@ def main():
     parser.add_argument('--view', required=True, type=UUID, help='本人的私有视图 UUID')
     parser.add_argument('--issue', required=True, type=UUID, help='要核对的原卡 UUID')
     args = parser.parse_args()
+    checks = {'isolated_github_input': bool(os.environ.get('FEIPI_GITHUB_PREVIEW_TOKEN'))}
     try:
         root = os.environ.get('FEIPI_TMP_ROOT')
         workspace = os.environ.get('MULTICA_WORKSPACE_ID')
         require(root and os.path.isabs(root) and workspace, '缺少项目隔离目录或工作区身份')
         with tempfile.TemporaryDirectory(dir=root) as directory:
-            result = preview(multica, github, workspace, str(args.view), str(args.issue), Path(directory))
+            result = preview(multica, github, workspace, str(args.view), str(args.issue), Path(directory), checks)
     except Unverified as exc:
         result = {'preview': False, 'count': 0, 'reason': str(exc)}
     except Exception:
         result = {'preview': False, 'count': 0, 'reason': '原系统读取失败或返回结构不完整，未核验'}
+    if not result['preview']:
+        result['checks'] = checks
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result['preview'] else 2
 

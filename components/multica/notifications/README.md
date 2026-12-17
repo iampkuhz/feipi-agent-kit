@@ -4,7 +4,7 @@
 
 ## 接入前提
 
-**没有可信来源时，自动提醒为零，包括真实请求。** 在取得当前版本的独立复核和来源实测前，保留原客户端及原订阅。这里仅提供消费端，未部署外部采集器。不得从评论声明、模型输出或仓库文件生成可信记录。
+**没有可信来源时，自动提醒为零，包括真实请求。** 在取得当前版本的独立复核和来源实测前，保留原客户端及原订阅。下方单次核验程序只做本地预览，未部署外部采集器。不得从评论声明、模型输出或仓库文件生成可信记录。
 
 通知服务的私有配置将已核实的 Telegram 私聊与 Multica 成员 `decision_owner_id` 绑定。GitHub 审批另需同一人的数字 `github_user_id`。设置 `decision_source` 指向核验端原子替换的私有 JSON 文件，绝对路径、普通文件、当前用户所有、权限 0600。配置、来源文件及其父目录必须与任务写域隔离。同一系统用户下单靠文件权限不能鉴别写入者，无法隔离时不要启用。
 
@@ -44,16 +44,12 @@
 python3 -IB components/multica/notifications/verify-deployment.py --view "$VIEW_ID" --issue "$ISSUE_ID"
 ```
 
-1. **核对现有身份。** 使用当前任务注入的官方 CLI 回读成员、私有视图归属、项目范围和卡片。视图命中和标签都不参与授权。独立运行环境仅为本进程注入专用只读 GitHub 用户身份 `FEIPI_GITHUB_PREVIEW_TOKEN`，不借用主机登录态，不在参数或文件中传递。缺少隔离环境时只运行下方合成测试。
-2. **核对本人绑定。** 此实现识别原卡上一条本人发布并置顶的独立绑定，首行为 `kit-deployment-v1`，后续为 JSON 对象，字段见下表。这是本预览端的输入约定。缺失时返回未核验，不把旧授权、代理摘要或他人记录当作绑定，不要求重新审批。出现回复、冲突或撤下置顶时停用。
-3. **查询 GitHub。** [当前登录主体](https://docs.github.com/en/rest/users/users#get-the-authenticated-user) 的登录名需与成员资料相符，数字 ID 与绑定相符。只读查询[本次运行](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run)与[待部署环境](https://docs.github.com/en/rest/actions/workflow-runs#get-pending-deployments-for-a-workflow-run)，核对仓库和来源、运行尝试、候选、环境、具名用户以及此刻可操作性。私有仓库需有对应 Actions 读取能力。没有提交决定的请求。
-4. **用客户端验证预览。** 在项目临时目录生成隔离记录，目标固定为正式客户端不能发送的 `preview-only`。使用同目录客户端建立基线、核对摘要、模拟接收并重放一次。接收前重查两端。退出时清理本次目录，不写订阅或持久回执。成功只输出动作入口、候选和次数，退出码为 0。未核验时次数为 0，退出码为 2。每次调用独立，跨调用不共享预览状态。
+1. **核对范围与主体。** 使用本次任务的官方 CLI 回读当前成员、私有视图归属、项目和原卡。按 Multica 0.15.0 的[身份绑定逻辑](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/github_user_identity.go#L374-L387)和[资料返回字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/auth.go#L131)，只从服务端生成的 `github_noreply_email` 提取数字 ID，连同 `github_login` 交叉核对 [GitHub 当前主体](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)。不采信同名登录、可编辑 Git 邮箱或工单中的账号声明。字段缺失时仍能核对仓库和运行，但无本人预览。
+2. **定位已有发行。** 从原卡 `git.release.authorization` 的 `release-tag-authorization.v1` 读取工单 ID、仓库、标签、目标 SHA 和环境，仅用来找对象。项目必须已绑定该 GitHub 仓库。不读取置顶 JSON，无需补写批准。标签、评论和元数据中的 `approved` 均不能证明审核资格。
+3. **回查原系统。** 仅在隔离环境向本进程注入专用 GitHub 只读用户身份 `FEIPI_GITHUB_PREVIEW_TOKEN`，仅需目标仓库 Contents 和 Actions 读取能力。不使用个人默认登录，不向命令行、CLI 子进程或文件提供该身份。回查[标签引用](https://docs.github.com/en/rest/git/refs#get-a-reference)及[附注标签](https://docs.github.com/en/rest/git/tags#get-a-tag)，按完整 SHA 搜索[等待中的推送运行](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository)。仅处理标签、仓库和候选完全匹配的唯一运行。复查运行尝试及[待部署请求](https://docs.github.com/en/rest/actions/workflow-runs#get-pending-deployments-for-a-workflow-run)的环境、具名审核人和当前可操作性。列表不全、多人团队资格、机器检查或撤回均不能放行。其他触发方式暂不覆盖。
+4. **核实历史依赖。** [上游实现](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/issue_blocker.go#L111-L133)将隐藏的未结关系计入 `blocked_count`，而 `blocked_by` 可含已关闭记录。两端都要求计数为整数零。逐条回读可见前置，核对同工作区、同项目、编号、修订、成功状态及指回原卡的关系。仅接受 `closed=true` 且原卡状态和类别均为 `done` 的成功前置。取消、重复卡、跨项目或结果不明时保持静默。此处只验证平台完成结果，不自动验收业务交付或恢复运行。
+5. **联调消费端。** 通过客户端原有要求核对卡片首屏 SHA 和当前负责席的最新顶层待决摘要。摘要只供展示。项目临时目录内以 `preview-only` 为假通道建立基线，接收前再次核对两端，重读一次验证去重。GitHub 待部署接口未提供固定失效时间，本地证据最多保留 120 秒，撤回或换版立即失效。退出时删除临时记录。每次调用独立，不写线上来源、订阅或持久回执。
 
-| 绑定字段 | 比对对象 |
-| --- | --- |
-| `workspace_id`、`project_id`、`issue_id`、`description_revision`、`member_id` | 当前工作区、项目、工单、需求修订和私有视图所有者 |
-| `github_user_id`、`repository`、`repository_id`、`run_id`、`run_attempt`、`candidate` | 本人数字 ID、项目资源中的仓库全名、仓库数字 ID、运行号、尝试号及 40 位小写提交 SHA |
-| `environment_id`、`environment`、`expires_at` | 待部署环境数字 ID、准确名称和带时区的绑定截止时间 |
-| `comment_id`、`comment_revision`、`author_id` | 客户端展示的协调席摘要、修订和作者，不能决定 GitHub 审核资格 |
+成功仅输出动作入口、候选和次数，退出码为 0。未核实时次数为 0，退出码为 2。`checks` 仅报告已查到的条件，缺项表示未查到。`isolated_github_input` 只代表进程收到专用输入，不能证明环境已隔离。无绑定时由受管身份维护方核实已有 OAuth 关联，缺少隔离环境时只做本地诊断及以下合成复验。不要在卡片中粘贴身份资料或令牌。
 
-**离线复验。** 运行 `python3 -IB components/multica/tests/test_verify_deployment.py`。测试封锁网络和真实命令，按真实接口字段回放有效、过期、换候选、机器等待、撤回、他人和通道缺失场景。该程序只做查询和本地联调，未向线上通知进程提供数据。
+**离线复验。** 运行 `python3 -IB components/multica/tests/test_verify_deployment.py` 和 `python3 -IB components/multica/tests/test_task_notifications.py`。合成接口覆盖本人、他人、过期、换候选、机器等待、撤回、已完成前置与隐藏未结关系。程序不安装服务、不发消息、不提交审批。

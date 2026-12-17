@@ -14,6 +14,9 @@ verify = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(verify)
 SHA = 'a1' * 20
 REPO = 'sample/demo'
+REF = '/repos/sample/demo/git/ref/tags/v1.0'
+TAG = '/repos/sample/demo/git/tags/' + '11' * 20
+LIST = '/repos/sample/demo/actions/runs?event=push&status=waiting&head_sha=' + SHA + '&per_page=100'
 RUN = '/repos/sample/demo/actions/runs/47'
 PENDING = RUN + '/pending_deployments'
 ENTRY = 'https://github.com/sample/demo/actions/runs/47/attempts/2'
@@ -21,29 +24,34 @@ ENTRY = 'https://github.com/sample/demo/actions/runs/47/attempts/2'
 
 class Deployment(unittest.TestCase):
     def setUp(self):
-        self.link = dict(workspace_id='ws', issue_id='card', project_id='project', member_id='owner',
-                         github_user_id=73, description_revision=3, repository=REPO, repository_id=89,
-                         run_id=47, run_attempt=2, candidate=SHA, environment='release', environment_id=17,
-                         expires_at='2099-01-01T00:00:00Z', comment_id='summary', comment_revision=2,
-                         author_id='coordinator')
-        self.pin = dict(id='binding', revision=2, author_id='owner', author_type='member', issue_id='card',
-                        pinned_by_type='member', pinned_by_id='owner', pinned_at='2026-10-01T01:00:00Z')
-        self.summary = dict(id='summary', revision=2, author_id='coordinator', author_type='agent',
+        self.release = dict(issue_id='card', schema='release-tag-authorization.v1', repository=REPO,
+                            tag='v1.0', target_sha=SHA, release_environment='release')
+        self.summary = dict(id='summary', revision=2, created_at='2026-10-01T02:00:00Z',
+                            author_id='coordinator', author_type='agent',
                             content='### 待你决策\n功能｜发布\n情况｜等待本人\n请你｜核对候选')
         self.card = dict(id='card', workspace_id='ws', project_id='project', revision=5,
                          description_revision=3, status='blocked', blocked_count=0, blocked_by=[],
-                         last_activity_at='2026-10-01T02:00:00Z', pinned_comments=[self.pin],
+                         last_activity_at='2026-10-01T02:00:00Z', assignee_type='agent',
+                         assignee_id='coordinator', pinned_comments=[], labels=[],
                          description='候选 ' + SHA, title='合成部署', identifier='TEST-7')
         self.view = dict(workspace_id='ws', owner_id='owner', id='view', visibility='private',
                          query=dict(projectFilters=['project']))
-        self.profile = dict(id='owner', github_login='Demo')
+        self.profile = dict(id='owner', github_login='Demo', github_noreply_email='73+Demo@users.noreply.github.com')
         self.resource = dict(workspace_id='ws', project_id='project', resource_type='github_repo',
                              resource_ref=dict(url='https://github.com/' + REPO))
         self.run = dict(id=47, run_attempt=2, status='waiting', conclusion=None, head_sha=SHA,
-                        repository=dict(id=89, full_name=REPO), head_repository=dict(id=89, full_name=REPO))
+                        event='push', head_branch='v1.0', repository=dict(id=89, full_name=REPO),
+                        head_repository=dict(id=89, full_name=REPO))
         self.pending = dict(environment=dict(id=17, name='release'), current_user_can_approve=True,
                             reviewers=[dict(type='User', reviewer=dict(id=73, login='demo'))])
         self.responses = {'/user': dict(id=73, type='User', login='demo'), RUN: self.run, PENDING: [self.pending]}
+        self.responses[REF] = dict(ref='refs/tags/v1.0', object=dict(type='tag', sha='11' * 20))
+        self.responses[TAG] = dict(tag='v1.0', sha='11' * 20, object=dict(type='commit', sha=SHA))
+        self.responses[LIST] = dict(total_count=1, workflow_runs=[deepcopy(self.run)])
+        self.history = dict(id='dep', identifier='TEST-1', via='manual', status='done', closed=True)
+        self.done = dict(id='dep', workspace_id='ws', project_id='project', identifier='TEST-1',
+                         revision=4, status='done', status_category='done', duplicate_of=None,
+                         blocking=[dict(id='card', identifier='TEST-7', via='manual', closed=False, status='blocked')])
         self.queries = []
         for name in ('subprocess.run', 'socket.socket.connect', 'urllib.request.build_opener'):
             guard = patch(name, side_effect=AssertionError('禁止真实外部调用'))
@@ -51,14 +59,15 @@ class Deployment(unittest.TestCase):
             self.addCleanup(guard.stop)
 
     def read(self, *args):
-        self.pin['content'] = 'kit-deployment-v1\n' + json.dumps(self.link)
+        self.card['metadata'] = {'git.release.authorization': json.dumps(self.release)}
         results = {
             ('user', 'profile', 'get'): self.profile,
             ('view', 'get', 'view'): self.view,
             ('issue', 'get', 'card'): self.card,
             ('project', 'resource', 'list', 'project'): [self.resource],
             ('project', 'list'): [dict(id='project', title='合成项目')],
-            ('issue', 'comment', 'list', 'card', '--thread', 'binding', '--tail', '1'): [self.pin],
+            ('issue', 'get', 'dep'): self.done,
+            ('issue', 'comment', 'list', 'card', '--roots-only', '--summary', '--compact'): [self.summary],
             ('issue', 'comment', 'list', 'card', '--thread', 'summary', '--tail', '1', '--compact'): [self.summary],
         }
         return deepcopy(results[args])
@@ -73,24 +82,67 @@ class Deployment(unittest.TestCase):
 
     def test_named_pending_deployment_reaches_only_the_bound_action_once(self):
         self.assertEqual(self.preview(), dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
-        self.assertEqual(self.queries, ['/user', RUN, PENDING] * 2)
+        self.assertEqual(self.queries, ['/user', REF, TAG, LIST, RUN, PENDING] * 2)
 
-    def test_member_and_card_must_be_bound_before_any_external_lookup(self):
+    def test_scope_and_release_must_match_before_any_external_lookup(self):
         for obj, change in (
                 (self.view, dict(owner_id='other')), (self.view, dict(visibility='workspace')),
-                (self.profile, dict(github_login=None)), (self.card, dict(pinned_comments=[], labels=['review'])),
-                (self.pin, dict(author_type='agent')), (self.pin, dict(pinned_by_id='other')),
-                (self.pin, dict(resolved_at='2026-11-01')), (self.link, dict(issue_id='other')),
-                (self.link, dict(project_id='other')), (self.link, dict(expires_at='2020-01-01T00:00:00Z')),
-                (self.card, dict(description_revision=4)), (self.card, dict(status='in_review')),
+                (self.release, dict(issue_id='other')), (self.release, dict(tag='../main')),
+                (self.release, dict(repository='other/demo')), (self.card, dict(status='in_review')),
                 (self.card, dict(status='done')), (self.card, dict(blocked_count=1)),
-                (self.resource, dict(resource_ref={'url': 'https://github.com/sample/other'})),
-                (self.card, dict(metadata={'git.release.authorization': {'issue_id': 'other'}}))):
+                (self.resource, dict(resource_ref={'url': 'https://github.com/sample/other'}))):
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(verify.Unverified):
                 self.preview()
         self.assertEqual(self.queries, [])
 
-    def test_live_checks_are_required_even_with_a_valid_member_binding(self):
+    def test_pin_label_and_approved_claim_cannot_create_a_request(self):
+        self.card.update(labels=['需本人审核'], pinned_comments=[dict(author_type='member', author_id='owner',
+                                                              content='kit-deployment-v1\n{}')])
+        self.release.update(decision='approved')
+        self.responses[PENDING] = []
+        with self.assertRaisesRegex(verify.Unverified, '撤回'):
+            self.preview()
+
+    def test_audit_without_cross_account_binding_never_returns_an_action(self):
+        for change in (dict(github_login=None), dict(github_noreply_email=None, git_email=self.profile['github_noreply_email']),
+                       dict(github_noreply_email='74+Demo@users.noreply.github.com'),
+                       dict(github_noreply_email='73+someone@users.noreply.github.com')):
+            checks = {}
+            with self.subTest(change=change), patch.dict(self.profile, change), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaisesRegex(verify.Unverified, '身份未核实'):
+                    verify.preview(self.read, self.get, 'ws', 'view', 'card', Path(tmp), checks)
+                self.assertTrue(checks['named_user'] and checks['can_approve'] and checks['waiting_run'])
+                self.assertFalse(checks['same_user'])
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_only_confirmed_done_history_can_pass_both_checks(self):
+        self.card.update(blocked_by=[self.history])
+        self.assertEqual(self.preview()['count'], 1)
+        for obj, change in (
+                (self.history, dict(closed=False)), (self.history, dict(status='cancelled')),
+                (self.history, dict(status='blocked')), (self.history, dict(closed=1)),
+                (self.done, dict(status_category='cancelled')), (self.done, dict(project_id='other')),
+                (self.done, dict(workspace_id=None)), (self.done, dict(blocking=[])),
+                (self.done, dict(duplicate_of='another')), (self.done, dict(revision=None)),
+                (self.card, dict(blocked_count=1)), (self.card, dict(blocked_by=None))):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaisesRegex(verify.Unverified, '前置'):
+                self.preview()
+
+    def test_tag_and_run_selection_are_fail_closed(self):
+        for endpoint, change in (
+                (REF, dict(ref='refs/tags/v2.0')), (TAG, dict(tag='v2.0')),
+                (TAG, dict(object=dict(type='commit', sha='b2' * 20))),
+                (LIST, dict(total_count=0, workflow_runs=[])), (LIST, dict(total_count=2)),
+                (LIST, dict(total_count=2, workflow_runs=[self.run, self.run])),
+                (LIST, dict(workflow_runs=[dict(self.run, head_branch='other')]))):
+            with self.subTest(change=change), patch.dict(self.responses[endpoint], change), self.assertRaises(verify.Unverified):
+                self.preview()
+
+    def test_evidence_expires_even_if_the_run_was_waiting(self):
+        with patch.object(verify.time, 'time', return_value=4102444800), self.assertRaisesRegex(verify.Unverified, '过期'):
+            self.preview()
+
+    def test_live_checks_are_required_even_with_a_matching_release(self):
         for obj, change in (
                 (self.responses['/user'], dict(login='other')), (self.responses['/user'], dict(id=74)),
                 (self.run, dict(run_attempt=3)), (self.run, dict(head_sha='b2' * 20)),
@@ -98,14 +150,29 @@ class Deployment(unittest.TestCase):
                 (self.run, dict(head_repository=dict(id=23, full_name='fork/demo'))),
                 (self.responses, {PENDING: []}), (self.responses, {PENDING: [self.pending, self.pending]}),
                 (self.pending, dict(current_user_can_approve=False)), (self.pending, dict(current_user_can_approve=1)),
-                (self.pending, dict(environment=dict(id=18, name='release'))),
+                (self.pending, dict(environment=dict(id=0, name='release'))),
                 (self.pending, dict(environment=dict(id=17, name='staging'))),
                 (self.pending, dict(reviewers=[dict(type='Team', reviewer=dict(id=73))])),
                 (self.pending, dict(reviewers=[dict(type='User', reviewer=dict(id=74))])),
-                (self.summary, dict(revision=3)), (self.summary, dict(author_id='other')),
+                (self.summary, dict(reply_count=1)), (self.summary, dict(author_id='other')),
                 (self.card, dict(description='候选已替换'))):
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(verify.Unverified):
                 self.preview()
+
+    def test_rerun_or_environment_replacement_during_capture_is_not_the_same_request(self):
+        original = self.get
+        for obj, change in ((self.run, dict(run_attempt=3)), (self.pending, dict(environment=dict(id=18, name='release')))):
+            def replace(endpoint):
+                data = original(endpoint)
+                if endpoint == PENDING:
+                    obj.update(change)
+                    self.responses[LIST]['workflow_runs'] = [deepcopy(self.run)]
+                return data
+
+            with self.subTest(change=change), patch.dict(obj, {}), patch.dict(self.responses[LIST], {}):
+                self.get = replace
+                with self.assertRaisesRegex(verify.Unverified, '请求已变化'):
+                    self.preview()
 
     def test_withdrawal_during_preview_invalidates_the_earlier_response(self):
         original = self.get
@@ -130,7 +197,7 @@ class Deployment(unittest.TestCase):
 
         view, issue = str(UUID(int=1)), str(UUID(int=2))
         self.view['id'] = view
-        self.card['id'] = self.pin['issue_id'] = self.link['issue_id'] = issue
+        self.card['id'] = self.release['issue_id'] = issue
         requested = []
 
         def platform(command, **kwargs):
@@ -168,7 +235,7 @@ class Deployment(unittest.TestCase):
                 self.assertEqual(json.loads(output.call_args.args[0]),
                                  dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
                 self.assertNotIn('fixture', str(output.call_args))
-            self.assertEqual(requested, ['/user', RUN, PENDING] * 2)
+            self.assertEqual(requested, ['/user', REF, TAG, LIST, RUN, PENDING] * 2)
             self.assertEqual(list(Path(root).iterdir()), [])
 
 

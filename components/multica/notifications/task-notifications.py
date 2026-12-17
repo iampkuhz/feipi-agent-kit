@@ -332,6 +332,40 @@ def original_comment(config, key, comment_id, author_type, author_id, revision):
     return root.get('content')
 
 
+def dependencies_satisfied(card, lookup):
+    """未结计数包括隐藏关系。可见的关闭历史须另查原卡的成功结果。"""
+    count, refs = card.get('blocked_count'), card.get('blocked_by')
+    if type(count) is not int or count != 0 or not isinstance(refs, list):
+        return False
+    seen = set()
+    for ref in refs:
+        if not isinstance(ref, dict) or ref.get('closed') is not True or ref.get('status') != 'done':
+            return False
+        key = ref.get('id')
+        if (not isinstance(key, str) or not re.fullmatch('[a-zA-Z0-9][a-zA-Z0-9-]*', key)
+                or key in seen or key == card.get('id') or not ref.get('identifier') or not ref.get('via')):
+            return False
+        seen.add(key)
+        try:
+            result = lookup(key)
+        except Unavailable:
+            return False
+        if (not isinstance(result, dict) or result.get('id') != key
+                or result.get('identifier') != ref['identifier']
+                or not all(card.get(k) and result.get(k) == card[k] for k in ('workspace_id', 'project_id'))
+                or result.get('status') != 'done' or result.get('status_category') != 'done'
+                or result.get('duplicate_of') or not positive(result.get('revision'))
+                or not isinstance(result.get('blocking'), list)):
+            return False
+        # 只接受当前仍指回本卡的关系，取消、改派到别的项目或移除都要重新核验。
+        matches = [r for r in result['blocking'] if isinstance(r, dict) and r.get('id') == card['id']]
+        if (len(matches) != 1 or matches[0].get('via') != ref['via']
+                or matches[0].get('identifier') != card.get('identifier')
+                or matches[0].get('status') != 'blocked' or matches[0].get('closed') is not False):
+            return False
+    return True
+
+
 def current_decision(config, key, record):
     if record['source'] == 'binding_user_record' and not original_comment(
             config, key, record['source_ref'], 'member', config['decision_owner_id'],
@@ -349,7 +383,7 @@ def current_decision(config, key, record):
             or live.get('description_revision') != record['description_revision']
             or not re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])',
                              (live.get('description') or '')[:2000], flags=re.ASCII)
-            or live.get('blocked_count') != 0 or live.get('blocked_by')
+            or not dependencies_satisfied(live, lambda dep: cli(config, 'issue', 'get', dep)[0])
             or live.get('last_activity_at') != record.get('last_activity_at')
             or not live.get('last_activity_at')):
         return None
