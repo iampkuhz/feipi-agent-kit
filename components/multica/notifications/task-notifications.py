@@ -312,15 +312,29 @@ def eligible(config, key, issue, record, now):
     if (not isinstance(record, dict) or issue.get('status') != 'blocked'
             or re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', issue.get('title') or '')):
         return None
-    fields = ('request_id', 'candidate', 'decider_id', 'project_id', 'source_ref',
-              'author_id', 'comment_id', 'entry')
+    fields = ('request_id', 'candidate', 'decider_id', 'project_id', 'source_ref', 'entry')
+    if record.get('presentation') == 'project_workflow':
+        run = record.get('run')
+        if (record.get('source') != 'live_protection_rule' or record.get('action') != 'github_deployment'
+                or not isinstance(run, dict) or run.get('event') != 'workflow_dispatch'
+                or not positive(run.get('repository_id')) or run.get('pull_request') is not None
+                or 'conclusion' not in run or record.get('request_id') != record.get('source_ref')
+                or not isinstance(record.get('dependency_revisions'), dict)
+                or any(k in record for k in ('comment_id', 'comment_revision', 'author_id'))):
+            return None
+    else:
+        if ('presentation' in record or not positive(record.get('comment_revision'))
+                or not positive(record.get('description_revision'))):
+            return None
+        fields += ('author_id', 'comment_id')
     if not all(isinstance(record.get(k), str) and record[k].strip() for k in fields):
         return None
     if (not same_source_scope(config, key, record) or issue.get('project_id') != record['project_id']
             or record.get('state') != 'pending' or record.get('can_act') is not True
             or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', record['candidate'])
             or PRIVATE_TEXT.search(record['candidate']) or record.get('current_candidate') != record['candidate']
-            or not all(positive(record.get(k)) for k in ('revision', 'description_revision', 'comment_revision'))):
+            or not positive(record.get('revision')) or type(record.get('description_revision')) is not int
+            or record['description_revision'] < 0):
         return None
     try:
         checked, expires = (instant(record[k]) for k in ('checked_at', 'expires_at'))
@@ -460,7 +474,26 @@ def release_refs(card):
     return refs
 
 
+def public_candidate(card):
+    """无关联 PR 时只接受首屏明文中的唯一完整版本和提交。链接不能提供定位。"""
+    commits, tags = release_refs(card)
+    if len(commits) != 1 or len(tags) != 1:
+        return None
+    tag, sha = next(iter(tags)), next(iter(commits))
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or not re.fullmatch('[a-f0-9]{40}', sha):
+        return None
+    text = card['description'][:FIRST_SCREEN]
+    # 排除链接、引用和隐藏注释。保留原文做冲突检查，不拼接 Markdown 碎片。
+    text = re.sub(r'<!--.*?(?:-->|$)', ' ', text, flags=re.S)
+    text = re.sub(r'(?m)^\s*>.*$|\S*://\S+|\[[^\n]*?\]\([^\n]*?\)', ' ', text)
+    words = re.split(r'[\s`*_，。；：、,;:|｜（）()]+', text)
+    if tag in words and sha in words:
+        return tag, sha
+
+
 def matches_candidate(card, record):
+    if record.get('presentation') == 'project_workflow':
+        return public_candidate(card) == (record['run']['tag'], record['candidate'])
     if record['action'] == 'github_deployment':
         commits, tags = release_refs(card)
         tag = record['run'].get('tag')
@@ -486,11 +519,16 @@ def current_decision(config, key, record, seen):
             config, key, record['source_ref'], 'member', config['decision_owner_id'],
             record.get('source_revision'), seen):
         return None
-    content = original_comment(config, key, record['comment_id'], 'agent', record['author_id'],
-                               record['comment_revision'], seen)
-    data = summary(content or '', 'decision')
-    if not data:
-        return None
+    if record.get('presentation') == 'project_workflow':
+        run = record['run']
+        data = legacy_summary({'功能': '正式发行', '情况': f"{run['repository']} 的 {run['tag']} 等待审核。",
+                               '请你': '在 GitHub 核对本次正式发布，批准或退回。'}, 'decision')
+    else:
+        content = original_comment(config, key, record['comment_id'], 'agent', record['author_id'],
+                                   record['comment_revision'], seen)
+        data = summary(content or '', 'decision')
+        if not data:
+            return None
     live, _ = cli(config, 'issue', 'get', key)
     if live.get('id') != key or live.get('workspace_id') != config['workspace_id']:
         return None
@@ -752,12 +790,36 @@ class Observations:
 
     def sources(self, config):
         # 来源读失败时让异常上抛，只有成功读取的完整集合才能表明请求已移除。
+        if not config.get('decision_source'):
+            return {}
         records = decision_records(config)
         for key in self.active.keys() - records.keys():
             self.retire(key)
         for key, record in records.items():
             self.source(config, key, record)
         return records
+
+
+def coverage(config, issues, records, defaults, projects):
+    """仅报告可观察的接入缺口。没有记录的卡可能是机器等待，不据此请求人工处理。"""
+    blocked = [key for key, row in issues.items() if row.get('status') == 'blocked'
+               and 'decision' in projects.get(row.get('project_id'), defaults)['events']
+               and not re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', row.get('title') or '')]
+    if not blocked:
+        return None
+    if not config.get('decision_source'):
+        reason, recovery = '未配置待决来源', '接入受管核验端的私有 decision_source'
+    elif not config.get('decision_owner_id'):
+        reason, recovery = '缺少接收人绑定', '核对私聊与 Multica 成员的受管绑定'
+    elif not positive(config.get('github_user_id')) and any(
+            isinstance(records.get(k), dict) and records[k].get('action') == 'github_deployment' for k in blocked):
+        reason, recovery = '缺少 GitHub 接收人绑定', '用 --check-access 核实身份后核对受管 github_user_id'
+    elif not records:
+        reason, recovery = '空快照无法证明审核覆盖', '核对受管核验端最近一次单卡结果和采集时间'
+    else:
+        return None
+    return dict(state='unverified', owner='运维', reason=reason, recovery=recovery,
+                scope='开启待决提醒的 Blocked 卡', scope_count=len(blocked))
 
 
 def tick(config, state_path, collect=snapshot, deliver=send):
@@ -768,7 +830,13 @@ def tick(config, state_path, collect=snapshot, deliver=send):
     state['workspace_id'] = workspace
     seen = Observations(state)
     try:
-        return process(config, state_path, state, seen, collect, deliver)
+        result = process(config, state_path, state, seen, collect, deliver)
+        if seen.coverage != state.get('coverage'):
+            state['coverage'] = seen.coverage
+            seen.changed = True
+            if seen.coverage:
+                result['operations'] = seen.coverage
+        return result
     finally:
         # 即使后页超时，已确认的更新仍然生效，未完成的快照不能替换原游标。
         if seen.changed:
@@ -781,12 +849,13 @@ def process(config, state_path, state, seen, collect, deliver):
     current = collect(config, previous, seen.page) if collect is snapshot else collect(config, previous)
     seen.page(current['issues'])
     records = seen.sources(config)
+    defaults, projects = policies(config)
+    seen.coverage = coverage(config, current['issues'], records, defaults, projects)
     if 'snapshot' not in state:
         state.update(snapshot=current, initialized_at=datetime.now(timezone.utc).isoformat())
         seen.changed = True
         return {'initialized': True, 'delivered': 0}
 
-    defaults, projects = policies(config)
     now = time.time()
     if state.get('retry_at', 0) > now:
         return {'delivered': 0, 'backoff': True}
@@ -805,8 +874,8 @@ def process(config, state_path, state, seen, collect, deliver):
                 or record['revision'] <= seen.withdrawn.get(token, 0)):
             continue
         legacy = state.get('pending') or state.get('legacy_pending') or {}
-        if (record['comment_id'] in state.get('decisions', {}).get(key, [])
-                or record['comment_id'] in legacy.get('decisions', {}).get(key, [])):
+        if (record.get('comment_id') in state.get('decisions', {}).get(key, [])
+                or record.get('comment_id') in legacy.get('decisions', {}).get(key, [])):
             receipts[token] = {'state': 'legacy'}
             continue
         if retries.get(token, 0) > time.time():
@@ -966,8 +1035,8 @@ def main():
         except BlockingIOError:
             return
         result = tick(config, args.state)
-        if result.get('delivered') or result.get('initialized'):
-            print(json.dumps(result))
+        if result.get('delivered') or result.get('initialized') or result.get('operations'):
+            print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == '__main__':

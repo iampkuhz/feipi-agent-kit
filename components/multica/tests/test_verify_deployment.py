@@ -110,6 +110,170 @@ class Deployment(unittest.TestCase):
             with self.subTest(run=item['id']), self.assertRaises(verify.Unverified):
                 self.preview()
 
+    def without_pr(self):
+        self.rows = self.dispatch()
+        self.card.update(blocked_by=[self.history], description_revision=0,
+                         title='合成卡 https://example.invalid/fake')
+        self.binding = dict(workspace_id='ws', decision_owner_id='owner', github_user_id=73,
+                            telegram_chat_id='123')
+        self.resources, self.links, self.metadata = [self.resource], [], {}
+        self.repo = dict(id=89, full_name=REPO, archived=False, disabled=False)
+        self.workflow = dict(id=32, path=self.run['path'], state='active')
+        self.responses['/repos/' + REPO] = self.repo
+        self.responses['/repos/' + REPO + '/actions/workflows/release.yml'] = self.workflow
+        original = self.read
+
+        def read(*args):
+            if args == ('issue', 'pull-requests', 'card'):
+                return dict(pull_requests=self.links)
+            if args[:3] == ('project', 'resource', 'list'):
+                return self.resources
+            if args[:3] == ('issue', 'comment', 'list'):
+                raise AssertionError('无 PR 的正式运行不应需要评论')
+            data = original(*args)
+            if args == ('issue', 'get', 'card'):
+                data['metadata'] = self.metadata
+            return data
+
+        self.read = read
+
+    def probe(self):
+        with tempfile.TemporaryDirectory() as root:
+            result = verify.probe(self.read, self.get, 'ws', 'view', 'card', root, binding=self.binding)
+            self.assertEqual(list(Path(root).iterdir()), [])
+            return result
+
+    def test_no_pr_replay_through_persistent_consumer(self):
+        self.without_pr()
+        spec = importlib.util.spec_from_file_location('consumer', SCRIPT.with_name('task-notifications.py'))
+        consumer = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(consumer)
+        consumer.cli = lambda config, *args: (self.read(*args), '')
+        send = Mock(return_value=33)
+        with tempfile.TemporaryDirectory() as directory:
+            state = Path(directory) / 'state'
+            config = dict(self.binding, decision_source=str(Path(directory) / 'source'),
+                          workspace_slug='test', web_url='https://multica.ai')
+
+            def tick(records):
+                consumer.private_write(config['decision_source'], records)
+                snapshot = {'issues': {'card': self.card}}
+                return consumer.tick(config, state, lambda *_: snapshot, send)['delivered']
+
+            self.assertEqual(tick({}), 0)
+            result, records = self.probe()
+            self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
+            self.assertNotIn('comment_id', records['card'])
+            self.assertEqual(tick(records), 1)
+            self.assertEqual(tick(self.probe()[1]), 0)
+            text = send.call_args.args[1]['rich_message']['markdown']
+            self.assertEqual(text.count(ENTRY), 1)
+            self.assertNotIn('example.invalid', text)
+            self.assertEqual(self.queries.count(PENDING), 4)
+            self.responses[PENDING] = []
+            result, empty = self.probe()
+            self.assertEqual((result['state'], empty, tick(empty)), ('inactive', {}, 0))
+            self.assertEqual(json.loads(state.read_text())['active_requests'], {})
+            self.assertEqual(tick(records), 0)
+            self.responses[PENDING] = [self.pending]
+            self.run.update(run_attempt=3)
+            self.rows.update(workflow_runs=[self.run])
+            result, retry = self.probe()
+            self.assertTrue(result['entry'].endswith('/attempts/3'))
+            self.assertEqual(tick(retry), 1)
+            self.assertEqual(tick(retry), 0)
+            self.card.update(description='v1.2.4 ' + 'bc' * 20)
+            self.assertEqual(tick(self.probe()[1]), 0)
+            self.assertEqual(json.loads(state.read_text())['active_requests'], {})
+            self.assertEqual(send.call_count, 2)
+
+    def test_no_pr_does_not_infer_a_binding_from_free_text_or_conflicting_sources(self):
+        self.without_pr()
+        self.card.update(pinned_comments=[self.summary], labels=['release-public'])
+        self.card['title'] = '正式发行晋升 · v1.2.3 ' + SHA
+        for text in ('', SHA, 'v1.2.3', ENTRY, 'https://example.invalid/v1.2.3/' + SHA,
+                     'v1.2.3 [详情](https://example.invalid/' + SHA + ')',
+                     '<!-- v1.2.3 ' + SHA + ' -->', '> v1.2.3 ' + SHA,
+                     'v1.2.3 ' + SHA + ' **v2.0.0**', 'v1.2.3 ' + SHA + ' ' + 'b' * 40):
+            with self.subTest(text=text), patch.dict(self.card, description=text):
+                result, records = self.probe()
+                self.assertEqual((result['state'], result['checks']['stage'], records), ('unverified', 'locator', {}))
+                self.assertIn('recovery', result)
+        with patch.dict(self.metadata, {'git.release.authorization': 'invalid'}):
+            self.assertEqual(self.probe()[1], {})
+        self.links.append(dict(provider='github', workspace_id='ws', state='merged', snapshot_available=False))
+        self.assertEqual(self.probe()[1], {})
+        self.links.clear()
+        self.resources.append(deepcopy(self.resource))
+        self.assertEqual(self.probe()[1], {})
+        self.assertEqual(self.queries, [])
+
+    def test_no_pr_rechecks_identity_repository_and_current_workflow(self):
+        self.without_pr()
+        for obj, change in (
+                (self.workflow, dict(id=99)), (self.workflow, dict(state='disabled_manually')),
+                (self.workflow, dict(path='.github/workflows/private.yml')), (self.repo, dict(id=91)),
+                (self.repo, dict(full_name='fake/demo')), (self.repo, dict(archived=True)),
+                (self.rows, dict(total_count=2)), (self.run, dict(run_attempt=True)),
+                (self.responses[LIST], dict(workflow_runs=[dict(self.run, event='push')])),
+                (self.responses[REF.replace('v1.0', 'v1.2.3')], dict(object=dict(type='commit', sha='b' * 40))),
+                (self.binding, dict(github_user_id=74)), (self.binding, dict(decision_owner_id='other')),
+                (self.profile, dict(github_noreply_email=None)), (self.responses['/user'], dict(id=74)),
+                (self.pending, dict(current_user_can_approve=1)),
+                (self.card, dict(blocked_count=1)), (self.done, dict(status='cancelled'))):
+            with self.subTest(change=change), patch.dict(obj, change):
+                result, records = self.probe()
+                self.assertEqual((result['state'], result['owner'], result['scope'], records),
+                                 ('unverified', '运维', 'card', {}))
+                self.assertNotIn('entry', result)
+        with patch.object(verify.time, 'time', return_value=4102444800):
+            self.assertEqual(self.probe()[1], {})
+
+    def test_known_non_actions_are_distinct_from_access_faults(self):
+        self.without_pr()
+        for obj, change in (
+                (self.rows, dict(total_count=0, workflow_runs=[])),
+                (self.pending, dict(current_user_can_approve=False)),
+                (self.pending, dict(reviewers=[dict(type='User', reviewer=dict(id=74))])),
+                (self.pending, dict(reviewers=[dict(type='Team', reviewer=dict(id=73))])),
+                (self.card, dict(status='in_review')), (self.responses, {PENDING: []})):
+            with self.subTest(change=change), patch.dict(obj, change):
+                result, records = self.probe()
+                self.assertEqual((result['state'], records), ('inactive', {}))
+                self.assertNotIn('entry', result)
+                self.assertNotIn('owner', result)
+        with patch.dict(self.profile, github_login=None), patch.dict(self.responses, {PENDING: []}):
+            result, _ = self.probe()
+            self.assertEqual((result['state'], result['checks']['stage']), ('unverified', 'identity'))
+
+    def test_no_pr_race_rejects_replacement_before_preview(self):
+        self.without_pr()
+        original = self.get
+
+        def replace(endpoint):
+            data = original(endpoint)
+            if endpoint == PENDING:
+                self.run.update(run_attempt=3)
+                self.rows.update(workflow_runs=[self.run])
+            return data
+
+        self.get = replace
+        result, records = self.probe()
+        self.assertEqual((result['state'], records), ('unverified', {}))
+        self.assertIn('变化', result['reason'])
+
+    def test_access_check_never_reads_a_card_or_logs_private_fields(self):
+        with patch.dict(self.profile, github_login=None):
+            result = verify.access(self.read, self.get)
+            self.assertEqual(result['state'], 'unverified')
+            self.assertEqual(self.queries, [])
+        self.assertEqual(verify.access(self.read, self.get)['state'], 'identity_verified')
+        self.assertEqual(self.queries, ['/user'])
+        result = verify.access(self.read, Mock(side_effect=RuntimeError('private error')))
+        self.assertEqual(result['state'], 'unverified')
+        self.assertNotIn('private', str(result))
+        self.assertNotIn('Demo', str(result))
+
     def test_manual_requires_unique_public_environment_and_stable_workflow(self):
         rows = self.dispatch()
         for obj, change in (
