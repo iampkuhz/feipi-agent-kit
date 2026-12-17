@@ -1,5 +1,6 @@
 """已核实的来源和执行结果。调用方必须先核对原系统，不能以填写字段代替授权。"""
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -9,40 +10,186 @@ def text(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def source(record, action, scope=None, kinds=('user',)):
+def digest(content):
+    return sha256(content.encode('utf-8')).hexdigest()
+
+
+def current_sources(sources):
+    """每个定位只认本次回查的最高修订。相同修订不得有两份不同的原件。"""
+    latest = {}
+    for row in sources:
+        if (not isinstance(row, dict) or not text(row.get('ref'))
+                or type(row.get('revision')) is not int or row['revision'] < 0):
+            raise ValueError('缺少原始来源定位或修订')
+        ref = row['ref']
+        if ref not in latest or row['revision'] > latest[ref]['revision']:
+            latest[ref] = row
+    for row in sources:
+        last = latest[row['ref']]
+        if row['revision'] == last['revision'] and row != last:
+            raise ValueError('同一来源的当前修订有冲突，须重新回查')
+    for row in latest.values():
+        if (not text(row.get('author_id')) or not text(row.get('sha256'))
+                or not re.fullmatch('[0-9a-f]{64}', row['sha256'])
+                or (row.get('author_type') == 'member' and row.get('mode') not in ('quote', 'summary'))
+                or not isinstance(row.get('decisions'), list) or not isinstance(row.get('history', []), list)
+                or any(not isinstance(d, dict) or not all(text(d.get(k)) for k in ('action', 'scope', 'version'))
+                       for d in row['decisions'] + row.get('history', []))):
+            raise ValueError('原始来源缺少身份、指纹或决定范围')
+    return [latest[ref] for ref in sorted(latest)]
+
+
+def same_action(item, decision):
+    return all(item.get(k) == decision[k] for k in ('action', 'scope', 'version'))
+
+
+def faithful(item, original):
+    if (item.get('ref') != original['ref'] or type(item.get('revision')) is not int
+            or item['revision'] != original['revision']):
+        return False
+    if 'quote' in item:
+        return (original.get('mode') == 'quote' and 'summary' not in item and text(item['quote'])
+                and digest(item['quote']) == original['sha256'])
+    # 受限摘要仅用于展示。动作取自另行回查的原件。
+    summary = item.get('summary')
+    return (original.get('mode') == 'summary' and text(summary) and summary == summary.strip()
+            and len(summary.splitlines()) == 1 and not summary.startswith('>')
+            and digest(summary) == original.get('summary_sha256') != original['sha256'])
+
+
+def matches(item, original, decision, kind):
+    if not isinstance(item, dict) or item.get('kind') != kind:
+        return False
+    if (not same_action(item, decision)
+            or ('question' in item and item['question'] != decision.get('question'))
+            or any(item.get(k, True) is not True for k in ('direct', 'verified', 'current'))):
+        return False
+    if (decision['action'] == 'review' and 'question' not in item and 'question' in decision
+            and any(d.get('question') != decision['question']
+                    and all(d[k] == decision[k] for k in ('action', 'scope', 'version'))
+                    for d in original['decisions'])):
+        return False
+    return faithful(item, original)
+
+
+def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=None, boundary=False):
     scope = scope or record.get('scope')
     version = record.get('version')
-    if not text(scope) or not text(version):
-        return None
-    for item in record.get('origins') or []:
-        if (isinstance(item, dict) and item.get('kind') in kinds
-                and item.get('direct') is True and item.get('verified') is True
-                and item.get('action') == action and item.get('scope') == scope
-                and item.get('version') == version and text(item.get('ref'))
-                and item.get('current') is True):
-            return item
-    return None
+    if not text(scope) or not text(version) or not text(action):
+        return
+    for original in current_sources(sources):
+        if ref is not None and original['ref'] != ref:
+            continue
+        kind = {'member': 'user', 'policy': 'rule', 'system': 'fact'}.get(original.get('author_type'))
+        author = original.get('author_id')
+        if kind not in kinds or (kind == 'user' and author != record.get('decider')):
+            continue
+        for decision in original.get('decisions') or []:
+            if (decision.get('scope') != scope or decision.get('version') != version
+                    or decision.get('action') != action):
+                continue
+            if action == 'review' and 'artifact' in decision and decision['artifact'] != record.get('artifact'):
+                continue
+            if action in ('accept', 'revise', 'implement') and (
+                    not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
+                continue
+            # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
+            linked = any(matches(item, original, decision, kind) for item in record.get('origins') or [])
+            if kind == 'rule' and action == 'review':
+                # 条文与所属文件都由独立回查提供，不依赖交接是否保留了 workflow。
+                document = original.get('document_sha256')
+                linked = (linked and text(document) and bool(re.fullmatch('[0-9a-f]{64}', document))
+                          and original['sha256'] not in (document, record.get('workflow')))
+            if action in ('deny', 'review', 'prerequisite') or boundary or linked:
+                yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
+                           revision=original['revision'], linked=linked)
 
 
-def authority(record):
-    permit = source(record, 'authorize')
-    review = source(record, 'review', kinds=('user', 'rule'))
-    wait = source(record, 'prerequisite', kinds=('fact',))
-    return dict(authorized=bool(permit), scope=record.get('scope'), version=record.get('version'),
+def source(record, action, scope=None, kinds=('user',), **options):
+    return next(matches_for(record, action, scope, kinds, **options), None)
+
+
+def reviews(record, sources):
+    return list(matches_for(record, 'review', kinds=('user', 'rule'), sources=sources))
+
+
+def authority(record, sources=()):
+    permit = source(record, 'authorize', sources=sources, ref=record.get('authority'))
+    pending = pending_reviews(record, sources)
+    # 回查已有答复但交接漏项或当前回执不符时，先补核，不让用户再答一次。
+    answers = list(matches_for(record, 'accept', sources=sources, boundary=True)) if pending else []
+    recheck = {r['ref'] for r in pending if not r['linked']}
+    review = []
+    for request in pending:
+        answered = {a['ref'] for a in answers if coverage(a, request) != 'unrelated'}
+        if answered:
+            recheck.update(answered)
+        elif request['linked']:
+            review.append(request)
+    wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
+    denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
+    revise = source(record, 'revise', sources=sources, boundary=True)
+    # 记录实施决定和可执行性两件事实。机器前置不能撤销已核实的答复。
+    implementation = None
+    if record.get('scope') == 'proposal':
+        implementation = (source(record, 'implement', 'implement', sources=sources, boundary=True)
+                          or source(record, 'authorize', 'implement', sources=sources, boundary=True))
+    if denied:
+        permit = None
+    return dict(implementation_source=implementation['ref'] if implementation else None,
+                authorized=bool(permit), scope=record.get('scope'), version=record.get('version'),
                 authority=permit['ref'] if permit else None,
-                human_stop=bool(review), review_source=review['ref'] if review else None,
+                human_stop=bool(review), review_source=review[0]['ref'] if review else None,
+                review_sources=sorted({r['ref'] for r in review}),
+                recheck_sources=sorted(recheck),
+                restriction=denied['ref'] if denied else None,
+                revision_source=revise['ref'] if revise else None,
                 prerequisite=wait['ref'] if wait else None)
 
 
-def decided(record, action):
+def bound_decisions(record, action, sources):
     decision = record.get('decision') or {}
-    origin = source(record, action, 'implement' if action == 'implement' else record.get('scope'))
-    return bool(origin and decision.get('action') == action and decision.get('current') is True
-                and decision.get('version') == record.get('version')
-                and decision.get('actor_type') == 'member' and text(record.get('decider'))
-                and decision.get('member') == record['decider']
-                and decision.get('comment_id') == origin['ref']
-                and text(record.get('artifact')) and decision.get('artifact') == record['artifact'])
+    if (action not in ('accept', 'revise', 'implement') or decision.get('action') != action
+            or decision.get('current') is not True or decision.get('version') != record.get('version')
+            or decision.get('actor_type') != 'member' or not text(record.get('decider'))
+            or decision.get('member') != record['decider'] or not text(decision.get('comment_id'))
+            or not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
+        return []
+    scope = 'implement' if action == 'implement' else record.get('scope')
+    return list(matches_for(record, action, scope, sources=sources, ref=decision['comment_id']))
+
+
+def coverage(answer, request):
+    """同名旧答缺少定位时先查回。已明确属于另一轮的答复与本轮无关。"""
+    if 'question' in request:
+        questions = answer.get('questions')
+        if not (text(request['question']) and isinstance(questions, list) and request['question'] in questions):
+            return 'unrelated'
+    elif 'questions' in answer:
+        return 'unrelated'
+    elif 'review_ref' not in answer and 'review_revision' not in answer:
+        return 'covered'
+    ref, revision = answer.get('review_ref'), answer.get('review_revision')
+    if ((text(ref) and ref != request['ref'])
+            or (type(revision) is int and revision != request['revision'])):
+        return 'unrelated'
+    return 'covered' if text(ref) and type(revision) is int else 'recheck'
+
+
+def pending_reviews(record, sources):
+    requests = reviews(record, sources)
+    if not requests:
+        return []
+    # 当前回执必须能定位。实施许可不能替代验收，只扣除同版产物另有明确确认的事项。
+    if not (bound_decisions(record, 'accept', sources) or bound_decisions(record, 'implement', sources)):
+        return requests
+    answers = list(matches_for(record, 'accept', sources=sources))
+    return [r for r in requests if not r['linked'] or not any(coverage(a, r) == 'covered' for a in answers)]
+
+
+def decided(record, action, sources=()):
+    return bool(bound_decisions(record, action, sources)) and (
+        action == 'revise' or not pending_reviews(record, sources))
 
 
 def independent_passed(record, review):
@@ -71,7 +218,7 @@ RESULTS = {
 }
 
 
-def report(record):
+def report(record, sources=()):
     observed = record['observed']
     actual = observed['status']
     owner = label(record['owner'])
@@ -90,24 +237,29 @@ def report(record):
         raise ValueError('阻塞首屏不得列出已完成事项')
     if len(record.get('progress') or []) > 1:
         raise ValueError('首屏最多一项新增进展')
-    auth = authority(record)
+    auth = authority(record, sources)
+    if auth['recheck_sources'] and result in ('decision', 'delivered', 'recovered'):
+        raise ValueError('运行方须重核原件与决定的对应关系，不索取审批或放行')
     if result == 'delivered':
-        if auth['human_stop'] and not decided(record, 'accept'):
+        if auth['implementation_source']:
+            raise ValueError('仍有已授权的实施阶段，不能按方案结案')
+        if auth['human_stop']:
             raise ValueError('实测完成与人工停点冲突，须核实本版本有权人的验收决定')
         if record.get('independent') is not False and not independent_passed(record, observed.get('review')):
             raise ValueError('须核实独立复核结果，不向用户转派')
         if (observed.get('accepted') is not True or not auth['authorized']
-                or auth['prerequisite'] or record.get('remaining')):
+                or auth['prerequisite'] or auth['revision_source'] or record.get('remaining')):
             raise ValueError('须核实授权、未完成阶段或验收证据')
-    elif auth['human_stop'] and not decided(record, 'accept') and result == 'recovered':
+    elif auth['human_stop'] and result == 'recovered':
         raise ValueError('查回执行不能解除人工停点，须核实决定')
     impact, action = RESULTS[result]
     ask = '无需用户操作'
     if result == 'decision':
-        reason = source(record, 'review', kinds=('user', 'rule'))
-        if not reason or decided(record, 'accept') or actual not in ('in_review', 'blocked'):
+        reasons = pending_reviews(record, sources)
+        if not reasons or auth['revision_source'] or actual not in ('in_review', 'blocked'):
             raise ValueError('缺少本版本、本动作的原始审批依据')
-        ask = '需用户决定是否' + label(reason.get('question')) + '，依据 ' + label(reason['ref'])
+        prompts = {(label(r.get('question', '验收当前版本')), label(r['ref'])) for r in reasons}
+        ask = '。'.join(f'需用户决定是否{q}，依据 {ref}' for q, ref in sorted(prompts))
     elif record.get('request') or record.get('question'):
         raise ValueError('不能附加审批要求')
     if actual == 'blocked' and observed.get('wait'):
@@ -119,10 +271,59 @@ def report(record):
     return f'**{impact}。** 原卡为 {actual}。{owner}负责{action}。{ask}。'
 
 
-def verify(record, body):
-    if body != report(record):
+def verify(record, body, sources=()):
+    if body != report(record, sources):
         raise ValueError('首屏与已核实执行记录不一致')
     return body
+
+
+def intake_entry(item, row):
+    # 历史原话仍须保真。旧清单只清空了 decisions 时可展示原件，不产生任何动作。
+    history = row.get('history', [])
+    if (not row['decisions'] and not history) or any(same_action(item, d) for d in history):
+        return faithful(item, row)
+    return any(matches(item, row, d, 'user') for d in row['decisions'])
+
+
+def verify_intake(record, sources, body):
+    """仅比对用户来源段的传递保真度，不从正文选动作。"""
+    indexed = {s['ref']: s for s in current_sources(sources)}
+    blocks = {}
+    for item in record.get('origins') or []:
+        if item.get('kind') != 'user':
+            continue
+        row = indexed.get(item.get('ref'))
+        if (not row or row.get('author_type') != 'member' or not text(record.get('decider'))
+                or row.get('author_id') != record['decider'] or item.get('version') != record.get('version')
+                or not intake_entry(item, row)):
+            raise ValueError('用户来源未对应当前原件，请核实或移入派生内容')
+        ref = row['ref']
+        index = f"{ref} · r{row['revision']} · {record['version']}"
+        if 'quote' in item:
+            quote = '\n'.join('> ' + line for line in item['quote'].split('\n'))
+            block = f'**逐字原文** {index}\n\n{quote}'
+        else:
+            block = f"**受限来源摘要** {index}\n\n{item['summary']}"
+        if blocks.setdefault(ref, block) != block:
+            raise ValueError('同一来源重复且内容冲突')
+    required = {ref for ref, row in indexed.items()
+                if row.get('author_type') == 'member' and row['author_id'] == record.get('decider')
+                and any(d['version'] == record.get('version') for d in row['decisions'] + row.get('history', []))}
+    if required - blocks.keys():
+        raise ValueError('用户来源段漏交了本版原件')
+    if any(not r['linked'] for r in reviews(record, sources)):
+        raise ValueError('验收依据与原件未对应，运行方须重新核实')
+    for ref in required:
+        row = indexed[ref]
+        for decision in row['decisions']:
+            if (decision['version'] == record['version'] and decision['action'] == 'review'
+                    and not any(matches(item, row, decision, 'user') for item in record['origins'])):
+                raise ValueError('人工停点缺对应的原始决定条目，运行方须重新核实')
+    expected = '## 用户来源\n\n' + '\n\n'.join(blocks.values())
+    sections = re.split(r'(?m)(?=^## )', body)
+    actual = [part.rstrip('\n') for part in sections if part.startswith('## 用户来源\n')]
+    if not blocks or actual != [expected.rstrip('\n')]:
+        raise ValueError('用户来源段缺失、重复或与回查不符')
 
 
 def main():
@@ -130,16 +331,22 @@ def main():
     parser.add_argument('action', choices=('authority', 'report', 'verify'))
     parser.add_argument('record', type=Path)
     parser.add_argument('--body', type=Path)
+    parser.add_argument('--sources', type=Path, help='本次独立回查的来源清单，不能使用交接稿代替')
     args = parser.parse_args()
     data = json.loads(args.record.read_text(encoding='utf-8'))
+    sources = json.loads(args.sources.read_text(encoding='utf-8')) if args.sources else []
+    if not isinstance(sources, list):
+        parser.error('来源清单必须是数组')
     if args.action == 'authority':
-        print(json.dumps(authority(data), ensure_ascii=False))
+        if args.body:
+            verify_intake(data, sources, args.body.read_text(encoding='utf-8'))
+        print(json.dumps(authority(data, sources), ensure_ascii=False))
     elif args.action == 'report':
-        print(report(data))
+        print(report(data, sources))
     else:
         if not args.body:
             parser.error('verify 需要 --body')
-        verify(data, args.body.read_text(encoding='utf-8').removesuffix('\n'))
+        verify(data, args.body.read_text(encoding='utf-8').removesuffix('\n'), sources)
 
 
 if __name__ == '__main__':

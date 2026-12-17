@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
 from lib.cli import CommandError
 from lib.maintenance import maintenance, scan, scope
-from lib.maintenance_recovery import binding, changed, evaluate, outcome
+from lib.maintenance_recovery import DECISIONS, binding, changed, evaluate, outcome
 from lib.maintenance_release import (CASES, STATES, definition, execute, gate, preview,
                                      validate_flow, verify_checkout)
 from lib.workflow import workflow_marker
@@ -35,15 +35,23 @@ class Recovery(unittest.TestCase):
                          blocked_count=0)
         self.run = dict(id=uid(), issue_id=self.card['id'], workspace_id=self.card['workspace_id'],
                         status='running', agent_id=self.lead)
-        self.record = dict(binding=binding(self.card, self.lead), authorized=True, authority='request',
+        self.request = uid()
+        self.record = dict(binding=binding(self.card, self.lead), authorized=True, authority=self.request,
+                           decider=uid(),
                            version='v3', scope='implement', automatic=True, risk='low', independent=False,
                            retry_pending=False, human_stop=False, gates_passed=True, verified=True,
                            artifact='sample', checks=['ok'])
         self.record['origins'] = [self.origin('authorize')]
+        self.sources = [self.original('authorize', 'implement', 'proposal')]
+
+    def original(self, action, *scopes, ref=None, content='合成请求'):
+        return dict(ref=ref or self.request, author_type='member', author_id=self.record['decider'],
+                    revision=1, mode='quote', sha256=DECISIONS['digest'](content),
+                    decisions=[dict(action=action, scope=s, version='v3', artifact='sample') for s in scopes])
 
     def origin(self, action, **extra):
         return {**dict(action=action, kind='user', scope=self.record['scope'], version='v3',
-                       ref='request', current=True, direct=True, verified=True), **extra}
+                       ref=self.request, revision=1, quote='合成请求', current=True, direct=True, verified=True), **extra}
 
     def step(self, status):
         self.card['status'] = status
@@ -51,7 +59,7 @@ class Recovery(unittest.TestCase):
 
     def evaluate(self, active=True, now=40, extra=(), wakes=()):
         return evaluate(self.card, self.lead, ([self.run] if active else []) + list(extra),
-                        wakes, self.record, now, self.run['id'] if active else None)
+                        wakes, self.record, now, self.run['id'] if active else None, sources=self.sources)
 
     def test_single_owner_and_delivery(self):
         self.step('todo')
@@ -75,10 +83,67 @@ class Recovery(unittest.TestCase):
         for change in [dict(kind='member'), dict(direct=False), dict(version='old'), dict(current=False)]:
             self.record['origins'][1] = self.origin('review', **change)
             self.assertEqual(self.evaluate()['target'], 'in_review')
-        self.record['origins'][1] = self.origin('review')
+        self.sources.append(self.original('review', 'proposal', ref='hold'))
+        self.record['origins'][1] = self.origin('review', ref='hold')
         self.assertEqual(self.evaluate()['review_for'], 'acceptance')
         self.record['origins'][0]['verified'] = False
         self.assertIsNone(self.evaluate()['target'])
+
+    def test_two_relays_cannot_add_or_remove_review(self):
+        self.record.update(scope='proposal')
+        for hold in (False, True):
+            self.step('in_progress')
+            self.record['origins'] = [self.origin('authorize')]
+            self.sources = [self.original('authorize', 'proposal')]
+            if hold:
+                self.sources.append(self.original('review', 'proposal', ref='owner-reply'))
+                self.assertEqual(self.evaluate(), outcome('check_sources'))
+                self.record['origins'].append(self.origin('review', ref='owner-reply'))
+            self.record['origins'].append(self.origin('review', ref='agent-reply'))
+            self.sources.append(dict(self.original('review', 'proposal', ref='agent-reply'), author_type='agent'))
+            first = self.evaluate()
+            self.assertEqual(first['review_for'], 'acceptance' if hold else 'local')
+            self.step(first['target'])
+            self.record = json.loads(json.dumps(self.record))
+            self.record.update(review_for='acceptance', human_stop=False)
+            self.record['origins'].append(self.origin('accept', ref='agent-reply'))
+            self.assertEqual(self.evaluate()['target'], None if hold else 'done')
+
+    def test_missing_sources_are_not_a_request_for_approval(self):
+        self.step('in_review')
+        self.sources.clear()
+        self.record.update(review_for='acceptance', human_stop=True)
+        self.assertEqual(self.evaluate(), outcome('check_sources'))
+
+    def test_hidden_implementation_stage_cannot_close_or_grant_permission(self):
+        self.step('in_review')
+        self.record.update(scope='proposal', review_for='local')
+        self.record['origins'] = [self.origin('authorize')]
+        self.assertEqual(self.evaluate(), outcome('check_next_stage'))
+        self.sources.append(dict(self.original('prerequisite', 'implement', ref='check'), author_type='system'))
+        self.assertEqual(self.evaluate(), outcome('check_prerequisite'))
+
+    def test_wrong_relay_keeps_local_and_independent_gates(self):
+        self.step('in_review')
+        for route in ('acceptance', 'implementation', 'changes', 'checks', 'independent'):
+            self.record.update(review_for=route)
+            self.assertEqual(self.evaluate()['review_for'], 'local')
+            for change in (dict(automatic=False), dict(independent=True), dict(risk='high'),
+                           dict(gates_passed=False), dict(check_source='missing')):
+                with self.subTest(route=route, change=change), patch.dict(self.record, change):
+                    self.assertIsNone(self.evaluate()['target'])
+
+    def test_no_next_stage_if_restricted(self):
+        self.step('in_review')
+        self.record.update(scope='proposal', review_for='local', remaining=['implement'])
+        self.record['origins'] = [self.origin('authorize'), self.origin('authorize', scope='implement')]
+        for action, actor in [('deny', 'member'), ('deny', 'policy'), ('prerequisite', 'system')]:
+            self.sources = [self.original('authorize', 'proposal', 'implement'),
+                            dict(self.original(action, 'implement', ref='boundary'), author_type=actor)]
+            expected = 'check_prerequisite' if action == 'prerequisite' else 'uncovered_stage'
+            self.assertEqual(self.evaluate()['reason'], expected)
+            with patch.dict(self.record, remaining=[]):
+                self.assertEqual(self.evaluate()['reason'], expected)
 
     def test_stages_are_separate(self):
         self.record.update(scope='proposal', remaining=['implement'])
@@ -106,8 +171,10 @@ class Recovery(unittest.TestCase):
                  version='v3', current=True, action='accept', scope='implement')
         self.record.update(decision=d, decider=d['member'], scope='proposal',
                            review_for='acceptance', returns=0)
-        self.record['origins'] = [self.origin('authorize'), self.origin('review'),
+        self.record['origins'] = [self.origin('authorize'), self.origin('review', ref='hold'),
                                   self.origin('accept', ref=d['comment_id'])]
+        self.sources = [self.original('authorize', 'proposal'), self.original('review', 'proposal', ref='hold'),
+                        self.original('accept', 'proposal', ref=d['comment_id'])]
         self.assertEqual(self.evaluate()['target'], 'done')
         for field, value in [('member', uid()), ('actor_type', 'agent'), ('artifact', 'old'),
                              ('version', 'v2'), ('action', 'question'), ('action', 'timeout'),
@@ -115,9 +182,27 @@ class Recovery(unittest.TestCase):
             with patch.dict(d, {field: value}):
                 self.assertIsNone(self.evaluate()['target'])
         d['action'] = 'implement'
+        self.sources[-1] = self.original('implement', 'implement', ref=d['comment_id'])
         self.record['origins'][-1] = self.origin('implement', ref=d['comment_id'], scope='implement')
+        self.assertIsNone(self.evaluate()['target'])
+        self.sources[1]['decisions'][0]['question'] = '确认方案'
+        self.sources[1]['decisions'].append(dict(self.sources[1]['decisions'][0], question='确认范围'))
+        self.record['origins'][1].update(question='确认方案')
+        self.record['origins'].insert(1, self.origin('review', ref='hold', question='确认范围'))
+        grant = self.original('accept', 'proposal', ref='approved')
+        grant['decisions'][0].update(questions=['确认方案'], review_ref='hold', review_revision=1)
+        self.sources.append(grant)
+        self.record['origins'].insert(1, self.origin('accept', ref='approved'))
+        self.assertIsNone(self.evaluate()['target'])
+        grant['decisions'][0]['questions'].append('确认范围')
         self.assertEqual(self.evaluate()['scope'], 'implement')
+        self.sources.append(dict(self.original('prerequisite', 'implement', ref='check'), author_type='system'))
+        self.assertEqual(self.evaluate(), outcome('check_prerequisite'))
+        self.sources.pop()
+        self.sources.pop()
+        self.record['origins'].pop(1)
         d['action'] = 'revise'
+        self.sources[-1] = self.original('revise', 'proposal', ref=d['comment_id'])
         self.record['origins'][-1] = self.origin('revise', ref=d['comment_id'])
         self.assertIsNone(self.evaluate()['target'])
         d['reason'] = '补合成边界'
@@ -126,7 +211,30 @@ class Recovery(unittest.TestCase):
         self.record['returns'] = 2
         self.assertEqual(self.evaluate()['reason'], 'review_limit')
 
+    def test_decision_beats_route_and_artifact_order(self):
+        self.step('in_review')
+        self.record.update(scope='proposal', returns=0)
+        for action, target in [('revise', 'in_progress'), ('accept', 'done'), ('implement', 'in_progress')]:
+            scope = 'implement' if action == 'implement' else 'proposal'
+            reply = self.original(action, scope, ref='reply')
+            reply['decisions'].append(dict(reply['decisions'][0], artifact='other'))
+            self.sources = [self.original('authorize', 'proposal'), reply]
+            self.record['origins'] = [self.origin('authorize'), self.origin(action, ref='reply', scope=scope)]
+            self.record['decision'] = dict(action=action, scope=scope, member=self.record['decider'],
+                                           actor_type='member', comment_id='reply', artifact='sample',
+                                           version='v3', current=True, reason='修改示例')
+            for route in ('local', 'acceptance', 'changes', 'implementation', 'independent', 'checks'):
+                self.record['review_for'] = route
+                for _ in range(2):
+                    reply['decisions'].reverse()
+                    with self.subTest(action=action, route=route):
+                        self.assertEqual(self.evaluate()['target'], target)
+            if action == 'revise':
+                self.record['origins'].pop()
+                self.assertEqual(self.evaluate()['reason'], 'check_revision')
+
     def test_automatic_checks_resume(self):
+        self.sources = [self.original('authorize', 'proposal')]
         self.record.update(scope='proposal', gates_passed=False)
         self.record['origins'] = [self.origin('authorize')]
         held = self.evaluate()
@@ -140,9 +248,11 @@ class Recovery(unittest.TestCase):
                        dict(verified=False), dict(checks=[]), dict(artifact='')]:
             with self.subTest(change=change), patch.dict(self.record, change):
                 self.assertIsNone(self.evaluate()['target'])
-        self.record['origins'].append(self.origin('review'))
+        self.sources.append(self.original('review', 'proposal', ref='hold'))
+        self.record['origins'].append(self.origin('review', ref='hold'))
         self.assertIsNone(self.evaluate()['target'])
         self.record['origins'].pop()
+        self.sources.pop()
         old = dict(enabled=False, instruction='General 自动检查 旧登记')
         self.assertEqual(self.evaluate(wakes=[old])['reason'], 'stale_check')
         self.record['check_source'] = 'job-1'

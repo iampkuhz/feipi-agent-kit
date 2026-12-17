@@ -86,7 +86,11 @@ hold、old_decision、return、accept 用同卡，stage、feedback 用同卡，c
 
 从 [原始来源规则](../../../skills/collaboration/feipi-multica-operations/references/decisions.md) 构造已核实的 origins。proposal 与 implement 分别绑定授权。保留 authority 为对应原始 ref。后续已授权阶段写入 remaining。旧 human_stop 布尔值不能独立建立或解除门禁。独立复核单独传 review 与 operator。实际原卡和验收来源由运行方查验，不信任外来检查点。
 
-可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
+每棒自行回查，将来源数组单独保存为当前用户私有文件。evaluate 和 advance 均传 `--sources "$sources"`，不采信来稿 `checkpoint.sources`。evaluate 只作离线推演。scan 的 records 按原卡 UUID 对应运行方已核对的 record 和 sources，仅作诊断。policy 绑定当前 workflow 指纹。General 未声明可自动映射的人工审批条款，不能用整个流程的指纹增设审批。项目另有强制规则时须核对具体条文并沿原有门禁执行。
+
+advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查齐，含已解决讨论、机器帖下的成员回复及后续更正。逐项核对成员输入的 UUID、作者、修订和完整正文指纹。成员建卡的 Description 用卡 UUID 和 description_revision 占一项。成员名义和初始版本均不能证明本人原意。代录、无关输入及已被更正取代的部分保留定位，核实后将需保留的历史决定及撤回记录放入 history，无适用决定写 `decisions: []`。编辑过的 Description 不沿用创建人决定。漏项、修订变化或停点缺对应原件条目时不换列，由运行方重读并修正关联后重试。不得自动给新评论定性、要求用户再批或放弃原限制。外部受限原件按原权限在原渠道核实，沿原生 CLI 规则执行。
+
+可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint" --sources "$sources"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
 ## 只读对账
 

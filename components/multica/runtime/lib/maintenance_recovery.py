@@ -64,7 +64,14 @@ def verified(record):
             and bool(record.get('checks')) and record.get('gates_passed') is True)
 
 
-def finish(record, reason):
+def implementation_limit(record, sources):
+    if DECISIONS['source'](record, 'deny', 'implement', ('user', 'rule'), sources=sources):
+        return outcome('uncovered_stage', completed=record['scope'])
+    if DECISIONS['source'](record, 'prerequisite', 'implement', ('fact',), sources=sources):
+        return outcome('check_prerequisite')
+
+
+def finish(record, reason, sources):
     if not verified(record):
         return outcome('await_evidence')
     if record.get('independent') is not False and not DECISIONS['independent_passed'](
@@ -72,46 +79,59 @@ def finish(record, reason):
         return outcome('independent_review', 'in_review', review_for='independent')
     if record.get('remaining'):
         next_stage = record['remaining'][0]
-        if next_stage == 'implement' and DECISIONS['source'](record, 'authorize', 'implement'):
-            return outcome('continue_stage', 'in_progress', completed=record['scope'], scope=next_stage)
+        if next_stage == 'implement' and DECISIONS['source'](record, 'authorize', 'implement', sources=sources):
+            return implementation_limit(record, sources) or outcome(
+                'continue_stage', 'in_progress', completed=record['scope'], scope=next_stage)
         return outcome('uncovered_stage', completed=record['scope'])
+    if record['implementation_source']:
+        return implementation_limit(record, sources) or outcome('check_next_stage')
     return outcome(reason, 'done')
 
 
-def review(record, now):
+def review_route(record, sources):
+    # 交接列名不能改变已核实决定的含义，也不能增设人工等待。
+    action = (record.get('decision') or {}).get('action')
+    # 没有独立验收要求时，零散的 accept 不能替代自动验收、风险或原运行回执。
+    if ((action != 'accept' or DECISIONS['reviews'](record, sources))
+            and DECISIONS['decided'](record, action, sources)):
+        return {'revise': 'changes', 'accept': 'acceptance', 'implement': 'implementation'}[action]
+    if record['human_stop']:
+        return 'acceptance'
+    if record.get('check_source'):
+        return 'checks'
+    return 'local' if record.get('independent') is False else 'independent'
+
+
+def review(record, now, sources):
     decision = record.get('decision') or {}
-    reason = record.get('review_for')
+    reason = record['review_for']
     action = decision.get('action')
+    event = record.get('event')
+    if record.get('check_source') or event is not None:
+        if not (event and record.get('check_source') and event.get('current') is True
+                and event.get('timeout') is False and event.get('passed') is True
+                and event.get('source') == record['check_source']
+                and event.get('issue') == record['binding']['id']
+                and event.get('artifact') == record.get('artifact')
+                and event.get('version') == record['version']
+                and type(event.get('expires')) is int and event['expires'] > now):
+            return outcome('stale_check')
     if reason in ('checks', 'independent', 'local'):
-        event = record.get('event')
-        if record.get('check_source') or event is not None:
-            if not (event and record.get('check_source') and event.get('current') is True
-                    and event.get('timeout') is False and event.get('passed') is True
-                    and event.get('source') == record['check_source']
-                    and event.get('issue') == record['binding']['id']
-                    and event.get('artifact') == record.get('artifact')
-                    and event.get('version') == record['version']
-                    and type(event.get('expires')) is int and event['expires'] > now):
-                return outcome('stale_check')
-        if (record['human_stop'] and not DECISIONS['decided'](record, 'accept')):
-            return outcome('await_decision')
         if (not verified(record) or record.get('automatic') is not True
                 or record.get('risk') != 'low' or (reason == 'independent'
                 and record.get('independent') is not True)):
             return outcome('await_checks')
-        result = finish(record, 'verified')
+        result = finish(record, 'verified', sources)
         return outcome('await_independent') if result['target'] == 'in_review' else result
-    if reason not in ('implementation', 'acceptance', 'changes'):
+    if not DECISIONS['decided'](record, action, sources):
         return outcome('await_decision')
-    if not DECISIONS['decided'](record, action):
-        return outcome('await_decision')
-    if action == 'accept' and reason in ('acceptance', 'implementation', 'independent'):
-        return finish(record, 'accepted')
-    if (action == 'implement' and record['scope'] == 'proposal'
-            and reason in ('implementation', 'acceptance') and decision.get('scope') == 'implement'
+    if action == 'accept':
+        return finish(record, 'accepted', sources)
+    if (action == 'implement' and record['scope'] == 'proposal' and decision.get('scope') == 'implement'
             and verified(record) and (record.get('independent') is False or
                                       DECISIONS['independent_passed'](record, record.get('review')))):
-        return outcome('new_scope', 'in_progress', scope='implement', completed='proposal')
+        return implementation_limit(record, sources) or outcome(
+            'new_scope', 'in_progress', scope='implement', completed='proposal')
     if action == 'revise' and str(decision.get('reason') or '').strip():
         count = record.get('returns')
         if type(count) is not int or count < 0 or count >= MAX_RETURNS:
@@ -182,7 +202,7 @@ def failure(runs, record, now):
     return outcome('backoff' if now < due else 'retry_requires_atomic_dispatch', due=due)
 
 
-def evaluate(card, lead, runs, wakes, record, now, current_run=None):
+def evaluate(card, lead, runs, wakes, record, now, current_run=None, *, sources=()):
     """调用方已核定项目、流程和受信证据。仅当前唯一 Run 能得到换列建议。"""
     status = card['status']
     if status == 'backlog' or status in TERMINAL:
@@ -212,25 +232,30 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
             or any(w.get('enabled') is not False for w in wakes)):
         return outcome('waiting')
     version = record.get('version')
-    auth = DECISIONS['authority'](record)
+    auth = DECISIONS['authority'](record, sources)
+    if auth['recheck_sources']:
+        return outcome('check_sources')
     trusted = (record.get('authorized') is True and auth['authorized']
                and record.get('scope') in ('proposal', 'implement')
                and record.get('authority') == auth['authority'] and record.get('retry_pending') is False)
     if trusted and auth['prerequisite']:
         return outcome('check_prerequisite')
-    record = {**record, 'human_stop': auth['human_stop']}
+    record = {**record, 'human_stop': auth['human_stop'], 'implementation_source': auth['implementation_source']}
     if trusted and record.get('intent'):
         return reconcile(card, lead, runs, record['intent'], version)
     if record.get('receipt') and current_run and record['receipt'].get('result') != 'resolved':
         return outcome('check_prior_effects')
     if status == 'in_review':
         if not trusted or wait:
-            return outcome('await_decision')
-        if (registered_check(wakes, record)
-                and not (record.get('review_for') == 'checks' and record.get('check_source')
-                         and record.get('event'))):
+            return outcome('waiting' if wait else 'check_sources')
+        record['review_for'] = review_route(record, sources)
+        if auth['revision_source'] and record['review_for'] != 'changes':
+            return outcome('check_revision')
+        if registered_check(wakes, record) and not (record.get('check_source') and record.get('event')):
             return outcome('stale_check')
-        result = review(record, now)
+        result = review(record, now, sources)
+        if result.get('target'):
+            result['review_for'] = record['review_for']
     elif trusted and (status == 'blocked' or wait):
         if status != 'blocked' and (wait.get('stage') != status or wait.get('kind') != 'dependency'):
             return outcome('invalid_wait')
@@ -247,7 +272,7 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None):
     elif status == 'todo':
         result = outcome('start', 'in_progress') if current_run else outcome('missing_takeover')
     elif record.get('artifact') and record.get('checks') and record.get('verified') is True:
-        if record['human_stop'] and not DECISIONS['decided'](record, 'accept'):
+        if record['human_stop'] and not DECISIONS['decided'](record, 'accept', sources):
             result = outcome('review', 'in_review', review_for='acceptance')
         elif record.get('independent') is not False:
             result = outcome('review', 'in_review', review_for='independent')
