@@ -2,6 +2,7 @@
 
 ## 2026-12-17
 
+- feipi-multica-operations v15：建项目时按用途选图标，已有项目只补空缺
 - workbench multica 增加 device 命令，允许另一台设备独立接单，隔离原角色、项目与巡检
 
 ## 2026-12-16
