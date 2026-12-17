@@ -14,7 +14,8 @@ import sys
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from lib.backlog_dispatch import Dispatch, PROTOCOL, local_rows
+from lib.backlog_admission import PROTOCOL, RECOVERY as ADMISSION_RECOVERY
+from lib.backlog_dispatch import Dispatch, local_rows
 from lib.backlog_receipts import Intent, receipts, reconcile
 from lib.cli import CommandError, run_json
 
@@ -34,9 +35,9 @@ RECOVERY = {
     'admission_required': '由项目负责人核实规则、来源和依据版本。',
     'dependencies_pending': '等待未完成的依赖关闭，再读回资格。',
     'assigned': '由现负责人交还卡片并重新确认授权。',
-    'active_run': '等待已有 Run 结束，再读回状态与授权。',
     'workflow_mismatch': '由项目负责人核对项目绑定和 Todo 的分析席。',
-    WRITE_GATE: '待 Multica 提供提交时阻止在途工作和资格变化的条件换列，再通过隔离验收。',
+    WRITE_GATE: '待 Multica 提供同时保护资格、在途工作和共享容量的原子入口，再通过隔离验收。',
+    **ADMISSION_RECOVERY,
 }
 
 
@@ -238,18 +239,24 @@ def scan(project, clock):
                     or issue['metadata'].get(project.marker_key) is not True):
                 continue
             version, reason, evidence = classify(issue, project, platform, workflow_matches, today)
-            outcome = dispatch.take(issue, version) if dispatch and reason == WRITE_GATE else 'unavailable'
+            outcome, denied, admission = (dispatch.take(issue, version) if dispatch and reason == WRITE_GATE
+                                           else ('unavailable', None, {}))
             if outcome != 'unavailable':
                 result['write_gate'] = PROTOCOL
                 if outcome in ('attempted', 'replayed'):
                     result['status'] = 'dispatch_checked'
                     result['new_attempts' if outcome == 'attempted' else 'new_replays'] += 1
-            else:
+            if outcome == 'unavailable' or denied:
+                if denied:
+                    reason = denied
+                    evidence.update(admission)
                 with db:
                     written = db.execute('''INSERT INTO observations VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         ON CONFLICT (workspace_id, project_id, issue_id, version, reason) DO NOTHING''',
                         (project.workspace_id, project.project_id, issue_id, version, reason, project.owner,
                          now.isoformat(), RECOVERY[reason], canonical(evidence))).rowcount
+                    if marker := admission.get('operation_marker'):
+                        dispatch.release_unadmitted(marker)
                 if written:
                     reasons = result['new_records']
                     reasons[reason] = reasons.get(reason, 0) + 1

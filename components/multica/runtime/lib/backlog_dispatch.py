@@ -5,11 +5,12 @@ import sqlite3
 import subprocess
 from uuid import UUID, uuid4
 
+from lib.backlog_admission import PROTOCOL, RECOVERY, check_snapshot
 from lib.backlog_receipts import Intent, inspect
-from lib.cli import CommandError, run_json
+from lib.cli import run_json
 
 
-PROTOCOL = 'kit-backlog-take-v1'
+RECEIPT_PROTOCOL = 'kit-backlog-take-v1'
 SCHEMA = '''CREATE TABLE IF NOT EXISTS dispatch_attempts (
     workspace_id TEXT NOT NULL, project_id TEXT NOT NULL, issue_id TEXT NOT NULL,
     version TEXT NOT NULL, attempt INTEGER NOT NULL, marker TEXT NOT NULL UNIQUE,
@@ -48,11 +49,11 @@ class Dispatch:
             if 'replay_used' not in columns:
                 db.execute('ALTER TABLE dispatch_attempts ADD COLUMN replay_used INTEGER NOT NULL DEFAULT 0')
 
-    def call(self, issue_id, *args, payload=None):
+    def call(self, issue_id, *args, payload=None, protocols=(PROTOCOL,)):
         try:
             row = run_json([*self.platform.command, 'issue', 'backlog-take', issue_id, *args, '--output', 'json'],
                            data=payload)
-            if not isinstance(row, dict) or row.get('protocol') != PROTOCOL:
+            if not isinstance(row, dict) or row.get('protocol') not in protocols:
                 return {}
             return row
         except (ValueError, OSError, subprocess.SubprocessError):
@@ -65,7 +66,7 @@ class Dispatch:
             issue_id, marker = row['issue_id'], row['marker']
             if self.project.issue_ids and issue_id not in self.project.issue_ids:
                 continue
-            result = self.call(issue_id, '--marker', marker)
+            result = self.call(issue_id, '--marker', marker, protocols=(PROTOCOL, RECEIPT_PROTOCOL))
             if result.get('result') == 'dispatched':
                 self.finish(issue_id, marker, row['attempt'], result, recovery=True)
                 continue
@@ -91,7 +92,9 @@ class Dispatch:
     def finish(self, issue_id, marker, attempt, result, *, recovery=False):
         outcome = result.get('result')
         run = retry_at = None
-        reason = result.get('reason') or 'receipt_unavailable'
+        reason = result.get('reason')
+        if not isinstance(reason, str) or not reason:
+            reason = 'receipt_unavailable'
         if outcome == 'dispatched' and result.get('issue_id') == issue_id and result.get('marker') == marker:
             try:
                 run = str(UUID(result['run_id']))
@@ -119,11 +122,12 @@ class Dispatch:
 
     def take(self, issue, version):
         issue_id = issue['id']
-        if self.call(issue_id).get('result') != 'ready':
-            return 'unavailable'
-        revision = issue['revision']
-        if type(revision) is not int or revision < 1:
-            raise CommandError('工单读回缺少有效版本')
+        snapshot = self.call(issue_id, '--admission')
+        if not snapshot:
+            return 'unavailable', None, {}
+        denied, evidence = check_snapshot(snapshot, issue, self.project.analyst_id)
+        if denied:
+            return 'denied', denied, dict(evidence, admission_stage='preflight')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             pending = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
@@ -132,16 +136,28 @@ class Dispatch:
                 marker, attempt, payload = pending['marker'], pending['attempt'], pending['intent_json']
                 if (marker not in self.replayable or pending['replay_used'] or pending['version'] != version
                         or payload != self.payload(issue, marker)):
-                    return 'skipped'
+                    return 'skipped', None, {}
                 self.db.execute('UPDATE dispatch_attempts SET replay_used=1 WHERE marker=?', (marker,))
             else:
                 claim = self.prepare(issue, version)
                 if claim is None:
-                    return 'skipped'
+                    return 'skipped', None, {}
                 marker, attempt, payload = claim
-        result = self.call(issue_id, '--submit', payload=payload)
+        outcome = 'replayed' if pending else 'attempted'
+        # 旧 CLI 必须拒绝此参数，不能把事务内准入降级为普通换列。
+        result = self.call(issue_id, '--submit', '--require-admission', '--runtime-id', evidence['runtime_id'],
+                           payload=payload)
+        denied = result.get('reason')
+        if (result.get('result') == 'not_admitted' and result.get('issue_id') == issue_id
+                and result.get('marker') == marker and isinstance(denied, str) and denied in RECOVERY):
+            return outcome, denied, dict(evidence, admission_stage='submit', operation_marker=marker)
         self.finish(issue_id, marker, attempt, result, recovery=pending is not None)
-        return 'replayed' if pending else 'attempted'
+        return outcome, None, {}
+
+    def release_unadmitted(self, marker):
+        # 调用方在写入拒绝记录的同一事务释放领取。已领取的补送仍须核对回执。
+        self.db.execute("DELETE FROM dispatch_attempts WHERE marker=? AND status='pending' AND replay_used=0",
+                        (marker,))
 
     def prepare(self, issue, version):
         issue_id = issue['id']

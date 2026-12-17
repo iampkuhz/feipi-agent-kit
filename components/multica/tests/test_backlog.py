@@ -129,11 +129,70 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(self.cli('records', '--attempts'), [])
         self.assertNotIn('--submit', self.calls.read_text())
 
+    def test_legacy_ready_stays_read_only(self):
+        self.enable_dispatch('success')
+        self.fixture['legacy_ready'] = True
+        self.assertEqual(self.scan()['new_records'], {WRITE_GATE: 1})
+        self.assertNotIn('--submit', self.calls.read_text())
+
+    def test_denied_admission_does_not_submit(self):
+        self.enable_dispatch('success')
+        for snapshot, reason in [
+            ({'runtime_capacity': {'limit': 3, 'occupied': 3}}, 'runtime_capacity_full'),
+            ({'agent_capacity': {'limit': 3, 'occupied': 3}}, 'agent_capacity_full'),
+            ({'runtime_online': False}, 'runtime_unavailable'),
+            ({'write_domain_busy': True}, 'write_domain_busy'),
+            ({'effective_wakeup': True}, 'effective_wakeup'),
+            ({'active_work': True}, 'active_run'),
+            ({'agent_capacity': {'limit': True, 'occupied': 0}}, 'capacity_unavailable'),
+            ({'revision': 2}, 'qualification_changed'),
+        ]:
+            with self.subTest(reason=reason):
+                self.fixture['admission'] = snapshot
+                scan = self.scan()
+                self.assertEqual(scan['new_attempts'], 0)
+                self.assertEqual(scan['new_records'], {reason: 1})
+        self.assertEqual(self.cli('records', '--attempts'), [])
+        self.assertNotIn('--submit', self.calls.read_text())
+
+    def test_other_comment_thread_blocks_the_whole_card(self):
+        self.enable_dispatch('success')
+        card, = self.fixture['issues']
+        self.fixture['active'][card['id']] = [
+            {'id': str(UUID(int=111)), 'kind': 'comment', 'status': 'queued', 'thread_id': 'other-thread'},
+        ]
+        self.assertEqual(self.scan()['new_records'], {'active_run': 1})
+        self.assertNotIn('--submit', self.calls.read_text())
+
+    def test_changes_after_admission_read_are_denied_at_submit(self):
+        self.enable_dispatch('success')
+        self.fixture['shared_admission_db'] = str(self.directory / 'platform.sqlite3')
+        card, = self.fixture['issues']
+        self.fixture['submit_issue'] = {'metadata': dict(card['metadata'], **{'kit.backlog.approved': False})}
+        self.assertEqual(self.scan()['new_records'], {'qualification_changed': 1})
+        del self.fixture['submit_issue']
+        for change, reason in [
+            ({'effective_wakeup': True}, 'effective_wakeup'),
+            ({'active_work': True}, 'active_run'),
+            ({'runtime_id': str(UUID(int=14))}, 'runtime_changed'),
+        ]:
+            with self.subTest(reason=reason):
+                self.fixture['submit_admission'] = change
+                self.assertEqual(self.scan()['new_records'], {reason: 1})
+        with closing(sqlite3.connect(self.fixture['shared_admission_db'])) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM runs').fetchone()[0], 0)
+        self.assertEqual(self.cli('records', '--attempts'), [])
+
     def test_lost_reply_reconciles_after_restart_and_todo(self):
         self.enable_dispatch('lost')
         self.assertEqual(self.scan()['new_attempts'], 1)
         pending, = self.cli('records', '--attempts')
         self.assertEqual(pending['status'], 'pending')
+        receipt_path = self.directory / 'native-receipt.json'
+        receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
+        receipt['protocol'] = 'kit-backlog-take-v1'
+        receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+        self.fixture['legacy_ready'] = True
         self.fixture['issues'][0]['status'] = 'todo'
         self.assertEqual(self.scan()['new_attempts'], 0)
         confirmed, = self.cli('records', '--attempts')
@@ -153,6 +212,19 @@ class BacklogTest(unittest.TestCase):
         row, = self.cli('records', '--attempts')
         self.assertEqual((row['status'], row['attempt'], row['marker']), ('dispatched', 1, pending['marker']))
         self.assertEqual((result['new_attempts'], result['new_replays']), (0, 1))
+        first, replay = self.submissions()
+        self.assertEqual(first, replay)
+
+    def test_missing_receipt_waits_for_capacity_without_spending_replay(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.scan()
+        self.fixture.update(dispatch='success', admission={'runtime_capacity': {'limit': 1, 'occupied': 1}})
+        self.assertEqual(self.scan()['new_records'], {'runtime_capacity_full': 1})
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual((pending['status'], pending['replay_used']), ('pending', 0))
+        self.fixture['admission']['runtime_capacity']['occupied'] = 0
+        self.assertEqual(self.scan()['new_replays'], 1)
         first, replay = self.submissions()
         self.assertEqual(first, replay)
 
@@ -249,6 +321,65 @@ class BacklogTest(unittest.TestCase):
         row, = self.cli('records', '--attempts')
         self.assertEqual(row['status'], 'dispatched')
         self.assertEqual(self.calls.read_text().count('--submit'), 1)
+
+    def test_cross_project_capacity_is_consumed_atomically_and_reopens(self):
+        for bottleneck in ('agent', 'runtime', 'write_domain'):
+            with self.subTest(bottleneck=bottleneck):
+                self.assert_shared_admission(bottleneck)
+
+    def assert_shared_admission(self, bottleneck):
+        projects = [BacklogTest(), BacklogTest()]
+        for project in projects:
+            project.setUp()
+            self.addCleanup(project.doCleanups)
+        shared = self.directory / f'{bottleneck}.sqlite3'
+        barrier = self.directory / f'{bottleneck}-ready'
+        barrier.mkdir()
+        runtime_limit = 1 if bottleneck == 'runtime' else 8
+        agent_limit = 1 if bottleneck == 'agent' else 8
+        for number, project in enumerate(projects, 1):
+            project_id = str(UUID(int=20 + number))
+            analyst = str(UUID(int=30 + number)) if bottleneck == 'runtime' else ANALYST
+            project.enable_dispatch('success')
+            project.settings.update(project_id=project_id, analyst_id=analyst, batch_limit=2)
+            project.fixture.update(
+                project_id=project_id, issues=[issue(number, project_id=project_id, revision=1)],
+                shared_admission_db=str(shared), admission_barrier=str(barrier),
+                admission={'agent_capacity': {'limit': agent_limit, 'occupied': 0},
+                           'runtime_capacity': {'limit': runtime_limit, 'occupied': 0}},
+            )
+            if bottleneck == 'write_domain':
+                project.fixture['write_domain'] = 'shared-checkout' if number == 1 else 'shared-checkout/package'
+            project.fixture['workflow']['project_id'] = project_id
+            project.fixture['workflow']['workflow']['steps'][1]['handler']['id'] = analyst
+            project.save()
+        commands = [project.command('scan', '--at', AT) for project in projects]
+        with subprocess.Popen(commands[0], env=projects[0].env, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True) as first:
+            with subprocess.Popen(commands[1], env=projects[1].env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) as second:
+                for process in (first, second):
+                    output, error = process.communicate(timeout=25)
+                    self.assertEqual(process.returncode, 0, error or output)
+        with closing(sqlite3.connect(shared)) as db, db:
+            winners = db.execute('SELECT issue_id FROM runs').fetchall()
+            self.assertEqual(len(winners), 1, '两个独立状态库共用的执行资源只余一个名额')
+            db.execute('UPDATE runs SET active=0')
+        loser = next(project for project in projects if project.fixture['issues'][0]['id'] != winners[0][0])
+        target_id = loser.fixture['issues'][0]['id']
+        issue_read = subprocess.check_output([
+            loser.env['MULTICA_CLI_PATH'], '--profile', 'backlog-sandbox', '--workspace-id', WORKSPACE,
+            'issue', 'get', target_id, '--output', 'json',
+        ], env=loser.env, text=True)
+        self.assertEqual(json.loads(issue_read)['status'], 'backlog')
+        denied, = loser.cli('records')
+        reason = 'write_domain_busy' if bottleneck == 'write_domain' else bottleneck + '_capacity_full'
+        self.assertEqual(denied['reason'], reason)
+        self.assertEqual(denied['evidence']['admission_stage'], 'submit')
+        self.assertEqual(loser.cli('records', '--attempts'), [])
+        self.assertEqual(loser.scan()['new_attempts'], 1)
+        with closing(sqlite3.connect(shared)) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM runs').fetchone()[0], 2)
 
     def test_unknown_receipt_does_not_retry_and_disabling_stops_reads(self):
         self.enable_dispatch('unknown')

@@ -1,23 +1,21 @@
-# Multica 隔离平台适配
+# Backlog 平台准入约定
 
-补丁基于 Multica `v0.15.0` 的 `2e230d5e40549caa4ccafa71fb444274dfaccfbd`。适配的 CLI 和服务端配对使用，服务端还须显式设置 `MULTICA_KIT_BACKLOG_TAKE=1`。此入口供独立环境验证。Kit Cloud 的托管服务与现有 CLI 继续使用只读扫描。
+Workbench 需要可核验的共享容量和原子派发。当前 Kit Cloud 使用只读扫描。以下约定由合成 CLI 夹具复验，生产启用须由项目负责人在获准 Kit 隔离卡上验证官方等效入口与具名 profile。
 
-- **复用原生换列、Workflow 与分析席入队。** 入口沿用工单行锁和原生任务入队准备，在同一事务查授权元数据、预期版本、Workflow、依赖和整卡在途 Run。Run 行的操作标记由同一事务持久化，响应丢失后按原标记查询。任务只有提交后才通知执行器。
-- **隔离范围为无有序阶段、无启用用户 Wakeup 的卡。** 手工依赖使用依赖工单行锁。整卡检查包括 `deferred`、已有的 Wakeup Run 和其他 Agent 的 Run。
-- **复跑使用实际 CLI profile 和独立数据库。** 下列测试在独立 PostgreSQL 内运行服务端 Handler 和原生任务队列。定时测试使用 loopback 隔离成员凭据，经具名 profile 启动真实 Workbench 进程。测试读回已排队的原生分析席 Run。
+## 容量与派发
+
+- **只读准入。** 候选侧探测 `issue backlog-take <issue> --admission`。需要 `kit-backlog-admission-v1` 返回 `ready`，并带 `issue_id`、`workspace_id`、`project_id`、`revision`、`analyst_id`、`runtime_id`。`agent_capacity` 和 `runtime_capacity` 都提供有效 `limit`、`occupied`，占用包括排队、等待、在途和已准入尚未入队的工作。`runtime_online`、`active_work`、`effective_wakeup` 和 `write_domain_busy` 须是已核实的布尔值。整卡工作涵盖其他评论线程，写域覆盖实际会碰撞的执行范围。
+- **提交时原子裁决。** 候选侧使用 `--submit --require-admission --runtime-id <runtime>`。同一操作键先查回已有原 Run。对新派发，平台须在同一共享准入边界重验目标绑定、工单版本、授权、依赖、Workflow、在途工作、有效唤醒、写域和两级容量，再占用名额、换列并写入 Run。多个项目和独立 SQLite 状态库共享同一 Agent 或 Runtime 时，平台须将它们纳入同一个容量核算。提交前读回与平台事务各自有明确用途。
+- **明确拒绝可在下轮复核。** `not_admitted` 带原工单和操作键及可识别原因，表示该提交没有派发。容量在读取之后耗尽也能留下拒绝记录。网络结果不明时保留原操作，沿原标记查回，合规时最多补送一次原请求。既有 `kit-backlog-take-v1` 回执可读回历史 Run。探测缺少共享准入保证时只登记候选。
+
+上述命令形状是候选的验收约定。实际官方 CLI 入口和等效字段由 K4 试点核验。适配历史保存在 `multica-v0.15.0.patch`，基线为 `2e230d5e40549caa4ccafa71fb444274dfaccfbd`。
+
+## 合成复跑
+
+从 Kit 根目录运行，下列检查使用真实 `workbench` 进程、独立工单状态库和共享的合成平台队列。
 
 ```bash
-# KIT_CHECKOUT 指向本 PR 的 Kit checkout。
-git clone --branch v0.15.0 --depth 1 https://github.com/multica-ai/multica.git ./isolated-multica
-cd isolated-multica
-git apply --unidiff-zero "$KIT_CHECKOUT/components/multica/backlog/platform/multica-v0.15.0.patch"
-cd server
-# DATABASE_URL 指向新建的独立 PostgreSQL 测试库。
-go run ./cmd/migrate up
-go build -o ../multica-isolated ./cmd/multica
-go build -o ../multica-server-isolated ./cmd/server
-KIT_TEST_MULTICA="$PWD/../multica-isolated" KIT_TEST_WORKBENCH="$KIT_CHECKOUT/workbench" \
-  go test ./internal/handler -run '^TestBacklogTake' -count=1 -v
+python3 -m unittest discover -s components/multica/tests -p test_backlog.py -v
 ```
 
-在按项目配置的隔离试点中复制 `project.example.json`，登记隔离卡 UUID 和具名 `cli_profile`，将 `enabled` 与 `dispatch_enabled` 都设为 `true`。调度与停用沿用 [Backlog 说明](../README.md)。实际 Kit 启用取决于同等服务端能力在 Kit 环境可用、隔离验收通过及项目负责人确认。
+并发用例让两个进程先读到同一份余量，再分别提交。分别以 Agent、Runtime 和写域作为瓶颈，检查合计一个 Todo Run、另一卡保留 Backlog 和明确的拒绝原因，释放后下一轮可继续。其余用例覆盖提交时撤权、同卡其他线程、有效唤醒、缺容量证据、提交前中断、写后失回执和单轮批额度。

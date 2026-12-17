@@ -1,6 +1,6 @@
 # 按项目扫描 Backlog
 
-`./workbench multica backlog scan` 通过原生 Multica CLI 发现具备逐卡授权的 Backlog 卡。扫描零模型调用。默认只读，候选与停点保存到本机 SQLite，可用 `records` 离线查看。获准的隔离环境可试用 [原子换列适配](platform/README.md)。
+`./workbench multica backlog scan` 通过原生 Multica CLI 发现具备逐卡授权的 Backlog 卡。扫描零模型调用。默认只读，候选与停点保存到本机 SQLite，可用 `records` 离线查看。共享容量约定和合成复跑见[平台准入说明](platform/README.md)。
 
 ## 配置与试点
 
@@ -40,9 +40,9 @@
 
 Multica CLI 0.15.0 的状态命令没有 `expected_revision` 参数。原生条件更新在工单版本变化时拒绝过期请求，已在隔离卡上验证人工修改和撤权。版本条件的保护范围限于该工单行。隔离对照中，Wakeup 创建在途 Run 后版本仍相同，携带旧版本与 `suppress_run` 的请求仍将卡片移到 Todo。源码中的入队判断发生在工单更新后，对已排队任务的去重按目标分析席执行。 [状态命令源码](https://github.com/multica-ai/multica/blob/v0.15.0/server/cmd/multica/cmd_issue.go#L2354-L2391) · [条件更新与入队](https://github.com/multica-ai/multica/blob/v0.15.0/server/internal/handler/issue.go#L4575-L4635) · [派发判断](https://github.com/multica-ai/multica/blob/v0.15.0/server/internal/service/issue_trigger.go#L175-L201)
 
-Kit Cloud 接通自动换列需要实际服务端提供原子操作。它在提交时核对 Backlog、预期版本、授权、依赖和活动 Run，按操作键去重，并返回可在请求中断后查回的结果与分析 Run。成功只经 `backlog → todo` 交分析席。
+自动换列需要平台提供原子准入。新派发与同键补送都先读取目标分析席和执行机的限额与占用，逐卡核对版本、依赖和授权，检查整卡在途工作、有效唤醒和重叠写域。服务端在同一事务重验条件、占用共享名额、换列并写入原生 Run 回执。成功只经 `backlog → todo` 交分析席。
 
-启用前用逐卡授权的隔离样本验证最后一次读取后的人工启动、Wakeup、待启动或延迟 Run、依赖重新打开和撤权。每组对照须读回没有新增业务 Run，人工换列时保留人工结果。适配由服务端在同一事务完成校验、换列和写入原生 Run 回执，按目标工单和操作标记查回。`dispatch_enabled` 默认关闭。只有配置开启且目标卡的原生能力查询成功时才会领取和提交，当前 Kit Cloud 使用只读入口。
+`dispatch_enabled` 默认关闭。当前 Kit Cloud 使用只读入口。启用前须以获准隔离卡实测平台能力，覆盖跨项目独立状态库争用、最后一次读取后的人工启动、有效 Wakeup、待启动或延迟 Run、重叠写域、依赖重开和撤权。容量不可核或已满时，`records` 保留拒绝原因。有明确准入拒绝的提交不消耗业务重试次数，下一轮按最新容量复核。
 
 派发前 SQLite 原子登记工作区、项目、工单、有效版本、唯一操作标记和原始提交内容。`records --attempts` 可读回状态、Run ID、尝试序号、下次时间及同键补送是否已领取（`replay_used`）。每轮先核对待定回执。找到原始 Run 后直接绑定。原生接口明确返回 `receipt_missing`，且工单状态、版本、时间线、Run 和当前准入全部核对通过时，才可用原标记、原提交内容补送一次。扫描输出以 `new_replays` 单独计数，原业务尝试序号保持不变。
 
