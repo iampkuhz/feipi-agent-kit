@@ -280,6 +280,22 @@ class Upgrade(unittest.TestCase):
         self.block['created_at'] = stamp(13)
         self.reject()
 
+    def test_same_second_or_future_revision_evidence(self):
+        self.history(82)
+        note = self.events.pop(20)
+        self.events.insert(self.events.index(self.block), dict(note, created_at=stamp(10)))
+        self.reject()
+        self.history(7)
+        self.events[-2]['created_at'] = stamp(5500)
+        self.events[-2:] = self.events[-2:][::-1]
+        self.reject()
+        self.history(7)
+        self.events[-2]['updated_at'] = stamp(5500)
+        self.reject()
+        self.history(7)
+        self.events[7]['created_at'] = self.root['created_at'] = stamp(10)
+        self.reject()
+
     def test_entire_status_path_must_be_continuous(self):
         self.history(7)
         for src in ('todo', 'in_review', None, ''):

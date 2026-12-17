@@ -85,8 +85,9 @@ def registration_revision(card, before):
     return count + descriptions + len(properties)
 
 
-def check_history(card, history):
+def check_history(card, history, now):
     require(history and history[0].get('action') == 'created'
+            and instant(history[-1]['created_at']) <= now
             and sum(e.get('action') == 'created' for e in history) == 1
             and len({e['id'] for e in history}) == len(history)
             and sum(e['type'] == 'comment' for e in history) < 2000
@@ -100,6 +101,8 @@ def check_history(card, history):
                      or (row['type'] == 'comment' and not row.get('action') and not row.get('deleted_at')
                          and row.get('actor_id') and row.get('actor_type') and row.get('revision', 0) >= 1)),
                 '旧等待轨迹来源不完整或冲突')
+        if row.get('updated_at'):
+            require(instant(row['created_at']) <= instant(row['updated_at']) <= now, '原卡轨迹更新时间冲突')
         if row.get('action') == 'status_changed':
             src, dest = row['details']['from'], row['details']['to']
             require(isinstance(src, str) and src.strip() and isinstance(dest, str) and dest.strip()
@@ -114,10 +117,10 @@ def path_signature(rows):
             for row in rows]
 
 
-def bind(card, wait, history, fingerprint, observed_path):
+def bind(card, wait, history, fingerprint, observed_path, now):
     # 0.15.0 每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
-    check_history(card, history)
+    check_history(card, history, now)
     registered = instant(wait['registered'])
     changes = [e for e in history if e.get('action') in ('created', 'status_changed', 'assignee_changed')]
     require(path_signature(changes[-3:]) == path_signature(observed_path),
@@ -144,7 +147,8 @@ def bind(card, wait, history, fingerprint, observed_path):
                                          'description_updated') and instant(e['created_at']) >= start
                     for e in history), '旧等待后归属或原文有变化')
     # 登记写入与转入 Blocked 是两次请求，期间的评论不能充作登记前证据。
-    require(all(instant(e['created_at']) <= registered for e in before
+    # 0.15.0 时间线只到秒，同秒不能确定写入先后。也不能用登记值反证先后。
+    require(all(instant(e['created_at']) < start for e in before
                 if e['type'] == 'comment' or e.get('action') in
                 ('created', 'status_changed', 'description_updated', 'property_changed')),
             '旧登记与阻塞之间有未核实写入，保留原卡查证')

@@ -140,7 +140,8 @@ def read_wait(snapshot, observed_path=None):
         # 只在内存中补齐原生锚点。每轮写前重新核实，绝不覆写旧记录。
         try:
             history = client('issue', 'timeline', uid, '--tail', '4000')
-            wait_legacy.bind(card, wait, history, fingerprint, observed_path or transitions(uid))
+            wait_legacy.bind(card, wait, history, fingerprint, observed_path or transitions(uid),
+                             datetime.now(timezone.utc))
         except (KeyError, TypeError, AttributeError) as error:
             raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
         wait['digest'] = wait_digest(digest, wait)
