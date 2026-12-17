@@ -33,6 +33,7 @@ def one(rows, reason):
 
 def authorize(decisions, record, sources, reviewer):
     """原始决定的语义由本轮独立回查。单独的授权或人工验收均不产生委派权限。"""
+    decisions['general_sources'](sources, record['issue'], record.get('workflow'))
     auth = decisions['authority'](record, sources)
     require(auth['authorized'] and not any(auth[k] for k in
             ('prerequisite', 'revision_source', 'recheck_sources', 'human_stop')),
@@ -47,13 +48,31 @@ def authorize(decisions, record, sources, reviewer):
 def check_inputs(read, decisions, record, sources):
     """原卡的成员原件须仍在当前修订。规则适用性、外部决定由运行方另行查证。"""
     key = record['issue']
-    rows = decisions['current_sources'](sources)
-    expected = {r['ref']: (r['author_id'], r['revision'], r['sha256'])
-                for r in rows if r['author_type'] == 'member'}
     card = read('issue', 'get', key)
+    workflow = record.get('workflow')
+    if any(row['author_type'] == 'policy' for row in sources):
+        # 对照 maintenance.scope 的现场指纹，不能靠省略或替换 record.workflow 绕过条文核验。
+        pid = card['project_id']
+        project = read('project', 'get', pid)
+        flow = read('project', 'workflow', 'get', pid)['workflow']
+        lead = read('agent', 'get', project['lead_id'])
+        resources = read('project', 'resource', 'list', pid)
+        actual = digest([card['workspace_id'], pid, flow['id'], flow['description'], flow['steps'],
+                         lead['id'], lead['instructions'], resources, project['description']])
+        require(workflow in (None, actual), '原卡工作流已变化，重新核查条文')
+        workflow = actual
+    expected = decisions['general_sources'](sources, key, workflow)
     observed = {}
     if card.get('creator_type') == 'member':
         observed[key] = (card['creator_id'], card['description_revision'], decisions['digest'](card['description']))
+    for row in discussion(read, key):
+        if row['author_type'] == 'member':
+            observed[row['id']] = (row['author_id'], row['revision'], decisions['digest'](row['content']))
+    require(observed == expected and card['revision'] == record['revision'], '成员原件有变更或遗漏，先重核')
+
+
+def discussion(read, key):
+    seen = set()
     for root in read('issue', 'comment', 'list', key, '--roots-only', '--summary'):
         count = root['reply_count']
         if count or root.get('content_truncated'):
@@ -64,9 +83,9 @@ def check_inputs(read, decisions, record, sources):
         for row in thread:
             require(row['issue_id'] == key and not row.get('deleted_at') and not row.get('content_truncated'),
                     '原件已删除或截断，重新核对原卡')
-            if row['author_type'] == 'member':
-                observed[row['id']] = (row['author_id'], row['revision'], decisions['digest'](row['content']))
-    require(observed == expected and card['revision'] == record['revision'], '成员原件有变更或遗漏，先重核')
+            require(row['id'] not in seen, '原卡评论重复，重核完整线程')
+            seen.add(row['id'])
+            yield row
 
 
 def participants(read, ws, owner, reviewer):
@@ -86,6 +105,34 @@ def participants(read, ws, owner, reviewer):
         people[uid] = [row['name'], row['runtime_id'], row['instructions'], row['permission_mode'],
                        row['visibility'], row.get('invocation_targets'), sorted(skills)]
     return people
+
+
+def single_trigger(run, anchor, *, sender=None, pending=False):
+    """原生重跑也可能是首轮，且沿用原帖。逐次核对运行和实际投递。"""
+    attr = run.get('attribution') or {}
+    kind = 'comment' if anchor else 'direct'
+    evidence = attr.get('evidence') or {}
+    require(type(run.get('attempt')) is int and run['attempt'] == 1
+            and run['kind'] == run.get('trigger', kind) == kind and run.get('trigger_comment_id') == anchor
+            and not any(section.get(k) for section in (run, attr) for k in
+                        ('retry_of_task_id', 'rerun_of_task_id', 'wakeup_id', 'wakeup_system_rule',
+                         'wakeup_joined', 'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids',
+                         'rule_version_id', 'cancelled_by_comment_change')), '重跑、混合唤醒或非单次原生触发，核对原始执行')
+    delivered = run.get('delivered_comment_ids')
+    require((not anchor and not delivered) or (anchor and delivered == [anchor])
+            or (pending and run['status'] != 'running' and not delivered), '投递记录与触发不符')
+    require(attr.get('precise') is True, '缺少明确的原生触发归属')
+    if anchor:
+        require(run.get('trigger_comment_revision', 1) == 1
+                and evidence.get('kind') == 'comment' and evidence.get('ref_id') == anchor
+                and attr.get('source') in ('delegation', 'direct_human'), '触发原帖或修订不符')
+        if sender:
+            require(run.get('trigger_author_type', 'agent') == 'agent'
+                    and attr.get('delegated_from_task_id') == sender
+                    and attr.get('source') == 'delegation', '原生委派归属不符')
+    else:
+        require(evidence.get('kind') == 'issue_assignment' and evidence.get('ref_id') == run['issue_id']
+                and not attr.get('delegated_from_task_id'), '缺少原卡直接指派凭证')
 
 
 def context(read, identity, record, reviewer, successor=None):
@@ -123,21 +170,15 @@ def context(read, identity, record, reviewer, successor=None):
             '未知运行状态，须查原卡')
     run = one((r for r in runs if r['status'] in ACTIVE and r['id'] != successor), '前席未退出或在途不唯一，只读核查')
     require(run['id'] == current and run['agent_id'] == actor and run['status'] == 'running'
-            and run['issue_id'] == key and run['workspace_id'] == ws and run['attempt'] == 1
-            and not run.get('coalesced_comment_ids') and not run.get('cancelled_by_comment_change'),
-            '本轮执行身份不符或为重试、合并触发')
+            and run['issue_id'] == key and run['workspace_id'] == ws, '本轮执行身份不符')
     anchor = run.get('trigger_comment_id')
-    require((run['kind'] == 'comment' and anchor and run['delivered_comment_ids'] == [anchor])
-            or (run['kind'] == 'direct' and not anchor and not run.get('delivered_comment_ids')),
-            '须核对原生单次触发与投递记录')
+    single_trigger(run, anchor)
     if anchor:
-        require(run.get('trigger_comment_revision', 1) == 1 or actor == owner,
-                '原委派已编辑')
         unique_trigger(runs, anchor, current)
-    binding = digest([ws, pid, key, owner, reviewer, card['description_revision'], card['description'],
-                      project['description'], flow['id'], flow['description'], steps, people,
-                      record['scope'], record['version'], record['artifact']])
-    return dict(key=key, owner=owner, reviewer=reviewer, people=people, binding=binding,
+    prefix = [ws, pid, key, owner, reviewer, card['description_revision'], card['description'],
+              project['description'], flow['id'], flow['description'], steps, people]
+    binding = digest([*prefix, record['scope'], record['version'], record['artifact']])
+    return dict(key=key, owner=owner, reviewer=reviewer, people=people, binding=binding, prefix=prefix,
                 candidate=' / '.join(record[k] for k in ('scope', 'version', 'artifact')),
                 revision=card['revision'], run=run, runs=runs, anchor=anchor, card=card)
 
@@ -171,11 +212,12 @@ def original(ctx, rows, cid, actions, revision):
             and row['author_type'] == 'agent' and row['author_id'] == source['agent_id'] == author
             and source['id'] != ctx['run']['id'] and row['revision'] == 1
             and not row.get('deleted_at') and not row.get('content_truncated')
-            and source['status'] == 'completed' and source['completed_at'] and source['attempt'] == 1
-            and not source.get('cancelled_by_comment_change') and not source.get('coalesced_comment_ids')
-            and source.get('trigger_comment_id') == parent
-            and (source['kind'], source['delivered_comment_ids']) ==
-            (('comment', [parent]) if parent else ('direct', [])), '交接已改动、前席未正常退出或触发归属不符')
+            and source['status'] == 'completed' and source['completed_at'], '交接已改动或前席未正常退出')
+    sender = None
+    if 'request' not in actions:
+        request = one((r for r in rows if r['id'] == parent), '缺少委派来源')
+        sender = request['source_task_id']
+    single_trigger(source, parent, sender=sender)
     if parent:
         unique_trigger(ctx['runs'], parent, task)
     body = row['content']
@@ -189,6 +231,8 @@ def receive(read, ctx):
     anchor, key = ctx['anchor'], ctx['key']
     require(anchor, '必须由原交接评论直接触发')
     rows = read('issue', 'comment', 'list', key, '--thread', anchor, '--tail', '30')
+    trigger = one((r for r in rows if r['id'] == anchor), '缺少触发原帖')
+    single_trigger(ctx['run'], anchor, sender=trigger.get('source_task_id'))
     revision = ctx['revision'] - 1
     if ctx['run']['agent_id'] == ctx['reviewer']:
         original(ctx, rows, anchor, ['request'], revision)
@@ -199,10 +243,59 @@ def receive(read, ctx):
     return dict(action=action, request=request, evidence=anchor, conclusion=message)
 
 
+def revision_history(read, ctx, scope):
+    """按原委派去重。只从同卡已投递的成对原帖恢复，不采信检查点计数或换列次数。"""
+    rows = list(discussion(read, ctx['key']))
+    evidence = {}
+    for request in rows:
+        if (request['author_type'] != 'agent' or request['author_id'] != ctx['owner']
+                or not request['content'].startswith('**General · 请独立复核。**')):
+            continue
+        ref = request['id']
+        reply = one((r for r in rows if r.get('parent_id') == ref and r['author_type'] == 'agent'
+                     and r['author_id'] == ctx['reviewer']), '独立回传缺失或重复，原席查证原委派 ' + ref)
+        require(reply['revision'] == request['revision'] == 1, '历史交接有编辑，原席查证原委派 ' + ref)
+        body = reply['content']
+        if not body.startswith('**General · 退回修订。**'):
+            continue
+        candidate = body.rpartition('。候选 `')[2].partition('`')[0]
+        parts = candidate.split(' / ')
+        require(len(parts) == 3, '缺少历史候选')
+        prior = dict(ctx, candidate=candidate, binding=digest([*ctx['prefix'], *parts]))
+        # 早期原帖只保留修订摘要。在原卡实际修订区间内还原，再查两端原文。
+        message = body.partition('\n\n')[2].rpartition('\n\n已释放写域。')[0]
+        sender = reply['source_task_id']
+        revision = next((n for n in range(ctx['revision'] - 1, 0, -1)
+                         if body == render(prior, 'revise', message, sender, ref, n)), None)
+        require(revision, '历史版本、角色或原件变化，原席重核原委派 ' + ref)
+        original(prior, rows, ref, ['request'], revision - 1)
+        original(prior, rows, reply['id'], ['revise'], revision)
+        receiver = one((r for r in ctx['runs'] if r.get('trigger_comment_id') == reply['id']),
+                       '独立退修接回记录不唯一，原席查证原委派 ' + ref)
+        require(receiver['agent_id'] == ctx['owner'] and receiver['issue_id'] == ctx['key']
+                and receiver['workspace_id'] == ctx['run']['workspace_id']
+                and (receiver == ctx['run'] or (receiver['status'] == 'completed' and receiver['completed_at'])),
+                '未证实原席接回 ' + ref)
+        single_trigger(receiver, reply['id'], sender=sender)
+        unique_trigger(ctx['runs'], reply['id'], receiver['id'])
+        if parts[0] == scope:
+            evidence[ref] = reply['id']
+    for row in rows:
+        if row['author_type'] == 'agent' and row['content'].startswith('**General · 退回修订。**'):
+            require(row['author_id'] == ctx['reviewer'] and any(
+                r['id'] == row.get('parent_id') and r['author_id'] == ctx['owner']
+                and r['content'].startswith('**General · 请独立复核。**') for r in rows),
+                '历史退修缺原委派，原席查证回帖 ' + row['id'])
+    require(ctx['anchor'] in evidence.values(), '退修历史缺少本次回传')
+    return evidence
+
+
 def verify_return(read, identity, record, reviewer):
     ctx = context(read, identity, record, reviewer)
     require(identity[1] == ctx['owner'], '仅原负责人能接回')
     result = receive(read, ctx)
+    if result['action'] == 'revise':
+        result['independent_evidence'] = revision_history(read, ctx, record['scope'])
     return dict(reviewer=reviewer, version=record['version'], artifact=record['artifact'],
                 passed=result['action'] == 'pass', **result)
 
@@ -249,14 +342,18 @@ def confirm(read, identity, record, plan, response):
     runs = read('issue', 'runs', key)
     handoff = one((r for r in runs if r.get('trigger_comment_id') == cid),
                   '未核实唯一接手 Run，查原请求与派发结果')
+    single_trigger(handoff, cid, sender=current, pending=True)
     require(handoff['workspace_id'] == ws and handoff['issue_id'] == key and handoff['agent_id'] == target
-            and handoff['kind'] == 'comment' and handoff['status'] in ACTIVE and handoff['attempt'] == 1
-            and not handoff.get('coalesced_comment_ids') and not handoff.get('cancelled_by_comment_change')
+            and handoff['status'] in ACTIVE
             and all(r['id'] in (current, handoff['id']) for r in runs if r['status'] in ACTIVE),
             '未核实唯一接手或有其他在途')
     after = context(read, identity, dict(record, revision=record['revision'] + 1), record['reviewer'], handoff['id'])
-    require(after['binding'] == plan['binding'] and handoff['id'] in
-            [r['id'] for r in after['runs'] if r['status'] in ACTIVE], '交接中角色或路由发生变化')
+    successor = handoff['id']
+    handoff = one((r for r in after['runs'] if r['id'] == successor), '接手执行有变')
+    single_trigger(handoff, cid, sender=current, pending=True)
+    require(after['binding'] == plan['binding'] and handoff['status'] in ACTIVE
+            and handoff['agent_id'] == target and handoff['issue_id'] == key
+            and handoff['workspace_id'] == ws, '交接中角色或路由发生变化')
     unique_trigger(after['runs'], cid, handoff['id'])
     return dict(comment=cid, receiver=target, run=handoff['id'], state=handoff['status'], status=after['card']['status'])
 
@@ -270,6 +367,7 @@ def send(read, identity, record, reviewer, action, message, plan):
             and draft.read_text(encoding='utf-8') == plan['body'], '写前发现漂移')
     parent = ('--parent', plan['parent']) if plan['parent'] else ()
     active = one(read('issue', 'runs', record['issue'], '--active'), '提交前出现其他在途')
+    single_trigger(active, plan['parent'])
     require(active['id'] == who[2] and active['status'] == 'running' and active['agent_id'] == who[1]
             and read('issue', 'get', record['issue'])['revision'] == record['revision']
             and identity() == who, '提交前执行或修订变化')

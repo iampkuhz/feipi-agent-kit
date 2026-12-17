@@ -47,10 +47,15 @@ class General(unittest.TestCase):
         self.event = dict(id=uid(), action='status_changed', actor_type='agent', actor_id=self.owner,
                           created_at=self.now, details={'from': 'in_progress', 'to': 'in_review'})
         self.runs = [dict(id=uid(), issue_id=key, workspace_id=self.workspace, agent_id=self.owner,
+                          attribution=dict(source='direct_human', precise=True,
+                                           evidence=dict(kind='issue_assignment', ref_id=key)),
                           status='running', attempt=1, started_at=self.now, delivered_comment_ids=[], kind='direct')]
+        flow = self.flow['workflow']
+        self.workflow = fingerprint([self.workspace, pid, flow['id'], flow['description'], self.steps, self.owner,
+                                     self.agents[0]['instructions'], [], self.project['description']])
         self.record = dict(issue=key, project=pid, revision=6, reviewer=self.reviewer, version='v2',
                            artifact='a' * 40, scope='implement', independent=True, operator=self.owner,
-                           workflow='flow', automatic=True, risk='low', verified=True, checks=['隔离验证'],
+                           workflow=self.workflow, automatic=True, risk='low', verified=True, checks=['隔离验证'],
                            authorized=True, retry_pending=False, gates_passed=True, returns=0,
                            description=fingerprint(self.card['description']), decider=uid())
         self.comments, self.wakes, self.writes = [], [], []
@@ -80,24 +85,31 @@ class General(unittest.TestCase):
             return self.post(args)
         if args[:3] == ('issue', 'comment', 'list'):
             if '--roots-only' in args:
-                return [dict(c, reply_count=sum(r.get('parent_id') == c['id'] for r in self.comments))
+                return [dict(c, reply_count=len(self.thread(c['id'])) - 1)
                         for c in self.comments if not c.get('parent_id')]
             self.assertEqual(args[-2:], ('--tail', '30'))
-            ref = args[5]
-            index = {c['id']: c for c in self.comments}
-            while ref in index and index[ref].get('parent_id'):
-                ref = index[ref]['parent_id']
-            return deepcopy([c for c in self.comments if c['id'] == ref or c.get('parent_id') == ref])
+            return self.thread(args[5])
         if args[0] == 'issue':
             self.assertIn(self.card['id'], args)
         for prefix, result in [(('issue', 'get'), self.card), (('issue', 'wakeup', 'list'), self.wakes),
                                (('issue', 'timeline'), [self.event]), (('project', 'get'), self.project),
                                (('issue', 'runs'), self.runs[:1] if '--active' in args else self.runs),
                                (('project', 'workflow'), self.flow), (('agent', 'list'), self.agents),
+                               (('agent', 'get'), self.agents[0]),
                                (('runtime', 'list'), [self.runtime]), (('project', 'resource'), [])]:
             if args[:len(prefix)] == prefix:
                 return deepcopy(result)
         self.fail(args)
+
+    def thread(self, ref):
+        index = {c['id']: c for c in self.comments}
+
+        def root(key):
+            while key in index and index[key].get('parent_id'):
+                key = index[key]['parent_id']
+            return key
+
+        return deepcopy([c for c in self.comments if root(c['id']) == root(ref)])
 
     def post(self, args):
         self.assertNotIn('--content', args)
@@ -120,6 +132,8 @@ class General(unittest.TestCase):
             return dict(id=cid, trigger_outcomes=[dict(status='blocked', reason_code='invocation_not_allowed')])
         self.runs.insert(0, dict(id=uid(), agent_id=receiver, workspace_id=self.workspace, issue_id=self.card['id'],
                                 status='queued', kind='comment', attempt=1, trigger_comment_id=cid,
+                                attribution=dict(source='delegation', precise=True, delegated_from_task_id=task,
+                                                 evidence=dict(kind='comment', ref_id=cid)),
                                 delivered_comment_ids=[]))
         if self.lost:
             raise TimeoutError('已投递但丢响应')
@@ -151,10 +165,12 @@ class General(unittest.TestCase):
         self.record['review'] = gate['verify_return'](self, self.identity(), self.record, self.reviewer)
         self.assertEqual(self.record['review']['action'], action)
 
-    def advance(self):
+    def advance(self, during_write=None):
         def write(client, *args):
             self.assertEqual(args[-1], '--no-start')
             self.writes.append(args)
+            if during_write:
+                during_write()
             self.card.update(status=args[2], revision=self.card['revision'] + 1)
 
         self.record['binding'] = binding(self.card, self.owner)
@@ -162,7 +178,7 @@ class General(unittest.TestCase):
         with patch.dict(os.environ, MULTICA_AGENT_ID=self.owner), patch.object(checks, 'current_task', return_value=run), \
                 patch.object(checks, 'in_task_context', return_value=True):
             return checks.advance(self, dict(record=self.record, current_run=run), 1,
-                                  lambda c, p: (self.owner, 'flow'), write, sources=self.sources)
+                                  lambda c, p: (self.owner, self.workflow), write, sources=self.sources)
 
     def test_cli_preview_and_return(self):
         with patch.object(sys, 'path', [str(SKILL / 'scripts'), *sys.path]), patch.dict(sys.modules):
@@ -200,11 +216,135 @@ class General(unittest.TestCase):
         self.assertEqual(len(self.writes), 3)
         self.assertEqual(self.card['assignee_id'], self.owner)
 
-    def test_revision_only_by_original_owner(self):
+    def test_mixed_or_replayed_run_never_submits(self):
+        self.returned()
+        for idx in range(3):
+            for change in (dict(wakeup_joined=True), dict(wakeup_id=uid()), dict(wakeup_system_rule=True),
+                           dict(autopilot_id=uid()), dict(autopilot_run_id=uid()), dict(trigger='wakeup'),
+                           dict(attribution=dict(rerun_of_task_id=uid())), dict(attribution=dict(retry_of_task_id=uid())),
+                           dict(retry_of_task_id=uid()), dict(rerun_of_task_id=uid()), dict(attempt=2)):
+                if 'attribution' in change:
+                    change['attribution'] = dict(self.runs[idx]['attribution'], **change['attribution'])
+                with self.subTest(run=idx, change=change), patch.dict(self.runs[idx], change), self.assertRaises(ValueError):
+                    self.advance()
+        self.assertEqual(len(self.writes), 2)
+
+    def test_edited_description_cannot_authorize_delegation(self):
+        self.comments.pop(0)
+        self.card.update(creator_id=self.record['decider'], creator_type='member', description_revision=2)
+        self.sources[0].update(ref=self.card['id'], revision=2, sha256=DECISIONS['digest'](self.card['description']))
+        self.record['origins'][0].update(ref=self.card['id'], revision=2, quote=self.card['description'])
+        self.record['authority'] = self.card['id']
+        with self.assertRaisesRegex(ValueError, '编辑'):
+            gate['check_inputs'](self, DECISIONS, self.record, self.sources)
+        self.assertFalse(self.writes)
+
+    def policy(self):
+        self.comments.pop()
+        self.sources[1].update(author_type='policy', document_sha256=DECISIONS['digest']('项目完整规则'))
+        self.record['origins'][1].update(kind='rule')
+
+    def test_policy_can_be_returned(self):
+        self.policy()
+        gate['authorize'](DECISIONS, self.record, self.sources, self.reviewer)
+        gate['check_inputs'](self, DECISIONS, self.record, self.sources)
+        self.returned()
+        self.assertEqual(self.advance()['target'], 'done')
+
+    def test_policy_revision_can_be_returned(self):
+        self.policy()
         self.returned('revise')
-        with patch.dict(self.record, returns=checks.MAX_RETURNS), self.assertRaises(ValueError):
-            self.advance()
         self.assertEqual(self.advance()['target'], 'in_progress')
+
+    def test_workflow_or_document_only_cannot_authorize(self):
+        self.policy()
+        row = self.sources[1]
+        text = '独立验证的受限摘要'
+        self.record['origins'][1].pop('quote')
+        self.record['origins'][1]['summary'] = text
+        row.update(mode='summary', summary_sha256=DECISIONS['digest'](text))
+        self.record['workflow'] = DECISIONS['digest']('整体工作流')
+        for bad in (dict(document_sha256=None), dict(document_sha256='伪造'),
+                    dict(document_sha256=row['sha256']), dict(document_sha256=self.record['workflow']),
+                    dict(sha256=self.record['workflow'])):
+            with self.subTest(bad=bad), patch.dict(row, bad), self.assertRaises(ValueError):
+                gate['authorize'](DECISIONS, self.record, self.sources, self.reviewer)
+        self.assertFalse(self.writes)
+
+    def test_omitted_workflow_cannot_hide_policy_substitution(self):
+        self.policy()
+        self.record.pop('workflow')
+        self.sources[1].update(sha256=self.workflow)
+        with self.assertRaisesRegex(ValueError, '条文'):
+            gate['check_inputs'](self, DECISIONS, self.record, self.sources)
+        self.assertFalse(self.writes)
+
+    def test_new_revocation_without_revision_bump_is_a_conflict(self):
+        self.returned()
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.advance(lambda: self.member('deny', '撤回'))
+        self.assertEqual(len(self.writes), 3)
+
+    def test_new_revocation_at_write_is_a_conflict(self):
+        self.returned()
+
+        def revoke():
+            self.member('deny', '现在撤权')
+            self.card['revision'] += 1
+
+        with self.assertRaisesRegex(ValueError, '冲突'):
+            self.advance(revoke)
+        self.assertEqual(self.card['status'], 'done')
+        self.assertEqual(len(self.writes), 3)
+
+    def next_candidate(self):
+        self.card.update(status='in_review', revision=self.card['revision'] + 1)
+        self.record.update(revision=self.card['revision'], artifact=uid(), version=uid(), returns=0)
+        self.record.pop('review')
+        for row in self.sources:
+            for item in row['decisions']:
+                item.update(version=self.record['version'], artifact=self.record['artifact'])
+        for item in self.record['origins']:
+            item.update(version=self.record['version'], artifact=self.record['artifact'])
+        self.event = dict(id=uid(), action='status_changed', actor_type='agent', actor_id=self.owner,
+                          created_at=self.now, details={'from': 'in_progress', 'to': 'in_review'})
+
+    def test_count_from_originals_across_runs_and_candidates(self):
+        # 五次自查换列，另有成员退修计数。两者均不能充作独立退修。
+        self.card['revision'] += 10
+        self.record.update(revision=self.card['revision'], returns=5)
+        self.returned('revise')
+        first = self.advance()
+        self.assertEqual(first['independent_returns'], 1)
+        self.assertNotIn('returns', first)
+        with self.assertRaises(ValueError):
+            self.advance()
+        self.next_candidate()
+        self.returned('revise')
+        self.assertEqual(self.advance()['independent_returns'], 2)
+        self.next_candidate()
+        self.returned('revise')
+        with self.assertRaisesRegex(ValueError, '上限.*原席'):
+            self.advance()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 8)
+
+    def test_replayed_or_changed_historical_reply_is_not_another_return(self):
+        self.returned('revise')
+        self.advance()
+        request, old = self.comments[-2:]
+        self.next_candidate()
+        self.returned('revise')
+        for item, change in ((request, dict(revision=2, content='抹去原委派')),
+                             (old, dict(revision=2)), (old, dict(content=old['content'] + '改动')),
+                             (self.runs[3], dict(wakeup_joined=True)),
+                             (self.record['review'], dict(independent_evidence={}))):
+            with self.subTest(change=change), patch.dict(item, change), self.assertRaises(ValueError):
+                self.advance()
+        self.comments.append(dict(old, id=uid()))
+        with self.assertRaisesRegex(ValueError, '重复'):
+            self.advance()
+        self.assertEqual(len(self.writes), 5)
 
     def test_unverified_and_invented_pass(self):
         self.returned('unverified')

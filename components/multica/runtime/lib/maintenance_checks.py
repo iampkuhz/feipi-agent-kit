@@ -82,15 +82,10 @@ def member_inputs(client, card):
 def verify_sources(client, card, sources, workflow):
     """原生 CLI 刷新完整输入，语义只取运行方独立核实的私有清单。"""
     observed, comments = member_inputs(client, card)
-    expected = {}
-    for row in sources:
-        if row.get('author_type') == 'policy':
-            require(row.get('sha256') == workflow, '须重新核对当前强制规则')
-        if row.get('author_type') == 'member':
-            ref = row['ref']
-            if ref == card['id'] and row['decisions']:
-                require(row['revision'] == 0, '编辑人身份未核实，不能沿用建卡人决定')
-            expected[ref] = (row['author_id'], row['revision'], row['sha256'])
+    try:
+        expected = DECISIONS['general_sources'](sources, card['id'], workflow)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
     changed = sorted(ref for ref in observed.keys() | expected.keys() if observed.get(ref) != expected.get(ref))
     require(not changed, '已刷新原卡，运行方须重核新增、更正或缺失的成员输入，不索取审批。'
             + '、'.join(ref for ref in changed if ref in observed))
@@ -133,7 +128,7 @@ def independent_return(client, card, run, record, sources):
     except (ValueError, KeyError, TypeError) as exc:
         raise CommandError(f'独立回传未证实，保留原卡。{exc}') from exc
     require(receipt == record.get('review'), '原线程证据与检查点不符')
-    return receipt['action']
+    return receipt
 
 
 def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
@@ -182,11 +177,11 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     mandated = DECISIONS['source'](record, 'independent', kinds=('user', 'rule'),
                                    sources=sources, boundary=True)
     require(not mandated or record.get('independent') is True, '原件要求独立验证，不能改作自验')
+    if card['status'] == 'in_progress' and record.get('independent') is True:
+        require(not (record.get('review') or {}).get('evidence'), '不能复用旧回传送审，先核对新候选')
     independent = card['status'] == 'in_review' and record.get('independent') is not False
     if independent and decision['reason'] == 'await_independent' and (record.get('review') or {}).get('action') == 'revise':
-        count = record.get('returns')
-        require(type(count) is int and 0 <= count < MAX_RETURNS, '须核对退回次数和范围')
-        decision = dict(reason='independent_revision', target='in_progress', returns=count + 1)
+        decision = dict(reason='independent_revision', target='in_progress')
     target = decision.get('target')
     source = record.get('check_source')
     # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
@@ -303,16 +298,29 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         local_gate(client, card, run, record)
     if independent and decision['reason'] != 'revise':
         expected = 'revise' if decision['reason'] == 'independent_revision' else 'pass'
-        require(independent_return(client, card, run, record, sources) == expected,
-                '原线程复核结论不支持本次换列')
+        receipt = independent_return(client, card, run, record, sources)
+        require(receipt['action'] == expected, '原线程复核结论不支持本次换列')
+        if expected == 'revise':
+            count = len(receipt['independent_evidence'])
+            require(count <= MAX_RETURNS, f"独立退修已达上限 {MAX_RETURNS}，原席保留 In Review，"
+                    f"核对回帖 {receipt['evidence']}、范围及修订依据后再继续，不新增人审")
+            decision['independent_returns'] = count
         require(submission_key(sole_run()[0]) == submission and read() == card, '接回时原卡或触发变化')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):
         pass
-    after = read()
-    require(after['status'] == target and after['revision'] > card['revision']
-            and after['description'] == card['description'], '状态回执不符，不重发')
+    # 原生换列无预期修订参数。多出的修订即使目标列相同也不能视为本次验收成功。
+    try:
+        after = read()
+        require(after['status'] == target and after['revision'] == card['revision'] + 1
+                and after['description'] == card['description']
+                and after.get('description_revision') == card.get('description_revision'),
+                f"预期 {target} r{card['revision'] + 1}，实际 {after['status']} r{after['revision']}")
+        require(verify_sources(client, after, sources, version) == comments and read() == after,
+                '换列后原始输入或修订变化')
+    except (CommandError, OSError, subprocess.SubprocessError, KeyError, TypeError) as exc:
+        raise CommandError(f'换列回读冲突，查证原卡、成员输入与实际副作用，禁止重发或自动回滚。{exc}') from exc
     result = dict(decision, binding=binding(after, lead))
     if (local or retain) and target == 'in_review':
         receipt = review_receipt(record, run, result['binding'], sources, retain, after, comments, submission)

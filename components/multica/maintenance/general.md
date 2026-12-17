@@ -20,13 +20,17 @@
 
 General 的 In Review 没有处理席。Todo 已要求读取操作包的 General 规约。原席仅在存在独立门禁时按[原卡独立复核](../../../skills/collaboration/feipi-multica-operations/references/general-review.md)发起一次提及。保留项目负责人和原卡流程。不能用发现停滞、审批通知、人工等待或工程席换列代替委派。受派席不能直接推进原卡。
 
-受管 `maintenance advance` 沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出，退修时沿用原 returns 计数。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。用户退修仍走原决定入口。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
+受管 `maintenance advance` 沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。成员退修仍按原决定入口读取 returns。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
+
+独立退修重新读取同卡、同范围的委派和直接回传，以原委派去重，核实两端 Run 及原席接回。按 `recovery-policy.json` 的 max_returns 最多自动退修两次，结果中的 independent_returns 不含本地自查和成员决定。原帖只保存修订摘要，核对时在原卡修订区间内复算。历史不全、原帖或角色变化、超过上限时按原帖定位问题，由原席复查范围和证据。次数不触发人工审批。
 
 ### 依据与复验
 
 [OpenAI Agents SDK 编排模式](https://openai.github.io/openai-agents-python/multi_agent/#core-sdk-patterns)说明由负责人调用专项角色并保留最终责任。这里用显式评论交给已获准的验证席，不切换项目负责人。[A2A 协议的幂等约定](https://a2a-protocol.org/latest/specification/#331-idempotency)允许按消息标识去重，未保证每次发送都幂等。[LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)强调恢复时避免重复副作用。本实现按阶段复用同一请求键，回传绑定原请求，异常先查证。框架不能替代实际权限或保证跨系统原子性。
 
-适配 Multica CLI 0.15.0 的[评论提及](https://multica.ai/docs/mentioning-agents)和[按目标返回的派发结果](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/comment.go#L91-L117)。服务端版本以实测字段为准。运行 `python3 -m unittest discover -s components/multica/tests -p test_general_review.py`。修改原回帖的作者、触发 Run、候选或正文，重复投递，或把接手时点提前到上一席退出前，均应阻止推进。用户撤回逐项确认后继续核其他限制。不可仅凭隔离用例发布。
+[OpenAI Agents SDK 的待处理任务版本管理](https://openai.github.io/openai-agents-python/human_in_the_loop/#versioning-pending-tasks)要求恢复时处理定义变化。本项目用原件、角色与候选指纹核对来源。发生漂移时停止自动续接，不能按新定义套用旧结论。Multica 换列没有预期修订条件，只能在写前复核，写后核对恰好增加一次修订并复查成员输入。并发撤权可能与换列同时生效，必须报告冲突，查实当前状态，禁止重发或自动回滚。
+
+适配 Multica CLI 0.15.0 的[评论提及](https://multica.ai/docs/mentioning-agents)和[按目标返回的派发结果](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/comment.go#L91-L117)。服务端版本以实测字段为准。运行 `python3 -m unittest discover -s components/multica/tests -p test_general_review.py`。修改原回帖的作者、触发 Run、候选或正文，重复投递，或把接手时点提前到上一席退出前，均应阻止推进。另测首轮合并唤醒或重跑、编辑后的建卡说明、用工作流代替条文、写入时撤权、五次同席自查与跨版本独立退修。用户撤回逐项确认后继续核其他限制。不可仅凭隔离用例发布。
 
 发布前对照已验主干预览工作区包文件差异、操作包版本、全部引用与在途，保持 General 的列、角色权限、工程触发和存量等待不变。仅在受管发布授权下分批验证。异常停批，查回已发评论与 Run，保留在途原候选和凭证。无冲突时按受管快照恢复原操作包和同版管理入口，复查绑定，不回放已发请求。
 
