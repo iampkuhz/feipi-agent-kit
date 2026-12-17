@@ -20,9 +20,10 @@ class CommandError(ValueError):
 
 
 def in_task_context():
-    # 池化 Run 的任务令牌由原生 CLI 在每次调用时加载。
-    return bool(os.environ.get('MULTICA_TASK_ID') or os.environ.get('MULTICA_TASK_ENV_FILE')
-                or os.environ.get('MULTICA_TOKEN', '').startswith('mat_'))
+    # 区分后台操作和管理员入口。具体请求是否获准由 CLI 判定。
+    return any(os.environ.get(key) for key in (
+        'MULTICA_AGENT_ID', 'MULTICA_TASK_ID', 'MULTICA_DAEMON_PORT',
+        'MULTICA_TASK_CONFIG_ROOT', 'MULTICA_TASK_ENV_FILE'))
 
 
 def run_json(command, *, data=None, output=True):
@@ -117,7 +118,7 @@ def choose_numbered(labels, *, heading, prompt, cancelled):
 
 class Multica:
     def __init__(self, *, purpose='发布工作区'):
-        if in_task_context() or os.environ.get('MULTICA_DAEMON_PORT'):
+        if in_task_context():
             raise CommandError('在运行 Multica daemon 的管理员终端发布配置')
         cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
         root = Path.home() / '.multica'
@@ -256,6 +257,7 @@ class Multica:
             raise CommandError(f'multica {" ".join(args[:2])} 失败：{error}') from error
 
     def admin_token(self):
+        # 仅限 CLI 未提供的本机 Skill 管理 HTTP 接口，此处由调用方直接构建认证头。
         url = urlsplit(self.server)
         if url.scheme != 'https' or not url.hostname or url.username or url.path or url.query or url.fragment:
             raise CommandError('管理本机 Skill 需要当前 Multica daemon 使用 HTTPS')

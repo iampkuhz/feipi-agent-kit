@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+from runpy import run_path
 import secrets
 import subprocess
 import tempfile
@@ -301,21 +302,25 @@ def main():
             command.add_argument('files', nargs='*', help='可选的独立清单，只作一致性断言')
     args = parser.parse_args()
     repo = Path.cwd()
-    task = os.getenv('MULTICA_TASK_ID')
-    active = any(os.getenv(k) for k in ('MULTICA_TASK_ENV_FILE', 'MULTICA_TOKEN', 'MULTICA_TASK_ID',
-                                        'MULTICA_AGENT_ID', 'MULTICA_TASK_CONFIG_ROOT'))
+    # 在 python -I 模式按包路径加载共享入口，不把业务目录加入模块搜索路径。
+    platform = run_path(str(Path(__file__).resolve().with_name('project.py')))
+    active = platform['in_task']()
+    task_identity = platform['task_identity']
     profile = getattr(args, 'profile', None)
     policy = getattr(args, 'policy', None)
     require(not active or (not profile and not policy and args.action not in ('recover', 'sync')
-                           and task and os.getenv('FEIPI_PROJECT_REPO') == str(repo)), '须走当前项目独立入口')
+                           and os.getenv('FEIPI_PROJECT_REPO') == str(repo)), '须走当前项目独立入口')
     config = binding(repo, policy)
     if active:
         require(os.environ['MULTICA_WORKSPACE_ID'] == config['workspace'], '任务工作区不符')
     if args.action == 'plan':
         current, files = inspect(repo, config, args.base, args.head, args.files or None)
         return dict(current=current, head=args.head, files=len(files), paths=files, branch=config['branch'], dry_run=True)
-    cli = os.environ['MULTICA_CLI_PATH']
-    require(os.path.isabs(cli), 'CLI 路径不符')
+    cli = platform['binary_path']()
+    if active:
+        require(os.path.isabs(cli), '本地仓库写入只允许使用执行机指定的 CLI')
+    identity = task_identity() if active else None
+    task = identity[2] if identity else None
     options = ['--profile', profile, '--workspace-id', config['workspace']] if profile else []
 
     def query(*params):
@@ -352,7 +357,8 @@ def main():
                 and args.issue in (card['id'], card.get('identifier')), '原卡项目或身份不符')
         runs = query('issue', 'runs', card['id'], '--active')
         if active:
-            agent = os.environ['MULTICA_AGENT_ID']
+            require(task_identity() == identity, '交付期间 Run 已切换')
+            agent = identity[1]
             require(card['status'] == 'in_review' and not card['blocked_count'] and card['assignee_type'] == 'agent'
                     and card['assignee_id'] == agent and len(runs) == 1 and runs[0]['id'] == task
                     and runs[0]['agent_id'] == agent and runs[0]['issue_id'] == card['id']

@@ -23,8 +23,8 @@ v13 将 `feipi-multica-manage-tasks` 更名为 `feipi-multica-operations`，沿�
 | [Anthropic 的 Agent Skills 实践](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills) | 可重复操作交给工具，通过代表性案例验证。 | Multica CLI 0.15.0 的 `project create` 和 `project update` 均支持 `--icon`。按 UUID 复查能发现此前的手改，复查与写入之间仍有并发风险。用超时、手改和重复执行检验边界。 |
 | [OpenAI Linear Skill](https://github.com/openai/skills/blob/main/skills/.curated/linear/SKILL.md) | 先确认团队、项目和意图，按分诊、计划等场景组织步骤，先读再写。 | 先分流项目管理与 Issue 协作；用工作区、项目 UUID 定位，再选清单、概览或明确写动作。沿用本机 `multica` 登录态。 |
 | [GitHub Awesome Copilot Issues Skill](https://github.com/github/awesome-copilot/blob/main/skills/github-issues/SKILL.md) 与 [GitHub Projects CLI](https://cli.github.com/manual/gh_project_item-edit) | 写前查询实际字段和目标 ID，按任务类型组织内容，只修改需要变更的字段，返回目标链接；Projects CLI 支持 JSON。 | 复用现有 Issue 模板；项目变更只传目标字段，用 JSON 读回确认，并返回已验证的链接或 UUID。 |
-| [Anthropic Linear API Skill](https://github.com/anthropics/claude-tag-plugins/blob/main/linear/skills/linear-api/SKILL.md) | 单独核对身份，区分展示编号与 UUID，重复的筛选和分页封装在脚本。 | `project.py` 集中做工作区与项目身份核对、摘要和分页；只读列表与聚合概览封装，项目写入使用原生命令。 |
-| [Multica 内置 Skill（0.6.3）](https://github.com/multica-ai/multica/blob/18fa9f728a9e25f2465df2789631edb2a75442ad/server/internal/service/builtin_skills/multica-platform/references/projects.md) | 通过原生 CLI 操作项目与资源；项目描述、仓库及目录会进入后续任务上下文。 | 区分项目资源、临时 checkout 和本机绑定；资源写前核对现有值，写后重列。只有明确要求才改变 Agent 的执行目录或方式。 |
+| [Anthropic Linear API Skill](https://github.com/anthropics/claude-tag-plugins/blob/main/linear/skills/linear-api/SKILL.md) | 按目标核对归属，区分展示编号与 UUID，重复的筛选和分页封装在脚本。 | `project.py` 集中做工作区与项目身份核对、摘要和分页；只读列表与聚合概览封装，项目写入使用原生命令。 |
+| [Multica 内置项目操作指南](https://github.com/multica-ai/multica/blob/c0409c2666eeb36b8f8cad3ff52a5b09aa55f31b/server/internal/service/builtin_skills/multica-platform/references/projects.md) | 通过原生 CLI 操作项目与资源；项目描述、仓库及目录会进入后续任务上下文。 | 区分项目资源、临时 checkout 和本机绑定；资源写前核对现有值，写后重列。只有明确要求才改变 Agent 的执行目录或方式。 |
 
 ## 项目操作示例
 
@@ -52,6 +52,6 @@ v13 将 `feipi-multica-manage-tasks` 更名为 `feipi-multica-operations`，沿�
 
 - macOS 与 Podman Linux 实际运行项目脚本 24 项、组件 54 项测试；registry 全部 10 个 Skill 的布局与安装过滤校验通过。
 - 当时的隔离 API、数据库和临时 profile 验证了实际派发、身份隔离、线程、附件和失败恢复。该自建平台实验已随 Podman 服务退役。
-- 当时实测 API 0.6.3 与 CLI 0.8.2 混用存在附件关联冲突。重试保留了 pending 回执并避免重复上传。该结果仅适用于记录中的版本组合。
+- 历史版本混用时曾出现附件关联冲突。重试保留了 pending 回执并避免重复上传。该结果仅适用于记录中的版本组合。
 - v6 经工作台备份后定点安装到 Codex、Claude Code、Qwen、Qoder、OpenClaw；全部运行文件与源码一致，排除了 tests/evals。六个相关组件文件通过既有安装器定点发布；工作区 Skill 内容由原生 CLI 备份、更新及读回，保留现有 `-general` 展示名。
 - 发布期间机器角色绑定发生变化，完整运维计划已失效，未应用。角色指令模板及运行文件已同步源码，但本轮未改平台 Agent 实例配置、模型或任务队列；角色声明与新机器绑定的诊断留在运维范围，不成为普通任务入口的前置条件。

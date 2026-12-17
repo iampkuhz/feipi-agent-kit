@@ -1,6 +1,6 @@
 # 本机 CLI：管理 Multica 项目
 
-项目用来组织 Issue，也保存会进入未来 Agent 任务的项目描述和资源。用本机 `multica` 和已授权的 CLI 登录态。基础命令按 0.6.3 设计，图标参数按 0.15.0 核对。先用 `multica --version` 和实际子命令的 `--help` 核对能力。服务不可达、认证失败、工作区不一致或命令不支持时，说明具体缺口；不读取凭据，不自行登录、切换默认工作区、升级或启动 daemon。
+项目用来组织 Issue，也保存会进入未来 Agent 任务的项目描述和资源。用最新稳定版官方 CLI 直接操作。仅在参数不明或命令报错时查对应子命令帮助。服务不可达、认证失败、工作区不一致或命令不支持时，说明具体缺口；不读取凭据，不自行登录、切换默认工作区、升级或启动 daemon。
 
 ## 定位与查询
 
@@ -25,18 +25,17 @@ python3 "$SKILL_DIR/scripts/project.py" overview --directory "$actual_directory"
 ```bash
 mc() {
     if [ -n "$profile" ]; then set -- --profile "$profile" "$@"; fi
-    "${MULTICA_CLI_BIN:-multica}" --workspace-id "$workspace_id" "$@"
+    "${MULTICA_CLI_PATH:-multica}" --workspace-id "$workspace_id" "$@"
 }
-mc workspace get --output json
 ```
 
-验证返回的工作区 `id` 后再读写。项目描述涉及引用、提及或编辑原文时，从本 Skill 根读 `references/mentions.md`，按该文件准备正文并核验读回。已有项目先 `mc project get "$project_id" --output json`，核对 `id` 与 `workspace_id`；值已经符合要求就直接报告。JSON 从 stdout 读取，不把 stderr 的提示混入；没有成功回执时先查现状，再决定是否重试。
+从目标对象响应核对工作区归属，不额外做登录探测。项目描述涉及引用、提及或编辑原文时，从本 Skill 根读 `references/mentions.md`，按该文件准备正文并核验读回。已有项目先 `mc project get "$project_id" --output json`，核对 `id` 与 `workspace_id`；值已经符合要求就直接报告。JSON 从 stdout 读取，不把 stderr 的提示混入；没有成功回执时先查现状，再决定是否重试。
 
 | 意图 | 用法与验证 |
 |---|---|
 | 建项目、补空图标 | 先按下文「项目图标」核对范围。建项目时同时提交图标。已有项目仅在获准补缺且图标仍为空时补写。 |
 | 改名称、描述、日期、负责人 | `mc project update "$project_id" --due-date "$date" --output json`。只传要求变更的字段；空字符串日期代表清空，省略代表不变。`--lead` 用 CLI 支持的已核实成员或 Agent 名称；若重名或无法核实，不猜。重新 `get` 验证字段。 |
-| 更新项目状态 | `mc project status "$project_id" "$status" --output json`，再 `get`。0.6.3 项目状态键为 `planned`、`in_progress`、`paused`、`completed`、`cancelled`；它们不是 Issue 状态。项目完成的判断应来自用户意图和交付证据，不因少量样本完成就批量修改任务。 |
+| 更新项目状态 | `mc project status "$project_id" "$status" --output json`，再 `get`。项目状态键为 `planned`、`in_progress`、`paused`、`completed`、`cancelled`；它们不是 Issue 状态。项目完成的判断应来自用户意图和交付证据，不因少量样本完成就批量修改任务。 |
 | 添加 GitHub 仓库 | 先 `mc project resource list "$project_id" --output json` 对照 URL 和 ref，再 `mc project resource add "$project_id" --type github_repo --url "$repo_url" --output json`；可加 `--ref` 指定分支、标签或 SHA。再次列资源验证。 |
 | 添加本地执行目录 | 仅在用户明确给出或确认实际目录及其所属 daemon 后添加：`mc project resource add "$project_id" --type local_directory --local-path "$absolute_path" --daemon-id "$daemon_id" --output json`。用 `mc runtime list --output json` 核对目标机器的 `daemon_id`，不要用 runtime 的 ID；确认真实路径。`in_place` 默认共用目录，`worktree` 需要已有提交的 Git 仓库和 daemon 能力；只有用户要求时才改变执行模式。重新列资源核对。 |
 | 改动、解除资源 | 从资源清单核对资源 UUID 与归属，使用 `mc project resource update "$project_id" "$resource_id" ...` 只改必要字段；明确要求解除时用 `mc project resource remove "$project_id" "$resource_id" --output json`，列清单确认。 |
@@ -56,7 +55,7 @@ mc workspace get --output json
 **已有项目只补空缺。** 包括网页或其他客户端创建的项目。
 
 1. 只选盘点时 `icon` 明确为 `null` 或空字符串的项目。已有值一律保留，改名或复查不重选。
-2. 写前立即按 UUID 再次 `get`，核对工作区、项目、名称、归档状态和图标。跳过刚手改的值。字段缺失、已归档或归属不符时禁止写入。CLI 0.15.0 没有条件更新参数，发现其他并发变更时停下核对。
+2. 写前立即按 UUID 再次 `get`，核对工作区、项目、名称、归档状态和图标。跳过刚手改的值。字段缺失、已归档或归属不符时禁止写入。项目更新命令没有预期修订参数，发现其他并发变更时停下核对。
 3. 仍为空时只执行 `mc project update "$project_id" --icon "$emoji" --output json`，立即按同一 UUID 读回，确认图标等于所选值、其他配置未变。
 4. 补缺结束后再盘点一次。全部补齐且无新增空缺时应为零写入。
 

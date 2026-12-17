@@ -22,7 +22,7 @@ class Mentions(unittest.TestCase):
         self.root = Path(tmp.name)
         self.env = {k: v for k, v in os.environ.items() if not k.startswith('MULTICA_')}
         cli = self.root / 'multica'
-        self.env.update(MULTICA_CLI_BIN=str(cli), PYTHONDONTWRITEBYTECODE='1')
+        self.env.update(MULTICA_CLI_PATH=str(cli), PYTHONDONTWRITEBYTECODE='1')
         cli.write_text("""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]

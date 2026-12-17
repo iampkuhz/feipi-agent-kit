@@ -23,7 +23,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split('?')[0]
         valid = self.headers.get('Authorization') == 'Bearer ' + TASK['MULTICA_TOKEN']
-        self.server.calls.append(valid)
+        self.server.calls.append((path.split('/')[-2:], valid))
         row = None
         if path.split('/')[-2:] == ['workspaces', WORKSPACE]:
             row = dict(id=WORKSPACE, slug='test')
@@ -61,14 +61,18 @@ class NativeSession(unittest.TestCase):
         overlay = Path(root) / 'turn'
         command = [sys.executable, '-B', str(SCRIPT), 'context', '--project-id', PROJECT]
         for case, extra, valid in (
-                ('direct', TASK, True), ('warm', {}, True),
-                ('rotated', {'MULTICA_TOKEN': 'expired'}, True),
-                ('idle', TASK, False), ('missing', {}, False),
+                ('direct', TASK, True), ('warm', {}, True), ('path', TASK, True),
+                ('rotated', {'MULTICA_TOKEN': 'expired', 'MULTICA_TASK_ID': 'stale'}, True),
+                ('idle', TASK, False), ('missing', {}, False), ('unanchored', {}, False),
                 ('wrong_workspace', TASK, False), ('personal', {'MULTICA_TOKEN': 'mul_local'}, False)):
             with self.subTest(case=case):
                 env = dict(base, **extra)
-                if case in ('warm', 'rotated', 'idle'):
-                    overlay.write_text(json.dumps(dict(active=case != 'idle', env=TASK)))
+                if case == 'path':
+                    del env['MULTICA_CLI_PATH']
+                if case == 'unanchored':
+                    del env['MULTICA_AGENT_ID']
+                if case in ('warm', 'rotated', 'idle', 'unanchored'):
+                    overlay.write_text(json.dumps(dict(active=case in ('warm', 'rotated'), env=TASK)))
                     overlay.chmod(0o600)
                     env['MULTICA_TASK_ENV_FILE'] = str(overlay)
                 args = command + (['--workspace-id', AGENT] if case == 'wrong_workspace' else [])
@@ -77,7 +81,7 @@ class NativeSession(unittest.TestCase):
                 self.assertFalse(any(v in proc.stdout + proc.stderr
                                      for v in (TASK['MULTICA_TOKEN'], 'expired', 'mul_local')))
                 self.assertEqual(proc.returncode == 0, valid)
-                self.assertEqual(server.calls, [True, True] if valid else [])
+                self.assertEqual(server.calls, [(['projects', PROJECT], True)] if valid else [])
 
 
 if __name__ == '__main__':

@@ -17,11 +17,7 @@ class CommandError(ValueError):
 
 
 def run_json(command, *, output=True):
-    env = None
-    if os.environ.get('MULTICA_TASK_ENV_FILE'):
-        env = os.environ.copy()
-        env.pop('MULTICA_TOKEN', None)
-    result = subprocess.run(command, capture_output=True, text=True, timeout=90, env=env)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=90)
     if result.returncode:
         raise CommandError(f'{Path(command[0]).name} 命令失败（退出码 {result.returncode}）')
     return json.loads(result.stdout) if output else None
@@ -39,11 +35,11 @@ def context_fields(issue):
 
 
 def delivery_context(issue):
-    if not any(os.environ.get(key) for key in ('MULTICA_TASK_ID', 'MULTICA_TASK_ENV_FILE')):
-        raise CommandError('工程交付须在 Multica 工单 Run 中执行')
     workspace, agent = os.environ.get('MULTICA_WORKSPACE_ID'), os.environ.get('MULTICA_AGENT_ID')
+    if not workspace or not agent:
+        raise CommandError('工程交付须能核对工单的工作区与执行人')
     current = client('issue', 'get', issue)
-    if not workspace or not agent or not current.get('project_id') or current['workspace_id'] != workspace:
+    if not current.get('project_id') or current['workspace_id'] != workspace:
         raise CommandError('工单与当前 Run 的工作区不符')
     if current.get('assignee_id') != agent:
         raise CommandError('工单已交给其他角色')

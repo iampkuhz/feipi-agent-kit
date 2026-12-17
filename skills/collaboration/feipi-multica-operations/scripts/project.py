@@ -5,7 +5,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import stat
 import subprocess
 import sys
@@ -31,17 +30,15 @@ def in_task():
 
 def task_scope(profile=None, workspace_id=None, server_url=None):
     """只核对路由。认证及复用会话的每轮覆盖由官方 CLI 处理。"""
-    if not in_task():
-        if (profile or server_url) and os.environ.get('MULTICA_TOKEN'):
-            raise ContextError('环境已有认证覆盖，不向其他 profile 或服务转发。')
-        return
     env = os.environ
-    # CLI 清空失效覆盖后仍须能识别受管环境，否则可能读取个人登录。
-    if not (env.get('MULTICA_AGENT_ID') or env.get('MULTICA_DAEMON_PORT')
-            or (env.get('MULTICA_TASK_ID') and not env.get('MULTICA_TASK_ENV_FILE'))):
-        raise ContextError('缺少可识别的受管任务上下文，不回退个人登录。')
-    if (profile or (workspace_id and workspace_id != env.get('MULTICA_WORKSPACE_ID'))
-            or (server_url and server_url.rstrip('/') != env.get('MULTICA_SERVER_URL', '').rstrip('/'))):
+    if server_url and env.get('MULTICA_SERVER_URL') and server_url.rstrip('/') != env['MULTICA_SERVER_URL'].rstrip('/'):
+        raise ContextError('绑定不能切换当前服务。')
+    if not in_task():
+        return
+    # 没有固定的执行者或 daemon 时，失效的覆盖文件会让 CLI 重新使用个人配置。
+    if env.get('MULTICA_TASK_ENV_FILE') and not (env.get('MULTICA_AGENT_ID') or env.get('MULTICA_DAEMON_PORT')):
+        raise ContextError('任务文件缺少执行者归属，禁止切换到个人工作区。')
+    if profile or (workspace_id and workspace_id != env.get('MULTICA_WORKSPACE_ID')):
         raise ContextError('任务身份不能切换个人 profile、服务或工作区。')
 
 
@@ -65,14 +62,10 @@ def task_identity():
     """仅限必须与原卡活动 Run 比对的操作。不能从指派反推自身 Run。"""
     if not in_task():
         return
-    task_scope()
     env = os.environ
-    run = env.get('MULTICA_TASK_ID')
-    if env.get('MULTICA_TASK_ENV_FILE'):
-        current = task_file(env['MULTICA_TASK_ENV_FILE'])
-        if run and run != current:
-            raise ContextError('当前 Run 与任务文件冲突。')
-        run = current
+    # 与 CLI 一样，复用会话只认当轮文件中的 Run。不能拿旧环境去否决新一轮。
+    turn = env.get('MULTICA_TASK_ENV_FILE')
+    run = task_file(turn) if turn else env.get('MULTICA_TASK_ID')
     identity = env.get('MULTICA_WORKSPACE_ID'), env.get('MULTICA_AGENT_ID'), run
     if not all(isinstance(value, str) and value.strip() for value in identity):
         raise ContextError('无法核实工作区、执行人或本轮 Run，未执行接续。')
@@ -80,8 +73,7 @@ def task_identity():
 
 
 def binary_path():
-    key = 'MULTICA_CLI_PATH' if in_task() else 'MULTICA_CLI_BIN'
-    return os.environ.get(key) or shutil.which('multica')
+    return os.environ.get('MULTICA_CLI_PATH') or 'multica'
 
 
 def machine():
@@ -102,26 +94,18 @@ def machine():
 
 def cli(config, *args):
     task_scope(workspace_id=config.get('workspace_id'), server_url=config.get('server_url'))
-    binary = binary_path()
-    if not binary:
-        raise ContextError('找不到官方 multica CLI；请安装并加入 PATH，或设置 MULTICA_CLI_BIN。')
-    command = [binary]
+    command = [binary_path()]
     if not in_task() and config.get('profile'):
         command += ['--profile', config['profile']]
-    if not in_task() and config.get('server_url'):
-        command += ['--server-url', config['server_url']]
+    # 终端使用 CLI 自己的 profile。目录映射无权为它另指定服务地址。
     if config.get('_explicit'):
         command += ['--workspace-id', config['workspace_id']]
     return run_json(command, args)
 
 
-def run_json(command, args, env=None):
-    # 池化会话只允许 CLI 取本轮文件。旧 CLI 不支持文件时也不得转发上轮值。
-    if os.environ.get('MULTICA_TASK_ENV_FILE'):
-        env = dict(os.environ if env is None else env)
-        env.pop('MULTICA_TOKEN', None)
+def run_json(command, args):
     result = subprocess.run([*command, *map(str, args), '--output', 'json'],
-                            capture_output=True, text=True, env=env, timeout=30)
+                            capture_output=True, text=True, timeout=30)
     if result.returncode:
         error = result.stderr.lower()
         kind, advice = 'cli', '核对该子命令帮助和服务状态'
@@ -216,16 +200,17 @@ def context(config, directory, key=None):
     return bound_project(config, directory, key)[0]
 
 
-def native_workspace(profile, workspace_id):
+def native_workspace(profile, workspace_id, *, details=False):
     task_scope(profile, workspace_id)
     if in_task():
         workspace_id = os.environ.get('MULTICA_WORKSPACE_ID')
     binary = binary_path()
-    if not binary:
-        raise ContextError('找不到 multica；安装 CLI 并加入 PATH，或设置现有 MULTICA_CLI_BIN。')
     command = [binary] + (['--profile', profile] if profile else [])
     if workspace_id:
         command += ['--workspace-id', workspace_id]
+    # 已有任务工作区时，直接核对目标对象的 workspace_id。仅目录页展示名称和 slug。
+    if in_task() and workspace_id and not details:
+        return {'id': workspace_id}, lambda *args: run_json(command, args)
     workspace = run_json(command, ('workspace', 'get'))
     if not isinstance(workspace, dict) or not workspace.get('id') or (workspace_id and workspace['id'] != workspace_id):
         raise ContextError('无法核实所选工作区的身份。')
@@ -472,7 +457,7 @@ def project_query(args):
     else:
         if args.action == 'overview' and (args.directory or args.project):
             raise ContextError('项目 UUID 与目录绑定二选一。')
-        workspace, query = native_workspace(args.profile, args.workspace_id)
+        workspace, query = native_workspace(args.profile, args.workspace_id, details=args.action == 'projects')
         if args.action == 'projects':
             return catalog(workspace, query, args.status)
         ctx = {'workspace_id': workspace['id'], 'project_id': args.project_id}

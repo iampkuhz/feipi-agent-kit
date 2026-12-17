@@ -39,7 +39,7 @@ python3 -I ../project-run "$issue" python3 -I "$tool" finish "$issue"
 - `exclude` 采用相同模式且优先级最高，保护范围也不能作为测试输入。混合仓库先排除原始资料、历史副本、业务输入、凭据和运行产物，再按用途选择源码目录和规则。不能只按扩展名判断。中间提交夹带清单外文件、路径受保护、源码未提交或目标冲突时整批停止。
 - 测试默认提取允许的已提交文件。可在 `inputs` 指定必要依赖与合成夹具的路径，工具还会提取本次提交的变更文件。命令在临时源码目录运行，环境变量 `DELIVERY_FILES` 指向本次相对路径 JSON 数组，包含删除项。测试需要暂存样本时，按清单和存在性选择文件。只用受信任的检查，临时目录没有系统级沙箱能力。
 
-仅只读评估可在任务外用 `plan --policy "$file"` 指定临时绑定。历史已完成卡补交另需明确授权。管理员用当前官方 CLI 的绝对路径设置 `MULTICA_CLI_PATH`，在项目副本根执行 `python3 -I "$tool" recover "$issue" "$base" "$head"`，再用 `verify "$issue"` 回读。需要时两条命令均追加 `--profile "$profile"`。只接收当前项目无在途运行的 Done 卡，保留原卡状态，不触发派发。
+仅只读评估可在任务外用 `plan --policy "$file"` 指定临时绑定。历史已完成卡补交另需明确授权。管理员沿用官方 CLI，可用 `MULTICA_CLI_PATH` 指定路径，在项目副本根执行 `python3 -I "$tool" recover "$issue" "$base" "$head"`，再用 `verify "$issue"` 回读。需要时两条命令均追加 `--profile "$profile"`。只接收当前项目无在途运行的 Done 卡，保留原卡状态，不触发派发。
 
 
 ## 补齐项目历史

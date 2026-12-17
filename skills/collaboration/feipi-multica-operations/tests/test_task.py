@@ -23,13 +23,13 @@ class Task(unittest.TestCase):
         self.credentials = dict(MULTICA_TASK_ID=RUN, MULTICA_TOKEN='mat_synthetic')
         self.write(active=True, env=self.credentials)
         cli = self.root / 'official'
-        self.env.update(MULTICA_CLI_PATH=str(cli), MULTICA_CLI_BIN=str(self.root / 'unused'),
+        self.env.update(MULTICA_CLI_PATH=str(cli),
                         MULTICA_WORKSPACE_ID=WS, MULTICA_AGENT_ID=OWNER,
                         MULTICA_SERVER_URL='https://example.invalid')
         cli.write_text("""#!/usr/bin/env python3
 import json, os, sys
-if os.environ.get('MULTICA_TASK_ENV_FILE'):
-    assert 'MULTICA_TOKEN' not in os.environ
+if os.environ.get('EXPECT_INHERITED'):
+    assert os.environ.get('MULTICA_TOKEN') == 'opaque'
 if os.environ.get('SIMULATE_CLI_REJECTION'):
     sys.exit('agent execution context requires MULTICA_TOKEN (mat_secret)')
 args = sys.argv[1:-2]
@@ -77,8 +77,21 @@ print(json.dumps(""" + repr({
                     self.assertEqual(p.returncode, 0, p.stderr)
                     self.assertIn(RUN if command[0] == 'project.py' else CARD, p.stdout)
 
+    def test_task_calls_delegate_authentication(self):
+        # 入包的 CLI 脚本不自行认证、解析凭据或复制令牌轮换逻辑。
+        for script in SCRIPTS.glob('*.py'):
+            with self.subTest(script=script.name):
+                source = script.read_text()
+                self.assertNotIn('MULTICA_TOKEN', source)
+                self.assertNotIn('MULTICA_CLI_BIN', source)
+                self.assertNotRegex(source, r'''["']mat_''')
+
     def test_managed(self):
         self.check(dict(self.env, MULTICA_TASK_ENV_FILE=str(self.file)), True)
+
+    def test_turn_replaces_stale_run_and_cli_receives_original_environment(self):
+        self.check(dict(self.env, MULTICA_TASK_ENV_FILE=str(self.file), MULTICA_TASK_ID='stale',
+                        MULTICA_TOKEN='opaque', EXPECT_INHERITED='1'), True)
 
     def test_direct(self):
         self.check(dict(self.env, **self.credentials), True)
@@ -111,7 +124,11 @@ print(json.dumps(""" + repr({
         self.write(active=True, env=dict(MULTICA_TASK_ID=RUN))
         self.check(env, True)
         self.write(active=True, env=dict(self.credentials, MULTICA_TASK_ID='different'))
-        self.check(env, True, wait_valid=False)
+        p = subprocess.run([sys.executable, SCRIPTS / 'wait.py', 'resume', CARD,
+                            '--evidence', 'source', '--verified'], env=env, cwd=self.root,
+                           capture_output=True, text=True)
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn('身份或唯一运行不符', p.stderr)
         self.write(active=False, env=self.credentials)
         self.check(env, True, wait_valid=False)
         self.write(active=True, env={})
