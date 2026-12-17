@@ -11,7 +11,7 @@ from uuid import UUID
 
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
-from lib.project_run import current_task
+from lib.project_run import checkout_path, current_task, launch_id
 from lib.maintenance_review import recheck, review_receipt, submission_key
 from lib.maintenance_recovery import (DECISIONS, SKILL, WAKE, binding, evaluate, fingerprint, registered_check,
                                       review_key, verified)
@@ -102,12 +102,16 @@ def local_gate(client, card, run, record):
     if record.get('scope') != 'implement' or record.get('delivery') == 'non_code':
         return
     resources = client('project', 'resource', 'list', card['project_id'])
-    repos = [Path(item['resource_ref']['local_path']) for item in resources
-             if item['resource_type'] == 'local_directory']
-    bound = [repo for repo in repos if os.path.lexists(repo.parent / 'local-delivery.json')]
+    local = [item for item in resources if item['resource_type'] == 'local_directory']
+    bound = [item for item in local
+             if os.path.lexists(Path(item['resource_ref']['local_path']).parent / 'local-delivery.json')]
     if bound or record.get('delivery') == 'local':
-        require(len(bound) == len(repos) == 1, '缺少唯一的本地交付绑定')
-        proof = run_path(str(SKILL / 'scripts/local_delivery.py'))['gate'](bound[0], card, run, client)
+        require(len(bound) == len(local) == 1, '缺少唯一的本地交付绑定')
+        repo = checkout_path(bound[0])
+        delivery = run_path(str(SKILL / 'scripts/local_delivery.py'))
+        identity = delivery['project_identity'](repo)
+        require(identity.get('launch') == launch_id(repo, bound[0]), '交付副本与运行目录不符')
+        proof = delivery['gate'](repo, card, run, client)
         require(proof['head'] == record['artifact'], '验收候选与本地交付不符')
 
 

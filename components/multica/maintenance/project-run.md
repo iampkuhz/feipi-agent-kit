@@ -1,6 +1,29 @@
 # 固定副本换卡
 
-**在原项目的独立副本根执行。** 保留唯一的 `local_directory` 和 `in_place`。先用 `python3 -I ../project-run "$issue"` 核对原卡、项目、负责人、资源、来源及分支。要看 Git 现场，用 `python3 -I ../project-run "$issue" git status --short`。即使有未知改动也能诊断。不能用这两种诊断取得写入权。
+**在原项目的独立副本根执行。** 已切换隔离的项目也可从原生运行目录 `run` 调用同一入口。子命令的当前目录始终是 `repo`，先读该副本的仓规。 保留唯一的 `local_directory` 和 `in_place`。先用 `python3 -I ../project-run "$issue"` 核对原卡、项目、负责人、资源、来源及分支。要看 Git 现场，用 `python3 -I ../project-run "$issue" git status --short`。诊断仍须通过目录、链接与进程检查。不能用这两种诊断取得写入权。
+
+## 隔离原生运行文件
+
+Multica 0.15.0 在 [local_directory](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/daemon/execenv/execenv.go#L536-L546) 中写入 [Codex 说明段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/daemon/execenv/runtime_config.go#L275-L320)和[资源清单](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/daemon/execenv/context.go#L280-L318)，[退出时清理](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/daemon/daemon.go#L9516-L9540)。同名清单可能早已存在，标记也能自行复制。基线 `7b309bb4` 上，两者任一个出现在 Git 状态中都足以让身份检查通过后连读取 HEAD 也被拒绝。
+
+借鉴 [OpenAI 的隔离运行](https://openai.com/index/harness-engineering/)和 [Symphony §9.5](https://github.com/openai/symphony/blob/main/SPEC.md#95-safety-invariants) 的启动目录检查。这里保留项目唯一的固定副本、原卡归属和目录锁。平台在同级私有目录 `run` 准备与清理上下文。入口核对安装时固定的资源 ID、目录与 Git 副本对象摘要及当前唯一 Run 的 `work_dir`，锁定两目录和 Git 元数据目录。Git 全量检查仍在 `repo` 内进行。运行文件从未加入该索引、变更摘要或正常交付清单。
+
+- **仓内没有运行文件豁免。** 伪造、重复、改写或真正注入的说明段都按仓内改动处理。隔离时仓内同名资源清单即使被忽略也停写。入口不解析或认证仓外的说明文本，不从中取得权限。运行目录不得存放业务文件。发现残留或内容异常时暂停任务，保留现场核对。
+- **按工具边界验收。** 目录分离防止常规 Git 操作误收运行文件，不能阻止同用户恶意复制、私自切目录或绕过入口。任务内本地交付继续从 `repo` 核实候选和目标。另行授权的终端历史同步 `sync` 仍只接受直绑 `repo`，依赖该操作的项目先不切换。换卡前还须核实未发布历史的归属，工作区干净不能证明已交付。
+
+## 单项目切换
+
+1. **预览并限定一项资源。** 在独立复核和主干验收后，仅为已获资源路径变更授权的项目准备原副本同级的空 `run` 目录，属主本人、权限 700、无链接。核实无在途、残留或待核回执，确认索引、工作区、未交付历史和备份。保存原资源与入口摘要及私有备份。唯一资源的差异应仅为 `local_path` 从 `repo` 到 `run`。项目、资源 ID、daemon、执行模式、权限、负责人、Skill、流程和实际 Git 根都保持原值。执行机须已允许访问两目录，不扩大沙箱权限。
+2. **空闲时由授权管理端切换。** 重查前态，在原项目资源上仅更新路径，回读并对比。运行 `./workbench multica projects --prepare "项目全名"`，检查预览，无漂移才确认。再用 `./workbench multica projects "项目全名"` 核对。只更新入口而不切换资源仍沿用原检查。不要复用旧任务的目录或直接改入口。
+3. **原生验证。** 在同项目通过原负责人执行一次获准的合成任务。记录唯一 Run 与资源匹配结果，在运行期间从 `run` 依次调用下列命令。核对实际子命令的返回值、HEAD 与安装前基线、仓内状态以及退出清理。回读回执未带运行原文，确认其他项目未变化。只报告脱敏摘要。合成 CLI 回归不能替代本步。
+
+   ```sh
+   python3 -I ../project-run "$issue"
+   python3 -I ../project-run "$issue" git rev-parse HEAD
+   python3 -I ../project-run "$issue" git status --short
+   ```
+
+4. **异常停批。** 遇到目录异常、资源漂移、写入误放行、旧 Run 路径或缺少当前 `work_dir` 时保留现场。无在途、无新改动且当前配置和安装摘要仍与本次相同时，按原授权恢复资源路径及已备份的同项目入口，回读原摘要、绑定和未涉及对象。保留回执和运行目录，禁止删改现场。旧路径仍会遇到注入误拦，暂停写入直至重新验证。
 
 ## 何时可以继续
 
