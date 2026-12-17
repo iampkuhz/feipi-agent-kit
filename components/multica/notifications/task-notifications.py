@@ -53,7 +53,7 @@ def read_values(path, keys):
 
 CONFIG = Path.home() / '.config/multica-cloud/task-notifications.json'
 STATE = Path.home() / '.local/state/multica/cloud/task-notifications.json'
-ISSUE_FIELDS = ('identifier', 'title', 'status', 'last_activity_at', 'created_at', 'project_id')
+ISSUE_FIELDS = ('identifier', 'title', 'status', 'last_activity_at', 'created_at', 'project_id', 'revision')
 SUMMARY_FIELDS = {
     'review': ('验收摘要', ('功能', '变化', '验证', '请你')),
     'decision': ('待你决策', ('功能', '情况', '请你')),
@@ -111,7 +111,11 @@ def snapshot(config, previous):
                       '--fields', ','.join(('id', *ISSUE_FIELDS)))
         rows = page['issues']
         for row in rows:
-            issues[row['id']] = {k: row.get(k) for k in ISSUE_FIELDS}
+            key = row['id']
+            prior = issues.get(key, {}).get('revision')
+            if positive(prior) and (not positive(row.get('revision')) or prior > row['revision']):
+                continue
+            issues[key] = {k: row[k] for k in ISSUE_FIELDS if k in row}
         if not page.get('has_more'):
             return {'issues': issues}
         if not rows or offset >= 10000:
@@ -284,6 +288,17 @@ def action_entry(config, key, record):
             or not isinstance(run.get('reviewer_user_ids'), list)
             or not any(positive(uid) and uid == reviewer for uid in run['reviewer_user_ids'])):
         return None
+    # 旧标签推送回执不带事件。手动晋升必须带齐本次工作流和公开环境。
+    if (run.get('event', 'push') not in ('push', 'workflow_dispatch')
+            or run.get('environment') == 'release-internal'):
+        return None
+    if run.get('event') == 'workflow_dispatch' or run.get('environment') == 'release-public':
+        tag = run.get('tag')
+        if (run.get('event') != 'workflow_dispatch' or run.get('environment') != 'release-public'
+                or not isinstance(tag, str) or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag)
+                or not positive(run.get('workflow_id')) or run.get('path') != '.github/workflows/release.yml'
+                or run.get('display_title') != '正式发行晋升 · ' + tag):
+            return None
     if record['source_ref'] != f"{repo}:{run['id']}:{run['run_attempt']}:{run['environment_id']}":
         return None
     return f"https://github.com/{repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
@@ -297,10 +312,7 @@ def eligible(config, key, issue, record, now):
               'author_id', 'comment_id', 'entry')
     if not all(isinstance(record.get(k), str) and record[k].strip() for k in fields):
         return None
-    if (record.get('workspace_id') != config['workspace_id'] or record.get('issue_id') != key
-            or record['project_id'] != issue.get('project_id')
-            or record['decider_id'] != config.get('decision_owner_id')
-            or record.get('chat_id') != config['telegram_chat_id']
+    if (not same_source_scope(config, key, issue, record)
             or record.get('state') != 'pending' or record.get('can_act') is not True
             or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', record['candidate'])
             or PRIVATE_TEXT.search(record['candidate']) or record.get('current_candidate') != record['candidate']
@@ -332,7 +344,22 @@ def original_comment(config, key, comment_id, author_type, author_id, revision):
     return root.get('content')
 
 
-def dependencies_satisfied(card, lookup):
+def related_projects(card, other, projects):
+    """跨项目仅接受平台能证明的同工作区、同一在用工作流。"""
+    pair = (card.get('project_id'), other.get('project_id'))
+    if not all(pair):
+        return False
+    if pair[0] == pair[1]:
+        return True
+    if not projects:
+        return False
+    rows = [p for p in projects() if p.get('id') in pair]
+    return (len(rows) == 2 and {p['id'] for p in rows} == set(pair)
+            and all(p.get('workspace_id') == card['workspace_id'] and p.get('archived_at', '') is None
+                    and p.get('workflow_id') and p['workflow_id'] == rows[0].get('workflow_id') for p in rows))
+
+
+def dependencies_satisfied(card, lookup, projects=None):
     """未结计数包括隐藏关系。可见的关闭历史须另查原卡的成功结果。"""
     count, refs = card.get('blocked_count'), card.get('blocked_by')
     if type(count) is not int or count != 0 or not isinstance(refs, list):
@@ -352,10 +379,15 @@ def dependencies_satisfied(card, lookup):
             return False
         if (not isinstance(result, dict) or result.get('id') != key
                 or result.get('identifier') != ref['identifier']
-                or not all(card.get(k) and result.get(k) == card[k] for k in ('workspace_id', 'project_id'))
+                or not card.get('workspace_id') or result.get('workspace_id') != card['workspace_id']
                 or result.get('status') != 'done' or result.get('status_category') != 'done'
                 or result.get('duplicate_of') or not positive(result.get('revision'))
                 or not isinstance(result.get('blocking'), list)):
+            return False
+        try:
+            if not related_projects(card, result, projects):
+                return False
+        except Unavailable:
             return False
         # 只接受当前仍指回本卡的关系，取消、改派到别的项目或移除都要重新核验。
         matches = [r for r in result['blocking'] if isinstance(r, dict) and r.get('id') == card['id']]
@@ -366,7 +398,14 @@ def dependencies_satisfied(card, lookup):
     return True
 
 
-def current_decision(config, key, record):
+def same_source_scope(config, key, issue, record):
+    return (isinstance(record, dict) and record.get('workspace_id') == config['workspace_id']
+            and record.get('issue_id') == key and record.get('project_id') == issue.get('project_id')
+            and record.get('decider_id') == config.get('decision_owner_id')
+            and record.get('chat_id') == config['telegram_chat_id'])
+
+
+def current_decision(config, key, record, observe):
     if record['source'] == 'binding_user_record' and not original_comment(
             config, key, record['source_ref'], 'member', config['decision_owner_id'],
             record.get('source_revision')):
@@ -377,18 +416,29 @@ def current_decision(config, key, record):
     if not data:
         return None
     live, _ = cli(config, 'issue', 'get', key)
+    if live.get('id') != key or live.get('workspace_id') != config['workspace_id']:
+        return None
+    # 恢复执行、撤回等新事实也要先记下，不能只保存最终能投递的卡片。
+    if not positive(live.get('revision')):
+        return None
+    observe(key, max(record['revision'], live['revision']))
     candidate = re.escape(record['candidate'])
-    if (live.get('id') != key or live.get('workspace_id') != config['workspace_id']
-            or live.get('revision') != record['revision']
+    if (live['revision'] != record['revision']
             or live.get('description_revision') != record['description_revision']
             or not re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])',
                              (live.get('description') or '')[:2000], flags=re.ASCII)
-            or not dependencies_satisfied(live, lambda dep: cli(config, 'issue', 'get', dep)[0])
+            or not dependencies_satisfied(live, lambda dep: cli(config, 'issue', 'get', dep)[0],
+                                          lambda: cli(config, 'project', 'list')[0])
             or live.get('last_activity_at') != record.get('last_activity_at')
             or not live.get('last_activity_at')):
         return None
     # 读卡期间可能换候选、撤回、被处理或过期。来源更新时留到下轮重核。
-    if decision_records(config).get(key) != record or not eligible(config, key, live, record, time.time()):
+    fresh = decision_records(config).get(key)
+    if fresh != record:
+        if same_source_scope(config, key, live, fresh):
+            observe(key, fresh.get('revision'))
+        return None
+    if not eligible(config, key, live, record, time.time()):
         return None
     data.update(entry=record['entry'], candidate=record['candidate'])
     return live, data
@@ -566,10 +616,27 @@ def tick(config, state_path, collect=snapshot, deliver=send):
     if state.get('workspace_id', workspace) != workspace:
         raise Unavailable('Notification state belongs to a different workspace')
     current = collect(config, state.get('snapshot', {}))
+    # 列表、原卡和重启后的读取可能来自不同副本。最高修订只用于否决，绝不授予资格。
+    revisions = dict(state.get('revisions', {}))
+    for source in (state.get('snapshot', {}), current):
+        for key, row in source.get('issues', {}).items():
+            revision = row.get('revision')
+            if positive(revision) and revision > revisions.get(key, 0):
+                revisions[key] = revision
     if 'snapshot' not in state:
-        private_write(state_path, {'workspace_id': workspace, 'snapshot': current,
+        private_write(state_path, {'workspace_id': workspace, 'snapshot': current, 'revisions': revisions,
                                    'initialized_at': datetime.now(timezone.utc).isoformat()})
         return {'initialized': True, 'delivered': 0}
+
+    if revisions != state.get('revisions', {}):
+        state['revisions'] = revisions
+        private_write(state_path, state)
+
+    def observe(key, revision):
+        if positive(revision) and revision > revisions.get(key, 0):
+            revisions[key] = revision
+            state['revisions'] = revisions
+            private_write(state_path, state)
 
     defaults, projects = policies(config)
     now = time.time()
@@ -585,8 +652,10 @@ def tick(config, state_path, collect=snapshot, deliver=send):
         issue = current['issues'].get(key)
         if not issue or 'decision' not in projects.get(issue.get('project_id'), defaults)['events']:
             continue
+        if same_source_scope(config, key, issue, record) and record.get('state') != 'pending':
+            observe(key, record.get('revision'))
         token = eligible(config, key, issue, record, time.time())
-        if not token or token in receipts:
+        if not token or token in receipts or record['revision'] < revisions.get(key, 0):
             continue
         legacy = state.get('pending') or state.get('legacy_pending') or {}
         if (record['comment_id'] in state.get('decisions', {}).get(key, [])
@@ -600,7 +669,7 @@ def tick(config, state_path, collect=snapshot, deliver=send):
             time.sleep(1.1)
         if names is None:
             names = project_names(config, current['issues'], [(key, 'decision', None)])
-        result = current_decision(config, key, record)
+        result = current_decision(config, key, record, observe)
         if not result:
             continue
         live, data = result
