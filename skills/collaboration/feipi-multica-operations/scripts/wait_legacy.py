@@ -159,6 +159,8 @@ def bind(card, wait, history, fingerprint, observed_path, now):
     require(count == wait['revision'] and card['revision'] == count + 2 + comments + receipts + int(restored),
             '旧等待修订无法逐项核清，保留原卡查证')
     wait.update(anchor=anchor['id'], block=block['id'], blocked_at=block['created_at'])
+    # 换列后过滤查询只保留最后三行，使用阻塞之前和阻塞本身两行比较。
+    wait['blocked_path'] = path_signature([anchor, block])
     if wait['at']:
         created = one((e for e in after if e.get('action') == 'wakeup_created'
                        and e['actor_id'] == wait['owner']), '旧定时登记不唯一')
@@ -181,11 +183,12 @@ def bind(card, wait, history, fingerprint, observed_path, now):
                 and root.get('source_task_id') == wait['run'] and not root.get('parent_id')
                 and root['revision'] == 1 and not root.get('deleted_at')
                 and instant(root['created_at']) <= registered, '旧等待原帖已失效或不属登记运行')
-        answers = {e['id']: fingerprint([e['id'], e['actor_id'], e['revision'], e['created_at'], e['content']])
+        answers = {e['id']: fingerprint([e['id'], e['actor_id'], e['revision'], e['created_at'], e['content'],
+                                            e.get('updated_at')])
                    for e in after if e['type'] == 'comment' and e.get('parent_id') == root['id']
                    and e.get('actor_type') == 'member' and not e.get('deleted_at')}
         wait.update(thread=fingerprint([root['revision'], root['content']]), posted=root['created_at'],
-                    answers=answers)
+                    post_updated=root.get('updated_at'), answers=answers)
 
 
 def provenance(run):
@@ -285,7 +288,7 @@ def event(wait, run, runs, source, trigger, now):
             and attr['evidence'] == dict(kind=kind, ref_id=source['id']), '旧等待实际触发者或来源不符')
     clock = [source['created_at'], source['updated_at'], source.get('last_fired_at')] if wait['at'] else None
     return [clock, wait['legacy'], wait['block'], wait['blocked_at'], wait['digest'], old['id'],
-            old['started_at'], old['completed_at'], wait.get('posted'), wait.get('scheduled'),
+            old['started_at'], old['completed_at'], wait.get('posted'), wait.get('post_updated'), wait.get('scheduled'),
             wait.get('fired_at'), trigger(original)]
 
 

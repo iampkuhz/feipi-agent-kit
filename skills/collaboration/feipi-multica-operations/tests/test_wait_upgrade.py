@@ -307,6 +307,46 @@ class Upgrade(unittest.TestCase):
             with patch.dict(self.events[7], change):
                 self.reject()
 
+    def test_comment_timestamps_must_match_both_views(self):
+        for target in ('root', 'reply'):
+            for seconds in (22, 7800):
+                self.history(7)
+                getattr(self, target)['updated_at'] = stamp(seconds)
+                self.reject()
+        self.history(7)
+        self.root['updated_at'] = self.events[7]['updated_at'] = stamp(8)
+        self.reply['updated_at'] = self.events[-1]['updated_at'] = stamp(20)
+        self.assertEqual(self.resume()['status'], 'in_progress')
+
+    def test_reentry_at_send_boundary(self):
+        for during_request in (False, True):
+            self.history(7)
+            request = self.request
+            confirm = wait.confirm_card
+
+            def reenter():
+                self.events.extend([activity('status_changed', 4998, **{'from': 'blocked', 'to': 'in_progress'}),
+                                    activity('status_changed', 4999, **{'from': 'in_progress', 'to': 'blocked'})])
+                self.card['revision'] += 2
+
+            def before_send(*args):
+                confirm(*args)
+                if not during_request and self.writes[-1:] == ['sealed']:
+                    reenter()
+
+            def on_send(*args):
+                if during_request and args[:2] == ('issue', 'status'):
+                    reenter()
+                return request(*args)
+
+            with patch.object(wait, 'confirm_card', side_effect=before_send), \
+                    patch.object(self, 'request', side_effect=on_send):
+                with self.assertRaises(wait.CommandError):
+                    self.resume()
+            # 已提交至无条件写接口的请求无法撤回。必须拒绝报告成功、拒绝重发。
+            self.assertEqual(self.writes.count('status'), int(during_request))
+            self.reject()
+
     def test_missing_or_ambiguous_actor(self):
         self.history(7)
         self.events[1:3] = [self.events[2], dict(self.events[1], created_at=stamp(1))]

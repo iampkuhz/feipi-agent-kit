@@ -261,14 +261,18 @@ def evidence(uid, wait, run, args, transition=None):
     root = thread_root(replies, uid, wait['source'], wait['owner'])
     if 'legacy' in wait:
         require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
-                    and r['created_at'] == wait['posted'] for r in replies), '旧原帖与时间线不符')
+                    and r['created_at'] == wait['posted'] and r.get('updated_at') == wait['post_updated']
+                    for r in replies), '旧原帖与时间线不符')
     require(root == wait['thread'], '等待评论已更改')
     answers = [r for r in replies if r['id'] == args.reply and r['issue_id'] == uid
                and r.get('parent_id') == wait['source'] and r['author_type'] == 'member'
                and not r.get('deleted_at') and instant(r['created_at']) > instant(wait['registered'])]
     require(len(answers) == 1, '未找到原线程有效成员答复')
     row = answers[0]
-    return proof(row, [row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]), None
+    facts = [row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]
+    if 'legacy' in wait:
+        facts.append(row.get('updated_at'))
+    return proof(row, facts), None
 
 
 def thread_root(rows, uid, source, owner):
@@ -315,6 +319,11 @@ def move(uid, snapshot, dest, wait, args):
     else:
         require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
     confirm_card(snapshot, expires)
+    if 'legacy' in wait:
+        # 核完原卡，再核换列原件。CLI 无条件写入，外部写者必须停写至查回结束。
+        latest = check_path(uid, wait, False)
+        require(wait_legacy.path_signature(latest[-2:]) == wait['blocked_path'], '发送前原卡换列记录已变化')
+        check_expiry(expires)
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
     except (ValueError, OSError, subprocess.SubprocessError):

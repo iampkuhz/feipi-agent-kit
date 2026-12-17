@@ -15,6 +15,8 @@ v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://op
 
 以 CLI [0.15.0 元数据写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue.sql#L708-L721)、[评论写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/comment.sql#L501-L531) 和 [定时事件](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L1402-L1426) 为适配边界。共享键可重写且没有独立写入历史，不能从旧修订号推算所有更新合法。只自动处理可逐项解释的轨迹。删帖、截断或早期记录缺字段可能需要同卡核查。服务端行为变化时复核上述契约。
 
+[服务端单卡更新](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/issue.go#L4288-L4299) 可核预期修订，但 [CLI 0.15.0 换列](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/multica/cmd_issue.go#L2490-L2528) 不传此字段。恢复限于单写者，目录锁只协调同轮进程。单测 `test_reentry_at_send_boundary` 分别注入发送前、请求中的外部换列。前者禁止发起换列，后者只能检出冲突、保留回执并拒绝重发。
+
 从包根运行 `python3 -m unittest discover -s tests -p 'test_wait*.py'`。合成夹具 `tests/wait_v14.json` 由 Kit `f6ccab428c789b11b09a02091946d9c1c5993d57` 的 `scripts/wait.py block` 配合模拟 CLI 生成，覆盖原帖、一次性定时及登记前 r7、r82 两种修订历史。保持原摘要以检出格式漂移。回放覆盖长历史、非原生触发、同轮竞争、发送中断和重写修订。实际发布和存量接手须另核目标版本及原卡，离线结果不替代上线回读。
 
 ### 0.15.0 修订对账
