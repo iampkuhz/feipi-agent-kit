@@ -1,8 +1,5 @@
 #!/usr/bin/env python3
-"""Send review and decision summaries to the owner's verified Telegram private chat.
-
-Poll one Multica workspace. Read approved summary blocks only for candidate issues.
-"""
+"""仅向已核对的本人提醒可执行的待决请求。普通验收摘要保留显式预览。"""
 import argparse
 from datetime import datetime, timedelta, timezone
 import fcntl
@@ -12,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import time
 import urllib.error
@@ -64,9 +62,8 @@ SECTIONS = {
     'review': ('已完成', '遇到的问题', '需要你支持', '验证情况'),
     'decision': ('当前情况', '遇到的问题', '需要你支持', '验证情况'),
 }
-EVENT_LABEL = {'review': '待验收', 'decision': '待你决策'}
-CLOSED = {'done', 'closed', 'cancelled', 'canceled'}
-REVIEW_WAIT = 120
+EVENT_LABEL = {'review': '验收摘要', 'decision': '待你决策'}
+MAX_EVIDENCE_AGE = 120
 PRIVATE_TEXT = re.compile(
     r'https?://|(?:\b(?:token|password|api[_ -]?key|secret|otp)\b|密码|验证码|密钥)'
     r'\s*[：:=]\s*\S+|\b[0-9]{5,}:[A-Za-z0-9_-]{20,}\b|\b(?:sk|ghp)[-_][A-Za-z0-9_-]{12,}',
@@ -80,6 +77,10 @@ class Unavailable(RuntimeError):
     def __init__(self, message, retry_after=60):
         super().__init__(message)
         self.retry_after = retry_after
+
+
+class Rejected(Unavailable):
+    """明确未被接收，可退避后重新核实。"""
 
 
 def cli(config, *args):
@@ -138,11 +139,6 @@ def instant(value):
     # Go emits variable-width fractions; the launchd Python may be 3.9.
     value = re.sub(r'\.(\d+)', lambda match: '.' + match[1][:6].ljust(6, '0'), value)
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
-
-
-def comment_bounds(issue):
-    activity = issue.get('last_activity_at') or issue.get('created_at')
-    return instant(activity).replace(microsecond=0) if activity else None
 
 
 def summary(text, kind):
@@ -237,55 +233,127 @@ def comments_since(config, key, floor):
     return sorted(comments, key=lambda row: (instant(row['created_at']), row['id']))
 
 
-def changes(config, before, after, reviews, decisions, now):
-    defaults, projects = policies(config)
-    events, waiting, seen = [], {}, {}
-    for key, issue in after['issues'].items():
-        if re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', issue.get('title') or ''):
-            continue
-        old = before['issues'].get(key, {})
-        policy = projects.get(issue.get('project_id'), defaults)
-        prior_ids = decisions.get(key, [])
-        review = reviews.get(key)
-        if 'review' not in policy['events'] or issue['status'] not in policy['review_statuses']:
-            review = None
-        elif old.get('status') not in policy['review_statuses']:
-            review = {'floor': review_floor(config, key, issue).isoformat(),
-                      'deadline': now + REVIEW_WAIT}
+def decision_records(config):
+    """只认独立核验端的私有记录。工单、标签和评论不能指定来源或接收人。"""
+    path = config.get('decision_source')
+    if not path:
+        return {}
+    if not isinstance(path, str) or not os.path.isabs(path):
+        raise Unavailable('待决来源须为受管的绝对路径')
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise Unavailable('待决来源的所有者或权限不符')
+            records = json.load(stream)
+    except (OSError, ValueError):
+        raise Unavailable('待决来源不可读') from None
+    if not isinstance(records, dict):
+        raise Unavailable('待决来源格式错误')
+    return records
 
-        decision_floor = None
-        if ('decision' in policy['events'] and issue['status'] not in CLOSED
-                and old.get('last_activity_at') != issue.get('last_activity_at')):
-            decision_floor = comment_bounds(old) or comment_bounds(issue)
-        floors = [floor for floor in (instant(review['floor']) if review else None, decision_floor)
-                  if floor is not None]
-        rows = comments_since(config, key, min(floors)) if floors else []
-        if review:
-            for row in reversed(rows):
-                if instant(row['created_at']) >= instant(review['floor']):
-                    data = summary(row.get('content') or '', 'review')
-                    if data:
-                        events.append((key, 'review', data))
-                        break
-            else:
-                if now >= review['deadline']:
-                    events.append((key, 'review', None))
-                else:
-                    waiting[key] = review
-        if decision_floor is not None:
-            current_ids = []
-            for row in rows:
-                if instant(row['created_at']) < decision_floor:
-                    continue
-                data = summary(row.get('content') or '', 'decision')
-                if data:
-                    current_ids.append(row['id'])
-                    if row['id'] not in prior_ids:
-                        events.append((key, 'decision', data))
-            prior_ids = current_ids
-        if prior_ids:
-            seen[key] = prior_ids
-    return events, waiting, seen
+
+def positive(value):
+    return type(value) is int and value > 0
+
+
+def action_entry(config, key, record):
+    """入口由已限定的对象生成，不转发模板中的链接。"""
+    if record.get('source') == 'binding_user_record' and record.get('action') == 'owner_choice':
+        base = issue_base(config)
+        return issue_url(base, key) if base.startswith('https://') else None
+    if record.get('source') != 'live_protection_rule' or record.get('action') != 'github_deployment':
+        return None
+    run = record.get('run')
+    reviewer = config.get('github_user_id')
+    if not isinstance(run, dict) or not positive(reviewer):
+        return None
+    repo = run.get('repository')
+    if (not isinstance(repo, str) or not re.fullmatch(r'[\w-]+/[\w-][\w.-]*', repo, re.ASCII)
+            or not positive(run.get('id')) or not positive(run.get('run_attempt'))
+            or run.get('head_sha') != record.get('candidate')
+            or not re.fullmatch('[a-f0-9]{40}', run['head_sha'])
+            or run.get('status') != 'waiting' or run.get('conclusion') is not None
+            or run.get('current_user_can_approve') is not True
+            or run.get('user_id') != reviewer or not positive(run['user_id'])
+            or not positive(run.get('environment_id'))
+            or not isinstance(run.get('reviewer_user_ids'), list)
+            or not any(positive(uid) and uid == reviewer for uid in run['reviewer_user_ids'])):
+        return None
+    if record['source_ref'] != f"{repo}:{run['id']}:{run['run_attempt']}:{run['environment_id']}":
+        return None
+    return f"https://github.com/{repo}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
+
+
+def eligible(config, key, issue, record, now):
+    if (not isinstance(record, dict) or issue.get('status') != 'blocked'
+            or re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', issue.get('title') or '')):
+        return None
+    fields = ('request_id', 'candidate', 'decider_id', 'project_id', 'source_ref',
+              'author_id', 'comment_id', 'entry')
+    if not all(isinstance(record.get(k), str) and record[k].strip() for k in fields):
+        return None
+    if (record.get('workspace_id') != config['workspace_id'] or record.get('issue_id') != key
+            or record['project_id'] != issue.get('project_id')
+            or record['decider_id'] != config.get('decision_owner_id')
+            or record.get('chat_id') != config['telegram_chat_id']
+            or record.get('state') != 'pending' or record.get('can_act') is not True
+            or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', record['candidate'])
+            or PRIVATE_TEXT.search(record['candidate']) or record.get('current_candidate') != record['candidate']
+            or not all(positive(record.get(k)) for k in ('revision', 'description_revision', 'comment_revision'))):
+        return None
+    try:
+        checked, expires = (instant(record[k]) for k in ('checked_at', 'expires_at'))
+        if (not checked.tzinfo or not expires.tzinfo or not checked.timestamp() <= now < expires.timestamp()
+                or now - checked.timestamp() > MAX_EVIDENCE_AGE
+                or record['entry'] != action_entry(config, key, record)):
+            return None
+    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+        return None
+    # 同一请求换评论、刷新证据或短暂离开队列，都不应重发。
+    identity = [record[k] for k in ('workspace_id', 'project_id', 'issue_id', 'request_id',
+                                    'action', 'candidate', 'decider_id')]
+    return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+
+def original_comment(config, key, comment_id, author_type, author_id, revision):
+    rows, _ = cli(config, 'issue', 'comment', 'list', key, '--thread', comment_id,
+                  '--tail', '1', '--compact')
+    root = rows[0] if rows else {}
+    if (root.get('id') != comment_id or root.get('parent_id') or root.get('resolved_at')
+            or root.get('author_type') != author_type or root.get('author_id') != author_id
+            or root.get('revision') != revision or not positive(revision)
+            or (author_type == 'agent' and len(rows) != 1)):
+        return None
+    return root.get('content')
+
+
+def current_decision(config, key, record):
+    if record['source'] == 'binding_user_record' and not original_comment(
+            config, key, record['source_ref'], 'member', config['decision_owner_id'],
+            record.get('source_revision')):
+        return None
+    content = original_comment(config, key, record['comment_id'], 'agent', record['author_id'],
+                               record['comment_revision'])
+    data = summary(content or '', 'decision')
+    if not data:
+        return None
+    live, _ = cli(config, 'issue', 'get', key)
+    candidate = re.escape(record['candidate'])
+    if (live.get('id') != key or live.get('workspace_id') != config['workspace_id']
+            or live.get('revision') != record['revision']
+            or live.get('description_revision') != record['description_revision']
+            or not re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])',
+                             (live.get('description') or '')[:2000], flags=re.ASCII)
+            or live.get('blocked_count') != 0 or live.get('blocked_by')
+            or live.get('last_activity_at') != record.get('last_activity_at')
+            or not live.get('last_activity_at')):
+        return None
+    # 读卡期间可能换候选、撤回、被处理或过期。来源更新时留到下轮重核。
+    if decision_records(config).get(key) != record or not eligible(config, key, live, record, time.time()):
+        return None
+    data.update(entry=record['entry'], candidate=record['candidate'])
+    return live, data
 
 
 def project_names(config, issues, events):
@@ -337,11 +405,15 @@ def notification_entry(title, url, kind, data):
     sections = [f'## [{markdown_text(title)}]({url})']
     status = f'**{EVENT_LABEL[kind]}**'
     if not data:
-        sections.append(status + ' · 本轮交付摘要缺失，无法判断是否需要你介入。')
+        sections.append(status + ' · 本轮尚无交付摘要。')
         return '\n\n'.join(sections)
     if data['focus']:
         status += ' · ' + markdown_text(data['focus'])
+    if data.get('candidate'):
+        status += ' · 候选 ' + markdown_text(data['candidate'])
     sections.append(status)
+    if data.get('entry') and data['entry'] != url:
+        sections.append(f"[打开本次审批]({data['entry']})")
     for name, items in display_sections(data).items():
         lines = []
         for number, (lead, detail) in enumerate(items, 1):
@@ -411,17 +483,17 @@ def telegram(config, method, payload):
                 retry_after = max(60, int(json.load(exc).get('parameters', {}).get('retry_after', 60)))
             except (OSError, ValueError, TypeError):
                 pass
-        raise Unavailable('Telegram request rejected: HTTP ' + str(exc.code), retry_after) from None
+        failure = Rejected if 400 <= exc.code < 500 and exc.code != 408 else Unavailable
+        raise failure('Telegram request rejected: HTTP ' + str(exc.code), retry_after) from None
     except (OSError, ValueError):
-        raise Unavailable('Telegram ' + method + ' unavailable or outcome unknown; batch retained') from None
+        raise Unavailable('Telegram ' + method + ' unavailable or outcome unknown') from None
     if not data.get('ok'):
         raise Unavailable('Telegram did not acknowledge delivery; batch retained')
     return data['result']
 
 
 def send_message(config, message):
-    # Retained batches carry their format; older plain-text and HTML batches
-    # still use sendMessage with the payload that was persisted.
+    # 格式兼容仅用于显式调用。自动投递不复用历史消息。
     payload = {'text': message} if isinstance(message, str) else message
     payload = {**payload, 'chat_id': config['telegram_chat_id']}
     method = 'sendRichMessage' if 'rich_message' in payload else 'sendMessage'
@@ -442,50 +514,65 @@ def tick(config, state_path, collect=snapshot, deliver=send):
     workspace = config['workspace_id']
     if state.get('workspace_id', workspace) != workspace:
         raise Unavailable('Notification state belongs to a different workspace')
-    pending = state.get('pending')
-    if not pending:
-        current = collect(config, state.get('snapshot', {}))
-        if 'snapshot' not in state:
-            state = {'workspace_id': workspace, 'snapshot': current,
-                     'initialized_at': datetime.now(timezone.utc).isoformat()}
-            private_write(state_path, state)
-            return {'initialized': True, 'delivered': 0}
-        events, reviews, decisions = changes(config, state['snapshot'], current,
-                                             state.get('reviews', {}), state.get('decisions', {}), time.time())
-        cursor = {'workspace_id': workspace, 'snapshot': current, 'reviews': reviews, 'decisions': decisions}
-        projects = project_names(config, current['issues'], events)
-        batch = messages(config, current['issues'], events, projects)
-        if not batch:
-            if any(state.get(key, {}) != value for key, value in cursor.items()):
-                state.update(cursor)
-                private_write(state_path, state)
-            return {'delivered': 0}
-        pending = {'messages': batch, 'next': 0, **cursor,
-                   'batch_id': hashlib.sha256(json.dumps(batch).encode()).hexdigest()[:12]}
-        state['pending'] = pending
-        private_write(state_path, state)
+    current = collect(config, state.get('snapshot', {}))
+    if 'snapshot' not in state:
+        private_write(state_path, {'workspace_id': workspace, 'snapshot': current,
+                                   'initialized_at': datetime.now(timezone.utc).isoformat()})
+        return {'initialized': True, 'delivered': 0}
+
+    defaults, projects = policies(config)
+    receipts = dict(state.get('receipts', {}))
     delivered = 0
-    if pending.get('retry_at', 0) > time.time():
-        return {'delivered': 0, 'backoff': True}
-    while pending['next'] < len(pending['messages']):
+    names = None
+    for key, record in decision_records(config).items():
+        issue = current['issues'].get(key)
+        if not issue or 'decision' not in projects.get(issue.get('project_id'), defaults)['events']:
+            continue
+        token = eligible(config, key, issue, record, time.time())
+        if not token or token in receipts:
+            continue
+        legacy = state.get('pending') or state.get('legacy_pending') or {}
+        if (record['comment_id'] in state.get('decisions', {}).get(key, [])
+                or record['comment_id'] in legacy.get('decisions', {}).get(key, [])):
+            receipts[token] = {'state': 'legacy'}
+            continue
+        if state.get('retry_at', 0) > time.time():
+            return {'delivered': delivered, 'backoff': True}
         if delivered:
             time.sleep(1.1)
+        if names is None:
+            names = project_names(config, current['issues'], [(key, 'decision', None)])
+        result = current_decision(config, key, record)
+        if not result:
+            continue
+        live, data = result
+        message, = messages(config, {key: live}, [(key, 'decision', data)], names)
+        # main 在同一状态文件上持有互斥锁。先落盘再投递，崩溃或回执不明须对账。
+        receipts[token] = {'state': 'unknown'}
+        state['receipts'] = receipts
+        private_write(state_path, state)
         try:
-            message_id = deliver(config, pending['messages'][pending['next']])
-        except Unavailable as exc:
-            pending['retry_at'] = time.time() + exc.retry_after
+            message_id = deliver(config, message)
+        except Rejected as exc:
+            del receipts[token]
+            state['retry_at'] = time.time() + exc.retry_after
             private_write(state_path, state)
             raise
-        pending['next'] += 1
-        state['last_delivery'] = {'message_id': message_id, 'batch_id': pending['batch_id'],
-                                  'at': datetime.now(timezone.utc).isoformat()}
+        receipts[token] = {'state': 'sent', 'message_id': message_id}
         private_write(state_path, state)
         delivered += 1
-    for key in ('workspace_id', 'snapshot', 'reviews', 'decisions'):
-        if key in pending:
-            state[key] = pending[key]
-    del state['pending']
-    private_write(state_path, state)
+
+    # 旧版的延时检查和已渲染批次没有可信请求绑定，隔离留查，绝不直接投递。
+    updated = dict(state, workspace_id=workspace, snapshot=current)
+    if receipts:
+        updated['receipts'] = receipts
+    updated.pop('retry_at', None)
+    if 'pending' in updated:
+        updated['legacy_pending'] = updated.pop('pending')
+    if updated.get('reviews'):
+        updated['reviews'] = {}
+    if updated != state:
+        private_write(state_path, updated)
     return {'delivered': delivered}
 
 
