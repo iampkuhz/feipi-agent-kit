@@ -9,12 +9,26 @@
 | Backlog | 只登记，异常对账不查询此列 | 按明确授权由原有入口启动 |
 | Todo | 由 Workflow 派给当前项目负责人 | 原席进入 In Progress 并核对唯一运行 |
 | In Progress | 执行、自检，记录版本、证据和已生效的动作 | 进入 In Review 验收，不能直接结案 |
-| In Review | 原卡等验收、实施授权或修改决定 | 绑定有权人、当前版本和交付物。修改保留原范围，理由必填，最多两次。问询和超时不放行 |
+| In Review | 原席先自验，按依据组织独立复核或等原决定 | 绑定有权人、当前版本和交付物。修改保留原范围，理由必填，最多两次。问询和超时不放行 |
 | Blocked | 只保留一个原生依赖、一次事件或明确的原卡人工入口 | 核实实物、授权、期限和阶段后恢复。到期只诊断 |
 | Done | 停止自动续接 | 重开时重新核实授权 |
 | Cancelled | 停止自动续接，核对在途与副作用 | 取消的依赖不得视为完成 |
 
 实际状态由接手 Run 按角色规则显式更新。保留项目自身的审查和资料限制。当前阶段有原始授权、低风险、可自动验收、产物和检查齐全、适用门禁全部通过才自动完成。“给我看看”可自动验收并展示方案。“等我确认”须等同版决定。接受方案不授权实施或接触真实数据。已授权全程则标明已完成阶段继续，不能提前结卡。待审的后续 Run 未必收到 Todo 指令，交接记录和一次事件指令中须保留重读入口。实测新 Run 是否确实读到该指令是发布验收项。
+
+## 原卡委派与接回
+
+General 的 In Review 没有处理席。Todo 已要求读取操作包的 General 规约。原席仅在存在独立门禁时按[原卡独立复核](../../../skills/collaboration/feipi-multica-operations/references/general-review.md)发起一次提及。保留项目负责人和原卡流程。不能用发现停滞、审批通知、人工等待或工程席换列代替委派。受派席不能直接推进原卡。
+
+受管 `maintenance advance` 沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出，退修时沿用原 returns 计数。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。用户退修仍走原决定入口。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
+
+### 依据与复验
+
+[OpenAI Agents SDK 编排模式](https://openai.github.io/openai-agents-python/multi_agent/#core-sdk-patterns)说明由负责人调用专项角色并保留最终责任。这里用显式评论交给已获准的验证席，不切换项目负责人。[A2A 协议的幂等约定](https://a2a-protocol.org/latest/specification/#331-idempotency)允许按消息标识去重，未保证每次发送都幂等。[LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)强调恢复时避免重复副作用。本实现按阶段复用同一请求键，回传绑定原请求，异常先查证。框架不能替代实际权限或保证跨系统原子性。
+
+适配 Multica CLI 0.15.0 的[评论提及](https://multica.ai/docs/mentioning-agents)和[按目标返回的派发结果](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/comment.go#L91-L117)。服务端版本以实测字段为准。运行 `python3 -m unittest discover -s components/multica/tests -p test_general_review.py`。修改原回帖的作者、触发 Run、候选或正文，重复投递，或把接手时点提前到上一席退出前，均应阻止推进。用户撤回逐项确认后继续核其他限制。不可仅凭隔离用例发布。
+
+发布前对照已验主干预览工作区包文件差异、操作包版本、全部引用与在途，保持 General 的列、角色权限、工程触发和存量等待不变。仅在受管发布授权下分批验证。异常停批，查回已发评论与 Run，保留在途原候选和凭证。无冲突时按受管快照恢复原操作包和同版管理入口，复查绑定，不回放已发请求。
 
 ## 本地源码交付
 

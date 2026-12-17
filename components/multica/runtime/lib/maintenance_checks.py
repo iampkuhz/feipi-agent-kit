@@ -13,7 +13,7 @@ from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
 from lib.project_run import current_task
 from lib.maintenance_review import recheck, review_receipt, submission_key
-from lib.maintenance_recovery import (DECISIONS, SKILL, WAKE, binding, evaluate, fingerprint, registered_check,
+from lib.maintenance_recovery import (DECISIONS, MAX_RETURNS, SKILL, WAKE, binding, evaluate, fingerprint, registered_check,
                                       review_key, verified)
 
 
@@ -111,6 +111,21 @@ def local_gate(client, card, run, record):
         require(proof['head'] == record['artifact'], '验收候选与本地交付不符')
 
 
+def independent_return(client, card, run, record, sources):
+    """仅允许原卡实际回传推进验收，离线 review 字段不能单独放行。"""
+    gate = run_path(str(SKILL / 'scripts/general_review.py'))
+    lead = card['assignee_id']
+    require(record.get('operator') == lead and record.get('reviewer'), '缺原负责人或指定的独立验证席')
+    try:
+        gate['authorize'](DECISIONS, record, sources, record['reviewer'])
+        expected = dict(record, issue=card['id'], project=card['project_id'], revision=card['revision'])
+        receipt = gate['verify_return'](client, (client.workspace, lead, run), expected, record['reviewer'])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CommandError(f'独立回传未证实，保留原卡。{exc}') from exc
+    require(receipt == record.get('review'), '原线程证据与检查点不符')
+    return receipt['action']
+
+
 def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
     if started is None:
         started = time.monotonic()
@@ -154,6 +169,14 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             '旧阶段、旧正文或旧版本')
     decision = evaluate(card, lead, active, wakes, record, now, run, sources=sources)
     require(decision['reason'] != 'check_sources', '运行方须重核当前原件与决定条目，不索取审批或放行')
+    mandated = DECISIONS['source'](record, 'independent', kinds=('user', 'rule'),
+                                   sources=sources, boundary=True)
+    require(not mandated or record.get('independent') is True, '原件要求独立验证，不能改作自验')
+    independent = card['status'] == 'in_review' and record.get('independent') is not False
+    if independent and decision['reason'] == 'await_independent' and (record.get('review') or {}).get('action') == 'revise':
+        count = record.get('returns')
+        require(type(count) is int and 0 <= count < MAX_RETURNS, '须核对退回次数和范围')
+        decision = dict(reason='independent_revision', target='in_progress', returns=count + 1)
     target = decision.get('target')
     source = record.get('check_source')
     # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
@@ -169,7 +192,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     allowed = {'todo': {'start': ('in_progress',)},
                'in_progress': {'review': ('in_review',)},
                'in_review': {'continue_stage': ('in_progress',), 'new_scope': ('in_progress',),
-                             'revise': ('in_progress',), 'verified': ('done',), 'accepted': ('done',)},
+                             'revise': ('in_progress',), 'independent_revision': ('in_progress',),
+                             'verified': ('done',), 'accepted': ('done',)},
                'blocked': {'resume': ('todo', 'in_progress', 'in_review')}}
     require(target in allowed[card['status']].get(decision['reason'], ()),
             '没有可自动执行的状态变更，核实决定或门禁')
@@ -267,6 +291,11 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             raise CommandError('写入前凭证已过期，未提交换列')
     if target == 'done':
         local_gate(client, card, run, record)
+    if independent and decision['reason'] != 'revise':
+        expected = 'revise' if decision['reason'] == 'independent_revision' else 'pass'
+        require(independent_return(client, card, run, record, sources) == expected,
+                '原线程复核结论不支持本次换列')
+        require(submission_key(sole_run()[0]) == submission and read() == card, '接回时原卡或触发变化')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):
