@@ -16,7 +16,7 @@ SCHEMA = '''CREATE TABLE IF NOT EXISTS dispatch_attempts (
     version TEXT NOT NULL, attempt INTEGER NOT NULL, marker TEXT NOT NULL UNIQUE,
     expected_revision INTEGER NOT NULL, prepared_at TEXT NOT NULL, status TEXT NOT NULL,
     next_attempt_at TEXT, run_id TEXT, reason TEXT, owner TEXT NOT NULL,
-    intent_json TEXT, replay_used INTEGER NOT NULL DEFAULT 0,
+    intent_json TEXT, replay_used INTEGER NOT NULL DEFAULT 0, runtime_id TEXT,
     PRIMARY KEY (workspace_id, project_id, issue_id, version, attempt)
 )'''
 SCOPE = 'workspace_id = ? AND project_id = ?'
@@ -48,6 +48,8 @@ class Dispatch:
                 db.execute('ALTER TABLE dispatch_attempts ADD COLUMN intent_json TEXT')
             if 'replay_used' not in columns:
                 db.execute('ALTER TABLE dispatch_attempts ADD COLUMN replay_used INTEGER NOT NULL DEFAULT 0')
+            if 'runtime_id' not in columns:
+                db.execute('ALTER TABLE dispatch_attempts ADD COLUMN runtime_id TEXT')
 
     def call(self, issue_id, *args, payload=None, protocols=(PROTOCOL,)):
         try:
@@ -83,11 +85,16 @@ class Dispatch:
                     status = 'replay_limit_reached'
                 elif row['intent_json'] is None:
                     status = 'original_intent_unavailable'
+                elif row['runtime_id'] is None:
+                    status = 'original_runtime_unavailable'
                 else:
                     self.replayable.add(marker)
             with self.db:
-                self.db.execute('''UPDATE dispatch_attempts SET reason=?
-                    WHERE marker=? AND status='pending' AND reason IS NOT ?''', (status, marker, status))
+                self.note_pending(marker, status)
+
+    def note_pending(self, marker, reason):
+        self.db.execute('''UPDATE dispatch_attempts SET reason=?
+            WHERE marker=? AND status='pending' AND reason IS NOT ?''', (reason, marker, reason))
 
     def finish(self, issue_id, marker, attempt, result, *, recovery=False):
         outcome = result.get('result')
@@ -126,26 +133,35 @@ class Dispatch:
         if not snapshot:
             return 'unavailable', None, {}
         denied, evidence = check_snapshot(snapshot, issue, self.project.analyst_id)
-        if denied:
-            return 'denied', denied, dict(evidence, admission_stage='preflight')
+        runtime_id = evidence.get('runtime_id')
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             pending = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
                 AND issue_id=? AND status='pending' ''', (*self.scope, issue_id)).fetchone()
+            can_replay = (runtime_id is not None and pending and pending['marker'] in self.replayable
+                          and not pending['replay_used']
+                          and pending['version'] == version
+                          and pending['intent_json'] == self.payload(issue, pending['marker']))
+            if can_replay and runtime_id != pending['runtime_id']:
+                self.note_pending(pending['marker'], 'runtime_changed')
+                return 'denied', 'runtime_changed', dict(evidence, admission_stage='preflight',
+                                                         expected_runtime_id=pending['runtime_id'])
+            if denied:
+                return 'denied', denied, dict(evidence, admission_stage='preflight')
             if pending:
-                marker, attempt, payload = pending['marker'], pending['attempt'], pending['intent_json']
-                if (marker not in self.replayable or pending['replay_used'] or pending['version'] != version
-                        or payload != self.payload(issue, marker)):
+                if not can_replay:
                     return 'skipped', None, {}
+                marker, attempt, payload = pending['marker'], pending['attempt'], pending['intent_json']
+                runtime_id = pending['runtime_id']
                 self.db.execute('UPDATE dispatch_attempts SET replay_used=1 WHERE marker=?', (marker,))
             else:
-                claim = self.prepare(issue, version)
+                claim = self.prepare(issue, version, runtime_id)
                 if claim is None:
                     return 'skipped', None, {}
                 marker, attempt, payload = claim
         outcome = 'replayed' if pending else 'attempted'
         # 旧 CLI 必须拒绝此参数，不能把事务内准入降级为普通换列。
-        result = self.call(issue_id, '--submit', '--require-admission', '--runtime-id', evidence['runtime_id'],
+        result = self.call(issue_id, '--submit', '--require-admission', '--runtime-id', runtime_id,
                            payload=payload)
         denied = result.get('reason')
         if (result.get('result') == 'not_admitted' and result.get('issue_id') == issue_id
@@ -159,7 +175,7 @@ class Dispatch:
         self.db.execute("DELETE FROM dispatch_attempts WHERE marker=? AND status='pending' AND replay_used=0",
                         (marker,))
 
-    def prepare(self, issue, version):
+    def prepare(self, issue, version, runtime_id):
         issue_id = issue['id']
         prepared_at = self.clock().isoformat()
         last = self.db.execute(f'''SELECT * FROM dispatch_attempts WHERE {SCOPE}
@@ -176,10 +192,10 @@ class Dispatch:
         payload = self.payload(issue, marker)
         self.db.execute('''INSERT INTO dispatch_attempts (
             workspace_id, project_id, issue_id, version, attempt, marker, expected_revision,
-            prepared_at, status, reason, owner, intent_json
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)''',
+            prepared_at, status, reason, owner, intent_json, runtime_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)''',
                         (*self.scope, issue_id, version, attempt, marker, issue['revision'], prepared_at,
-                         'receipt_unavailable', self.project.owner, payload))
+                         'receipt_unavailable', self.project.owner, payload, runtime_id))
         return marker, attempt, payload
 
     def payload(self, issue, marker):

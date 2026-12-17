@@ -192,13 +192,17 @@ class BacklogTest(unittest.TestCase):
         receipt = json.loads(receipt_path.read_text(encoding='utf-8'))
         receipt['protocol'] = 'kit-backlog-take-v1'
         receipt_path.write_text(json.dumps(receipt), encoding='utf-8')
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('ALTER TABLE dispatch_attempts DROP COLUMN runtime_id')
         self.fixture['legacy_ready'] = True
+        self.fixture['admission'] = {'runtime_id': str(UUID(int=19))}
         self.fixture['issues'][0]['status'] = 'todo'
         self.assertEqual(self.scan()['new_attempts'], 0)
         confirmed, = self.cli('records', '--attempts')
         self.assertEqual(confirmed['status'], 'dispatched')
         self.assertEqual(confirmed['run_id'], '00000000-0000-0000-0000-000000000081')
         self.assertEqual(confirmed['marker'], pending['marker'])
+        self.assertIsNone(confirmed['runtime_id'])
         self.assertEqual(len(self.submissions()), 1)
 
     def test_absent_receipt_replays_original_intent_after_restart(self):
@@ -214,6 +218,54 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual((result['new_attempts'], result['new_replays']), (0, 1))
         first, replay = self.submissions()
         self.assertEqual(first, replay)
+        calls = [json.loads(line) for line in self.calls.read_text(encoding='utf-8').splitlines()]
+        self.assertEqual([args[-1] for args in calls if '--submit' in args], [str(UUID(int=9))] * 2)
+        self.assertEqual(row['runtime_id'], pending['runtime_id'])
+
+    def test_replay_waits_for_original_runtime_after_rebinding(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.scan()
+        original, = self.cli('records', '--attempts')
+        original_runtime, replacement_runtime = str(UUID(int=9)), str(UUID(int=19))
+        platform = self.directory / 'platform.sqlite3'
+        self.fixture.update(dispatch='success', shared_admission_db=str(platform),
+                            admission={'runtime_id': replacement_runtime})
+
+        after_rebind = self.scan()
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual((after_rebind['new_attempts'], after_rebind['new_replays']), (0, 0))
+        self.assertEqual((pending['marker'], pending['runtime_id'], pending['status'], pending['reason'],
+                          pending['replay_used']),
+                         (original['marker'], original_runtime, 'pending', 'runtime_changed', 0))
+        self.assertEqual(len(self.submissions()), 1)
+        denied, = self.cli('records')
+        self.assertEqual(denied['evidence']['expected_runtime_id'], original_runtime)
+        self.assertEqual(denied['evidence']['runtime_id'], replacement_runtime)
+        with closing(sqlite3.connect(platform)) as db:
+            self.assertEqual(db.execute('SELECT runtime_id FROM runs').fetchall(), [])
+
+        self.fixture['admission']['runtime_id'] = original_runtime
+        self.assertEqual(self.scan()['new_replays'], 1)
+        with closing(sqlite3.connect(platform)) as db:
+            self.assertEqual(db.execute('SELECT runtime_id, marker FROM runs').fetchall(),
+                             [(original_runtime, original['marker'])])
+
+    def test_legacy_pending_claim_without_runtime_is_receipt_only(self):
+        self.enable_dispatch('presend')
+        self.fixture['receipt_missing'] = True
+        self.scan()
+        original, = self.cli('records', '--attempts')
+        with closing(sqlite3.connect(self.state)) as db, db:
+            db.execute('ALTER TABLE dispatch_attempts DROP COLUMN runtime_id')
+        self.fixture['dispatch'] = 'success'
+        after_migration = self.scan()
+        pending, = self.cli('records', '--attempts')
+        self.assertEqual((after_migration['new_attempts'], after_migration['new_replays']), (0, 0))
+        self.assertEqual((pending['marker'], pending['runtime_id'], pending['status'], pending['reason'],
+                          pending['replay_used']),
+                         (original['marker'], None, 'pending', 'original_runtime_unavailable', 0))
+        self.assertEqual(len(self.submissions()), 1)
 
     def test_missing_receipt_waits_for_capacity_without_spending_replay(self):
         self.enable_dispatch('presend')
