@@ -563,10 +563,11 @@ ITEM_REFERENCE = re.compile(
     r'former|latter', re.I)
 ITEM_PREFIX = re.compile(
     r'\x00([^\x00]+)\x00(?:对应的?|已合入|已合并|的?(?:合入|合并)?提交|合入|合并|SHA)?[：:（(]?$')
-HISTORY_PREFIX = re.compile(r'历史(?:提交|记录|版本)?[：:]?$')
-CANDIDATE_PREFIX = re.compile(
-    r'(?<!\w)(?:(?:本次|当前)?候选(?:提交|SHA)?|(?:current)?candidate(?:SHA)?)'
-    r'[：:=]?(?:\x00[^\x00]+\x00)?$', re.I)
+HISTORY_ROLE = re.compile(r'历史(?:提交|记录|版本)?')
+HISTORY_PREFIX = re.compile(HISTORY_ROLE.pattern + r'[：:]?$')
+CANDIDATE_FIELD = re.compile(
+    r'(?:(?:本次|当前)?候选(?:提交|SHA)?|(?:current)?candidate(?:SHA)?)[：:=]?', re.I)
+LINK_LABEL = re.compile(r'\x00[^\x00]*\x00')
 
 
 def commit_context(card, commits):
@@ -588,30 +589,52 @@ def commit_context(card, commits):
     return tuple(map(plain, parts))
 
 
-def single_candidate(card, commits, *, public_tag=None):
+def current_record(prefix, suffix, tag):
+    """无上游定位时，首屏须完整符合版本与提交二元组，或带有明确的候选字段。"""
+    separators = ' ，,。.;；'
+    if (prefix.strip(separators), suffix.strip(separators)) in ((tag, ''), ('', tag)):
+        return True
+
+    # 附带链接只允许修饰显式字段。保留分隔，不能把链接两侧的碎片拼成字段名。
+    before, after = (LINK_LABEL.sub(' ', part).strip(separators) for part in (prefix, suffix))
+    if after == tag:
+        field = before
+    elif after:
+        return False
+    elif before.startswith(tag):
+        field = before[len(tag):].lstrip(separators)
+    elif before.endswith(tag):
+        field = before[:-len(tag)].rstrip(separators)
+    else:
+        return False
+    return CANDIDATE_FIELD.fullmatch(field) is not None
+
+
+def linked_version(parts, tag):
+    """版本可在提交任一侧。检查每个版本是否被当作某个关联项的值。"""
+    return bool(tag) and any(ITEM_PREFIX.search(prefix) for part in parts for prefix in part.split(tag)[:-1])
+
+
+def single_candidate(card, commits, tags, *, structured=False):
     """只接受一次出现的当前提交。单个历史项也不能充当发行回执。"""
-    if len(commits) != 1:
+    if len(commits) != 1 or len(tags) > 1 or (not structured and not tags):
         return None
     parts = commit_context(card, commits)
-    if not parts or HISTORY_PREFIX.search(parts[0]):
+    if not parts or any(HISTORY_ROLE.search(part) for part in parts):
         return None
     prefix, suffix = parts
-    # 无结构化定位时，只允许直接的版本与提交组合或显式候选字段。
-    # 关联项或历史记录不能因为其余项目被删掉就升级为候选。
-    # 版本可以紧邻候选字段。字段名须完整，不能只匹配较长说明的末尾。
-    field = prefix.replace(public_tag, ' ') if public_tag else prefix
-    if not CANDIDATE_PREFIX.search(field):
-        if ITEM_PREFIX.search(prefix):
-            return None
-        if public_tag and not (prefix.endswith(public_tag) or (not prefix and suffix.startswith(public_tag))):
-            return None
-    return commits[0].value
+    tag = next(iter(tags), '')
+    # 结构化发行已有独立的提交依据，可省略版本或附带说明。关联项仍须排除。
+    if structured and not ITEM_PREFIX.search(prefix) and not linked_version(parts, tag):
+        return commits[0].value
+    if current_record(prefix, suffix, tag):
+        return commits[0].value
 
 
-def history_only(card, commits):
+def history_only(card, commits, tag):
     """多项须全部来自同一类清单，每个原始位置有独立归属。"""
     parts = commit_context(card, commits)
-    if not parts or len(commits) < 2:
+    if not parts or len(commits) < 2 or linked_version(parts, tag):
         return False
     labels = set()
     declaration = HISTORY_PREFIX.search(parts[0])
@@ -620,6 +643,8 @@ def history_only(card, commits):
             return False
         if any(part.strip('，,、；;') for part in parts[1:-1]):
             return False
+        # 只消费直接引出清单的声明。其他历史标记仍可能约束版本，不能一并抹去。
+        parts = (parts[0][:declaration.start()], *parts[1:])
     else:
         for prefix in parts[:-1]:
             item = ITEM_PREFIX.search(prefix)
@@ -629,6 +654,8 @@ def history_only(card, commits):
 
     # 用原始位置标出每个 SHA，保留首屏中没有 SHA 的指代声明。措辞只能否决。
     for statement in re.split(r'[。！？!?；;]', '\x01'.join(parts)):
+        if tag in statement and HISTORY_ROLE.search(statement):
+            return False
         if not RELEASE_ROLE.search(statement):
             continue
         if ('\x01' in statement or ITEM_REFERENCE.search(statement)
@@ -645,10 +672,10 @@ def public_candidate(card):
     tag, = tags
     if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or any(c.value != c.value.lower() for c in commits):
         return None
-    expected = single_candidate(card, commits, public_tag=tag)
+    expected = single_candidate(card, commits, tags)
     if expected:
         return PublicCandidate(tag, expected, frozenset())
-    if history_only(card, commits):
+    if history_only(card, commits, tag):
         return PublicCandidate(tag, None, frozenset(c.value for c in commits))
 
 
@@ -663,8 +690,8 @@ def matches_candidate(card, record):
     if record['action'] == 'github_deployment':
         commits, tags = visible_release_refs(card)
         tag = record['run'].get('tag')
-        return (single_candidate(card, commits) == record['candidate'] and len(tags) <= 1
-                and (not tag or not tags or tags == {tag}))
+        candidate = single_candidate(card, commits, tags, structured=True)
+        return candidate == record['candidate'] and (not tag or not tags or tags == {tag})
     candidate = re.escape(record['candidate'])
     text = (card.get('description') or '')[:FIRST_SCREEN + 1]
     match = re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])', text, re.ASCII)

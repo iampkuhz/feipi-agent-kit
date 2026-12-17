@@ -490,6 +490,17 @@ class Notifications(unittest.TestCase):
         self.assertEqual([text[c.start:c.end] for c in occurrences], [sha, sha])
         self.assertIsNone(notify.public_candidate(dict(description=text)))
 
+    def test_consumer_rechecks_the_role_of_a_single_release_record(self):
+        sha = 'ab' * 20
+        record = dict(action='github_deployment', candidate=sha, run=dict(tag='v1.2.3', tag_commit=sha))
+        for origin in ({}, dict(presentation='project_workflow')):
+            snapshot = dict(record, **origin)
+            self.assertTrue(notify.matches_candidate(dict(description=f'v1.2.3 候选提交 {sha}'), snapshot))
+            for text in (f'历史版本 v1.2.3 {sha}', f'v1.2.3 历史版本 {sha}', f'{sha}\rv1.2.3\r历史',
+                         f'候选提交 {sha}\n历史版本 v1.2.3', f'[甲](/a)对应 v1.2.3 {sha}'):
+                with self.subTest(origin=origin, text=text):
+                    self.assertFalse(notify.matches_candidate(dict(description=text), snapshot))
+
     def test_first_screen_must_not_truncate_a_longer_owner_candidate(self):
         current = self.register()
         self.live['description'] = 'v1.23'.rjust(2001)

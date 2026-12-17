@@ -2,6 +2,7 @@
 from copy import deepcopy
 import importlib.util
 import io
+from itertools import permutations
 import json
 from pathlib import Path
 import tempfile
@@ -307,6 +308,67 @@ class Deployment(unittest.TestCase):
                             self.assertEqual([replay({}), replay(old)], [0, 0])
                             delivered.assert_not_called()
 
+    def assert_unresolved_record(self, body, *snapshots):
+        self.card.update(description=body)
+        self.queries.clear()
+        result, records = self.probe()
+        gap = self.assert_gap((result, records))
+        self.assertEqual(gap['checks']['stage'], 'locator')
+        self.assertIn('git.release.authorization', gap['recovery'])
+        self.assertEqual(self.queries, [])
+        # 不在同一通道依次投递，避免故障时间或已消费的回执掩盖误发。
+        for snapshot in (records, *snapshots):
+            tick, send, _ = self.channel()
+            self.assertEqual([tick({}), tick(snapshot)], [0, 0])
+            send.assert_not_called()
+
+    def test_reordering_a_single_historical_or_linked_record_never_promotes_it(self):
+        self.without_pr()
+        self.card.update(description_revision=4)
+        single = self.probe()[1]
+        self.card.update(description=release_body())
+        history = self.probe()[1]
+        for role in ('历史', '历史提交', '历史记录', '历史版本', '[甲](/a)对应'):
+            for fields in permutations((role, 'v1.2.3', SHA)):
+                for sep in (' ', '\n', '\r\n'):
+                    with self.subTest(fields=fields, sep=sep):
+                        self.assert_unresolved_record(sep.join(fields), single, history)
+
+    def test_single_record_rejects_ambiguous_context_even_with_a_candidate_field(self):
+        self.without_pr()
+        single = self.probe()[1]
+        for body in (
+                f'历**史**版\n本：__v1.2.3__\r\n候选提交：`{SHA}`', f'v1.2.3 候选提交 {SHA}（历史记录）',
+                f'历史版本 v1.2.3。\n\n候选 {SHA}', f'v1.2.3\n[历史记录](/a) 候选 {SHA}',
+                f'[甲](/a)对应 v1.2.3 候选 {SHA}', f'[甲](/a) v1.2.3 {SHA}',
+                f'previous candidate: v1.2.3 {SHA}', f'上一版 v1.2.3 当前候选 {SHA}',
+                f'未定用途 v1.2.3 {SHA}', f'v1.2.3 {SHA}\n用途不明',
+                f'v1.2.3 {SHA} v1.2.3', f'v1.2.3 候选 {SHA}\n候选已撤回'):
+            with self.subTest(body=body):
+                self.assert_unresolved_record(body, single)
+
+    def test_structured_release_cannot_promote_a_historical_record(self):
+        self.dispatch()
+        self.card.update(description=f'v1.2.3 候选 [核对](/entry) {SHA}')
+        self.assertEqual(self.preview()['count'], 1)
+        for fields in permutations(('历史版本', 'v1.2.3', SHA)):
+            with self.subTest(fields=fields), self.assertRaises(verify.Unverified):
+                self.card.update(description='\r\n'.join(fields))
+                self.preview()
+
+    def test_more_history_does_not_turn_a_historical_version_into_the_release_tag(self):
+        self.without_pr()
+        single = self.probe()[1]
+        self.card.update(description=release_body())
+        history = self.probe()[1]
+        b, c = 'b' * 40, 'c' * 40
+        for version in ('历史版本 v1.2.3', '历史记录：\r\n`v1.2.3`', '[甲](/a)对应 v1.2.3',
+                        'v1.2.3（历史版本）', 'v1.2.3\n历史记录'):
+            for items in (f'历史提交 {b}、{c}', f'[乙](/b)对应 {b}，[丙](/c)对应 {c}'):
+                for fields in permutations((version, items)):
+                    with self.subTest(fields=fields):
+                        self.assert_unresolved_record('。\n'.join(fields), single, history)
+
     def test_declared_history_or_duplicate_is_never_a_single_candidate(self):
         self.without_pr()
         valid = self.probe()[1]
@@ -343,6 +405,8 @@ class Deployment(unittest.TestCase):
     def test_only_a_complete_current_candidate_uses_the_single_commit_path(self):
         self.without_pr()
         for text in (f'v1.2.3 {SHA}', f'{SHA}\nv1.2.3', f'v1.2.3\n候选提交：`{SHA}`',
+                     f'v1.2.3 候选提交 {SHA}', f'候选提交 {SHA}\r\nv1.2.3', f'v1.2.3 `{SHA}`。',
+                     f'候选提交 v1.2.3\n{SHA}', f'__v1.2.3__，候选 _{SHA}_。',
                      f'v1.2.3 本次候选 {SHA}', f'v1.2.3\nCurrent candidate: {SHA}',
                      f'v1.2.3\nCandidate SHA = {SHA}', f'v1.2.3\n候选 [核对](/entry) `{SHA}`'):
             with self.subTest(text=text), patch.dict(self.card, description=text):

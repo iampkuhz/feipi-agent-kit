@@ -324,7 +324,8 @@ def verify(read, get, workspace, view_id, issue, client, checks):
         target['target_sha'] = sha
     else:
         commits, tags = client.visible_release_refs(card)
-        require(client.single_candidate(card, commits) == target['target_sha'], '首屏发行候选不符或不唯一')
+        candidate = client.single_candidate(card, commits, tags, structured=True)
+        require(candidate == target['target_sha'], '首屏发行候选不符或不唯一')
         if 'pull_request' in target:
             require(len(tags) == 1 and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', next(iter(tags))),
                     '关联 PR 缺少本次发行标签或标签不唯一')
