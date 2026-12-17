@@ -6,9 +6,17 @@ from lib.bindings import require
 from lib.maintenance_recovery import DECISIONS, fingerprint, review_key
 
 
+def check_ids(record):
+    checks = record['checks']
+    require(isinstance(checks, list) and checks and all(DECISIONS['text'](item) for item in checks),
+            '重验需要非空检查回执标识列表')
+    return [fingerprint(item.strip()) for item in checks]
+
+
 def review_receipt(record, run, binding, sources, retain, submitted):
     receipt = dict(run=run, binding=binding, artifact=review_key(record))
-    if not retain or not isinstance(record['checks'], list):
+    if (not retain or not isinstance(record['checks'], list)
+            or not all(DECISIONS['text'](item) for item in record['checks'])):
         return receipt
     requests = DECISIONS['pending_reviews'](record, sources)
     if len(requests) != 1 or requests[0]['kind'] != 'user':
@@ -23,7 +31,7 @@ def review_receipt(record, run, binding, sources, retain, submitted):
                            description=record['description'], authority=record['authority'],
                            others=fingerprint([s for s in sources if s['ref'] != root]),
                            historical=fingerprint(historical),
-                           checks=[fingerprint(item) for item in record['checks']])
+                           checks=check_ids(record))
     return receipt
 
 
@@ -73,41 +81,40 @@ def recheck(record, receipt, run, sources, comments):
     require(not same or 'pending' not in receipt, '已经转交新运行，禁止原运行复用')
     if same and original['revision'] == hold['revision'] + 1:
         require(fingerprint([s for s in sources if s['ref'] != root]) == hold['others'], '撤回期间其他来源变化')
-        return None, None
+        return dict(receipt, sending=True), None
 
     rows = {s['ref']: s for s in sources}
     require(fingerprint(rows[root]) == hold['historical'], '未核实原帖等待已撤回')
-    replies = [s for s in sources if s.get('author_id') == member and not s['decisions']
-               and comments.get(s['ref'], {}).get('parent_id') == root
-               and any(d['action'] == 'withdraw' and d['scope'] == record['scope']
-                       and d['version'] == record['version']
-                       and d.get('artifact', record['artifact']) == record['artifact']
-                       for d in s.get('history', []))]
+    replies = [(row, decision) for row in sources
+               if row.get('author_id') == member and not row['decisions']
+               and comments.get(row['ref'], {}).get('parent_id') == root
+               for decision in row.get('history', [])
+               if decision['action'] == 'withdraw' and decision['scope'] == record['scope']
+               and decision['version'] == record['version']
+               and decision.get('artifact', record['artifact']) == record['artifact']]
     require(len(replies) == 1, '须核实唯一的原帖撤回答复')
-    row = replies[0]
+    row, withdrawal = replies[0]
     reply = comments[row['ref']]
     others = [s for s in sources if s['ref'] not in (root, row['ref'])]
-    linked = any(item.get('kind') == 'user' and item.get('action') == 'withdraw'
-                 and item.get('scope') == record['scope'] and item.get('version') == record['version']
-                 and DECISIONS['faithful'](item, row) for item in record['origins'])
+    linked = any(DECISIONS['matches'](item, row, withdrawal, 'user') for item in record['origins'])
     require(not reply.get('deleted_at') and fingerprint(others) == hold['others'] and linked,
             '撤回原件、交接或其他来源不符')
     if same:
-        return None, None
+        return dict(receipt, sending=True), None
 
     check_trigger(run, reply, hold)
     event = fingerprint([run['id'], tied, reply['id'], reply['revision'], row['sha256']])
     pending = receipt.get('pending')
     if not pending:
         require('recheck' not in row, '先复查撤回来源，禁止预填验收')
-        pending = dict(event=event, ticket=uuid4().hex)
+        pending = dict(event=event, ticket=uuid4().hex, checks=check_ids(record))
         receipt = dict(receipt, pending=pending)
     require(pending['event'] == event, '撤回事件已由另一运行接手或修订已变化')
     proof = row.get('recheck')
     if proof is None:
         return receipt, dict(reason='recheck_required', target=None, binding=tied, ticket=pending['ticket'])
-    checks = record['checks']
-    require(proof == dict(ticket=pending['ticket'], checks=checks) and isinstance(checks, list)
-            and all(DECISIONS['text'](item) and fingerprint(item) not in hold['checks'] for item in checks),
+    previous = set(hold['checks']) | set(pending['checks'])
+    require(proof == dict(ticket=pending['ticket'], checks=record['checks'])
+            and previous.isdisjoint(check_ids(record)),
             '须在当前运行重验交付物，禁止复用旧验收')
     return dict(receipt, sending=True), None

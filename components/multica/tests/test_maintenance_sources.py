@@ -302,6 +302,42 @@ class CurrentInputs(unittest.TestCase):
         self.withdrawal(new_run=False)
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
+    def test_same_run_unknown_status_is_not_sent_twice(self):
+        self.withdrawal(new_run=False)
+        with patch.object(self.cli, 'write', side_effect=TimeoutError) as send:
+            for _ in range(2):
+                with self.assertRaises(CommandError):
+                    self.cli.invoke()
+            send.assert_called_once()
+
+    def test_same_run_edited_hold_is_not_sent_twice(self):
+        self.member('review', '等我单独确认', question='接受预算')
+        first = self.cli.invoke()
+        self.r.update(binding=first['binding'])
+        msg = '撤回本次预算等待'
+        self.comments[-1].update(revision=2, content=msg)
+        self.sources[-1].update(revision=2, sha256=DECISIONS['digest'](msg), decisions=[])
+        with patch.object(self.cli, 'write', side_effect=TimeoutError) as send:
+            for _ in range(2):
+                with self.assertRaises(CommandError):
+                    self.cli.invoke()
+            send.assert_called_once()
+
+    def test_reply_rejects_invalid_handoff_and_preexisting_checks(self):
+        self.withdrawal()
+        for flag in ('verified', 'direct', 'current'):
+            with self.subTest(flag=flag), patch.dict(self.r['origins'][-1], {flag: False}), \
+                    self.assertRaises(CommandError):
+                self.cli.invoke()
+        self.r['checks'] = ['签发前已有']
+        self.recheck()
+        proof = self.sources[-1]['recheck']
+        for item in ('签发前已有', ' ok '):
+            with patch.dict(self.r, checks=[item]), patch.dict(proof, checks=[item]), self.assertRaises(CommandError):
+                self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
     def test_extra_card_change_blocks_rebinding(self):
         self.withdrawal(revision_delta=2)
         with self.assertRaises(CommandError):
