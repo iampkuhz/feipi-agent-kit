@@ -92,11 +92,11 @@ def check_one(objects, base, item, temporary):
         common = run('merge-base', '--all', base, head).decode().strip()
         require(re.fullmatch('[0-9a-f]{40}', common), '存在多个共同基线，须先核对分支历史')
         require(common != head, '候选已经进入主干')
-        paths = set(run('diff', '--no-renames', '--name-only', '-z', common, head).split(b'\0')) - {b''}
-        require(paths, '候选没有改动')
         tree = run('merge-tree', '--write-tree', base, head).decode().strip()
         require(re.fullmatch('[0-9a-f]{40}', tree), '试合并树无效')
-        require(tree != run('rev-parse', base + '^{tree}').decode().strip(), '试合并没有新增差异')
+        # 主干上的改名可能把旧分支的修改迁到新路径。只比较实际落到同一主干的差异。
+        paths = set(run('diff', '--no-renames', '--name-only', '-z', base, tree).split(b'\0')) - {b''}
+        require(paths, '试合并没有新增差异')
         run('diff', '--check', '--no-ext-diff', base, tree)
         return dict(**item, base=base, tree=tree, changed=len(paths), isolation=folder.name,
                     started=started, finished=now(), delivered=False), paths

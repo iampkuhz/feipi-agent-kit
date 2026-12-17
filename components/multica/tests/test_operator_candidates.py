@@ -172,6 +172,42 @@ class Candidates(unittest.TestCase):
             self.batch()
         self.assertEqual(list(self.temp.iterdir()), [self.root])
 
+    def single_file(self, name, content, parent):
+        blob = self.git('hash-object', '-w', '--stdin', data=content + '\n')
+        tree = self.git('mktree', data=f'100644 blob {blob}\t{name}\n')
+        return self.git('commit-tree', tree, '-m', name, '-p', parent)
+
+    def test_main_rename_maps_old_branch_to_same_effective_path(self):
+        renamed = self.single_file('new.txt', 'base', self.base)
+        self.git('update-ref', 'refs/heads/main', renamed)
+        self.request['base'] = renamed
+        a, b = self.items
+        a['head'] = self.single_file('base', 'a', self.base)
+        b['head'] = self.single_file('new.txt', 'b', renamed)
+        for row in self.items:
+            self.git('update-ref', 'refs/heads/' + row['branch'], row['head'])
+        result = self.batch()
+        self.assertEqual(result['overlap_paths'], 1)
+        for row in result['checked']:
+            tree = self.git('merge-tree', '--write-tree', renamed, row['head'])
+            self.assertEqual(tree, row['tree'])
+            self.assertEqual(self.git('diff', '--no-renames', '--name-only', renamed, tree), 'new.txt')
+        landed = self.git('commit-tree', result['checked'][0]['tree'], '-p', renamed, '-p', a['head'], '-m', 'A')
+        with self.assertRaises(subprocess.CalledProcessError) as conflict:
+            self.git('merge-tree', '--write-tree', landed, b['head'])
+        self.assertEqual(conflict.exception.returncode, 1)
+        self.assertIn('new.txt', conflict.exception.output)
+
+    def test_candidate_rename_includes_both_ends(self):
+        a, b = self.items
+        a['head'] = self.single_file('new.txt', 'base', self.base)
+        b['head'] = self.single_file('new.txt', 'different', self.base)
+        for row in self.items:
+            self.git('update-ref', 'refs/heads/' + row['branch'], row['head'])
+        result = self.batch()
+        self.assertEqual(result['overlap_paths'], 2)
+        self.assertEqual([row['changed'] for row in result['checked']], [2, 2])
+
     def test_remote_rechecks_full_set(self):
         url = b'https://github.com/iampkuhz/feipi-agent-kit\n'
         refs = {'refs/heads/main': self.base, 'refs/heads/a': self.items[0]['head']}
