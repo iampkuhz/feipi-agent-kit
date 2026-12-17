@@ -9,21 +9,30 @@ v13 将 `feipi-multica-manage-tasks` 更名为 `feipi-multica-operations`，沿�
 - 本机用 `./workbench install skills --skill feipi-multica-operations` 定点安装。验证新入口后再移出已核实来源的旧副本。受管项目的旧入口按[仓库接入](../skills/collaboration/feipi-multica-operations/references/project-setup.md)预览并更新。
 - 工作区发布时按[组件说明](../components/multica/README.md)同步新 Skill、关联 Skill、四个工程 Agent v5、通用执行 Agent v2 和工程 Workflow v2。核对挂载和步骤引用后再评估旧工作区 Skill 的其他调用者。仓库合入不会直接改写 Cloud。
 
+## 创建项目与补空图标
+
+通过 Skill 新建项目时，Agent 默认选一个符合用途的 Emoji，用户指定的图标优先。名称含糊时参考简介或本次说明，仍不明确就用 📁。名称与图标由同一次 `project create` 提交。网页及其他客户端可独立创建项目，本流程不会拦截它们的请求。
+
+已获准补缺时，按[项目图标](../skills/collaboration/feipi-multica-operations/references/project-management.md#项目图标)逐项核对未归档项目。后台任务只读盘点，跨项目写入沿用独立复核和交互式身份。已有图标在改名和复查时保持原样。权限不足、写入被拒或读回不符时，分别报告项目和图标的实际结果。
+
 ## 设计依据
 
 | 对标来源 | 实现中的做法 | Multica Skill 的对应选择 |
 |---|---|---|
+| [Agent Skills 默认行为](https://agentskills.io/skill-creation/best-practices)与 [Anthropic 技能编写指南](https://platform.claude.com/docs/en/agents-and-tools/agent-skills/best-practices) | 给出默认做法，按操作风险决定 Agent 的判断空间。 | 按用途选择图标，用户指定时保留原值。例子不构成固定映射，也不扩大写入授权。 |
+| [Anthropic 的 Agent Skills 实践](https://www.anthropic.com/research/equipping-agents-for-the-real-world-with-agent-skills) | 可重复操作交给工具，通过代表性案例验证。 | Multica CLI 0.15.0 的 `project create` 和 `project update` 均支持 `--icon`。按 UUID 复查能发现此前的手改，复查与写入之间仍有并发风险。用超时、手改和重复执行检验边界。 |
 | [OpenAI Linear Skill](https://github.com/openai/skills/blob/main/skills/.curated/linear/SKILL.md) | 先确认团队、项目和意图，按分诊、计划等场景组织步骤，先读再写。 | 先分流项目管理与 Issue 协作；用工作区、项目 UUID 定位，再选清单、概览或明确写动作。沿用本机 `multica` 登录态。 |
 | [GitHub Awesome Copilot Issues Skill](https://github.com/github/awesome-copilot/blob/main/skills/github-issues/SKILL.md) 与 [GitHub Projects CLI](https://cli.github.com/manual/gh_project_item-edit) | 写前查询实际字段和目标 ID，按任务类型组织内容，只修改需要变更的字段，返回目标链接；Projects CLI 支持 JSON。 | 复用现有 Issue 模板；项目变更只传目标字段，用 JSON 读回确认，并返回已验证的链接或 UUID。 |
 | [Anthropic Linear API Skill](https://github.com/anthropics/claude-tag-plugins/blob/main/linear/skills/linear-api/SKILL.md) | 单独核对身份，区分展示编号与 UUID，重复的筛选和分页封装在脚本。 | `project.py` 集中做工作区与项目身份核对、摘要和分页；只读列表与聚合概览封装，项目写入使用原生命令。 |
 | [Multica 内置 Skill（0.6.3）](https://github.com/multica-ai/multica/blob/18fa9f728a9e25f2465df2789631edb2a75442ad/server/internal/service/builtin_skills/multica-platform/references/projects.md) | 通过原生 CLI 操作项目与资源；项目描述、仓库及目录会进入后续任务上下文。 | 区分项目资源、临时 checkout 和本机绑定；资源写前核对现有值，写后重列。只有明确要求才改变 Agent 的执行目录或方式。 |
 
-首批功能围绕三个场景：
+## 项目操作示例
 
 | 用户说法 | Skill 的行为 |
 |---|---|
 | “看进行中的项目；这个项目做到哪了？” | 从已确认的 CLI 工作区查清单，按 UUID 或仓库绑定查概览。项目完成数来自服务端总计，Issue 只取一页，资源按需展开。 |
-| “新建发布准备项目，截止月底” | 先核对工作区和已有同名项目，明确新建后调用原生 `project create`，读回项目和日期。结果未知时先查再重试。 |
+| “新建发布准备项目，截止月底” | 核对工作区并查重，用 `project create --title "$title" --icon "$emoji"` 同传截止日期，按返回的 UUID 读回名称、日期和图标。超时先查原项目，只有确认未创建才重试。 |
+| “补齐网页上新建的项目图标” | 只对清单和写前详情两次均为空的目标执行 `project update "$project_id" --icon "$emoji"`。读回并复查，空缺补齐后再跑零写入。 |
 | “把这个 GitHub 仓库绑定到项目；把项目改为进行中” | 分别核对项目、资源和目标状态，按授权写入、读回。项目状态更新不会被扩写成 Issue 更新；目录映射与 Agent 派发仍是独立操作。 |
 
 后续功能需要另有实际需求和命令证据再加入。当前无需增加 MCP、API 客户端、凭据来源或新的分发入口。项目删除、批量改写、工作流及服务运维未纳入这批功能。
