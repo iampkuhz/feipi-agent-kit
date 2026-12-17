@@ -143,49 +143,66 @@ class Deployment(unittest.TestCase):
             self.assertEqual(list(Path(root).iterdir()), [])
             return result
 
-    def test_no_pr_replay_through_persistent_consumer(self):
-        self.without_pr()
+    def assert_gap(self, observation):
+        result, records = observation
+        self.assertEqual((result['state'], result['count']), ('unverified', 0))
+        self.assertNotIn('entry', result)
+        self.assertEqual(set(records), {'card'})
+        marker = records['card']
+        self.assertEqual(set(marker), {'workspace_id', 'issue_id', 'checked_at', 'state'})
+        self.assertEqual((marker['state'], marker['workspace_id'], marker['issue_id']), ('unverified', 'ws', 'card'))
+        self.assertTrue(marker['checked_at'])
+        return result
+
+    def channel(self):
         spec = importlib.util.spec_from_file_location('consumer', SCRIPT.with_name('task-notifications.py'))
         consumer = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(consumer)
         consumer.cli = lambda config, *args: (self.read(*args), '')
         send = Mock(return_value=33)
-        with tempfile.TemporaryDirectory() as directory:
-            state = Path(directory) / 'state'
-            config = dict(self.binding, decision_source=str(Path(directory) / 'source'),
-                          workspace_slug='test', web_url='https://multica.ai')
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        directory = tmp.name
+        state = Path(directory) / 'state'
+        config = dict(self.binding, decision_source=str(Path(directory) / 'source'),
+                      workspace_slug='test', web_url='https://multica.ai')
 
-            def tick(records):
-                consumer.private_write(config['decision_source'], records)
-                snapshot = {'issues': {'card': self.card}}
-                return consumer.tick(config, state, lambda *_: snapshot, send)['delivered']
+        def tick(records):
+            consumer.private_write(config['decision_source'], records)
+            snapshot = {'issues': {'card': self.card}}
+            return consumer.tick(config, state, lambda *_: snapshot, send)['delivered']
 
-            self.assertEqual(tick({}), 0)
-            result, records = self.probe()
-            self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
-            self.assertNotIn('comment_id', records['card'])
-            self.assertEqual(tick(records), 1)
-            self.assertEqual(tick(self.probe()[1]), 0)
-            text = send.call_args.args[1]['rich_message']['markdown']
-            self.assertEqual(text.count(ENTRY), 1)
-            self.assertNotIn('example.invalid', text)
-            self.assertEqual(self.queries.count(PENDING), 4)
-            self.responses[PENDING] = []
-            result, empty = self.probe()
-            self.assertEqual((result['state'], empty, tick(empty)), ('inactive', {}, 0))
-            self.assertEqual(json.loads(state.read_text())['active_requests'], {})
-            self.assertEqual(tick(records), 0)
-            self.responses[PENDING] = [self.pending]
-            self.run.update(run_attempt=3)
-            self.rows.update(workflow_runs=[self.run])
-            result, retry = self.probe()
-            self.assertTrue(result['entry'].endswith('/attempts/3'))
-            self.assertEqual(tick(retry), 1)
-            self.assertEqual(tick(retry), 0)
-            self.card.update(description='v1.2.4 ' + 'bc' * 20)
-            self.assertEqual(tick(self.probe()[1]), 0)
-            self.assertEqual(json.loads(state.read_text())['active_requests'], {})
-            self.assertEqual(send.call_count, 2)
+        return tick, send, state
+
+    def test_no_pr_replay_through_persistent_consumer(self):
+        self.without_pr()
+        tick, send, state = self.channel()
+        self.assertEqual(tick({}), 0)
+        result, records = self.probe()
+        self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
+        self.assertNotIn('comment_id', records['card'])
+        self.assertEqual(tick(records), 1)
+        self.assertEqual(tick(self.probe()[1]), 0)
+        text = send.call_args.args[1]['rich_message']['markdown']
+        self.assertEqual(text.count(ENTRY), 1)
+        self.assertNotIn('example.invalid', text)
+        self.assertEqual(self.queries.count(PENDING), 4)
+        self.responses[PENDING] = []
+        result, empty = self.probe()
+        self.assertEqual((result['state'], empty, tick(empty)), ('inactive', {}, 0))
+        self.assertEqual(json.loads(state.read_text())['active_requests'], {})
+        self.assertEqual(tick(records), 0)
+        self.responses[PENDING] = [self.pending]
+        self.run.update(run_attempt=3)
+        self.rows.update(workflow_runs=[self.run])
+        result, retry = self.probe()
+        self.assertTrue(result['entry'].endswith('/attempts/3'))
+        self.assertEqual(tick(retry), 1)
+        self.assertEqual(tick(retry), 0)
+        self.card.update(description='v1.2.4 ' + 'bc' * 20)
+        self.assertEqual(tick(self.probe()[1]), 0)
+        self.assertEqual(json.loads(state.read_text())['active_requests'], {})
+        self.assertEqual(send.call_count, 2)
 
     def test_no_pr_does_not_infer_a_binding_from_free_text_or_conflicting_sources(self):
         self.without_pr()
@@ -194,19 +211,120 @@ class Deployment(unittest.TestCase):
         for text in ('', SHA, 'v1.2.3', ENTRY, 'https://example.invalid/v1.2.3/' + SHA,
                      'v1.2.3 [详情](https://example.invalid/' + SHA + ')',
                      '<!-- v1.2.3 ' + SHA + ' -->', '> v1.2.3 ' + SHA,
-                     'v1.2.3 ' + SHA + ' **v2.0.0**', 'v1.2.3 ' + SHA + ' ' + 'b' * 40):
+                     'v1.2.3 ' + SHA + ' **v2.0.0**'):
             with self.subTest(text=text), patch.dict(self.card, description=text):
-                result, records = self.probe()
-                self.assertEqual((result['state'], result['checks']['stage'], records), ('unverified', 'locator', {}))
+                result = self.assert_gap(self.probe())
+                self.assertEqual(result['checks']['stage'], 'locator')
                 self.assertIn('recovery', result)
         with patch.dict(self.metadata, {'git.release.authorization': 'invalid'}):
-            self.assertEqual(self.probe()[1], {})
+            self.assert_gap(self.probe())
         self.links.append(dict(provider='github', workspace_id='ws', state='merged', snapshot_available=False))
-        self.assertEqual(self.probe()[1], {})
+        self.assert_gap(self.probe())
         self.links.clear()
         self.resources.append(deepcopy(self.resource))
-        self.assertEqual(self.probe()[1], {})
+        self.assert_gap(self.probe())
         self.assertEqual(self.queries, [])
+
+    def test_history_only_card_resolves_the_tag_not_a_body_commit(self):
+        self.without_pr()
+        tick, send, _ = self.channel()
+        tick({})
+        history = ['b' * 40, 'c' * 40]
+        self.card.update(description_revision=4, description='v1.2.3 ' + ' '.join(history))
+        result, records = self.probe()
+        self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
+        self.assertEqual(records['card']['run']['tag_commit'], SHA)
+        self.assertEqual(self.queries.count(REF.replace('v1.0', 'v1.2.3')), 2)
+        self.assertEqual(self.queries.count(LIST.replace('event=push', 'event=workflow_dispatch')), 2)
+        self.assertFalse(any(sha in url for url in self.queries for sha in history))
+        missing = deepcopy(records)
+        del missing['card']['run']['tag_commit']
+        self.assertEqual(tick(missing), 0)
+        self.assertEqual([tick(records), tick(records)], [1, 0])
+        text = send.call_args.args[1]['rich_message']['markdown']
+        self.assertIn(SHA, text)
+        self.assertNotIn(history[0], text)
+        # 多个提交中有一个恰好是标签目标，不能从混合候选里择一。
+        self.card.update(description='v1.2.3 ' + SHA + ' ' + history[0])
+        self.assert_gap(self.probe())
+
+    def test_history_rechecks_annotated_tag_and_detects_tag_move(self):
+        self.without_pr()
+        self.card.update(description='正式版本 v1.2.3\n历史 ' + 'bc' * 20 + ' ' + 'de' * 20)
+        ref = REF.replace('v1.0', 'v1.2.3')
+        self.responses[ref]['object'] = dict(type='tag', sha='11' * 20)
+        self.responses[TAG]['tag'] = 'v1.2.3'
+        self.assertEqual(self.probe()[0]['entry'], ENTRY)
+        original = self.get
+
+        def moved(endpoint):
+            if endpoint == PENDING:
+                self.responses[TAG]['object']['sha'] = 'bc' * 20
+            return original(endpoint)
+
+        self.get = moved
+        self.assert_gap(self.probe())
+
+    def test_hidden_markup_never_provides_release_evidence_on_either_side(self):
+        self.without_pr()
+        tick, send, _ = self.channel()
+        tick({})
+        valid = self.probe()[1]
+        self.queries.clear()
+        text = ' v1.2.3 ' + SHA + ' '
+        for body in (f'<span title="{text}">占位</span>', f"<span\ntitle='>{text}'>占位</span>",
+                     f'[ref]: /url "{text}"', f'[ref]: /url\n  "{text}"', f'[链接](/url "{text}")',
+                     f'[ref]: https://example.invalid\n  (说明\n{text})', f'<!--{text}-->',
+                     f'<span hidden>{text}</span>', f'<script>{text}</script>'):
+            with self.subTest(body=body), patch.dict(self.card, description=body):
+                self.assert_gap(self.probe())
+                self.assertEqual(tick(valid), 0)
+        self.assertEqual(self.queries, [])
+        send.assert_not_called()
+
+    def test_unseen_lower_attempt_cannot_return_after_an_inactive_snapshot(self):
+        self.without_pr()
+        old = self.probe()[1]
+        self.run.update(run_attempt=3)
+        self.rows.update(workflow_runs=[self.run])
+        new = self.probe()[1]
+        self.responses[PENDING] = []
+        inactive, empty = self.probe()
+        self.assertEqual(inactive['state'], 'inactive')
+        tick, send, _ = self.channel()
+        tick({})
+        self.assertEqual([tick(new), tick(empty), tick(old)], [1, 0, 0])
+        send.assert_called_once()
+        self.assertIn('/attempts/3', send.call_args.args[1]['rich_message']['markdown'])
+        # 新尝试只在基线出现也要持久保留。回放旧尝试不能撤掉未发送的新请求。
+        tick, send, _ = self.channel()
+        self.assertEqual([tick(new), tick(old), tick(new), tick(old)], [0, 0, 1, 0])
+        send.assert_called_once()
+
+    def test_failure_fences_stale_data_but_allows_fresh_same_revision(self):
+        self.without_pr()
+        old = self.probe()[1]
+        self.responses.pop(PENDING)
+        failure = self.probe()
+        self.assert_gap(failure)
+        marker = failure[1]
+        self.responses[PENDING] = [self.pending]
+        fresh = self.probe()[1]
+        self.assertEqual(old['card']['request_id'], fresh['card']['request_id'])
+        self.assertEqual(old['card']['revision'], fresh['card']['revision'])
+        tick, send, state = self.channel()
+        self.assertEqual([tick(old), tick(marker), tick(marker), tick(old)], [0, 0, 0, 0])
+        self.assertEqual(json.loads(state.read_text())['active_requests'], {})
+        self.assertEqual([tick(fresh), tick(self.probe()[1])], [1, 0])
+        send.assert_called_once()
+        # 暂时故障后明确撤回，禁止同版重新发起。
+        tick, send, _ = self.channel()
+        self.assertEqual([tick(old), tick(marker), tick({}), tick(fresh)], [0, 0, 0, 0])
+        send.assert_not_called()
+        # 已成功的投递不能因接入恢复而重发。
+        tick, send, _ = self.channel()
+        self.assertEqual([tick({}), tick(old), tick(marker), tick(fresh)], [0, 1, 0, 0])
+        send.assert_called_once()
 
     def test_no_pr_rechecks_identity_repository_and_current_workflow(self):
         self.without_pr()
@@ -222,12 +340,10 @@ class Deployment(unittest.TestCase):
                 (self.pending, dict(current_user_can_approve=1)),
                 (self.card, dict(blocked_count=1)), (self.done, dict(status='cancelled'))):
             with self.subTest(change=change), patch.dict(obj, change):
-                result, records = self.probe()
-                self.assertEqual((result['state'], result['owner'], result['scope'], records),
-                                 ('unverified', '运维', 'card', {}))
-                self.assertNotIn('entry', result)
+                result = self.assert_gap(self.probe())
+                self.assertEqual((result['owner'], result['scope']), ('运维', 'card'))
         with patch.object(verify.time, 'time', return_value=4102444800):
-            self.assertEqual(self.probe()[1], {})
+            self.assert_gap(self.probe())
 
     def test_known_non_actions_are_distinct_from_access_faults(self):
         self.without_pr()
@@ -258,8 +374,7 @@ class Deployment(unittest.TestCase):
             return data
 
         self.get = replace
-        result, records = self.probe()
-        self.assertEqual((result['state'], records), ('unverified', {}))
+        result = self.assert_gap(self.probe())
         self.assertIn('变化', result['reason'])
 
     def test_access_check_never_reads_a_card_or_logs_private_fields(self):

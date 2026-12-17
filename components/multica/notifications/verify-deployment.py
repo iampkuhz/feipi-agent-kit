@@ -25,7 +25,7 @@ class Inactive(Unverified):
 RECOVERY = {
     'scope': '核对任务身份、原卡与已有私有视图的归属和项目范围',
     'dependencies': '复核原卡未结计数、前置结果与反向关系',
-    'locator': '核对项目仓库、原生发行记录或关联 PR。均缺时须有唯一正式版本和完整提交',
+    'locator': '核对项目仓库、原生发行记录或关联 PR。均缺时核对首屏正式版本及仓库标签指向',
     'identity': '由身份维护方核实 Multica 已有 GitHub 关联及隔离只读用户身份',
     'github': '核对隔离身份的读取范围、仓库、正式工作流、标签与当前运行，勿借用个人登录',
     'consumer': '重读原卡、摘要和请求版本，确认未撤回后再做隔离预览',
@@ -98,7 +98,7 @@ def linked_promotion(links, get, repos, workspace):
                 repository_id=pr['base']['repo']['id'], pull_request=link['number'])
 
 
-def release_target(read, get, card, client):
+def release_target(read, get, card):
     """发行字段只定位查询。批准标记、评论及标签不参与判定。"""
     resources = read('project', 'resource', 'list', card['project_id'])
     repos = []
@@ -120,11 +120,7 @@ def release_target(read, get, card, client):
             return linked_promotion(links, get, repos, card['workspace_id'])
         # 只有明确的空清单才能走这里。损坏的元数据、冲突或过期 PR 不得降级。
         require(len(bindings) == len(repos) == 1, '无关联 PR 且项目未唯一绑定 GitHub 仓库')
-        candidate = client.public_candidate(card)
-        require(candidate, '无关联 PR，首屏缺少唯一明确的正式版本和完整提交')
-        tag, sha = candidate
-        return dict(repository=repos[0], tag=tag, target_sha=sha, release_environment='release-public',
-                    locator='project_workflow')
+        return dict(repository=repos[0], release_environment='release-public', locator='project_workflow')
     release = metadata['git.release.authorization']
     if isinstance(release, str):
         release = json.loads(release)
@@ -159,7 +155,7 @@ def github_user(get, profile, checks):
     return uid
 
 
-def check_tag(get, base, tag, sha):
+def tag_commit(get, base, tag):
     ref = get(base + '/git/ref/tags/' + tag)
     require(ref['ref'] == 'refs/tags/' + tag, '发行标签不匹配')
     obj = ref['object']
@@ -168,7 +164,8 @@ def check_tag(get, base, tag, sha):
         annotated = get(base + '/git/tags/' + obj['sha'])
         require(annotated['sha'] == obj['sha'] and annotated['tag'] == tag, '附注标签已变化')
         obj = annotated['object']
-    require(obj['type'] == 'commit' and obj['sha'] == sha, '发行标签与候选不符')
+    require(obj['type'] == 'commit' and re.fullmatch('[0-9a-f]{40}', obj['sha']), '发行标签未指向有效提交')
+    return obj['sha']
 
 
 def promotion(row, tag):
@@ -191,7 +188,8 @@ def waiting_run(get, target):
         workflow = get(base + '/actions/workflows/release.yml')
         require(workflow['path'] == '.github/workflows/release.yml' and workflow['state'] == 'active'
                 and number(workflow['id']), '无法核实当前正式发行工作流')
-    check_tag(get, base, tag, sha)
+    else:
+        require(tag_commit(get, base, tag) == sha, '发行标签与候选不符')
     events = ['push']
     if target['release_environment'] == 'release-public':
         events.append('workflow_dispatch')
@@ -308,17 +306,28 @@ def verify(read, get, workspace, view_id, issue, client, checks):
             '前置仍未解除或无法核实成功结果')
     checks['dependencies'] = True
     checks['stage'] = 'locator'
-    target = release_target(read, get, card, client)
+    target = release_target(read, get, card)
     checks['project_repository'] = True
     checks['locator'] = target.get('locator', 'pull_request' if 'pull_request' in target else 'metadata')
-    commits, tags = client.release_refs(card)
-    require(commits == {target['target_sha']}, '首屏发行候选不符或不唯一')
-    if 'pull_request' in target:
-        require(len(tags) == 1 and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', next(iter(tags))),
-                '关联 PR 缺少本次发行标签或标签不唯一')
-        target['tag'], = tags
-    require(not tags or tags == {target['tag']}, '首屏发行标签不符或不唯一')
     checked = datetime.now(timezone.utc)
+    if target.get('locator') == 'project_workflow':
+        candidate = client.public_candidate(card)
+        require(candidate, '无关联 PR，首屏缺少可核实的正式版本或提交上下文')
+        target['tag'], commits = candidate
+        checks['stage'] = 'identity'
+        require(checks['profile_link'], '两端本人身份未核实')
+        checks['stage'] = 'github'
+        sha = tag_commit(get, '/repos/' + target['repository'], target['tag'])
+        require(client.matches_tag_commit(commits, sha), '首屏候选与正式标签冲突')
+        target['target_sha'] = sha
+    else:
+        commits, tags = client.visible_release_refs(card)
+        require(commits == {target['target_sha']}, '首屏发行候选不符或不唯一')
+        if 'pull_request' in target:
+            require(len(tags) == 1 and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', next(iter(tags))),
+                    '关联 PR 缺少本次发行标签或标签不唯一')
+            target['tag'], = tags
+        require(not tags or tags == {target['tag']}, '首屏发行标签不符或不唯一')
     try:
         run = pending(get, target, profile, checks)
     except Exception:
@@ -333,6 +342,7 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     record = {k: card[k] for k in ('workspace_id', 'project_id', 'revision', 'description_revision',
                                     'last_activity_at')}
     if target.get('locator') == 'project_workflow':
+        run['tag_commit'] = target['target_sha']
         record['presentation'] = 'project_workflow'
     else:
         record.update(presentation(read, card))
@@ -395,7 +405,7 @@ def diagnostic(exc, checks, scope):
 
 
 def probe(read, get, workspace, view_id, issue, root, *, binding=None):
-    """一次调用只覆盖一张原卡。核验失败也返回空投影，防止上次入口残留。"""
+    """单卡快照。确认无待办才删除，接入故障用无动作的标记替换旧项。"""
     checks = {}
     try:
         require(root and os.path.isabs(root) and workspace, '缺少项目隔离目录或工作区身份')
@@ -408,7 +418,11 @@ def probe(read, get, workspace, view_id, issue, root, *, binding=None):
                 and re.fullmatch('[1-9][0-9]*', binding['telegram_chat_id']), '受管接收人与当前请求不符')
         return result, {issue: dict(record, chat_id=binding['telegram_chat_id'])}
     except Exception as exc:
-        return diagnostic(exc, checks, issue), {}
+        result = diagnostic(exc, checks, issue)
+        if binding is None or isinstance(exc, Inactive):
+            return result, {}
+        return result, {issue: dict(workspace_id=workspace, issue_id=issue, state='unverified',
+                                    checked_at=datetime.now(timezone.utc).isoformat())}
 
 
 def access(read, get):
