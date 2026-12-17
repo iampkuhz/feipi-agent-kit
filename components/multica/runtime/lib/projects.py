@@ -87,6 +87,7 @@ def maintenance_route(client, p, flow, agents, checks, templates, definition, pa
         validate_flow(flow, definition)
     require(not flow['is_default'] and workflow_version(flow) == definition['version']
             and flow['name'] == definition['name']
+            and not any(s.get('route_by_instructions') or s.get('new_status') for s in flow['steps'])
             and step_settings(flow['steps']) == step_settings(definition['steps']), '维护流程有差异')
     key, version = agent_identity(agent)
     if key not in (MAINTAINER, f'{OPERATOR}-{pid}', 'general-task-executor'):
@@ -163,27 +164,57 @@ def maintenance_row(client, p, flow, agents, checks, templates, definition, pack
 
 
 def check_operators(items, agents, flows, saved):
+    """全工作区查保护约束，按受影响的项目阻止后续探查。"""
+    problems = {}
+
+    def reject(pids, reason):
+        for pid in pids:
+            problems.setdefault(pid, set()).add(reason)
+
+    def led_by(aid):
+        return {p['id'] for p in items.values() if p.get('lead_id') == aid}
+
+    # 异常步骤不能在读取其他流程时再次中断整批核对。
+    handlers = {}
+    for fid, flow in flows.items():
+        try:
+            handlers[fid] = [(step.get('status_key'), step.get('handler') or {}) for step in flow['steps']]
+            if any(not isinstance(handler, dict) for _, handler in handlers[fid]):
+                raise TypeError
+        except READ_ERRORS:
+            handlers[fid] = []
+            reject({p['id'] for p in items.values() if p.get('workflow_id') == fid
+                    or (flow.get('is_default') and not p.get('workflow_id'))}, '工作流接手信息无法核实')
+
     for pid, item in saved.items():
         if item['role'] == OPERATOR:
             agent = agents.get(item['agent'])
-            require(agent and agent_identity(agent)[0] == f'{OPERATOR}-{pid}', '已登记的运维维护员身份异常')
+            if not agent or agent_identity(agent)[0] != f'{OPERATOR}-{pid}':
+                reject({pid} | led_by(item['agent']), '已登记的运维维护员身份异常')
     for aid, agent in agents.items():
         key, _ = agent_identity(agent)
         if not (key or '').startswith(OPERATOR + '-'):
             continue
         pid = key.removeprefix(OPERATOR + '-')
-        leads = {p['id'] for p in items.values() if p.get('lead_id') == aid}
-        require(leads == {pid}, '运维维护员须独立负责原运维项目')
-        project = items[pid]
+        leads = led_by(aid)
+        if leads != {pid}:
+            reject({pid} | leads, '运维维护员须独立负责原运维项目')
+        project = items.get(pid, {})
         actual = flows.get(project.get('workflow_id'))
-        require(project.get('lead_type') == 'agent' and actual and not actual['is_default']
-                and [(s['status_key'], s['handler']) for s in actual['steps']
-                     if (s.get('handler') or {}).get('type', 'none') != 'none']
-                == [('todo', {'type': 'project_lead'})], '运维流程须仅在待办时交给本项目负责人')
+        active = [(status, handler) for status, handler in handlers.get(project.get('workflow_id'), [])
+                  if handler.get('type', 'none') != 'none']
+        if (project.get('lead_type') != 'agent' or not actual or actual.get('is_default') is not False
+                or active != [('todo', {'type': 'project_lead'})]):
+            reject({pid}, '运维流程须仅在待办时交给本项目负责人')
         for flow in flows.values():
-            if flow['is_default'] or set(flow.get('project_ids') or []) - {pid}:
-                require(not any((step.get('handler') or {}).get('id') == aid for step in flow['steps']),
-                        '其他项目的流程引用了独立运维维护员')
+            if not any(handler.get('id') == aid for _, handler in handlers[flow['id']]):
+                continue
+            users = set(flow.get('project_ids') or [])
+            users.update(p['id'] for p in items.values() if p.get('workflow_id') == flow['id']
+                         or (flow['is_default'] and not p.get('workflow_id')))
+            if flow['is_default'] or users - {pid}:
+                reject({pid} | users, '其他项目的流程引用了独立运维维护员')
+    return problems
 
 
 def projects(client, args, roles, engineering, versions):
@@ -198,7 +229,7 @@ def projects(client, args, roles, engineering, versions):
     templates, definition = declarations()
     agents = scoped(client, client('agent', 'list'))
     flows = scoped(client, client('workflow', 'list'))
-    check_operators(items, agents, flows, load_state(client)['projects'])
+    unsafe = check_operators(items, agents, flows, load_state(client)['projects'])
     default = next((w for w in flows.values() if w['is_default']), None)
     package = None
     checks = EngineeringCheck(client, roles, engineering, versions)
@@ -209,6 +240,8 @@ def projects(client, args, roles, engineering, versions):
         checking(index, len(scope), p['title'])
         flow = flows.get(p['workflow_id']) if p['workflow_id'] else default
         try:
+            if p['id'] in unsafe:
+                raise CommandError('本机入口跳过 · ' + '；'.join(sorted(unsafe[p['id']])))
             require(flow, '工作流不可见')
             marker = last_description_line(flow)
             if marker == workflow_marker(definition):
@@ -227,4 +260,7 @@ def projects(client, args, roles, engineering, versions):
             row = p['title'], (flow or {}).get('name', '未知'), lead, '待核对', reason
         rows.append(row)
     summary(rows, checks.details, general)
+    # 单查未受影响项目也要报告全局异常，保留原有非零退出与调用方的拒绝语义。
+    if unsafe:
+        raise CommandError('；'.join(sorted(set().union(*unsafe.values()))))
     return int(any(row[-1] not in ('一致', '手动指派', '仅展示') for row in rows))

@@ -1,14 +1,17 @@
 """同一次只读核对分别报告操作包、路由和实际安装。"""
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
+from copy import deepcopy
 from io import StringIO
 import os
 import stat
 import subprocess
+import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import test_projects as fixture
+import main
 from lib import local_project
 from lib.bindings import SKILL
 from lib.cli import CommandError
@@ -188,3 +191,94 @@ class EntryTests(unittest.TestCase):
                 self.assertRaisesRegex(CommandError, '变化'):
             local_project.prepare(self.fx.client, self.fx.client.projects['alpha'], [self.resource.copy()], 'd')
         self.assertFalse(self.entry.exists())
+
+    def test_private_directories_before_and_after_confirmation(self):
+        for layout in ('v1', 'v2'):
+            if layout == 'v2':
+                self.isolate()
+            for name in ('data', 'tmp', 'cache'):
+                folder = self.repo.with_name(name)
+                for mode in (0o600, 0o500, 0o777):
+                    with self.subTest(layout=layout, name=name, mode=mode):
+                        def confirm(_):
+                            folder.chmod(mode)
+                            return 'y'
+
+                        try:
+                            with patch('builtins.input', side_effect=confirm), redirect_stdout(StringIO()), \
+                                    self.assertRaisesRegex(CommandError, name):
+                                local_project.prepare(self.fx.client, self.fx.client.projects['alpha'],
+                                                      [self.resource], 'd')
+                            self.assertFalse(self.entry.exists())
+                            with patch('lib.local_project.origin_hash') as git, \
+                                    patch('lib.local_project.read_entry') as read:
+                                self.check(1, '本机入口跳过', name, '0700')
+                                git.assert_not_called()
+                                read.assert_not_called()
+                        finally:
+                            folder.chmod(0o700)
+            self.install()
+            self.check(0, f'本机入口 {layout} 一致')
+            self.entry.unlink()
+
+    def test_directory_drift_during_locked_install_preserves_previous_entry(self):
+        self.install()
+        previous = self.entry.read_bytes() + b'#\n'
+        self.entry.write_bytes(previous)
+        folder = self.repo.with_name('data')
+        try:
+            with patch('lib.local_project.project_run.check_previous', side_effect=lambda _: folder.chmod(0o600)):
+                with self.assertRaisesRegex(CommandError, 'data'):
+                    self.install()
+            self.assertEqual(self.entry.read_bytes(), previous)
+        finally:
+            folder.chmod(0o700)
+
+    def test_bad_operator_preserves_independent_project_checks(self):
+        self.install()
+        client = self.fx.client
+        operator = dict(client.agent, id='o', name='独立运维',
+                        description='[workbench agent key: multica-operator-ops version: 1]')
+        client.extra = [operator]
+        ops = dict(client.projects['alpha'], id='ops', title='ops', workflow_id='dedicated', lead_id='o')
+        client.projects['ops'] = ops
+        client.resources['ops'] = []
+        flow = dict(client.flow, id='dedicated', description='独立流程', steps=[dict(status_key='todo', handler=None)])
+        original = fixture.Workspace.__call__
+
+        def reply(workspace, *cmd):
+            if cmd == ('workflow', 'list'):
+                return [deepcopy(client.flow), flow]
+            if cmd == ('project', 'resource', 'list', 'ops'):
+                self.fail('归属异常的项目不能继续查询资源')
+            return original(workspace, *cmd)
+
+        with patch.object(fixture.Workspace, '__call__', reply), patch.object(main, 'Multica', return_value=client):
+            for lead, steps, reason in (('o', flow['steps'], '运维流程'), (None, flow['steps'], '独立负责'),
+                                        ('o', [None], '接手信息无法核实')):
+                ops['lead_id'] = lead
+                flow['steps'] = steps
+                for names in (['alpha'], []):
+                    for version in (self.versions[SKILL], self.versions[SKILL] - 1):
+                        self.cloud(version)
+                        with self.subTest(lead=lead, names=names, version=version), \
+                                patch.object(sys, 'argv', ['main.py', 'projects', *names]), \
+                                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err, \
+                                patch('lib.local_project.read_entry', wraps=local_project.read_entry) as read:
+                            self.assertEqual(main.main(), 1)
+                            text = out.getvalue()
+                            self.assertIn(reason, text + err.getvalue())
+                            self.assertIn('共享操作包一致' if version == self.versions[SKILL] else '版本不同', text)
+                            self.assertIn('项目路由一致', text)
+                            self.assertIn('本机入口 v1 一致', text)
+                            self.assertEqual([c.args[0].parent.name for c in read.call_args_list],
+                                             names or ['alpha', 'other'])
+                            if not names:
+                                self.assertIn('本机入口 v1 缺失', text)
+                                self.assertIn('本机入口跳过', text)
+
+    def test_unscoped_general_does_not_ignore_extra_routing(self):
+        for field in ('route_by_instructions', 'new_status'):
+            with patch.dict(self.fx.client.flow['steps'][1], {field: True}), patch('lib.projects.local_plan') as plan:
+                self.check(1, '维护流程有差异', '本机入口跳过')
+                plan.assert_not_called()

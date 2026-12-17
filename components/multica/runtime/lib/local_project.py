@@ -85,6 +85,14 @@ def local_resource(client, project, resources, daemon):
     return repo
 
 
+def check_private_dirs(repo):
+    for name in ('data', 'cache', 'tmp'):
+        info = (repo.parent / name).lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or stat.S_IMODE(info.st_mode) != 0o700):
+            raise CommandError(f'{name} 须为当前用户的无链接目录，权限 0700')
+
+
 def check_location(repo):
     # 先逐级拒绝链接和不可信目录，再运行 Git。不能用 resolve 探查资源指定的任意路径。
     folder = Path.home()
@@ -100,8 +108,7 @@ def check_location(repo):
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
                 or info.st_nlink != 1 or info.st_mode & 0o022):
             raise CommandError(f'{name} 含链接、类型、权限或属主异常')
-    if any((repo.parent / name).is_symlink() for name in ('cache', 'tmp', 'data')):
-        raise CommandError('环境目录含链接')
+    check_private_dirs(repo)
 
 
 def local_plan(client, project, resources, daemon):
@@ -165,6 +172,8 @@ def prepare(client, project, resources, daemon):
             staged.write_bytes(plan.content)
             os.chmod(staged, ENTRY_MODE)
             check()
+            # 目录锁核对的是目录对象。原目录在确认后仍可能被 chmod。
+            check_private_dirs(repo)
             if read_entry(path) != plan.current:
                 raise CommandError('安装前入口已变化，保留现场')
             if plan.current is None:
