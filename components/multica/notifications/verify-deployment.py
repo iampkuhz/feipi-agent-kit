@@ -42,10 +42,9 @@ def number(value):
 
 
 def multica(*args):
-    binary = os.environ.get('MULTICA_CLI_PATH', '')
-    require(os.path.isabs(binary) and os.environ.get('MULTICA_AGENT_ID')
-            and (os.environ.get('MULTICA_TASK_ENV_FILE') or os.environ.get('MULTICA_TASK_ID')),
-            '缺少本轮 Multica 身份')
+    # 预览限受管任务。读取私有视图无需先证明当前 Run 或读取凭据。
+    require(os.environ.get('MULTICA_AGENT_ID'), '部署预览须由指定 Agent 执行')
+    binary = os.environ.get('MULTICA_CLI_PATH') or 'multica'
     # 不把独立的 GitHub 身份传给平台命令。
     env = {k: v for k, v in os.environ.items() if k.startswith('MULTICA_') or k in ('HOME', 'TMPDIR', 'PATH')}
     result = subprocess.run([binary, *args, '--output', 'json'], env=env, capture_output=True, timeout=30)

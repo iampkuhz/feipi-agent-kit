@@ -32,7 +32,7 @@ class Project(unittest.TestCase):
         clean = {k: v for k, v in os.environ.items() if not k.startswith('MULTICA_')}
         clean.update(MULTICA_MACHINE_CONFIG=str(self.config_file), MULTICA_ENTRY_BACKUPS=str(self.base / 'backups'))
         # 确定性测试拦截 subprocess，不要求宿主安装 Multica。
-        clean['MULTICA_CLI_BIN'] = str(self.base / 'fixture-multica')
+        clean['MULTICA_CLI_PATH'] = str(self.base / 'fixture-multica')
         patcher = patch.dict(os.environ, clean, clear=True)
         patcher.start()
         self.addCleanup(patcher.stop)
@@ -191,12 +191,12 @@ class Project(unittest.TestCase):
             with self.assertRaises(project.ContextError):
                 project.context(self.config, self.repo)
 
-    def test_authentication_partial_and_cross_server_fail_without_exposing_secret(self):
-        with patch.dict(os.environ, {'MULTICA_TOKEN': 'mat_private-test'}):
-            with self.assertRaises(project.ContextError) as error:
-                project.machine()
-            self.assertNotIn('mat_private-test', str(error.exception))
-        env = dict(zip(project.TASK_FIELDS, ['mat_private-test', 'run', 'agent', 'workspace', 'http://wrong']))
+    def test_machine_mapping_cannot_override_cli_endpoint(self):
+        with patch.dict(os.environ, {'MULTICA_TOKEN': 'opaque'}), patch.object(project, 'run_json') as call:
+            project.cli(project.machine(), 'project', 'list')
+            self.assertEqual(call.call_args.args[0], [os.environ['MULTICA_CLI_PATH'], '--profile', 'isolated'])
+        env = dict(MULTICA_TASK_ID='run', MULTICA_AGENT_ID='agent',
+                   MULTICA_WORKSPACE_ID='workspace', MULTICA_SERVER_URL='http://wrong')
         with patch.dict(os.environ, env), self.assertRaises(project.ContextError):
             project.machine()
 
@@ -216,18 +216,19 @@ class Project(unittest.TestCase):
             self.assertIn('--profile', run.call_args.args[0])
             self.assertIn('isolated', run.call_args.args[0])
             self.assertNotIn('multica-task', run.call_args.args[0][0])
-        env = dict(zip(project.TASK_FIELDS, ['mat_test', 'run', 'agent', 'workspace', 'http://localhost:8080']))
-        with patch.dict(os.environ, env), patch.object(project.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as run:
+        env = dict(MULTICA_TASK_ID='run', MULTICA_AGENT_ID='agent',
+                   MULTICA_WORKSPACE_ID='workspace', MULTICA_SERVER_URL='http://localhost:8080')
+        with patch.dict(os.environ, env, MULTICA_CLI_PATH='fixture-multica'), patch.object(project.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as run:
             project.cli(self.config, 'workspace', 'get')
             self.assertNotIn('--profile', run.call_args.args[0])
-            self.assertIsNone(run.call_args.kwargs['env'])  # 完整继承任务环境。
+            self.assertIsNone(run.call_args.kwargs.get('env'))  # 完整继承任务环境。
 
     def test_native_catalog_pins_workspace_and_rejects_foreign_result(self):
         workspace_id = str(uuid.uuid4())
         selected = {'id': workspace_id, 'name': '目标工作区', 'settings': {'irrelevant': 'data'}}
         item = {'id': 'project', 'title': '目标项目', 'workspace_id': workspace_id,
                 'description': '此字段不进入清单', 'status': 'in_progress'}
-        with patch.dict(os.environ, {'MULTICA_CLI_BIN': 'fixture-multica'}), patch.object(
+        with patch.dict(os.environ, {'MULTICA_CLI_PATH': 'fixture-multica'}), patch.object(
                 project, 'run_json', side_effect=[selected, [item], [{**item, 'workspace_id': 'other'}]]) as call:
             workspace, query = project.native_workspace('isolated', None)
             result = project.catalog(workspace, query, 'in_progress')
@@ -241,14 +242,15 @@ class Project(unittest.TestCase):
                 project.catalog(workspace, query)
 
     def test_bound_config_cannot_send_task_credentials_to_another_server(self):
-        env = dict(zip(project.TASK_FIELDS, ['mat_task', 'run', 'agent', 'workspace', 'http://localhost:8080']))
+        env = dict(MULTICA_TASK_ID='run', MULTICA_AGENT_ID='agent',
+                   MULTICA_WORKSPACE_ID='workspace', MULTICA_SERVER_URL='http://localhost:8080')
         with patch.dict(os.environ, env), patch.object(project.subprocess, 'run') as run:
             with self.assertRaisesRegex(project.ContextError, '不能切换'):
                 project.cli({**self.config, 'server_url':'https://other.invalid'}, 'workspace', 'get')
             run.assert_not_called()
 
     def test_native_scope_never_falls_back_after_workspace_mismatch_or_in_task(self):
-        with patch.dict(os.environ, {'MULTICA_CLI_BIN': 'fixture-multica'}), patch.object(
+        with patch.dict(os.environ, {'MULTICA_CLI_PATH': 'fixture-multica'}), patch.object(
                 project, 'run_json', return_value={'id': 'another-workspace'}) as run:
             with self.assertRaises(project.ContextError):
                 project.native_workspace('isolated', 'target-workspace')
@@ -398,10 +400,13 @@ class Project(unittest.TestCase):
             config, ctx = project.explicit_project('isolated', 'workspace', 'project')
         self.assertTrue(config['_explicit'])
         self.assertEqual(ctx['source'], 'explicit-platform-project')
-        env = dict(zip(project.TASK_FIELDS, ['mat_task', 'run', 'agent', 'workspace', 'http://localhost:8080']))
-        with patch.dict(os.environ, env), patch.object(project, 'run_json', return_value={'id': 'workspace'}) as call:
+        env = dict(MULTICA_TASK_ID='run', MULTICA_AGENT_ID='agent',
+                   MULTICA_WORKSPACE_ID='workspace', MULTICA_SERVER_URL='http://localhost:8080')
+        with patch.dict(os.environ, env, MULTICA_CLI_PATH='fixture-multica'), patch.object(
+                project, 'run_json', return_value={'id': 'workspace'}) as call:
             workspace, query = project.native_workspace(None, 'workspace')
             query('project', 'get', 'project')
+            call.assert_called_once()
             self.assertNotIn('--profile', call.call_args.args[0])
             self.assertEqual(workspace['id'], 'workspace')
 

@@ -93,15 +93,16 @@ def current_task():
         data = json.loads(path.read_text())
         require(data.get('active') is True, '任务上下文已失效')
         env = data['env']
-    require(env.get('MULTICA_TASK_ID') and env.get('MULTICA_TOKEN', '').startswith('mat_'),
-            '缺少本轮任务身份，禁止回退到个人登录')
+    # 这里只跟踪执行租约。凭据由下面的官方 CLI 请求核实。
+    require(isinstance(env.get('MULTICA_TASK_ID'), str) and env['MULTICA_TASK_ID'].strip(),
+            '任务身份缺少本轮 Run，无法绑定项目写入')
     return env['MULTICA_TASK_ID']
 
 
 def query(*args, watch=None):
+    # 本脚本在可写的项目目录下执行；命令来源不能由该目录的 PATH 决定。
     cli = os.environ.get('MULTICA_CLI_PATH', '')
-    require(os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK),
-            '缺少任务注入的 Multica CLI，禁止回退到 PATH')
+    require(os.path.isabs(cli), '项目写入只接受执行机指定的绝对路径，禁止回退到 PATH')
     try:
         return json.loads(output(cli, *args, '--output', 'json', watch=watch))
     except (ValueError, OSError, subprocess.SubprocessError):
@@ -276,10 +277,9 @@ def main():
 def child_environment(values, task):
     clean = {k: v for k, v in os.environ.items() if not k.startswith('FEIPI_')}
     require(current_task() == task, '任务已切换')
+    # 任意项目子进程只继承本轮执行编号。移除可能残留在复用进程中的明文凭据。
     if clean.get('MULTICA_TASK_ENV_FILE'):
-        for name in ('MULTICA_TOKEN', 'MULTICA_TASK_CONFIG_ROOT', 'MULTICA_TASK_SLOT',
-                     'MULTICA_AUTOPILOT_RUN_ID', 'MULTICA_AUTOPILOT_ID'):
-            clean.pop(name, None)
+        clean.pop('MULTICA_TOKEN', None)
     clean['MULTICA_TASK_ID'] = task
     return {**clean, **values}
 

@@ -48,10 +48,10 @@ def add_commands(actions):
 
 class Reader:
     def __init__(self):
-        self.cli = os.environ.get('MULTICA_CLI_PATH')
-        require(self.cli and os.environ.get('MULTICA_WORKSPACE_ID'), '缺少任务 CLI 或工作区')
-        self.workspace = os.environ['MULTICA_WORKSPACE_ID']
-        require(self('workspace', 'get')['id'] == self.workspace, '当前工作区不符')
+        self.cli = os.environ.get('MULTICA_CLI_PATH') or 'multica'
+        # scope() 用目标项目和实际流程的响应确认归属，无需预先查询 workspace。
+        self.workspace = os.environ.get('MULTICA_WORKSPACE_ID')
+        require(self.workspace, '缺少项目归属工作区')
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')

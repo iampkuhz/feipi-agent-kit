@@ -1,5 +1,6 @@
 """原卡外部等待。先登记脱敏意图，身份和阶段变化时停止写入。"""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
@@ -11,6 +12,8 @@ import sys
 from uuid import UUID, uuid4
 
 from delivery import client, CommandError
+from project import task_identity
+import archive
 import wait_legacy
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
@@ -24,18 +27,9 @@ def require(ok, message):
 
 
 def identity():
-    env = os.environ
-    if env.get('MULTICA_TASK_ENV_FILE'):
-        path = Path(env['MULTICA_TASK_ENV_FILE'])
-        require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
-                and not path.stat().st_mode & 0o077, '任务上下文权限异常')
-        data = json.loads(path.read_text())
-        require(data.get('active') is True, '任务已失效')
-        env = data['env']
-    task = env.get('MULTICA_TASK_ID')
-    require(task and os.environ.get('MULTICA_CLI_PATH') and env.get('MULTICA_TOKEN', '').startswith('mat_'),
-            '仅允许使用本轮注入的任务 CLI')
-    return os.environ['MULTICA_WORKSPACE_ID'], os.environ['MULTICA_AGENT_ID'], task
+    task = task_identity()
+    require(task, '仅允许使用本轮注入的任务 CLI')
+    return task
 
 
 def active_run(uid, ws, owner, run):
@@ -127,7 +121,12 @@ def fingerprint(value):
 
 def wait_digest(digest, wait):
     fields = ('stage', 'source', 'registered', 'run', 'at', 'anchor', 'revision', 'reason')
-    return fingerprint([digest, *(wait[k] for k in fields), wait.get('thread')])
+    payload = [digest, *(wait[k] for k in fields), wait.get('thread')]
+    if 'until' in wait:
+        payload.append(wait['until'])
+    if 'reply_to' in wait:
+        payload.append({'reply_to': wait['reply_to']})
+    return fingerprint(payload)
 
 
 def read_wait(snapshot, observed_path=None):
@@ -217,7 +216,20 @@ def instant(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00'))
 
 
-def evidence(uid, wait, run, args, transition=None):
+def timer_instruction(run):
+    return ('Kit wait ' + run + '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。')
+
+
+def timer_owner(rule, uid, wait, run):
+    return (rule['issue_id'] == uid and rule['workspace_id'] == run['workspace_id']
+            and rule['created_by_agent'] is True and rule['source_agent_id'] == rule['agent_id'] == wait['owner']
+            and rule['source_task_id'] == wait['run'] and rule['revision'] == 1
+            and rule['instruction'] == timer_instruction(wait['run'])
+            and rule['mode'] == 'once' and rule['kind'] == 'at'
+            and not any(rule.get(k) for k in ('disabled_at', 'last_error', 'paused_reason', 'parent_comment_id')))
+
+
+def evidence(uid, wait, run, args, transition=None, *, refresh=False):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
     comment = run.get('trigger_comment_id')
@@ -255,31 +267,67 @@ def evidence(uid, wait, run, args, transition=None):
                 and (not rule.get('expires_at') or now < instant(rule['expires_at'])),
                 '唤醒未到期、已失效或不属于本次等待')
         expires = rule.get('expires_at')
-        return proof(rule, [rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]), expires
+        facts = [rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]
+        if 'legacy' not in wait:
+            events = client('issue', 'wakeup', 'runs', uid, rule['id'])
+            require(timer_owner(rule, uid, wait, run) and not rule.get('next_fire_at') and rule['fire_count'] == 1
+                    and len(events) == 1 and events[0]['id'] == rule['last_task_id']
+                    and events[0]['triggers'] == ['time.due']
+                    and instant(wait['at']) <= instant(events[0]['created_at']) <= now,
+                    '须核实唯一的原生 time.due 及原席定时规则')
+            if wait['source'].startswith('actions:'):
+                require(wait.get('until') and now < instant(wait['until']), '封存核查已超时，只诊断')
+                if refresh:
+                    args.receipt = archive.verify(wait['source'], args, now)
+                facts.append(args.receipt)
+                expires = min(filter(None, [expires, wait['until'], args.receipt['expires_at']]), key=instant)
+                check_expiry(expires)
+        return proof(rule, facts), expires
 
+    row, facts = reply_evidence(uid, wait, run, args.reply)
+    return proof(row, facts), None
+
+
+def reply_evidence(uid, wait, run, reply):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
-    root = thread_root(replies, uid, wait['source'], wait['owner'])
+    thread = thread_proof(replies, uid, wait)
     if 'legacy' in wait:
         require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
                     and r['created_at'] == wait['posted'] and r.get('updated_at') == wait['post_updated']
                     for r in replies), '旧原帖与时间线不符')
-    require(root == wait['thread'], '等待评论已更改')
-    answers = [r for r in replies if r['id'] == args.reply and r['issue_id'] == uid
+    require(thread == wait['thread'], '等待评论或原触发评论已更改')
+    answers = [r for r in replies if r['id'] == reply and r['issue_id'] == uid
                and r.get('parent_id') == wait['source'] and r['author_type'] == 'member'
                and not r.get('deleted_at') and instant(r['created_at']) > instant(wait['registered'])]
     require(len(answers) == 1, '未找到原线程有效成员答复')
     row = answers[0]
+    if wait.get('reply_to') and wait.get('consumed', run['id']) == run['id']:
+        require(run.get('kind') == 'comment' and run.get('trigger_comment_id') == reply
+                and not run.get('coalesced_comment_ids')
+                and run.get('trigger_comment_revision', row['revision']) == row['revision'],
+                '须由等待帖的同版直接答复触发')
     facts = [row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]
     if 'legacy' in wait:
         facts.append(row.get('updated_at'))
-    return proof(row, facts), None
+    return row, facts
 
 
-def thread_root(rows, uid, source, owner):
-    roots = [r for r in rows if r['id'] == source and r['issue_id'] == uid and not r.get('parent_id')
-             and r['author_type'] == 'agent' and r['author_id'] == owner and not r.get('deleted_at')]
-    require(len(roots) == 1, '须使用原卡本席的等待评论')
-    return fingerprint([roots[0]['revision'], roots[0]['content']])
+def thread_proof(rows, uid, wait):
+    parent = wait.get('reply_to')
+    posts = [r for r in rows if r['id'] == wait['source'] and r['issue_id'] == uid
+             and r.get('parent_id') == parent and r['author_type'] == 'agent'
+             and r['author_id'] == wait['owner'] and not r.get('deleted_at')]
+    require(len(posts) == 1, '须使用原卡本席的等待评论')
+    post = posts[0]
+    facts = [post['revision'], post['content']]
+    if parent:
+        triggers = [r for r in rows if r['id'] == parent and r['issue_id'] == uid and not r.get('deleted_at')]
+        require(len(triggers) == 1 and post.get('source_task_id') == wait['run'] and post['revision'] == 1,
+                '须由登记运行直接回复原触发评论')
+        original = triggers[0]
+        facts.extend([parent, original['author_type'], original['author_id'], original['revision'],
+                      original['content'], original.get('parent_id'), original.get('source_task_id')])
+    return fingerprint(facts)
 
 
 def check_expiry(expires):
@@ -314,7 +362,7 @@ def move(uid, snapshot, dest, wait, args):
         snapshot = save(uid, snapshot, sending, wait, args)
         check_path(uid, wait, False)
         checked(uid, snapshot, wait)
-        proof, expires = evidence(uid, wait, snapshot[3], args)
+        proof, expires = evidence(uid, wait, snapshot[3], args, refresh=True)
         require(proof == wait['proof'], '消费后证据已变化')
     else:
         require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
@@ -345,10 +393,13 @@ def confirmed_result(args, snapshot, wait, read_only):
     history = check_path(uid, wait, True)
     event = history[-1]
     latest = checked(uid, snapshot, wait, 0, history)
-    proof, expires = evidence(uid, wait, latest[3], args, event)
+    proof, expires = evidence(uid, wait, latest[3], args, event, refresh=True)
     require(proof == wait['proof'], '换列后来源或凭证已变化，只查原卡')
     confirm_card(latest, expires)
-    return dict(status=card['status'], transition=event['id'], revision=card['revision'], read_only=read_only)
+    result = dict(status=card['status'], transition=event['id'], revision=card['revision'], read_only=read_only)
+    if wait['source'].startswith('actions:') and 'until' in wait:
+        result['archive'] = args.receipt
+    return result
 
 
 def resume(args, before, wait):
@@ -364,7 +415,7 @@ def resume(args, before, wait):
         return confirmed_result(args, before, wait, True)
     require(stage == 'blocked', '原阶段已变化')
     check_path(uid, wait, False)
-    proof, _ = evidence(uid, wait, run, args)
+    proof, _ = evidence(uid, wait, run, args, refresh=True)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
@@ -381,7 +432,8 @@ def resume(args, before, wait):
     return confirmed_result(args, after, sending, False)
 
 
-def handle(args):
+@contextmanager
+def task_lock():
     # 同一 Run 的多个进程共用注入的任务目录。崩溃退出自动释放，不创建锁文件。
     directory = Path(os.environ.get('MULTICA_TASK_ENV_FILE') or __file__).resolve().parent
     lock = os.open(directory, os.O_RDONLY)
@@ -389,10 +441,15 @@ def handle(args):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise CommandError('已有等待操作在执行，禁止并发写入') from exc
-        return handle_locked(args)
+            raise CommandError('已有交接操作在执行，禁止并发写入') from exc
+        yield
     finally:
         os.close(lock)
+
+
+def handle(args):
+    with task_lock():
+        return handle_locked(args)
 
 
 def handle_locked(args):
@@ -411,9 +468,18 @@ def handle_locked(args):
         intent = dict(registered=datetime.now(timezone.utc).isoformat(), stage=stage, owner=run['agent_id'],
                       run=run['id'], source=args.source, reason=args.reason, revision=card['revision'],
                       anchor=history[-1]['id'], at=args.at.isoformat() if args.at else None)
+        if run.get('trigger_comment_id') or run.get('kind') == 'comment':
+            require(run.get('kind') == 'comment' and run.get('trigger_comment_id') and not run.get('coalesced_comment_ids'),
+                    '须核实唯一的原触发评论')
+            intent['reply_to'] = run['trigger_comment_id']
+        if args.source.startswith('actions:'):
+            archive.source(args.source)
+            require(args.at and args.until and args.until.tzinfo and args.until > args.at,
+                    '封存须提供一次核查时间和更晚的失效时间')
+            intent['until'] = args.until.isoformat()
         if not args.at:
             thread = client('issue', 'comment', 'list', uid, '--thread', args.source, '--full')
-            intent['thread'] = thread_root(thread, uid, args.source, run['agent_id'])
+            intent['thread'] = thread_proof(thread, uid, intent)
         intent['digest'] = wait_digest(digest, intent)
         require(not prior or (prior['run'] != run['id'] and prior.get('anchor') != intent['anchor']),
                 '本次运行或原阶段已登记等待，先核对原记录')
@@ -421,18 +487,20 @@ def handle_locked(args):
         after, _ = move(uid, fresh, 'blocked', intent, args)
         check_path(uid, intent, False)
         if args.at:
-            marker = 'Kit wait ' + run['id']
             require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
+            confirm_card(after, intent['at'])
             policy = POLICY['external']
             try:
                 client('issue', 'wakeup', 'create', uid, '--kind', policy['kind'], '--at', intent['at'],
                        '--mode', policy['mode'], '--agent-id', run['agent_id'], '--instruction',
-                       marker + '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。')
+                       timer_instruction(run['id']))
             except (ValueError, OSError, subprocess.SubprocessError):
                 pass
-            matches = [w for w in wakeups(uid) if marker in (w.get('instruction') or '')]
-            require(len(matches) == 1 and matches[0]['agent_id'] == run['agent_id']
-                    and matches[0]['enabled'], '唤醒登记结果未知，请查原操作，保留等待记录')
+            matches = [w for w in wakeups(uid) if w.get('enabled') is not False]
+            require(len(matches) == 1 and timer_owner(matches[0], uid, intent, run)
+                    and matches[0]['enabled'] and matches[0]['fire_count'] == 0
+                    and instant(matches[0]['next_fire_at']) == args.at,
+                    '唤醒登记结果未知，请查原操作，保留等待记录')
         confirm_card(after)
         return dict(status=after[0]['status'], resume=stage, via='at' if args.at else POLICY['reply'])
     return resume(args, before, read_wait(before))
@@ -444,11 +512,17 @@ def main():
     parser.add_argument('issue')
     parser.add_argument('--source', help='答复用原卡等待评论 UUID，定时用可复查资源标识')
     parser.add_argument('--reason', help='脱敏缺项')
-    parser.add_argument('--at', type=datetime.fromisoformat)
+    parser.add_argument('--at', type=instant)
+    parser.add_argument('--until', type=instant, help='封存核查失效时间')
+    parser.add_argument('--attempt', type=int, help='实际成功的封存 attempt')
+    parser.add_argument('--artifact-id', type=int, help='该次生成的制品 ID')
+    parser.add_argument('--archive', type=Path, help='下载的原始 ZIP')
     parser.add_argument('--reply', type=lambda s: str(UUID(s)))
     parser.add_argument('--evidence')
     parser.add_argument('--verified', action='store_true', help='当前 Agent 已核实同版真实交付')
     args = parser.parse_args()
+    if args.until and (args.action != 'block' or not (args.source or '').startswith('actions:')):
+        parser.error('--until 只用于登记 actions: 封存')
     if args.action == 'block' and not args.at:
         require(args.source and str(UUID(args.source)) == args.source, '缺少原卡评论 UUID')
     print(json.dumps(handle(args), ensure_ascii=False))

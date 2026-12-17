@@ -1,0 +1,312 @@
+"""真实的独立 Git 仓库与合成数据。"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import local_delivery as local
+
+
+def git(repo, *args):
+    return subprocess.check_output(['git', '-C', repo, *args], stderr=subprocess.PIPE).decode().strip()
+
+
+class LocalDelivery(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        root = self.root / 'project'
+        self.repo = repo = root / 'repo'
+        repo.mkdir(parents=True)
+        (root / 'tmp').mkdir()
+        self.target = target = self.root / 'daily'
+        git(repo, 'init', '-b', 'main')
+        git(repo, 'config', 'user.name', 'Test')
+        git(repo, 'config', 'user.email', 'test@example.invalid')
+        origin = str(self.root / 'source.git')
+        git(repo, 'remote', 'add', 'origin', origin)
+        (repo / 'src').mkdir()
+        (repo / 'src/old').write_text('old')
+        (repo / 'src/run.py').write_text('pass')
+        (repo / '.gitignore').write_text('archive/\n*.tmp\n')
+        self.base = self.commit(repo)
+        git(self.root, 'clone', '--no-local', str(repo), str(target))
+        git(target, 'remote', 'set-url', 'origin', origin)
+        (target / 'archive').mkdir()
+        (target / 'archive/code.py').write_text('private')
+        (target / 'notes').write_text('local')
+        self.files = ['src/run.py', 'src/old', 'src/模块.py']
+        (repo / 'src/run.py').write_text('import 模块')
+        (repo / 'src/old').unlink()
+        (repo / 'src/模块.py').write_text('assert not __import__("os").path.exists("archive")')
+        self.head = self.commit(repo)
+        self.card = dict(id='card', status='in_review', revision=1, workspace_id='w', project_id='p', assignee_id='lead')
+        identity = dict(workspace='w', project='p', daemon='local', origin=local.sha(origin.encode()))
+        (root / 'project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
+        self.config = dict(workspace='w', project='p', source=str(repo), target=str(target),
+                           branch='main', paths=['src'], check=[sys.executable, 'src/run.py'])
+        self.bind()
+
+    def bind(self):
+        path = self.repo.parent / 'local-delivery.json'
+        path.write_text(json.dumps(self.config))
+        path.chmod(0o600)
+
+    def commit(self, repo):
+        git(repo, 'add', '-A', '--', '.')
+        git(repo, 'commit', '-m', 'test')
+        return git(repo, 'rev-parse', 'HEAD')
+
+    def send(self, read=None):
+        return local.deliver(self.repo, self.card, self.base, self.head, self.files, read or (lambda: self.card))
+
+    def blocked(self, match):
+        with self.assertRaisesRegex(ValueError, match):
+            self.send()
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        self.assertFalse(local.receipt(self.repo, self.card).exists())
+
+    def test_actual_checkout_and_result_required(self):
+        with self.assertRaises(ValueError):
+            local.verify(self.repo, self.card)
+        proof = self.send()
+        self.assertEqual(proof, self.send())
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+        self.assertEqual((self.target / 'archive/code.py').read_text(), 'private')
+        self.assertEqual((self.target / 'notes').read_text(), 'local')
+        self.assertFalse((self.target / 'src/old').exists())
+        self.assertEqual((self.target / 'src/模块.py').read_bytes(), (self.repo / 'src/模块.py').read_bytes())
+        published = dict(self.card, revision=2)
+        post = dict(issue_id='card', author_type='agent', author_id='lead', source_task_id='run',
+                    revision=1, content=self.head + ' ' + proof['receipt'])
+        self.assertEqual(local.gate(self.repo, published, 'run', lambda *args: [post]), proof)
+        for card, comment in [(dict(published, revision=3), post), (dict(published, title='changed'), post),
+                              (published, dict(post, content=self.head)), (published, dict(post, source_task_id='old'))]:
+            with self.assertRaises(ValueError):
+                local.gate(self.repo, card, 'run', lambda *args: [comment])
+        with self.assertRaises(ValueError):
+            local.verify(self.repo, dict(self.card, revision=2))
+        (self.target / 'src/run.py').write_text('new local edit')
+        with self.assertRaises(ValueError):
+            local.verify(self.repo, self.card)
+
+    def test_ignored_collision_and_unrelated_dirty_file(self):
+        (self.target / '.git/info/exclude').write_text('模块.py\n')
+        (self.target / 'src/模块.py').write_text('local')
+        self.blocked('占用')
+        self.assertEqual((self.target / 'src/模块.py').read_text(), 'local')
+        (self.target / 'src/模块.py').unlink()
+        (self.target / '.gitignore').write_text('unrelated')
+        self.send()
+        self.assertEqual((self.target / '.gitignore').read_text(), 'unrelated')
+
+    def test_hidden_local_edits_and_link(self):
+        path = self.target / 'src/run.py'
+        path.write_text('local')
+        git(self.target, 'update-index', '--assume-unchanged', 'src/run.py')
+        self.blocked('源码内容')
+        path.unlink()
+        path.symlink_to(self.target / 'notes')
+        self.blocked('符号链接')
+
+    def test_scope_history_and_inventory(self):
+        self.files.pop()
+        self.blocked('清单不一致')
+        self.files.append('src/模块.py')
+        self.config['paths'] = ['src/run.py']
+        self.bind()
+        self.blocked('范围')
+        self.config['paths'] = ['src']
+        self.bind()
+        (self.repo / 'secret').write_text('temporary')
+        self.commit(self.repo)
+        (self.repo / 'secret').unlink()
+        self.head = self.commit(self.repo)
+        self.blocked('中间提交')
+
+    def test_missing_module_and_untracked_code(self):
+        (self.repo / 'src/new.py').write_text('pass')
+        self.blocked('未提交')
+        (self.repo / 'src/new.py').unlink()
+        (self.repo / 'src/模块.py').unlink()
+        self.files.remove('src/模块.py')
+        self.head = self.commit(self.repo)
+        # 用独立基线生成漏交依赖的单提交候选。
+        self.head = git(self.repo, 'commit-tree', 'HEAD^{tree}', '-p', self.base, '-m', 'missing')
+        git(self.repo, 'update-ref', 'HEAD', self.head)
+        (self.repo / 'src/模块.py').write_text('pass')
+        (self.repo / '.git/info/exclude').write_text('模块.py\n')
+        self.blocked('测试失败')
+
+    def test_wrong_binding_or_branch(self):
+        self.config['project'] = 'other'
+        self.bind()
+        self.blocked('项目')
+        self.config['project'] = 'p'
+        self.bind()
+        git(self.target, 'switch', '-c', 'other')
+        self.blocked('分支')
+
+    def test_linked_checkout_and_drift(self):
+        git(self.repo, 'switch', '--detach', self.base)
+        git(self.repo, 'worktree', 'add', str(self.root / 'candidate'), 'main')
+        with self.assertRaisesRegex(ValueError, '测试期间'):
+            self.send(lambda: dict(self.card, revision=2))
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        def change():
+            (self.target / 'src/run.py').write_text('new local edit')
+            return self.card
+        with self.assertRaisesRegex(ValueError, '源码内容'):
+            self.send(change)
+        self.assertEqual((self.target / 'src/run.py').read_text(), 'new local edit')
+
+    def test_multi_commit_fast_forward_and_stale_main(self):
+        (self.repo / 'src/run.py').write_text('import 模块\n')
+        self.head = self.commit(self.repo)
+        self.send()
+        git(self.target, 'switch', '--detach', self.base)
+        with self.assertRaises(ValueError):
+            local.verify(self.repo, self.card)
+
+    def test_task_cli_only_closes_after_delivery_and_comment(self):
+        cli = self.root / 'multica'
+        state = self.root / 'card'
+        state.write_text(json.dumps(dict(self.card, status='in_review', assignee_type='agent',
+                                         description='demo', blocked_count=0)))
+        cli.write_text('''#!/usr/bin/env python3
+from pathlib import Path
+import json, sys
+state = Path(__file__).parent / 'card'
+card = json.loads(state.read_text())
+action = sys.argv[2]
+if action == 'get':
+    result = card
+elif action == 'runs':
+    result = [dict(id='run', agent_id='lead', issue_id='card', status='running')]
+elif action == 'comment':
+    post = state.parent / 'post'
+    result = [dict(issue_id='card', source_task_id='run', author_id='lead',
+                   author_type='agent', revision=1, content=post.read_text())] if post.exists() else []
+elif action == 'status':
+    assert sys.argv[3:6] == ['card', 'done', '--no-start']
+    result = dict(card, status='done', revision=card['revision'] + 1)
+    state.write_text(json.dumps(result))
+print(json.dumps(result))
+''')
+        cli.chmod(0o700)
+        turn = self.root / 'turn'
+        turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='run'))))
+        turn.chmod(0o600)
+        def run(*args):
+            return subprocess.run([sys.executable, '-I', local.__file__, *args], cwd=self.repo,
+                                  env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli),
+                                           MULTICA_TASK_ENV_FILE=str(turn),
+                                           MULTICA_AGENT_ID='lead', MULTICA_WORKSPACE_ID='w',
+                                           FEIPI_PROJECT_REPO=str(self.repo)), capture_output=True, text=True)
+        self.assertNotEqual(run('finish', 'card').returncode, 0)
+        self.assertNotEqual(run('recover', 'card', self.base, self.head, *self.files).returncode, 0)
+        result = run('apply', 'card', self.base, self.head)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotEqual(run('finish', 'card').returncode, 0)
+        self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
+        received = json.loads(result.stdout)
+        state.write_text(json.dumps(dict(json.loads(state.read_text()), revision=2)))
+        (self.root / 'post').write_text(self.head + ' ' + received['receipt'])
+        result = run('finish', 'card')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        after = json.loads(state.read_text())
+        self.assertEqual(after['status'], 'done')
+        self.assertEqual(local.verify(self.repo, after)['head'], self.head)
+
+    def test_reuse_binding_with_new_paths_and_renames(self):
+        self.config.update(patterns=['modules/**/src/**'], exclude=['**/archive/**', '**/records/**'])
+        self.config['check'] = [sys.executable, '-c', '''
+import json, os
+from pathlib import Path
+names = json.loads(Path(os.environ["DELIVERY_FILES"]).read_text())
+assert "src/run.py" in names
+assert not Path("src/records").exists()
+assert all(Path(n).exists() for n in names if n not in ("src/old", "src/run.py"))
+''']
+        self.bind()
+        self.files = None
+        first = self.send()
+        self.assertEqual(first['files'], sorted(['src/old', 'src/run.py', 'src/模块.py']))
+        self.base = self.head
+        self.card.update(id='another')
+        folder = self.repo / 'modules/another/src'
+        folder.mkdir(parents=True)
+        (self.repo / 'src/run.py').rename(folder / 'new name.py')
+        (folder / 'more.py').write_text('pass')
+        self.head = self.commit(self.repo)
+        again = self.send()
+        self.assertEqual(again['binding'], first['binding'])
+        self.assertEqual(again['files'], ['modules/another/src/more.py', 'modules/another/src/new name.py',
+                                          'src/run.py'])
+        self.assertFalse((self.target / 'src/run.py').exists())
+        self.assertTrue((self.target / 'modules/another/src/new name.py').exists())
+
+    def test_protection_precedes_broad_rules_and_test_inputs(self):
+        self.config.update(patterns=['**/*.py'], inputs=['src'], exclude=['**/records/**', '**/archive/**'])
+        self.bind()
+        self.assertFalse(local.allowed(self.config, 'src/records/copy.py', inputs=True))
+        self.assertFalse(local.allowed(self.config, 'Archive/copy.py'))
+        self.assertTrue(local.allowed(self.config, 'code.py'))
+        self.assertFalse(local.allowed(self.config, 'other/code.txt'))
+        self.assertFalse(local.allowed(dict(patterns=['*.py']), 'other/code.py'))
+        self.files = None
+        path = self.repo / 'src/Records'
+        path.mkdir()
+        (path / 'copy.py').write_text('never transfer')
+        self.head = self.commit(self.repo)
+        self.blocked('保护规则')
+        self.assertFalse((self.target / 'src/Records').exists())
+
+    def test_uncommitted_new_module_under_pattern(self):
+        self.config.update(patterns=['**/lib/**'])
+        self.bind()
+        path = self.repo / 'next/lib'
+        path.mkdir(parents=True)
+        (path / 'missed').write_text('pass')
+        self.files = None
+        self.blocked('未提交')
+
+    def test_project_sync_pins_range_and_has_no_issue_operations(self):
+        (self.repo / 'src/run.py').write_text('import 模块\n')
+        self.head = self.commit(self.repo)
+        cli = self.root / 'multica'
+        cli.write_text('''#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1] == 'project'
+item = dict(id='p', workspace_id='w')
+if sys.argv[2] == 'resource':
+    item = [dict(item, id='resource', project_id='p', resource_type='local_directory',
+                 resource_ref=dict(local_path=os.environ.get('WRONG', os.getcwd()),
+                                   daemon_id=os.environ.get('DEVICE', 'local'),
+                                   execution_mode=os.environ.get('MODE', 'in_place')))]
+print(json.dumps(item))
+''')
+        cli.chmod(0o700)
+        def invoke(action, **env):
+            return subprocess.run([sys.executable, '-I', local.__file__, action, self.base, self.head],
+                                  cwd=self.repo, env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli), **env),
+                                  capture_output=True, text=True)
+        plan = json.loads(invoke('plan').stdout)
+        self.assertEqual(plan['paths'], sorted(self.files))
+        self.assertNotEqual(invoke('sync', MULTICA_TASK_ID='run').returncode, 0)
+        self.assertNotEqual(invoke('sync', WRONG=str(self.root)).returncode, 0)
+        self.assertNotEqual(invoke('sync', DEVICE='other').returncode, 0)
+        self.assertNotEqual(invoke('sync', MODE='worktree').returncode, 0)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        result = invoke('sync')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        proof = json.loads(result.stdout)
+        self.assertEqual(proof['stage'], 'sync')
+        self.assertEqual(json.loads(invoke('sync').stdout), proof)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+        self.assertFalse(local.receipt(self.repo, self.card).exists())

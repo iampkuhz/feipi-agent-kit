@@ -25,6 +25,7 @@ class Wait(unittest.TestCase):
         self.writes, self.faults = [], {}
         self.general = False
         self.trigger = {}
+        self.triggers = ["time.due"]
         self.reply = dict(id='reply', issue_id='issue', author_type='member', author_id='member',
                           parent_id='thread', content='证据可取回', revision=1)
         self.root = dict(id='thread', issue_id='issue', author_type='agent', author_id='owner',
@@ -78,10 +79,15 @@ class Wait(unittest.TestCase):
             return
         if args[:3] == ('issue', 'wakeup', 'list'):
             return deepcopy(self.rules)
+        if args[:3] == ('issue', 'wakeup', 'runs'):
+            self.assertEqual(args[3:], ('issue', 'wake'))
+            return [dict(id='second', triggers=self.triggers, created_at=self.fired)]
         if args[:3] == ('issue', 'wakeup', 'create'):
             self.rules.append(dict(id='wake', instruction=args[-1], agent_id='owner', enabled=True,
                                    issue_id='issue', source_task_id=self.run, mode='once', kind='at',
-                                   last_task_id='second', revision=1))
+                                   last_task_id='second', revision=1, source_agent_id='owner',
+                                   workspace_id='ws', created_by_agent=True, fire_count=0,
+                                   next_fire_at=args[args.index('--at') + 1]))
             raise TimeoutError()
         if args[:3] == ('issue', 'comment', 'list'):
             return deepcopy([self.root, self.reply])
@@ -106,8 +112,9 @@ class Wait(unittest.TestCase):
         self.args.action, self.run = 'resume', 'second'
         self.writes.clear()
         if timer:
+            self.fired = self.args.at.isoformat()
             self.assertEqual(len(self.rules), 1)
-            self.rules[0]['enabled'] = False
+            self.rules[0].update(enabled=False, fire_count=1, next_fire_at=None)
         else:
             self.reply['created_at'] = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
             self.revision += 1
@@ -425,8 +432,8 @@ class Wait(unittest.TestCase):
     def run_change(self, phase, mutate):
         evidence = wait.evidence
 
-        def change(*args):
-            result = evidence(*args)
+        def change(*args, **kwargs):
+            result = evidence(*args, **kwargs)
             if self.writes[-1:] == [phase]:
                 mutate()
             return result
@@ -555,6 +562,14 @@ class Wait(unittest.TestCase):
         self.reject()
         self.blockers = 0
         self.recovered()
+
+    def test_timer_wrong_event(self):
+        self.start(timer=True)
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at + timedelta(minutes=1)
+            for value in (['manual'], ['wakeup.timeout'], ['time.due', 'manual'], []):
+                self.triggers = value
+                self.reject()
 
     def test_timer(self):
         self.start(timer=True)
