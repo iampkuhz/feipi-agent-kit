@@ -259,3 +259,37 @@ exec "{shutil.which('git')}" "$@"
         self.deliver('A', self.base, False)
         self.assertEqual(receipt.read_bytes(), original)
         self.unchanged(self.head())
+
+    def test_local_interruption_before_receipt(self):
+        # 在真实快进后让 Git 报错，模拟目标已推进但交付脚本未能落最终回执。
+        snapshot = self.home / 'snapshot'
+        shutil.copytree(self.target, snapshot)
+        self.step('A', change('a', '甲'))
+        wrapper = self.home / 'git'
+        trace = self.home / 'sends'
+        wrapper.write_text(f"""#!/bin/sh
+if [ "$3" = fetch ] || [ "$3" = merge ]; then
+    echo "$3" >> "{trace}"
+    "{shutil.which('git')}" "$@" || exit 1
+    if [ "$3" = merge ]; then exit 1; fi
+    exit 0
+fi
+exec "{shutil.which('git')}" "$@"
+""")
+        wrapper.chmod(0o700)
+        env = dict(PATH=str(self.home) + os.pathsep + os.environ['PATH'])
+        self.deliver('A', self.base, False, **env)
+        self.assertEqual(self.head(self.target), self.head())
+        saved = self.repo.with_name('delivery-A.json')
+        self.assertFalse(saved.exists())
+        confirmed = self.home / 'confirmed'
+        self.target.rename(confirmed)
+        snapshot.rename(self.target)
+        self.deliver('A', self.base, False, RUN='retry', MULTICA_TASK_ID='retry', **env)
+        self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
+        self.unchanged(self.head())
+        self.target.rename(snapshot)
+        confirmed.rename(self.target)
+        self.deliver('A', self.base, RUN='recover', MULTICA_TASK_ID='recover', **env)
+        self.assertEqual(json.loads(saved.read_text())['head'], self.head())
+        self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])

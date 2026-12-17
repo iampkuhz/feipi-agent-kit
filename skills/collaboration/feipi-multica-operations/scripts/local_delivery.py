@@ -278,7 +278,9 @@ def receipt(repo, card):
 
 def verify(repo, card, *, posted=False):
     config = binding(repo)
-    proof = private(receipt(repo, card))
+    saved = receipt(repo, card)
+    require(not os.path.lexists(saved.with_suffix('.pending')), '已有待核交付，请先用原卡回查目标')
+    proof = private(saved)
     # 原生结果评论及其后的换列各推进一次修订。只有 gate 会消费评论这一步。
     if proof.get('stage') == 'in_review' and card.get('status') == 'done':
         card = dict(card, status='in_review', revision=card['revision'] - 2)
@@ -294,6 +296,21 @@ def verify(repo, card, *, posted=False):
     manifest(target, config, proof['base'], proof['head'], proof['files'])
     compare(target, proof['head'], proof['files'])
     return proof
+
+
+def persist_intent(pending, proof):
+    # 与最终回执同目录。独占创建，进程中断留下的残缺记录也须先核实。
+    with pending.open('x') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump(proof, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    directory = os.open(pending.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+    require(private(pending) == proof, '交付待核记录读回不符')
 
 
 def deliver(repo, card, base, head, files, recheck):
@@ -314,18 +331,31 @@ def deliver(repo, card, base, head, files, recheck):
                     and (old['head'] == current or
                          (old['head'] != head and value(repo, 'merge-base', old['head'], current) == old['head'])),
                     '目标与已有交付回执不符，保留现场，禁止重新交付')
-        if current == head and old and old['revision'] == card['revision']:
+        pending = saved.with_suffix('.pending')
+        recovering = os.path.lexists(pending)
+        if recovering:
+            # 请求结果未知时只有回查路径，不重跑测试或传输，也不替换未确认的范围。
+            prior = private(pending)
+            require(current == head and prior == dict(proof, test=prior['test'], receipt=prior['receipt'])
+                    and re.fullmatch('[a-f0-9]{64}', prior['test'])
+                    and re.fullmatch('[a-f0-9]{24}', prior['receipt']),
+                    '上次本地交付未确认，核对原卡、绑定与目标，禁止重发')
+            proof = prior
+        elif current == head and old and old['revision'] == card['revision']:
             previous = verify(repo, card)
             require(previous == dict(proof, test=previous['test'], receipt=previous['receipt']),
                     '已有回执的交付范围不同')
             return previous
-        proof['receipt'] = secrets.token_hex(12)
-        proof['test'] = test_commit(repo, config, head, files)
+        else:
+            proof['receipt'] = secrets.token_hex(12)
+            proof['test'] = test_commit(repo, config, head, files)
         require(recheck() == card and binding(repo) == config
                 and inspect(repo, config, base, head, files) == (current, files), '测试期间工单、绑定或目标已变化')
+        check_history(repo, card, base, head)
+        if not recovering:
+            persist_intent(pending, proof)
         if current != head:
             # fetch 即可把对象带到目标，取回前和快进前分别重核。
-            check_history(repo, card, base, head)
             git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
             require(recheck() == card and binding(repo) == config
                     and inspect(repo, config, base, head, files) == (current, files), '取回期间原卡或目标已变化')
@@ -333,9 +363,9 @@ def deliver(repo, card, base, head, files, recheck):
             git(target, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-edit', head)
         require(binding(repo) == config and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
         compare(target, head, files)
-        with tempfile.NamedTemporaryFile('w', dir=repo.parent, delete=False) as out:
-            json.dump(proof, out)
-        os.replace(out.name, receipt(repo, card))
+        require(private(pending) == proof and (private(saved) if os.path.lexists(saved) else None) == old,
+                '本地交付记录发生变化，保留现场')
+        os.replace(pending, saved)
         return verify(repo, card)
     finally:
         os.close(lock)
