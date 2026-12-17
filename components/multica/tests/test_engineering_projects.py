@@ -9,12 +9,30 @@ import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.config import agent_configs, workflow_config
 from lib.projects import projects
+
+
+class Client:
+    def __init__(self, fixture):
+        self.fixture = fixture
+        self.workspace = fixture.workspace
+        self.server = fixture.server
+        self.config_path = fixture.config_path
+        self.profile = 'default'
+        self.connections = [SimpleNamespace(profile='default', daemon_id='d', runtime_ids={'local'})]
+
+    def use_connection(self, connection):
+        self.profile = connection.profile
+
+    def __call__(self, *cmd):
+        if self.profile != 'default':
+            return self.fixture.read(self.profile, *cmd)
+        return self.fixture.read(*cmd)
 
 
 class EngineeringProjects(unittest.TestCase):
@@ -29,8 +47,7 @@ class EngineeringProjects(unittest.TestCase):
         self.spec = workflow_config(self.roles)
         self.seats = {}
         self.calls = Counter()
-        self.client = Mock(workspace=self.workspace, server=self.server, config_path=self.config_path,
-                           connections=[], side_effect=self.read)
+        self.client = Client(self)
         self.project = dict(id='p', workspace_id='ws', title='示例', workflow_id='f')
         self.flow = dict(deepcopy(self.spec), id='f', workspace_id='ws', is_default=False)
         self.runtime = dict(id='local', workspace_id='ws', status='online', provider='codex',
@@ -44,7 +61,7 @@ class EngineeringProjects(unittest.TestCase):
             ('project', 'list'): [self.project], ('workflow', 'list'): [self.flow],
             ('issue-status', 'list'): [dict(name='Delivery', key='started_2', category='started')],
             ('runtime', 'list'): [self.runtime, self.other],
-            ('daemon', 'status'): dict(status='running', daemon_id='d', cli_version='1',
+            ('daemon', 'status'): dict(status='running', daemon_id='d', cli_version='1', server_url=self.server,
                                         workspaces=[dict(id='ws', runtimes=['local'])]),
             ('project', 'resource', 'list', 'p'): [], ('skill', 'list'): [self.skill],
             ('skill', 'get', 's'): self.receipt,
@@ -153,8 +170,50 @@ class EngineeringProjects(unittest.TestCase):
         self.commands[cmd] = [repo, dict(repo, id='other')]
         self.check(0, '一致')
 
+    def second_profile(self):
+        self.client.connections.append(SimpleNamespace(profile='team', daemon_id='second',
+                                                       runtime_ids={'other'}))
+        status = dict(self.commands['daemon', 'status'], daemon_id='second',
+                      workspaces=[dict(id='ws', runtimes=['other'])])
+        self.commands['team', 'daemon', 'status'] = status
+        return status
+
+    def test_selected_profile_replaced(self):
+        status = self.commands['daemon', 'status']
+        self.check(0, '一致')
+        with patch.dict(status, server_url='https://other.test'):
+            self.check(1, '无法核实')
+        with patch.dict(status, server_url=self.server + '/'):
+            self.check(0, '一致')
+        status['workspaces'][0]['runtimes'].clear()
+        self.check(1, '设备')
+        status['daemon_id'] = 'replacement'
+        self.check(1, '设备')
+        self.route('other')
+        self.check(0, '一致')
+        with patch.dict(self.other, daemon_id='replacement'):
+            self.check(1, '设备')
+        self.route('local')
+        self.second_profile()
+        for seat in self.seats.values():
+            seat['runtime_id'] = 'other'
+        self.check(0, '一致')
+        self.assertEqual(self.client.profile, 'default')
+
+    def test_secondary_profile_replaced(self):
+        second = self.second_profile()
+        self.seats['feitato-analyst']['runtime_id'] = 'other'
+        with patch.dict(second, server_url='https://other.test'):
+            self.check(1, '设备')
+        second['daemon_id'] = 'replacement'
+        self.check(1, '设备')
+        self.seats['feitato-analyst']['runtime_id'] = 'local'
+        self.check(0, '一致')
+        self.route('other')
+        self.check(1, '设备')
+
     def test_second_local_connection(self):
-        self.client.connections.append(SimpleNamespace(daemon_id='second', runtime_ids={'other'}, cli_version='1'))
+        self.second_profile()
         self.seats['feitato-analyst']['runtime_id'] = 'other'
         self.check(0, '一致')
         self.other['daemon_id'] = 'wrong'

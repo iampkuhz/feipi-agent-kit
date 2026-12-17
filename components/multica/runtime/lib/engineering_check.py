@@ -1,5 +1,5 @@
 """按项目核对工程四席，不调用发布、切换执行机或建状态的入口。"""
-from copy import deepcopy
+from copy import copy, deepcopy
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
@@ -55,6 +55,37 @@ def project_devices(client, project):
     return devices
 
 
+def local_devices(client):
+    # 发现阶段只保留设备身份。失效的本机设备不能落入独立远端设备的分支。
+    devices = {c.daemon_id: (set(), None) for c in client.connections if c.daemon_id}
+    fresh = {}
+    for position, connection in enumerate(client.connections):
+        source = copy(client)
+        source.use_connection(connection)
+        try:
+            daemon = source('daemon', 'status')
+            require(daemon['status'] == 'running' and daemon['server_url'].rstrip('/') == client.server,
+                    '本机 daemon 状态或服务地址已变化')
+            device = daemon['daemon_id']
+            require(nonempty(device), '无法核实本机 daemon')
+            if device != connection.daemon_id:
+                devices.setdefault(device, (set(), None))
+                continue
+            ws = select(daemon['workspaces'], client.workspace, ('id',), '本机工作区')
+            ids = ws['runtimes']
+            require(isinstance(ids, list) and all(map(nonempty, ids)) and len(set(ids)) == len(ids),
+                    '执行机清单无效')
+        except READ_ERRORS:
+            # 首个连接同时用于读取 Cloud。其他连接的异常只影响依赖它的席位。
+            if position == 0:
+                raise
+            continue
+        receipt = set(ids), daemon.get('cli_version')
+        require(device not in fresh or fresh[device] == receipt, '同一设备的回执冲突')
+        fresh[device] = receipt
+    return devices | fresh
+
+
 def runtime_problem(agent, runtimes, devices, tag, required_devices):
     rid = agent.get('runtime_id')
     if agent.get('runtime_bound') is not True or not nonempty(rid):
@@ -95,13 +126,7 @@ class EngineeringCheck:
 
     @cached_property
     def inventory(self):
-        daemon = self.client('daemon', 'status')
-        require(daemon.get('status') == 'running' and nonempty(daemon.get('daemon_id')), '无法核实本机 daemon')
-        ws = select(daemon['workspaces'], self.client.workspace, ('id',), '本机工作区')
-        require(isinstance(ws['runtimes'], list) and all(map(nonempty, ws['runtimes']))
-                and len(set(ws['runtimes'])) == len(ws['runtimes']), '执行机清单无效')
-        devices = {c.daemon_id: (c.runtime_ids, c.cli_version) for c in self.client.connections if c.daemon_id}
-        devices[daemon['daemon_id']] = set(ws['runtimes']), daemon.get('cli_version')
+        devices = local_devices(self.client)
         runtimes = index(self.client, self.client('runtime', 'list'))
         catalog = index(self.client, self.client('skill', 'list'))
         return devices, runtimes, catalog
