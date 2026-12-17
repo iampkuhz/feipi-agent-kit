@@ -25,20 +25,52 @@ KEY_LINE = re.compile(r'^Multica 项目键：`([a-z0-9_-]+)`\s*$', re.MULTILINE)
 
 
 def in_task():
-    return any(os.environ.get(k) for k in TASK_FIELDS[:-1] + ('MULTICA_TASK_CONFIG_ROOT', 'MULTICA_DAEMON_PORT'))
+    return ('MULTICA_TASK_ENV_FILE' in os.environ or
+            any(os.environ.get(k) for k in TASK_FIELDS[:-1] + ('MULTICA_TASK_CONFIG_ROOT', 'MULTICA_DAEMON_PORT')))
+
+
+def task_file(path):
+    # 只检查当前描述符的内容。凭据留在任务文件，交由同轮官方 CLI 读取。
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+                raise ContextError('任务文件权限异常。')
+            data = json.load(stream)
+    except (OSError, ValueError) as exc:
+        raise ContextError('无法核验任务文件或权限。') from exc
+    if not isinstance(data, dict) or data.get('active') is not True or not isinstance(data.get('env'), dict):
+        raise ContextError('任务文件失效。')
+    return data['env']
 
 
 def task_identity(profile=None, workspace_id=None, server_url=None):
     if not in_task():
         return
-    missing = [k for k in TASK_FIELDS if not os.environ.get(k)]
+    env = os.environ
+    if 'MULTICA_TASK_ENV_FILE' in env:
+        saved = task_file(env['MULTICA_TASK_ENV_FILE'])
+        if any(k in saved and k in env and saved[k] != env[k] for k in TASK_FIELDS + ('MULTICA_TASK_CONFIG_ROOT',)):
+            raise ContextError('任务文件与注入身份冲突。')
+        env = {**env, **{k: saved.get(k) for k in ('MULTICA_TOKEN', 'MULTICA_TASK_ID')}}
+    missing = [k for k in TASK_FIELDS if not isinstance(env.get(k), str) or not env[k].strip()]
     if missing:
         raise ContextError('任务身份不完整：' + ', '.join(missing) + '；不回退个人身份。')
-    if not os.environ['MULTICA_TOKEN'].startswith('mat_'):
+    if not env['MULTICA_TOKEN'].startswith('mat_') or len(env['MULTICA_TOKEN']) == 4:
         raise ContextError('任务上下文必须使用任务凭据；不回退个人身份。')
-    if (profile or (workspace_id and workspace_id != os.environ['MULTICA_WORKSPACE_ID'])
-            or (server_url and server_url.rstrip('/') != os.environ['MULTICA_SERVER_URL'].rstrip('/'))):
+    if (profile or (workspace_id and workspace_id != env['MULTICA_WORKSPACE_ID'])
+            or (server_url and server_url.rstrip('/') != env['MULTICA_SERVER_URL'].rstrip('/'))):
         raise ContextError('任务上下文不能切换个人 profile、服务或工作区。')
+    if not env.get('MULTICA_CLI_PATH'):
+        raise ContextError('缺少任务 CLI，不回退个人身份。')
+    return env['MULTICA_WORKSPACE_ID'], env['MULTICA_AGENT_ID'], env['MULTICA_TASK_ID']
+
+
+def binary_path():
+    if in_task():
+        return os.environ['MULTICA_CLI_PATH']
+    return os.environ.get('MULTICA_CLI_BIN') or shutil.which('multica')
 
 
 def machine():
@@ -48,9 +80,7 @@ def machine():
     if value.get('schema') != 1 or not isinstance(value.get('projects'), dict):
         raise ContextError('机器绑定缺少 schema=1 或 projects；请使用 Multica 运维入口配置。')
     if in_task():
-        missing = [k for k in TASK_FIELDS if not os.environ.get(k)]
-        if missing:
-            raise ContextError('任务身份不完整：' + ', '.join(missing) + '；不回退个人身份。')
+        task_identity()
         if (os.environ['MULTICA_WORKSPACE_ID'] != value.get('workspace_id') or
                 os.environ['MULTICA_SERVER_URL'].rstrip('/') != value.get('server_url', '').rstrip('/')):
             raise ContextError('任务的服务或工作区与本机项目绑定冲突；先修正绑定。')
@@ -65,7 +95,7 @@ def machine():
 
 def cli(config, *args):
     task_identity(workspace_id=config.get('workspace_id'), server_url=config.get('server_url'))
-    binary = os.environ.get('MULTICA_CLI_BIN') or shutil.which('multica')
+    binary = binary_path()
     if not binary:
         raise ContextError('找不到官方 multica CLI；请安装并加入 PATH，或设置 MULTICA_CLI_BIN。')
     command = [binary]
@@ -180,7 +210,7 @@ def native_workspace(profile, workspace_id):
     task_identity(profile, workspace_id)
     if in_task():
         workspace_id = os.environ['MULTICA_WORKSPACE_ID']
-    binary = os.environ.get('MULTICA_CLI_BIN') or shutil.which('multica')
+    binary = binary_path()
     if not binary:
         raise ContextError('找不到 multica；安装 CLI 并加入 PATH，或设置现有 MULTICA_CLI_BIN。')
     command = [binary] + (['--profile', profile] if profile else [])

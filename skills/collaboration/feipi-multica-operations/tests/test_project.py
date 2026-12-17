@@ -217,7 +217,7 @@ class Project(unittest.TestCase):
             self.assertIn('isolated', run.call_args.args[0])
             self.assertNotIn('multica-task', run.call_args.args[0][0])
         env = dict(zip(project.TASK_FIELDS, ['mat_test', 'run', 'agent', 'workspace', 'http://localhost:8080']))
-        with patch.dict(os.environ, env), patch.object(project.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as run:
+        with patch.dict(os.environ, env, MULTICA_CLI_PATH='fixture-multica'), patch.object(project.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '{}', '')) as run:
             project.cli(self.config, 'workspace', 'get')
             self.assertNotIn('--profile', run.call_args.args[0])
             self.assertIsNone(run.call_args.kwargs['env'])  # 完整继承任务环境。
@@ -399,7 +399,8 @@ class Project(unittest.TestCase):
         self.assertTrue(config['_explicit'])
         self.assertEqual(ctx['source'], 'explicit-platform-project')
         env = dict(zip(project.TASK_FIELDS, ['mat_task', 'run', 'agent', 'workspace', 'http://localhost:8080']))
-        with patch.dict(os.environ, env), patch.object(project, 'run_json', return_value={'id': 'workspace'}) as call:
+        with patch.dict(os.environ, env, MULTICA_CLI_PATH='fixture-multica'), patch.object(
+                project, 'run_json', return_value={'id': 'workspace'}) as call:
             workspace, query = project.native_workspace(None, 'workspace')
             query('project', 'get', 'project')
             self.assertNotIn('--profile', call.call_args.args[0])

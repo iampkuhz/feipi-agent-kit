@@ -11,6 +11,7 @@ import sys
 from uuid import UUID, uuid4
 
 from delivery import client, CommandError
+from project import task_identity
 import wait_legacy
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
@@ -24,18 +25,9 @@ def require(ok, message):
 
 
 def identity():
-    env = os.environ
-    if env.get('MULTICA_TASK_ENV_FILE'):
-        path = Path(env['MULTICA_TASK_ENV_FILE'])
-        require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
-                and not path.stat().st_mode & 0o077, '任务上下文权限异常')
-        data = json.loads(path.read_text())
-        require(data.get('active') is True, '任务已失效')
-        env = data['env']
-    task = env.get('MULTICA_TASK_ID')
-    require(task and os.environ.get('MULTICA_CLI_PATH') and env.get('MULTICA_TOKEN', '').startswith('mat_'),
-            '仅允许使用本轮注入的任务 CLI')
-    return os.environ['MULTICA_WORKSPACE_ID'], os.environ['MULTICA_AGENT_ID'], task
+    task = task_identity()
+    require(task, '仅允许使用本轮注入的任务 CLI')
+    return task
 
 
 def active_run(uid, ws, owner, run):

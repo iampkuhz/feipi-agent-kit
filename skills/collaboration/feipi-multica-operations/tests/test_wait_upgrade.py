@@ -42,6 +42,7 @@ class Upgrade(unittest.TestCase):
         directory = self.enterContext(TemporaryDirectory())
         self.task = Path(directory) / 'task.json'
         self.enterContext(patch.dict(os.environ, dict(MULTICA_WORKSPACE_ID=WS, MULTICA_AGENT_ID=OWNER,
+                               MULTICA_SERVER_URL='https://example.invalid',
                                MULTICA_TASK_ENV_FILE=str(self.task), MULTICA_CLI_PATH='synthetic'), clear=True))
         self.enterContext(patch.object(wait, 'client', side_effect=self.call))
         self.clock = self.enterContext(patch.object(wait, 'datetime', wraps=datetime))
