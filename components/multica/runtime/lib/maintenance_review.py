@@ -1,0 +1,113 @@
+"""原帖撤回等待后，验证触发来源并隔离两次运行的本地验收。"""
+from datetime import datetime
+from uuid import uuid4
+
+from lib.bindings import require
+from lib.maintenance_recovery import DECISIONS, fingerprint, review_key
+
+
+def review_receipt(record, run, binding, sources, retain, submitted):
+    receipt = dict(run=run, binding=binding, artifact=review_key(record))
+    if not retain or not isinstance(record['checks'], list):
+        return receipt
+    requests = DECISIONS['pending_reviews'](record, sources)
+    if len(requests) != 1 or requests[0]['kind'] != 'user':
+        return receipt
+    root = requests[0]['ref']
+    original = next(s for s in sources if s['ref'] == root)
+    if len(original['decisions']) != 1:
+        return receipt
+    # 仅允许原等待移入历史。权限、其他决定和原帖内容必须保持不变。
+    historical = dict(original, decisions=[], history=original.get('history', []) + original['decisions'])
+    receipt['hold'] = dict(root=root, revision=original['revision'], member=record['decider'], submitted=submitted,
+                           description=record['description'], authority=record['authority'],
+                           others=fingerprint([s for s in sources if s['ref'] != root]),
+                           historical=fingerprint(historical),
+                           checks=[fingerprint(item) for item in record['checks']])
+    return receipt
+
+
+def check_trigger(run, reply, hold):
+    root, member = hold['root'], hold['member']
+    ref = reply['id']
+    require(run.get('trigger_comment_id') == ref and run.get('kind', run.get('trigger')) == 'comment'
+            and run.get('trigger', 'comment') == 'comment' and run.get('trigger_thread_id', root) == root
+            and run.get('trigger_author_type', 'member') == 'member'
+            and run.get('trigger_comment_revision', 1) == reply['revision'] == 1
+            and not any(run.get(k) for k in ('wakeup_id', 'wakeup_system_rule', 'wakeup_joined',
+                                             'autopilot_id', 'autopilot_run_id', 'rerun_of_task_id',
+                                             'retry_of_task_id', 'coalesced_comment_ids')),
+            '须由原帖的新答复单独触发，禁止跨入口续接')
+    if hold['submitted']:
+        def instant(value):
+            timestamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+            require(timestamp.tzinfo, '缺少原卡事件时区')
+            return timestamp
+        require(instant(hold['submitted']) < instant(reply['created_at']) <= instant(run['created_at']),
+                '撤回答复不在本次验收和触发时间内')
+    if 'attribution' in run:
+        attr = run['attribution'] or {}
+        evidence = attr.get('evidence') or {}
+        require(attr.get('precise') is True and attr.get('source') == 'direct_human'
+                and evidence.get('kind') == 'comment' and evidence.get('ref_id') == ref
+                and (attr.get('initiator') or {}).get('id', member) == member, '原运行触发归属不符')
+
+
+def recheck(record, receipt, run, sources, comments):
+    """返回待保存的私有回执及本次结果。跨运行首轮不产生任何平台写入。"""
+    tied = record['binding']
+    prior = receipt['binding']
+    same = receipt['run'] == run['id']
+    require(receipt['artifact'] == review_key(record) and dict(prior, revision=tied['revision']) == tied
+            and tied['revision'] - prior['revision'] in (0, 1)
+            and not receipt.get('sending'), '验收阶段、产物、修订变化或换列结果未知，查回原卡，禁止重发')
+    if same and tied == prior and 'hold' not in receipt:
+        return None, None
+    hold = receipt.get('hold')
+    require(hold and hold['member'] == record['decider'] and hold['authority'] == record['authority']
+            and hold['description'] == record['description'], '缺少同版原帖等待凭据，不能沿用旧验收')
+    root, member = hold['root'], hold['member']
+    original = comments.get(root)
+    require(original and original['author_id'] == member and not original.get('deleted_at')
+            and not original.get('parent_id'), '原验收帖已失效')
+    require(not same or 'pending' not in receipt, '已经转交新运行，禁止原运行复用')
+    if same and original['revision'] == hold['revision'] + 1:
+        require(fingerprint([s for s in sources if s['ref'] != root]) == hold['others'], '撤回期间其他来源变化')
+        return None, None
+
+    rows = {s['ref']: s for s in sources}
+    require(fingerprint(rows[root]) == hold['historical'], '未核实原帖等待已撤回')
+    replies = [s for s in sources if s.get('author_id') == member and not s['decisions']
+               and comments.get(s['ref'], {}).get('parent_id') == root
+               and any(d['action'] == 'withdraw' and d['scope'] == record['scope']
+                       and d['version'] == record['version']
+                       and d.get('artifact', record['artifact']) == record['artifact']
+                       for d in s.get('history', []))]
+    require(len(replies) == 1, '须核实唯一的原帖撤回答复')
+    row = replies[0]
+    reply = comments[row['ref']]
+    others = [s for s in sources if s['ref'] not in (root, row['ref'])]
+    linked = any(item.get('kind') == 'user' and item.get('action') == 'withdraw'
+                 and item.get('scope') == record['scope'] and item.get('version') == record['version']
+                 and DECISIONS['faithful'](item, row) for item in record['origins'])
+    require(not reply.get('deleted_at') and fingerprint(others) == hold['others'] and linked,
+            '撤回原件、交接或其他来源不符')
+    if same:
+        return None, None
+
+    check_trigger(run, reply, hold)
+    event = fingerprint([run['id'], tied, reply['id'], reply['revision'], row['sha256']])
+    pending = receipt.get('pending')
+    if not pending:
+        require('recheck' not in row, '先复查撤回来源，禁止预填验收')
+        pending = dict(event=event, ticket=uuid4().hex)
+        receipt = dict(receipt, pending=pending)
+    require(pending['event'] == event, '撤回事件已由另一运行接手或修订已变化')
+    proof = row.get('recheck')
+    if proof is None:
+        return receipt, dict(reason='recheck_required', target=None, binding=tied, ticket=pending['ticket'])
+    checks = record['checks']
+    require(proof == dict(ticket=pending['ticket'], checks=checks) and isinstance(checks, list)
+            and all(DECISIONS['text'](item) and fingerprint(item) not in hold['checks'] for item in checks),
+            '须在当前运行重验交付物，禁止复用旧验收')
+    return dict(receipt, sending=True), None

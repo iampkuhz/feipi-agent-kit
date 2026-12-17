@@ -197,6 +197,151 @@ class CurrentInputs(unittest.TestCase):
             self.cli.invoke()
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
+    def withdrawal(self, *, revision_delta=1, new_run=True):
+        root = self.member('review', '等我单独确认', question='接受预算')
+        first = self.cli.invoke()
+        self.assertEqual(first['review_for'], 'acceptance')
+        reply = self.member('withdraw', '撤回预算等待，按原授权交付', parent=root)
+        for row in self.sources[-2:]:
+            row['history'], row['decisions'] = row['decisions'], []
+        if new_run:
+            self.fx.run.update(id=fixtures.uid(), kind='comment', trigger_comment_id=reply,
+                               attribution=dict(source='direct_human', precise=True,
+                                                evidence=dict(kind='comment', ref_id=reply)))
+        self.cli.checkpoint['current_run'] = self.fx.run['id']
+        self.cli.card['revision'] += revision_delta
+        self.fx.step('in_review')
+        return root, reply
+
+    def recheck(self):
+        result = self.cli.invoke()
+        self.assertEqual(result['reason'], 'recheck_required')
+        self.assertIsNone(result['target'])
+        self.assertEqual(result['binding'], self.r['binding'])
+        self.assertEqual(self.cli.invoke(), result)
+        self.assertEqual(len(self.cli.writes), 1)
+        self.r['checks'] = ['新运行实物回读通过']
+        self.sources[-1]['recheck'] = dict(ticket=result['ticket'], checks=self.r['checks'])
+
+    def test_reply_rechecks_once_and_recovers_lost_response(self):
+        self.withdrawal()
+        self.recheck()
+        evidence = self.sources[-1]['recheck']
+        for args in (dict(ticket='伪造'), dict(checks=['旧回执'])):
+            with patch.dict(evidence, args), self.assertRaises(CommandError):
+                self.cli.invoke()
+        with patch.dict(self.r, checks=['ok']), patch.dict(evidence, checks=['ok']), self.assertRaises(CommandError):
+            self.cli.invoke()
+        with patch.dict(self.r, gates_passed=False), self.assertRaises(CommandError):
+            self.cli.invoke()
+        with patch.dict(self.fx.run, id=fixtures.uid()), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+        with self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual([op[2] for op in self.cli.writes], ['in_review', 'done'])
+
+    def test_reply_needs_fresh_event_and_original_authority(self):
+        root, reply = self.withdrawal()
+        hold, withdrawal = self.sources[-2:]
+        for fields in (dict(kind='direct'), dict(trigger_comment_id=root), dict(wakeup_id=fixtures.uid()),
+                       dict(trigger_thread_id=fixtures.uid()), dict(trigger_comment_revision=2),
+                       dict(autopilot_run_id=fixtures.uid()), dict(retry_of_task_id=fixtures.uid()),
+                       dict(attribution={}), dict(attribution=dict(precise=True, source='direct_human',
+                                                                   evidence=dict(kind='comment', ref_id=root)))):
+            with self.subTest(fields=fields), patch.dict(self.fx.run, fields), self.assertRaises(CommandError):
+                self.cli.invoke()
+        for fields in (dict(parent_id=self.fx.request), dict(deleted_at='已删除'), dict(revision=2),
+                       dict(author_type='agent'), dict(author_id=fixtures.uid())):
+            with self.subTest(fields=fields), patch.dict(self.comments[-1], fields), self.assertRaises(CommandError):
+                self.cli.invoke()
+        other = fixtures.uid()
+        with patch.dict(self.comments[-1], author_id=other), patch.dict(withdrawal, author_id=other), \
+                self.assertRaises(CommandError):
+            self.cli.invoke()
+        for fields in (dict(artifact='已替换'), dict(version='v4'), dict(description='变更'),
+                       dict(automatic=False), dict(risk='high'), dict(verified=False)):
+            with self.subTest(fields=fields), patch.dict(self.r, fields), self.assertRaises(CommandError):
+                self.cli.invoke()
+        for item, value in ((hold, dict(history=[])), (withdrawal, dict(history=[])),
+                            (withdrawal['history'][0], dict(action='accept')),
+                            (self.r['origins'][-1], dict(quote='不是原回复')),
+                            (self.sources[0]['decisions'][0], dict(action='deny'))):
+            with patch.dict(item, value), self.assertRaises(CommandError):
+                self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+        self.recheck()
+        with patch.dict(self.comments[-1], revision=2), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+
+    def test_reply_rechecks_trigger_before_commit_and_never_resends_unknown_write(self):
+        self.withdrawal(revision_delta=0)
+        self.recheck()
+        def changed(*args):
+            values = self.cli(*args)
+            if args[1] == 'runs':
+                changed.calls += 1
+                if changed.calls > 1:
+                    return [dict(self.fx.run, trigger_comment_id=fixtures.uid())]
+            return values
+        changed.workspace = self.cli.workspace
+        changed.calls = 0
+        with self.assertRaises(CommandError):
+            delivery.advance(changed, self.cli.checkpoint, 60,
+                             lambda c, p: (self.fx.lead, 'v2'), self.cli.write, self.cli.journal,
+                             sources=self.sources)
+        self.assertEqual(len(self.cli.writes), 1)
+        with patch.object(self.cli, 'write', side_effect=TimeoutError) as send:
+            for _ in range(2):
+                with self.assertRaises(CommandError):
+                    self.cli.invoke()
+            send.assert_called_once()
+
+    def test_same_run_reply_after_comment_revision_increment(self):
+        self.withdrawal(new_run=False)
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_extra_card_change_blocks_rebinding(self):
+        self.withdrawal(revision_delta=2)
+        with self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+
+    def test_recheck_rejects_replayed_event_and_old_snapshot(self):
+        self.cli.card['updated_at'] = '2026-12-17T00:00:00Z'
+        self.withdrawal()
+        self.fx.run['created_at'] = '2026-12-17T00:01:00Z'
+        for instant in ('2026-12-16T23:59:00Z', '2026-12-17T00:02:00Z'):
+            with patch.dict(self.comments[-1], created_at=instant), self.assertRaises(CommandError):
+                self.cli.invoke()
+        self.comments[-1]['created_at'] = '2026-12-17T00:00:30Z'
+        path = self.cli.journal.with_name('intent.review')
+        original = json.loads(path.read_text())
+        path.write_text(json.dumps({k: original[k] for k in ('run', 'binding', 'artifact')}))
+        with self.assertRaises(CommandError):
+            self.cli.invoke()
+        path.write_text(json.dumps(original))
+        with patch.dict(self.sources[-1], recheck=dict(ticket='预填')), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.recheck()
+        other = fixtures.uid()
+        with patch.dict(self.fx.run, id=other), patch.dict(self.cli.checkpoint, current_run=other), \
+                self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_parallel_advance_is_refused_before_read_or_write(self):
+        from lib.maintenance import advance_lock
+        args = SimpleNamespace(operation='advance', checkpoint=self.cli.journal, sources=None)
+        args.checkpoint.write_text('{}')
+        args.checkpoint.chmod(0o600)
+        with advance_lock(args.checkpoint), patch('lib.maintenance.Reader') as reader:
+            with self.assertRaisesRegex(CommandError, '禁止并发'):
+                _run(args)
+            reader.assert_not_called()
+
     def test_thread_growing_at_page_boundary_requires_refresh(self):
         for i in range(30):
             self.comments.append(dict(self.cli.comment, id=fixtures.uid(), parent_id=self.fx.request,

@@ -11,6 +11,7 @@ from uuid import UUID
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
 from lib.project_run import current_task
+from lib.maintenance_review import recheck, review_receipt
 from lib.maintenance_recovery import (DECISIONS, WAKE, binding, evaluate, fingerprint, registered_check,
                                       review_key, verified)
 
@@ -54,7 +55,7 @@ def thread(client, key, root):
 
 def member_inputs(client, card):
     key = card['id']
-    observed = {}
+    observed, comments = {}, {}
     if card.get('creator_type') == 'member':
         observed[key] = (card['creator_id'], card['description_revision'], DECISIONS['digest'](card['description']))
     scan = ('issue', 'comment', 'list', key, '--roots-only', '--summary')
@@ -70,15 +71,16 @@ def member_inputs(client, card):
             if item['author_type'] == 'member':
                 require(ref not in observed and not item.get('content_truncated')
                         and type(item.get('revision')) is int, '成员输入不完整或重复')
+                comments[ref] = item
                 observed[ref] = (item['author_id'], item['revision'], DECISIONS['digest'](item['content']))
     # 读页期间可能插入回复，旧总数恰等于页长也不能当成已读齐。
     require(client(*scan) == roots, '回查期间原帖或回复变化，运行方须刷新后重核')
-    return observed
+    return observed, comments
 
 
 def verify_sources(client, card, sources, workflow):
     """原生 CLI 刷新完整输入，语义只取运行方独立核实的私有清单。"""
-    observed = member_inputs(client, card)
+    observed, comments = member_inputs(client, card)
     expected = {}
     for row in sources:
         if row.get('author_type') == 'policy':
@@ -91,6 +93,7 @@ def verify_sources(client, card, sources, workflow):
     changed = sorted(ref for ref in observed.keys() | expected.keys() if observed.get(ref) != expected.get(ref))
     require(not changed, '已刷新原卡，运行方须重核新增、更正或缺失的成员输入，不索取审批。'
             + '、'.join(ref for ref in changed if ref in observed))
+    return comments
 
 
 def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
@@ -130,7 +133,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     active = sole_run()
     wakes = wakeups()
     sources = DECISIONS['current_sources'](sources)
-    verify_sources(client, card, sources, version)
+    comments = verify_sources(client, card, sources, version)
     require(binding(card, lead) == tied and fingerprint(card['description']) == record['description'],
             '旧阶段、旧正文或旧版本')
     decision = evaluate(card, lead, active, wakes, record, now, run, sources=sources)
@@ -170,17 +173,19 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     if target == 'in_review' and decision.get('review_for') == 'checks':
         require(register, '须先确定唯一自动检查来源，其他检查沿原项目门禁')
     local = route == 'local' and card['status'] in ('in_progress', 'in_review')
-    # 已具备本地验收条件的同一产物可在明确撤回等待后恢复。仍须校验原 Run 和实物。
+    # 仅为已满足本地验收条件的交付物保留撤回等待的依据。
     retain = (card['status'] == 'in_progress' and route == 'acceptance' and not source
               and verified(record) and record.get('automatic') is True
               and record.get('risk') == 'low' and record.get('independent') is False)
+    updated = pause = None
     if local or retain:
         require(journal, '同一运行验收须保留提交记录')
         path = Path(str(journal) + '.review')
         if card['status'] == 'in_review':
-            require(path.is_file() and not path.is_symlink() and not path.stat().st_mode & 0o077
-                    and json.loads(path.read_text()) == dict(run=run, binding=tied, artifact=review_key(record)),
-                    '本次验收的交付物、版本或原运行已经变化，禁止结案')
+            require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
+                    and not path.stat().st_mode & 0o077, '未找到原运行私有验收记录')
+            prior = json.loads(path.read_text())
+            updated, pause = recheck(record, prior, active[0], sources, comments)
     consuming = card['status'] == 'in_review' and bool(source)
     if register or consuming:
         require(str(UUID(source)) == source and source != key, '检查来源须是独立前置卡')
@@ -227,7 +232,14 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         save_intent(journal, intent)
     require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
             and read() == card, '写入前发生漂移')
-    verify_sources(client, card, sources, version)
+    require(verify_sources(client, card, sources, version) == comments, '写入前原始评论变化')
+    if updated:
+        require(sole_run() == active and read() == card and json.loads(path.read_text()) == prior,
+                '撤回触发、原卡或验收记录发生变化')
+        if updated != prior:
+            save_intent(path, updated)
+        if pause:
+            return pause
     if consuming or resuming:
         require(client('issue', 'get', source) == other, '写入前检查来源变化')
     if consuming or resuming or register:
@@ -245,7 +257,9 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             and after['description'] == card['description'], '状态回执不符，不重发')
     result = dict(decision, binding=binding(after, lead))
     if (local or retain) and target == 'in_review':
-        save_intent(path, dict(run=run, binding=result['binding'], artifact=review_key(record)))
+        save_intent(path, review_receipt(record, run, result['binding'], sources, retain, after.get('updated_at')))
+    if updated:
+        save_intent(path, dict(updated, confirmed=result['binding']))
     if register:
         intent.update(binding=result['binding'])
         save_intent(journal, intent)
