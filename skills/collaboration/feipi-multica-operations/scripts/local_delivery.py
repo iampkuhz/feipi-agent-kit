@@ -234,7 +234,7 @@ def test_commit(repo, config, head, files):
         return sha(result.stdout)
 
 
-def check_history(repo, card, base, head):
+def check_history(repo, card, base, head, current, *, confirm=False):
     """校验 project-run v2 交接记录。任务外授权的历史补交沿用各自的终端入口。"""
     if card['status'] in ('sync', 'done'):
         return
@@ -257,7 +257,19 @@ def check_history(repo, card, base, head):
             and history['targets']['local'] == sha(repo.with_name('local-delivery.json').read_bytes())
             and not os.path.lexists(repo / '.git/info/grafts')
             and value(repo, 'rev-parse', '--is-shallow-repository') == 'false'
-            and history['base'] == value(repo, 'merge-base', history['base'], base), reason)
+            and history['base'] == value(repo, 'merge-base', history['base'], base)
+            and history['local_floor'] == value(repo, 'merge-base', history['local_floor'], current), reason)
+    if confirm and history['local_floor'] != head:
+        # 与正式回执独立。即使回执丢失，入口也不会把已交付历史重新放行。
+        require(current == head, reason)
+        updated = dict(record, history=dict(history, local_floor=head))
+        updated['checksum'] = sha(json.dumps(updated, sort_keys=True).encode())
+        with tempfile.TemporaryDirectory(dir=repo.parent) as folder:
+            staged = Path(folder) / path.name
+            persist_intent(staged, updated)
+            require(private(path) == dict(record, checksum=checksum), '交接记录已变化，保留现场')
+            staged.replace(path)
+        require(private(path) == updated, '本地交付下限读回失败')
 
 
 def evidence(config, card, base, head, files):
@@ -320,7 +332,7 @@ def deliver(repo, card, base, head, files, recheck):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         current, files = inspect(repo, config, base, head, files)
-        check_history(repo, card, base, head)
+        check_history(repo, card, base, head, current)
         proof = evidence(config, card, base, head, files)
         saved = receipt(repo, card)
         old = private(saved) if os.path.lexists(saved) else None
@@ -351,7 +363,7 @@ def deliver(repo, card, base, head, files, recheck):
             proof['test'] = test_commit(repo, config, head, files)
         require(recheck() == card and binding(repo) == config
                 and inspect(repo, config, base, head, files) == (current, files), '测试期间工单、绑定或目标已变化')
-        check_history(repo, card, base, head)
+        check_history(repo, card, base, head, current)
         if not recovering:
             persist_intent(pending, proof)
         if current != head:
@@ -359,10 +371,11 @@ def deliver(repo, card, base, head, files, recheck):
             git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
             require(recheck() == card and binding(repo) == config
                     and inspect(repo, config, base, head, files) == (current, files), '取回期间原卡或目标已变化')
-            check_history(repo, card, base, head)
+            check_history(repo, card, base, head, current)
             git(target, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-edit', head)
         require(binding(repo) == config and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
         compare(target, head, files)
+        check_history(repo, card, base, head, head, confirm=True)
         require(private(pending) == proof and (private(saved) if os.path.lexists(saved) else None) == old,
                 '本地交付记录发生变化，保留现场')
         os.replace(pending, saved)

@@ -68,7 +68,7 @@ class LocalDelivery(unittest.TestCase):
         scope = [local.project_identity(self.repo), card['assignee_id'], card['revision'], card.get('description'), ids]
         owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
         policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
-        history = dict(owner=owner, base=self.base, head=self.head, targets=dict(local=policy))
+        history = dict(owner=owner, base=self.base, head=self.head, local_floor=self.base, targets=dict(local=policy))
         record = dict(version=2, pending=True, sending=False, history=history, owner=owner,
                       state=dict(head=self.head))
         record['checksum'] = local.sha(json.dumps(record, sort_keys=True).encode())

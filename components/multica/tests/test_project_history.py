@@ -293,3 +293,20 @@ exec "{shutil.which('git')}" "$@"
         self.deliver('A', self.base, RUN='recover', MULTICA_TASK_ID='recover', **env)
         self.assertEqual(json.loads(saved.read_text())['head'], self.head())
         self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
+
+    def test_lost_local_receipt_keeps_independent_floor(self):
+        snapshot = self.home / 'snapshot'
+        shutil.copytree(self.target, snapshot)
+        self.step('A', change('a', '甲'))
+        self.deliver('A', self.base)
+        self.repo.with_name('delivery-A.json').rename(self.home / 'lost')
+        self.target.rename(self.home / 'delivered')
+        snapshot.rename(self.target)
+        self.deliver('A', self.base, False, RUN='retry', MULTICA_TASK_ID='retry')
+        self.unchanged(self.head())
+        # 本地进度不能冒充远端进度，反之同理。
+        self.step('A', PUSH)
+        self.assertEqual(self.head(self.remote), self.head())
+        self.step('A', change('b', '乙'))
+        self.deliver('A', self.base, False)
+        self.assertEqual(self.head(self.target), self.base)

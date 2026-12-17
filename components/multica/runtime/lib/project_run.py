@@ -390,7 +390,7 @@ def commit_range(repo, log, old, new, history, owner, destinations):
         return None
     if history and history['owner'] == owner and history['targets'] == destinations:
         return dict(history, head=new)
-    return dict(owner=owner, targets=destinations, base=old, head=new, floor=old)
+    return dict(owner=owner, targets=destinations, base=old, head=new, floor=old, local_floor=old)
 
 
 def remote_head(repo, history, verify):
@@ -522,17 +522,24 @@ def begin_command(repo, owner, command, verify, folder, env):
         environment(repo, BINDING['origin'])
         after = snapshot(repo)
         commit = last if after == state else None
+        # 子进程只能在本卡已核实的范围内把本地交付下限推进到放行时的 HEAD。
+        latest = read_receipt(path)
         confirmed = history
+        if latest != pending:
+            require(not push and history and history['owner'] == owner and
+                    latest == dict(pending, history=dict(history, local_floor=state['head'])),
+                    '交接记录已变化。' + RECOVERY)
+            confirmed = latest['history']
         if push:
             require(after == state and remote_head(repo, history, verify) == state['head'],
                     '推送结果未确认，请原卡核对目标，禁止补推。')
             confirmed = dict(history, floor=state['head'])
         elif after['head'] != state['head']:
             commit = key
-            confirmed = commit_range(repo, log, state['head'], after['head'], history, owner, destinations)
+            confirmed = commit_range(repo, log, state['head'], after['head'], confirmed, owner, destinations)
         verify()
-        save_receipt(path, pending, dict(pending, pending=False, state=after, commit=commit,
-                                         history=confirmed, sending=False))
+        save_receipt(path, latest, dict(pending, pending=False, state=after, commit=commit,
+                                        history=confirmed, sending=False))
 
     return finish
 
