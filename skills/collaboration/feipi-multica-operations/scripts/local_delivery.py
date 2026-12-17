@@ -78,16 +78,21 @@ def private(path):
     return json.loads(path.read_text())
 
 
-def binding(repo, policy=None):
+def project_identity(repo):
     root = repo.parent
-    config = private(policy or root / 'local-delivery.json')
     require(not (root / 'project-run').is_symlink() and root.stat().st_uid == os.getuid()
             and not root.stat().st_mode & 0o022, '项目目录权限异常')
     with (root / 'project-run').open() as script:
         prefix = '# FeiPi project-run v1 '
         line = script.readline()
         require(line.startswith(prefix), '缺少项目入口')
-        identity = json.loads(line[len(prefix):])
+        return json.loads(line[len(prefix):])
+
+
+def binding(repo, policy=None):
+    root = repo.parent
+    config = private(policy or root / 'local-delivery.json')
+    identity = project_identity(repo)
     target = Path(config['target'])
     require(repo == Path(config['source']) and repo.is_absolute() and repo == repo.resolve(strict=True)
             and repo.name == 'repo' and target.is_absolute() and target == target.resolve(strict=True)
@@ -324,14 +329,18 @@ def main():
             pid = config['project']
             item = query('project', 'get', pid)
             resources = query('project', 'resource', 'list', pid)
+            daemon = project_identity(repo)['daemon']
             require(item['id'] == pid and item['workspace_id'] == config['workspace'] and not item.get('archived_at')
                     and len(resources) == 1 and resources[0]['project_id'] == pid
                     and resources[0]['workspace_id'] == config['workspace']
                     and resources[0]['resource_type'] == 'local_directory'
+                    and daemon and resources[0]['resource_ref']['daemon_id'] == daemon
+                    and resources[0]['resource_ref']['execution_mode'] == 'in_place'
                     and resources[0]['resource_ref']['local_path'] == str(repo)
                     and value(repo, 'rev-parse', 'HEAD') == args.head, '项目或维护副本不符')
             return dict(id='range-' + sha((args.base + '..' + args.head).encode()), project_id=pid,
-                        workspace_id=config['workspace'], resource=resources[0]['id'], status='sync', revision=None)
+                        workspace_id=config['workspace'], resource=resources[0]['id'], daemon=daemon,
+                        status='sync', revision=None)
 
         return deliver(repo, project(), args.base, args.head, args.files or None, project)
 

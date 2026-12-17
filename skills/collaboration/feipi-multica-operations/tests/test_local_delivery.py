@@ -46,7 +46,7 @@ class LocalDelivery(unittest.TestCase):
         (repo / 'src/模块.py').write_text('assert not __import__("os").path.exists("archive")')
         self.head = self.commit(repo)
         self.card = dict(id='card', status='in_review', revision=1, workspace_id='w', project_id='p', assignee_id='lead')
-        identity = dict(workspace='w', project='p', origin=local.sha(origin.encode()))
+        identity = dict(workspace='w', project='p', daemon='local', origin=local.sha(origin.encode()))
         (root / 'project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
         self.config = dict(workspace='w', project='p', source=str(repo), target=str(target),
                            branch='main', paths=['src'], check=[sys.executable, 'src/run.py'])
@@ -282,7 +282,9 @@ assert sys.argv[1] == 'project'
 item = dict(id='p', workspace_id='w')
 if sys.argv[2] == 'resource':
     item = [dict(item, id='resource', project_id='p', resource_type='local_directory',
-                 resource_ref=dict(local_path=os.environ.get('WRONG', os.getcwd())))]
+                 resource_ref=dict(local_path=os.environ.get('WRONG', os.getcwd()),
+                                   daemon_id=os.environ.get('DEVICE', 'local'),
+                                   execution_mode=os.environ.get('MODE', 'in_place')))]
 print(json.dumps(item))
 ''')
         cli.chmod(0o700)
@@ -294,6 +296,8 @@ print(json.dumps(item))
         self.assertEqual(plan['paths'], sorted(self.files))
         self.assertNotEqual(invoke('sync', MULTICA_TASK_ID='run').returncode, 0)
         self.assertNotEqual(invoke('sync', WRONG=str(self.root)).returncode, 0)
+        self.assertNotEqual(invoke('sync', DEVICE='other').returncode, 0)
+        self.assertNotEqual(invoke('sync', MODE='worktree').returncode, 0)
         self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
         result = invoke('sync')
         self.assertEqual(result.returncode, 0, result.stderr)
