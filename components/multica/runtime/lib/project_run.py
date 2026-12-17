@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 
@@ -136,7 +138,12 @@ def context(binding, issue, repo, watch=None):
     resources = query('project', 'resource', 'list', pid, watch=watch)
     require(len(resources) == 1 and resource_repo(resources[0], ws, pid, binding['daemon']) == repo,
             '执行目录与项目资源不符')
-    return project, environment(repo, binding['origin'], watch), task
+    require(isinstance(card['id'], str) and re.fullmatch(r'[a-zA-Z0-9_-]+', card['id']), '原卡标识无效')
+    # 工单号和 UUID 可指向同一张卡。Run 每次重新核对，不用作跨轮归属。
+    revision = card.get('description_revision', card.get('revision'))
+    scope = digest([binding, agent, revision, card.get('description'), checkout_id(repo)])
+    owner = dict(issue=card['id'], scope=scope)
+    return project, environment(repo, binding['origin'], watch), task, owner
 
 
 def resource_repo(resource, workspace, pid, daemon):
@@ -194,6 +201,139 @@ def group_alive(group):
     return True
 
 
+GIT = ('git', '--no-pager', '--no-optional-locks', '-c', 'core.fsmonitor=false',
+       '-c', 'core.untrackedCache=false', '-c', 'core.filemode=true')
+RECOVERY = '请用原卡核对 HEAD、索引和工作区，确认已发生的写入。归属不明时保留现场交运维复核。'
+
+
+def digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def checkout_id(repo):
+    return [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
+
+
+def inspect_git(*args):
+    result = subprocess.run([*GIT, *args], capture_output=True, timeout=30)
+    require(not result.returncode and not result.stderr, '无法完整检查 Git 现场。' + RECOVERY)
+    return result.stdout
+
+
+def file_digest(name):
+    # 保留文件名字节。不能沿已被换成链接的父目录读取仓外内容。
+    path = Path(os.fsdecode(name))
+    require(not path.is_absolute() and '..' not in path.parts and not any(p.is_symlink() for p in path.parents),
+            '变更路径异常。' + RECOVERY)
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        content = hashlib.sha256(os.readlink(name))
+    else:
+        require(stat.S_ISREG(info.st_mode), '非普通文件无法确认归属。' + RECOVERY)
+        content = hashlib.sha256()
+        with path.open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                content.update(block)
+    require(info.st_ctime_ns == path.lstat().st_ctime_ns, '检查期间文件已变化。' + RECOVERY)
+    return info.st_mode, content.hexdigest()
+
+
+def snapshot(repo, *, refuse_changes=None):
+    git = repo / '.git'
+    for name in ('index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-apply',
+                 'rebase-merge', 'sequencer', 'BISECT_START'):
+        require(not os.path.lexists(git / name), '有未结束的 Git 操作。' + RECOVERY)
+    index = inspect_git('ls-files', '--stage', '-v', '-z')
+    require(all(row.startswith(b'H ') for row in index.split(b'\0') if row),
+            '索引有冲突或隐藏路径。' + RECOVERY)
+    status = inspect_git('status', '--porcelain=v2', '-z', '--branch', '--no-renames',
+                         '--untracked-files=all', '--ignore-submodules=none')
+    oid, branch, *rows = status.split(b'\0')
+    require(re.fullmatch(rb'# branch.oid (?:[0-9a-f]{40}|[0-9a-f]{64}|\(initial\))', oid)
+            and branch == b'# branch.head main', '无法核实 main 基线。' + RECOVERY)
+    paths = []
+    for row in rows:
+        if not row or row.startswith(b'# '):
+            continue
+        if refuse_changes:
+            raise ValueError(refuse_changes + RECOVERY)
+        if row.startswith(b'? '):
+            name = row[2:]
+        else:
+            fields = row.split(b' ', 8)
+            require(len(fields) == 9 and fields[0] == b'1' and fields[2] == b'N...',
+                    '无法确认冲突或子模块的归属。' + RECOVERY)
+            name = fields[-1]
+        paths.append((row.hex(), file_digest(name)))
+    return dict(head=oid.split()[-1].decode(),
+                changes=digest([hashlib.sha256(index).hexdigest(), paths]) if paths else '')
+
+
+def read_receipt(path):
+    if not os.path.lexists(path):
+        return None
+    info = path.lstat()
+    require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o600 and info.st_size <= 4096,
+            '交接记录类型或权限异常。' + RECOVERY)
+    try:
+        data = json.loads(path.read_bytes())
+        if (data.pop('checksum') == digest(data) and data['version'] == 1
+                and re.fullmatch(r'[a-zA-Z0-9_-]+', data['owner']['issue'])):
+            return data
+    except (ValueError, TypeError, AttributeError, KeyError):
+        pass
+    raise ValueError('交接记录损坏或版本不符。' + RECOVERY)
+
+
+def save_receipt(path, previous, data):
+    with TemporaryDirectory(dir=path.parent) as folder:
+        staged = Path(folder) / path.name
+        with staged.open('x') as stream:
+            json.dump(dict(data, checksum=digest(data)), stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        require(read_receipt(path) == previous, '交接记录已变化。' + RECOVERY)
+        staged.replace(path)
+        require(read_receipt(path) == data, '交接记录读回失败。' + RECOVERY)
+
+
+def begin_command(repo, owner, command, verify):
+    path = repo.parent / '.project-run.json'
+    previous = read_receipt(path)
+    # 记录只覆盖上次实际核实的改动。干净记录不能认领随后出现的任何文件。
+    if previous and (previous['pending'] or previous['state']['changes']):
+        label = '命令中断，结果未核实' if previous['pending'] else '有未交付改动'
+        reason = f"上次工单 {previous['owner']['issue']} {label}，工单归属、版本或现场不符。"
+        resume = previous['owner'] == owner and previous['state']['changes']
+        state = snapshot(repo, refuse_changes=None if resume else reason)
+        require(previous['state'] == state, reason + RECOVERY)
+    else:
+        state = snapshot(repo, refuse_changes='存在来源不明的改动，未启动命令。')
+    key = digest([owner['issue'], command])
+    last = previous['commit'] if previous and previous['state'] == state else None
+    require(last != key, '该命令已改变 HEAD，拒绝重复提交。' + RECOVERY)
+    checkout = checkout_id(repo)
+    pending = dict(version=1, owner=owner, state=state, pending=True, commit=last)
+    verify()
+    save_receipt(path, previous, pending)
+
+    def finish():
+        require(checkout == checkout_id(repo), '副本已切换。' + RECOVERY)
+        environment(repo, BINDING['origin'])
+        after = snapshot(repo)
+        commit = last if after == state else None
+        if after['head'] != state['head']:
+            commit = key
+        verify()
+        save_receipt(path, pending, dict(pending, pending=False, state=after, commit=commit))
+
+    return finish
+
+
 # 父进程登记独立进程组后才放行。父进程意外退出时，未放行的子进程读到 EOF。
 START = """
 import os, sys
@@ -205,11 +345,32 @@ os.execvp(sys.argv[2], sys.argv[2:])
 """
 
 
-def supervise(marker, command, env, task, issue, check):
+def supervise(marker, command, env, task, issue, check, owner, check_at):
     def verify_local():
         check()
         require(current_task() == task, '任务已失效')
 
+    def verify_due():
+        nonlocal check_at
+        verify_local()
+        if time.monotonic() >= check_at:
+            # 归属查询本身也可能卡住。不能把早已读到的指派当作刚刚核实的结果。
+            check_at = time.monotonic() + RECHECK_INTERVAL
+
+            def verify_deadline():
+                verify_local()
+                require(time.monotonic() < check_at, '平台归属复核超时。' + RECOVERY)
+
+            require(context(BINDING, issue, Path.cwd(), verify_deadline)[2:] == (task, owner),
+                    '运行归属已变化')
+            verify_deadline()
+
+    # 仅允许固定的诊断参数，不把任意脚本、别名或追加参数当成只读。
+    diagnostic = command[:2] == ['git', 'status'] and command[2:] in ([], ['-s'], ['--short'], ['--porcelain'])
+    if diagnostic:
+        command = [*GIT, *command[1:]]
+    else:
+        finish = begin_command(Path.cwd(), owner, command, verify_local)
     with ExitStack() as stack:
         read_fd, write_fd = os.pipe()
         reader = stack.enter_context(os.fdopen(read_fd, 'rb'))
@@ -220,20 +381,16 @@ def supervise(marker, command, env, task, issue, check):
             reader.close()
             with marker.open('x') as record:
                 record.write(str(child.pid))
-            require(current_task() == task, '任务已切换')
-            check()
+            # 快照、落盘和启动子进程都消耗复核周期。超期先查原卡，再放行。
+            verify_due()
             writer.write(b'1')
             writer.close()
-            check_at = time.monotonic() + RECHECK_INTERVAL
             while True:
                 try:
-                    code = child.wait(timeout=POLL_INTERVAL)
+                    code = child.wait(timeout=max(0, min(POLL_INTERVAL, check_at - time.monotonic())))
                     break
                 except subprocess.TimeoutExpired:
-                    verify_local()
-                    if time.monotonic() >= check_at:
-                        require(context(BINDING, issue, Path.cwd(), verify_local)[2] == task, '运行归属已变化')
-                        check_at = time.monotonic() + RECHECK_INTERVAL
+                    verify_due()
         except BaseException:
             # 只终止本次仍由我们持有的子进程组。绝不按磁盘旧记录发信号。
             if child.returncode is None:
@@ -242,9 +399,11 @@ def supervise(marker, command, env, task, issue, check):
                 child.wait()
             raise
         require(not group_alive(child.pid), '命令已退出但仍有残留进程，暂停后续写入')
-        check()
+        verify_local()
         marker.unlink()
-        require(current_task() == task, '任务已失效')
+        if not diagnostic:
+            finish()
+            verify_local()
         return code if code >= 0 else 128 - code
 
 
@@ -261,17 +420,18 @@ def main():
             and script.stat().st_uid == os.getuid() and not script.stat().st_mode & 0o077,
             '请在已配置的项目根目录执行')
     if len(sys.argv) == 2:
-        project, values, _ = context(BINDING, sys.argv[1], repo)
+        project, values, _, _ = context(BINDING, sys.argv[1], repo)
         print(project['title'], values['FEIPI_PROJECT_KEY'], 'main · 当前工单和目录已核对')
         print(project['description'])
         return
     task = current_task()
     with write_domain(repo) as check:
-        _, values, verified = context(BINDING, sys.argv[1], repo)
+        check_at = time.monotonic() + RECHECK_INTERVAL
+        _, values, verified, owner = context(BINDING, sys.argv[1], repo)
         require(task == verified, '任务已切换')
         check()
         return supervise(check_previous(repo), sys.argv[2:], child_environment(values, task),
-                         task, sys.argv[1], check)
+                         task, sys.argv[1], check, owner, check_at)
 
 
 def child_environment(values, task):
