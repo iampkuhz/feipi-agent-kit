@@ -357,7 +357,13 @@ def directory_id(folder):
     if not folder.is_dir():
         return None
     info = folder.stat()
-    return digest([info.st_dev, info.st_ino])
+    return digest([info.st_dev, info.st_ino, getattr(info, 'st_birthtime', None)])
+
+
+def local_identity(folder):
+    # 本地快进总是明确的工作仓，直接核对两级目录，不作 URL 解析或后缀推断。
+    if folder.is_absolute() and (folder / '.git').is_dir() and not (folder / '.git').is_symlink():
+        return dict(git=directory_id(folder / '.git'), root=directory_id(folder))
 
 
 def push_identity(url):
@@ -373,18 +379,24 @@ def push_identity(url):
     elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
         return dict(network=True)
     folder = Path(address)
-    if not folder.is_absolute() or not folder.is_dir() or os.path.lexists(str(folder) + '.git'):
+    if not folder.is_absolute() or not folder.is_dir():
         return None
     # 只支持普通独立仓和裸仓。拒绝 gitfile、非标准共享目录及歧义缩写。
     meta = folder / '.git'
     if not os.path.lexists(meta):
         meta = folder
-    if (not (meta / 'HEAD').is_file() or not (meta / 'objects').is_dir()
-            or not (meta / 'refs').is_dir() or os.path.lexists(meta / 'commondir')):
+    if not meta.is_dir() or os.path.lexists(meta / 'commondir'):
         return None
-    # 同时绑定 Git 元数据目录和工作目录，避免只保留 .git 时误认原目标。
+    # 让 Git 严格判定该目录本身。独立的 x 和 x.git 可以并存，不能借用相邻仓或父仓。
+    resolved = subprocess.run(['git', 'rev-parse', '--resolve-git-dir', str(meta)],
+                              env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+                              capture_output=True, timeout=30)
+    if resolved.returncode or resolved.stderr:
+        return None
+    # 比较实际对象，覆盖大小写不敏感卷上的 .GIT 和指向元数据目录的别名。
     actual = meta.resolve(strict=True)
-    root = actual.parent if actual.name == '.git' else folder
+    dotgit = actual.parent / '.git'
+    root = actual.parent if dotgit.is_dir() and actual.samefile(dotgit) else folder
     return dict(git=directory_id(meta), root=directory_id(root))
 
 
@@ -399,7 +411,7 @@ def targets(repo):
                 and not info.st_mode & 0o077, '本地交付绑定不安全。' + RECOVERY)
         content = policy.read_bytes()
         local = hashlib.sha256(content).hexdigest()
-        target = push_identity(json.loads(content)['target'])
+        target = local_identity(Path(json.loads(content)['target']))
     return dict(push=hashlib.sha256(urls[0]).hexdigest() if len(urls) == 1 else None,
                 endpoint=push_identity(urls[0]) if len(urls) == 1 else None, local=local, target=target)
 
@@ -438,7 +450,8 @@ def remote_head(repo, history, verify):
     require(live['push'] and live['endpoint'] and all(live[k] == expected[k] for k in ('push', 'endpoint', 'local')),
             HISTORY_ERROR)
     if live['local']:
-        require(live['target'] and live['target'] == expected['target'] and live['target'].get('git'), '无法核实本地交付目标，暂停推送')
+        require(live['target'] and live['target'] == expected['target'] and live['target'].get('git'),
+                '无法核实本地交付目标，暂停推送')
         require(live['endpoint'].get('git') != live['target']['git'],
                 '推送与本地交付指向同一仓库，暂停推送，请核实绑定。')
     url = inspect_git('remote', 'get-url', '--push', 'origin').rstrip(b'\n')

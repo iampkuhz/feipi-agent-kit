@@ -71,7 +71,7 @@ class LocalDelivery(unittest.TestCase):
         owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
         policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
         url, endpoint = local.push_destination(self.repo)
-        targets = dict(local=policy, target=local.push_identity(str(self.target)),
+        targets = dict(local=policy, target=local.local_identity(self.target),
                        push=url, endpoint=endpoint)
         history = dict(owner=owner, base=self.base, head=self.head, local_floor=self.base, targets=targets)
         record = dict(version=2, pending=True, sending=False, history=history, owner=owner, destinations=targets,

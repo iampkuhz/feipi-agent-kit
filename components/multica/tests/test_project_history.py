@@ -438,3 +438,31 @@ exec "{shutil.which('git')}" "$@"
         self.assertEqual(self.head(self.target), self.base)
         self.deliver('A', self.base, False)
         self.unchanged(self.head())
+
+    def test_sibling_bare_and_working_repositories(self):
+        self.remote = self.remote.rename(self.target.with_name(self.target.name + '.git'))
+        self.git('remote', 'set-url', '--push', 'origin', str(self.remote))
+        self.step('A', change('a', '甲'))
+        self.step('A', PUSH)
+        self.deliver('A', self.base)
+        a = self.head()
+        self.step('B', change('b', '乙'))
+        self.step('B', PUSH)
+        self.deliver('B', a)
+        for target in (self.remote, self.target):
+            self.assertEqual(self.head(target), self.head())
+            self.assertEqual(self.git('-C', str(target), 'rev-list', '--count', a + '..main'), b'1\n')
+
+    def test_git_directory_case_alias_keeps_worktree_identity(self):
+        address = self.target / '.GIT'
+        if not address.exists():
+            address.symlink_to(self.target / '.git', target_is_directory=True)
+        before = push_identity(str(address))
+        self.assertEqual(before, push_identity(str(self.target)))
+        saved = self.home / 'original'
+        self.target.rename(saved)
+        self.target.mkdir()
+        (saved / '.git').rename(self.target / '.git')
+        if not address.exists():
+            address.symlink_to(self.target / '.git', target_is_directory=True)
+        self.assertNotEqual(before, push_identity(str(address)))

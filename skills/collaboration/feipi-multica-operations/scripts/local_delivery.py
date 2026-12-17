@@ -240,7 +240,13 @@ def directory_id(folder):
     if not folder.is_dir():
         return None
     info = folder.stat()
-    return sha(json.dumps([info.st_dev, info.st_ino]).encode())
+    return sha(json.dumps([info.st_dev, info.st_ino, getattr(info, 'st_birthtime', None)]).encode())
+
+
+def local_identity(folder):
+    # 本地快进总是明确的工作仓，直接核对两级目录，不作 URL 解析或后缀推断。
+    if folder.is_absolute() and (folder / '.git').is_dir() and not (folder / '.git').is_symlink():
+        return dict(git=directory_id(folder / '.git'), root=directory_id(folder))
 
 
 def push_identity(url):
@@ -256,18 +262,24 @@ def push_identity(url):
     elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
         return dict(network=True)
     folder = Path(address)
-    if not folder.is_absolute() or not folder.is_dir() or os.path.lexists(str(folder) + '.git'):
+    if not folder.is_absolute() or not folder.is_dir():
         return None
     # 只支持普通独立仓和裸仓。拒绝 gitfile、非标准共享目录及歧义缩写。
     meta = folder / '.git'
     if not os.path.lexists(meta):
         meta = folder
-    if (not (meta / 'HEAD').is_file() or not (meta / 'objects').is_dir()
-            or not (meta / 'refs').is_dir() or os.path.lexists(meta / 'commondir')):
+    if not meta.is_dir() or os.path.lexists(meta / 'commondir'):
         return None
-    # 同时绑定 Git 元数据目录和工作目录，避免只保留 .git 时误认原目标。
+    # 让 Git 严格判定该目录本身。独立的 x 和 x.git 可以并存，不能借用相邻仓或父仓。
+    resolved = subprocess.run(['git', 'rev-parse', '--resolve-git-dir', str(meta)],
+                              env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+                              capture_output=True, timeout=30)
+    if resolved.returncode or resolved.stderr:
+        return None
+    # 比较实际对象，覆盖大小写不敏感卷上的 .GIT 和指向元数据目录的别名。
     actual = meta.resolve(strict=True)
-    root = actual.parent if actual.name == '.git' else folder
+    dotgit = actual.parent / '.git'
+    root = actual.parent if dotgit.is_dir() and actual.samefile(dotgit) else folder
     return dict(git=directory_id(meta), root=directory_id(root))
 
 
@@ -293,7 +305,7 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
     checksum = record.pop('checksum')
     history = record.get('history')
     policy = repo.with_name('local-delivery.json')
-    target_id = push_identity(private(policy)['target'])
+    target_id = local_identity(Path(private(policy)['target']))
     ids = [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
     revision = card.get('description_revision', card.get('revision'))
     scope = [project_identity(repo), card['assignee_id'], revision, card.get('description'), ids]
@@ -340,8 +352,7 @@ def evidence(config, card, base, head, files):
         repo = Path(config['source'])
         target = Path(config['target'])
         destination = push_destination(repo)
-        ids = [(info.st_dev, info.st_ino) for folder in (repo, target)
-               for info in (folder.stat(), (folder / '.git').lstat())]
+        ids = [local_identity(folder) for folder in (repo, target)]
         version = dict(history_version=2, checkout=sha(json.dumps(
             [project_identity(repo), ids, destination], sort_keys=True).encode()))
     return dict(**version, project=config['project'], issue=card['id'],
