@@ -12,6 +12,7 @@ import secrets
 import subprocess
 import tempfile
 import unicodedata
+from urllib.parse import unquote
 
 
 def require(ok, reason):
@@ -234,10 +235,128 @@ def test_commit(repo, config, head, files):
         return sha(result.stdout)
 
 
+# 操作包和独立安装的 project-run 分开发布。地址判定须按相同格式计算。
+def directory_id(folder):
+    if not folder.is_dir():
+        return None
+    info = folder.stat()
+    return sha(json.dumps([info.st_dev, info.st_ino, getattr(info, 'st_birthtime', None)]).encode())
+
+
+def local_identity(folder):
+    # 本地快进总是明确的工作仓，直接核对两级目录，不作 URL 解析或后缀推断。
+    if folder.is_absolute() and (folder / '.git').is_dir() and not (folder / '.git').is_symlink():
+        return dict(git=directory_id(folder / '.git'), root=directory_id(folder))
+
+
+def push_identity(url):
+    """只接受本机明确仓根或网络地址，不用父仓、补后缀或远端别名猜测对象。"""
+    address = os.fsdecode(url)
+    if address.startswith('file://'):
+        # Git 按文件路径处理尾部的 ? 和 #。只接受规范 file:/// URI，拒绝不同解析。
+        path = unquote(address[len('file://'):], errors='strict')
+        if (not path.startswith('/') or path.startswith(('/~', '//')) or '\0' in path
+                or Path(path).as_uri() != address):
+            return None
+        address = path
+    elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
+        return dict(network=True)
+    folder = Path(address)
+    if not folder.is_absolute() or not folder.is_dir():
+        return None
+    # 只支持普通独立仓和裸仓。拒绝 gitfile、非标准共享目录及歧义缩写。
+    meta = folder / '.git'
+    if not os.path.lexists(meta):
+        meta = folder
+    if not meta.is_dir() or os.path.lexists(meta / 'commondir'):
+        return None
+    # 让 Git 严格判定该目录本身。独立的 x 和 x.git 可以并存，不能借用相邻仓或父仓。
+    resolved = subprocess.run(['git', 'rev-parse', '--resolve-git-dir', str(meta)],
+                              env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')},
+                              capture_output=True, timeout=30)
+    if resolved.returncode or resolved.stderr:
+        return None
+    # 比较实际对象，覆盖大小写不敏感卷上的 .GIT 和指向元数据目录的别名。
+    actual = meta.resolve(strict=True)
+    dotgit = actual.parent / '.git'
+    root = actual.parent if dotgit.is_dir() and actual.samefile(dotgit) else folder
+    return dict(git=directory_id(meta), root=directory_id(root))
+
+
+def push_destination(repo):
+    urls = git(repo, 'remote', 'get-url', '--all', '--push', 'origin').splitlines()
+    require(len(urls) == 1 and git(repo, 'ls-remote', '--get-url', '--', os.fsdecode(urls[0])) == urls[0] + b'\n',
+            '须核对唯一、无歧义的推送地址')
+    endpoint = push_identity(urls[0])
+    require(endpoint, '无法核实推送端的实际仓库')
+    return sha(urls[0]), endpoint
+
+
+def check_history(repo, card, base, head, current, *, reserve=False, reserved=None):
+    """校验 project-run v2 交接记录。任务外授权的历史补交沿用各自的终端入口。"""
+    if card['status'] in ('sync', 'done'):
+        return
+    reason = '交付范围含其他工单或来源不明的提交，保留现场，由原卡核实历史和绑定'
+    path = repo.with_name('.project-run.json')
+    marker = repo.with_name('.project-run.pgid')
+    require(path.exists() and not marker.is_symlink() and marker.is_file()
+            and marker.read_text() == str(os.getpgrp()), reason)
+    record = private(path)
+    checksum = record.pop('checksum')
+    history = record.get('history')
+    policy = repo.with_name('local-delivery.json')
+    target_id = local_identity(Path(private(policy)['target']))
+    ids = [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
+    revision = card.get('description_revision', card.get('revision'))
+    scope = [project_identity(repo), card['assignee_id'], revision, card.get('description'), ids]
+    owner = dict(issue=card['id'], scope=sha(json.dumps(scope, sort_keys=True).encode()))
+    require(record['version'] == 2 and checksum == sha(json.dumps(record, sort_keys=True).encode())
+            and path.stat().st_nlink == 1 and record['pending'] is True and record['sending'] is False
+            and record['owner'] == owner and history and history['owner'] == owner
+            and record['state']['head'] == history['head'] == head
+            and history['targets'] == record['destinations']
+            and (history['targets']['push'], history['targets']['endpoint']) == push_destination(repo)
+            and history['targets']['local'] == sha(policy.read_bytes())
+            and target_id and target_id.get('git') and history['targets']['target'] == target_id
+            and target_id['git'] != history['targets']['endpoint'].get('git')
+            and not os.path.lexists(repo / '.git/info/grafts')
+            and value(repo, 'rev-parse', '--is-shallow-repository') == 'false'
+            and history['base'] == value(repo, 'merge-base', history['base'], base)
+            and history['base'] == value(repo, 'merge-base', history['base'], history['local_floor']), reason)
+    if reserved is not None:
+        # 仅本次调用在 fetch 后可以凭刚刚保存在内存的摘要继续快进。
+        require(checksum == reserved and history['local_floor'] == head, reason)
+        return
+    require(history['local_floor'] == value(repo, 'merge-base', history['local_floor'], current), reason)
+    if reserve and history['local_floor'] != head:
+        # 在任何传输前独立占用整个区间。仅表示禁止重发，不能代替目标读回。
+        updated = dict(record, history=dict(history, local_floor=head))
+        updated['checksum'] = sha(json.dumps(updated, sort_keys=True).encode())
+        with tempfile.TemporaryDirectory(dir=repo.parent) as folder:
+            staged = Path(folder) / path.name
+            persist_intent(staged, updated)
+            require(private(path) == dict(record, checksum=checksum), '交接记录已变化，保留现场')
+            staged.replace(path)
+            sync_directory(repo.parent)
+        require(private(path) == updated, '本地交付下限读回失败')
+        return updated['checksum']
+    return checksum
+
+
 def evidence(config, card, base, head, files):
     require(card['project_id'] == config['project'] and card['workspace_id'] == config['workspace']
             and re.fullmatch('[a-zA-Z0-9_-]+', card['id']), '原卡归属不符')
-    return dict(project=config['project'], issue=card['id'], revision=card['revision'], stage=card.get('status'),
+    version = {}
+    if card.get('status') == 'in_review':
+        # 回执、核验和两条结卡路径都必须指向交付时的仓库，不能沿用同路径的副本。
+        repo = Path(config['source'])
+        target = Path(config['target'])
+        destination = push_destination(repo)
+        ids = [local_identity(folder) for folder in (repo, target)]
+        version = dict(history_version=2, checkout=sha(json.dumps(
+            [project_identity(repo), ids, destination], sort_keys=True).encode()))
+    return dict(**version, project=config['project'], issue=card['id'],
+                revision=card['revision'], stage=card.get('status'),
                 scope=sha(json.dumps({k: v for k, v in card.items() if k not in (
                     'revision', 'updated_at', 'last_activity_at', 'status', 'status_name',
                     'status_category', 'stage', 'position')}, sort_keys=True).encode()),
@@ -251,7 +370,9 @@ def receipt(repo, card):
 
 def verify(repo, card, *, posted=False):
     config = binding(repo)
-    proof = private(receipt(repo, card))
+    saved = receipt(repo, card)
+    require(not os.path.lexists(saved.with_suffix('.pending')), '已有待核交付，请先用原卡回查目标')
+    proof = private(saved)
     # 原生结果评论及其后的换列各推进一次修订。只有 gate 会消费评论这一步。
     if proof.get('stage') == 'in_review' and card.get('status') == 'done':
         card = dict(card, status='in_review', revision=card['revision'] - 2)
@@ -269,6 +390,25 @@ def verify(repo, card, *, posted=False):
     return proof
 
 
+def persist_intent(pending, proof):
+    # 与最终回执同目录。独占创建，进程中断留下的残缺记录也须先核实。
+    with pending.open('x') as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        json.dump(proof, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    sync_directory(pending.parent)
+    require(private(pending) == proof, '交付待核记录读回不符')
+
+
+def sync_directory(folder):
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory)
+    finally:
+        os.close(directory)
+
+
 def deliver(repo, card, base, head, files, recheck):
     config = binding(repo)
     target = Path(config['target'])
@@ -276,27 +416,56 @@ def deliver(repo, card, base, head, files, recheck):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         current, files = inspect(repo, config, base, head, files)
+        check_history(repo, card, base, head, current)
         proof = evidence(config, card, base, head, files)
         saved = receipt(repo, card)
-        old = private(saved) if current == head and saved.exists() else {}
-        if old.get('revision') == card['revision'] and old.get('binding') == proof['binding']:
+        old = private(saved) if os.path.lexists(saved) else None
+        if old is not None:
+            # 即使目标回到本次 base，也不能重发旧区间或用更长的区间覆盖旧回执。
+            require(old['issue'] == card['id'] and old['binding'] == proof['binding']
+                    and old.get('checkout') == proof.get('checkout')
+                    and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', old['head'])
+                    and (old['head'] == current or
+                         (old['head'] != head and value(repo, 'merge-base', old['head'], current) == old['head'])),
+                    '目标与已有交付回执不符，保留现场，禁止重新交付')
+        pending = saved.with_suffix('.pending')
+        recovering = os.path.lexists(pending)
+        if recovering:
+            # 请求结果未知时只有回查路径，不重跑测试或传输，也不替换未确认的范围。
+            prior = private(pending)
+            require(current == head and prior == dict(proof, test=prior['test'], receipt=prior['receipt'])
+                    and re.fullmatch('[a-f0-9]{64}', prior['test'])
+                    and re.fullmatch('[a-f0-9]{24}', prior['receipt']),
+                    '上次本地交付未确认，核对原卡、绑定与目标，禁止重发')
+            proof = prior
+        elif current == head and old and old['revision'] == card['revision']:
             previous = verify(repo, card)
             require(previous == dict(proof, test=previous['test'], receipt=previous['receipt']),
                     '已有回执的交付范围不同')
             return previous
-        proof['receipt'] = secrets.token_hex(12)
-        proof['test'] = test_commit(repo, config, head, files)
-        if current != head:
-            git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
+        else:
+            proof['receipt'] = secrets.token_hex(12)
+            proof['test'] = test_commit(repo, config, head, files)
         require(recheck() == card and binding(repo) == config
                 and inspect(repo, config, base, head, files) == (current, files), '测试期间工单、绑定或目标已变化')
+        if not recovering:
+            persist_intent(pending, proof)
+        reserved = check_history(repo, card, base, head, current, reserve=True)
         if current != head:
+            # fetch 即可把对象带到目标，取回前和快进前分别重核。
+            git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
+            require(recheck() == card and binding(repo) == config
+                    and inspect(repo, config, base, head, files) == (current, files), '取回期间原卡或目标已变化')
+            check_history(repo, card, base, head, current, reserved=reserved)
+            require(private(pending) == proof, '待核记录已变化，暂停快进')
             git(target, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-edit', head)
         require(binding(repo) == config and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
         compare(target, head, files)
-        with tempfile.NamedTemporaryFile('w', dir=repo.parent, delete=False) as out:
-            json.dump(proof, out)
-        os.replace(out.name, receipt(repo, card))
+        check_history(repo, card, base, head, head, reserved=reserved)
+        require(private(pending) == proof and (private(saved) if os.path.lexists(saved) else None) == old,
+                '本地交付记录发生变化，保留现场')
+        os.replace(pending, saved)
+        sync_directory(saved.parent)
         return verify(repo, card)
     finally:
         os.close(lock)
