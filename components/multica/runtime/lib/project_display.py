@@ -10,7 +10,7 @@ def checking(index, total, title):
         print(f'\r[{index}/{total}] 核对 {title}', end='\033[K\r', flush=True)
 
 
-def summary(rows):
+def summary(rows, details):
     if sys.stdout.isatty():
         print('\033[K', end='')
     table(('项目全名', '当前工作流', '接手方式或负责人', 'Kit 角色', '核对结果'), rows, group=3)
@@ -21,6 +21,8 @@ def summary(rows):
     print(f'共 {len(rows)} 个项目，' + '，'.join(f'{n} 个{label}' for label, n in counts.items()) + '。')
     if any(' · ' in row[0] for row in rows):
         print('「·」前的文字属于项目名称，前缀不决定角色和工作流。')
-    if '待发布' in counts:
-        print('共享角色或工程流程有差异，运行 ./workbench multica apply 核对发布计划。')
+    for reasons, titles in details.items():
+        print('工程核对 · ' + '、'.join(titles))
+        for reason in reasons:
+            print('  ' + reason)
     print('项目负责人和工作流由 Multica 项目页面维护。核对不会改变平台关联。')

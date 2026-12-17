@@ -94,6 +94,7 @@ class WorkspaceConnection:
     name: str | None
     slug: str | None
     runtime_ids: set[str]
+    daemon_id: str | None
 
 
 def choose_numbered(labels, *, heading, prompt, cancelled):
@@ -138,7 +139,8 @@ class Multica:
                     name, slug = workspace_label(command, workspace_id)
                 connection = WorkspaceConnection(
                     [*command, '--workspace-id', workspace_id], config_dir / 'config.json',
-                    profile or 'default', name, slug, set(workspace['runtimes']))
+                    profile or 'default', name, slug, set(workspace['runtimes']),
+                    daemon.get('daemon_id'))
                 workspaces.setdefault((server, workspace_id), []).append(connection)
         if not workspaces:
             raise CommandError('本机正在运行的 Multica daemon 未连接任何工作区')

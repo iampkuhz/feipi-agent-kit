@@ -16,6 +16,10 @@ from lib.skills import stage_skill
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_version
 
 
+def device_tag(runtime):
+    return sha256(runtime.encode()).hexdigest()[:10]
+
+
 def engineering_steps(client, spec):
     # 新机复用工作区的交付列，不能借试跑创建或改名全局状态。
     rows = [row for row in client('issue-status', 'list') if not row.get('archived_at')]
@@ -51,7 +55,7 @@ def device(client, roles, sources, engineering, *, include_engineering=False, ap
 
 
 def provision(client, roles, sources, engineering, runtime, include_engineering, apply):
-    tag = sha256(runtime.encode()).hexdigest()[:10]
+    tag = device_tag(runtime)
     general = declarations()[1]
     validate_flow(resolve_workflow(client, general), general)
     rows = client('skill', 'list')
