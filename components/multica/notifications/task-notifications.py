@@ -417,6 +417,25 @@ def same_source_scope(config, key, issue, record):
             and record.get('chat_id') == config['telegram_chat_id'])
 
 
+def release_refs(card):
+    """同一首屏出现不同候选时，不能推断哪一个是当前版本。"""
+    first = (card.get('description') or '')[:2000]
+    commits = re.findall(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)', first, re.ASCII)
+    tags = re.findall(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+){1,2}(?:[-+][\w-]+(?:\.[\w-]+)*)?(?![\w+-]|\.\w)',
+                      first, re.ASCII)
+    return set(commits), set(tags)
+
+
+def matches_candidate(card, record):
+    if record['action'] == 'github_deployment':
+        commits, tags = release_refs(card)
+        tag = record['run'].get('tag')
+        return (commits == {record['candidate']} and len(tags) <= 1
+                and (not tag or not tags or tags == {tag}))
+    candidate = re.escape(record['candidate'])
+    return re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])', (card.get('description') or '')[:2000], re.ASCII)
+
+
 def current_decision(config, key, record, seen, issues):
     dependencies = {}
 
@@ -426,7 +445,6 @@ def current_decision(config, key, record, seen, issues):
                 and seen.remember(seen.issues, identifier, row.get('revision'))):
             dependencies[identifier] = row['revision']
             return row
-
 
     if record['source'] == 'binding_user_record' and not original_comment(
             config, key, record['source_ref'], 'member', config['decision_owner_id'],
@@ -443,18 +461,17 @@ def current_decision(config, key, record, seen, issues):
     # 恢复执行、撤回等新事实也要先记下，不能只保存最终能投递的卡片。
     if not seen.remember(seen.issues, key, live.get('revision')):
         return None
-    candidate = re.escape(record['candidate'])
     if (live['revision'] != record['revision']
             or live.get('description_revision') != record['description_revision']
-            or not re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])',
-                             (live.get('description') or '')[:2000], flags=re.ASCII)
+            or not matches_candidate(live, record)
             or not dependencies_satisfied(live, dependency, lambda: cli(config, 'project', 'list')[0])
             or record.get('dependency_revisions', dependencies) != dependencies
             or live.get('last_activity_at') != record.get('last_activity_at')
             or not live.get('last_activity_at')):
         return None
     # 读卡期间可能换候选、撤回、被处理或过期。来源更新时留到下轮重核。
-    if seen.sources(config, issues).get(key) != record:
+    if (seen.sources(config, issues).get(key) != record or seen.issues[key] > record['revision']
+            or any(seen.issues.get(k, 0) > rev for k, rev in dependencies.items())):
         return None
     if not eligible(config, key, live, record, time.time()):
         return None
@@ -669,13 +686,19 @@ class Observations:
             return
         if not isinstance(record, dict) or not same_source_scope(config, key, issue or record, record):
             return
-        revision = record.get('revision')
-        if not self.remember(self.issues, key, revision):
-            return
+        # 前置、摘要和原卡分别修订。即使来源中的主卡滞后，也要保留其他对象的新事实。
+        dependencies = record.get('dependency_revisions')
+        if isinstance(dependencies, dict):
+            for dep, version in dependencies.items():
+                if dep != key:
+                    self.remember(self.issues, dep, version)
         if isinstance(record.get('comment_id'), str):
             self.comment(key, record['comment_id'], record.get('comment_revision'))
         if record.get('source') == 'binding_user_record' and isinstance(record.get('source_ref'), str):
             self.comment(key, record['source_ref'], record.get('source_revision'))
+        revision = record.get('revision')
+        if not self.remember(self.issues, key, revision):
+            return
         token = fingerprint(record)
         if record.get('state') in ('withdrawn', 'approved', 'rejected', 'expired', 'cancelled'):
             if token:

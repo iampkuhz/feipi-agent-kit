@@ -281,6 +281,22 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.tick(stale)['delivered'], 1)
         self.send.assert_called_once()
 
+    def test_dependency_revision_seen_in_source_survives_stale_card_and_stale_source(self):
+        stale = self.register()
+        self.live.update(blocked_by=[dict(id='dep', identifier='TASK-0', via='manual', closed=True, status='done')])
+        self.previous = dict(id='dep', identifier='TASK-0', revision=3, workspace_id='w1', project_id='p1',
+                             status='done', status_category='done', blocking=[
+                                 dict(id='i1', identifier='TASK-1', via='manual', closed=False, status='blocked')])
+        self.save_source(dependency_revisions={'dep': 4})
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.assertEqual(json.loads(self.state.read_text())['revisions']['dep'], 4)
+        self.save_source(dependency_revisions={'dep': 3})
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source(dependency_revisions={'dep': 4})
+        self.previous.update(revision=4)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+
     def test_same_version_withdrawal_and_queue_gap_do_not_revive_action(self):
         stale = self.register()
         self.save_source(state='withdrawn', can_act=False)

@@ -79,12 +79,9 @@ def linked_promotion(read, get, card, repos):
     require(repos.count(repo) == 1, '项目仓库绑定不唯一')
     pr = get(f"/repos/{repo}/pulls/{link['number']}")
     sha = pr['merge_commit_sha']
-    first = (card.get('description') or '')[:2000]
-    candidates = set(re.findall(r'(?<![\w.+-])[a-fA-F0-9]{40}(?![\w.+-])', first, re.ASCII))
     require(pr['merged'] is True and number(pr['number']) and pr['number'] == link['number']
             and pr['base']['repo']['full_name'] == repo
-            and pr['base']['ref'] == 'main' and re.fullmatch('[0-9a-f]{40}', sha)
-            and candidates == {sha}, '关联 PR 合入结果与原卡候选不符或候选不唯一')
+            and pr['base']['ref'] == 'main' and re.fullmatch('[0-9a-f]{40}', sha), '无法确认关联 PR 合入结果')
     return dict(repository=repo, target_sha=sha, release_environment='release-public',
                 repository_id=pr['base']['repo']['id'], pull_request=link['number'])
 
@@ -149,13 +146,11 @@ def promotion(row, tag):
 
 
 def waiting_run(get, target):
-    repo, tag, sha = target['repository'], target.get('tag'), target['target_sha']
+    repo, tag, sha = target['repository'], target['tag'], target['target_sha']
     base = '/repos/' + repo
     require(target['release_environment'] != 'release-internal', '私有准备或预检不属于正式发布')
-    events = []
-    if tag:
-        check_tag(get, base, tag, sha)
-        events.append('push')
+    check_tag(get, base, tag, sha)
+    events = ['push']
     if target['release_environment'] == 'release-public':
         events.append('workflow_dispatch')
     path = base + '/actions/runs'
@@ -166,19 +161,16 @@ def waiting_run(get, target):
         require(type(rows['total_count']) is int and rows['total_count'] == len(runs) <= 100,
                 '待部署运行列表不完整')
         for row in runs:
-            if row['event'] != event or row['head_sha'] != sha or (tag and row['head_branch'] != tag):
+            if row['event'] != event or row['head_sha'] != sha or row['head_branch'] != tag:
                 continue
             if event == 'workflow_dispatch' and not promotion(row, row['head_branch']):
-                continue
-            if event == 'push' and row.get('path') and row['path'] != '.github/workflows/release.yml':
                 continue
             matches.append(row)
     require(len(matches) == 1, '发行没有唯一的当前等待运行')
     item, = matches
-    if not tag:
-        check_tag(get, base, item['head_branch'], sha)
-        require(number(target['repository_id']) and item['repository']['id'] == target['repository_id'],
-                '发行与原生关联仓库不一致')
+    if 'pull_request' in target:
+        require(item['event'] == 'workflow_dispatch' and number(target['repository_id'])
+                and item['repository']['id'] == target['repository_id'], '关联 PR 未匹配同仓库的手动晋升')
     require(number(item['id']) and number(item['run_attempt']) and item['status'] == 'waiting'
             and item['conclusion'] is None, '运行未处在审批等待阶段')
     path += '/' + str(item['id'])
@@ -255,12 +247,15 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     checks['dependencies'] = True
     target = release_target(read, get, card)
     checks['project_repository'] = True
+    commits, tags = client.release_refs(card)
+    require(commits == {target['target_sha']}, '首屏发行候选不符或不唯一')
+    if 'pull_request' in target:
+        require(len(tags) == 1 and re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', next(iter(tags))),
+                '关联 PR 缺少本次发行标签或标签不唯一')
+        target['tag'], = tags
+    require(not tags or tags == {target['tag']}, '首屏发行标签不符或不唯一')
     checked = datetime.now(timezone.utc)
     run = pending(get, target, profile, checks)
-    if 'pull_request' in target:
-        tags = re.findall(r'(?<![\w.+-])v[0-9]+\.[0-9]+\.[0-9]+(?![\w.+-])',
-                          (card.get('description') or '')[:2000], re.ASCII)
-        require(set(tags) == {run['tag']}, '关联 PR 缺少本次发行标签或标签不唯一')
     source = f"{run['repository']}:{run['id']}:{run['run_attempt']}:{run['environment_id']}"
     entry = f"https://github.com/{run['repository']}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
     record = {k: card[k] for k in ('workspace_id', 'project_id', 'revision', 'description_revision',

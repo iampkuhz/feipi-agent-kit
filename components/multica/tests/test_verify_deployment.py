@@ -124,6 +124,7 @@ class Deployment(unittest.TestCase):
 
     def test_native_merged_pr_can_locate_but_cannot_authorize_promotion(self):
         self.dispatch()
+        self.responses[REF.replace('v1.0', 'v1.2.30')] = dict(ref='refs/tags/v1.2.30', object=dict(type='commit', sha=SHA))
         link = dict(provider='github', workspace_id='ws', state='merged', repo_owner='sample',
                     repo_name='demo', number=31, snapshot_available=True, snapshot_stale=False)
         pr = dict(number=31, merged=True, merge_commit_sha=SHA, base=dict(ref='main', repo=dict(full_name=REPO, id=89)))
@@ -140,9 +141,13 @@ class Deployment(unittest.TestCase):
 
         self.read = read
         self.assertEqual(self.preview()['count'], 1)
+        competing = dict(self.run, id=48, event='push', path='.github/workflows/publish.yml')
+        with patch.dict(self.responses[LIST], workflow_runs=[competing]), self.assertRaisesRegex(verify.Unverified, '唯一'):
+            self.preview()
         for obj, change in (
                 (link, dict(snapshot_stale=True)), (link, dict(workspace_id='foreign')),
                 (self.card, dict(description='历史 v1.2.3 ' + SHA + ' 当前 v1.2.4 ' + 'ab' * 20)),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 ' + 'ab' * 20 + '.')),
                 (self.card, dict(description='历史 v1.2.3 当前 v1.2.4 ' + SHA)),
                 (pr, dict(merged=False)), (pr, dict(merge_commit_sha='ab' * 20)),
                 (pr['base']['repo'], dict(id=90)), (self.card, dict(description='v1.2.30 ' + SHA)),
@@ -187,6 +192,23 @@ class Deployment(unittest.TestCase):
                 self.read = read
                 with self.subTest(event=event, status=status), self.assertRaises(verify.Unverified):
                     self.preview()
+
+    def test_candidate_conflict_and_punctuation_for_both_events(self):
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            tag = self.release['tag']
+            self.card.update(description=tag + '. 候选 ' + SHA + '.')
+            self.assertEqual(self.preview()['count'], 1)
+            for extra in ('历史 ' + 'b2' * 20, '当前 ' + 'b2' * 20 + '.', '版本 v2.1.0.'):
+                with self.subTest(event=event, extra=extra), patch.dict(self.card, description=tag + ' ' + SHA + ' ' + extra):
+                    with self.assertRaises(verify.Unverified):
+                        self.preview()
+
+    def test_push_workflow_need_not_use_the_manual_release_path(self):
+        self.run.update(path='.github/workflows/publish.yml', workflow_id=52)
+        self.responses[LIST]['workflow_runs'] = [deepcopy(self.run)]
+        self.assertEqual(self.preview()['count'], 1)
 
     def test_public_environment_also_accepts_unique_push_but_not_two_matching_runs(self):
         rows = self.dispatch()
