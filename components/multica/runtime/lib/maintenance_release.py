@@ -1,13 +1,14 @@
 """按项目预览、切换和核验 General，保留迁移前的回退引用。"""
-from pathlib import Path
 import re
 import subprocess
 from uuid import UUID
 
 from lib.agents import agent_identity
 from lib.bindings import MAINTAINER, SKILL, declarations, require
+from lib.cli import CommandError
 from lib.config import CONFIG, concurrency_problem, load_json, maintainer_limit
 from lib.maintenance_recovery import WATCH, fingerprint
+from lib.project_run import checkout_path
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_marker
 
 STATES = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']
@@ -122,10 +123,11 @@ def lead_for(client, project, agents, resources, runtimes):
             and resources[0]['workspace_id'] == client.workspace and resources[0]['project_id'] == pid,
             '运行时或资源归属异常')
     ref = resources[0]['resource_ref']
-    path = Path(ref['local_path'])
-    require(ref['execution_mode'] == 'in_place' and ref['daemon_id'] == runtime['daemon_id']
-            and path.is_absolute() and '..' not in path.parts and path.name == 'repo',
-            '项目副本或执行机不符')
+    require(ref['execution_mode'] == 'in_place' and ref['daemon_id'] == runtime['daemon_id'], '项目执行机不符')
+    try:
+        checkout_path(resources[0])
+    except ValueError as exc:
+        raise CommandError('项目副本或隔离目录不符') from exc
     return a
 
 
