@@ -85,6 +85,29 @@ def registration_revision(card, before):
     return count + descriptions + len(properties)
 
 
+def check_history(card, history):
+    require(history and history[0].get('action') == 'created'
+            and sum(e.get('action') == 'created' for e in history) == 1
+            and len({e['id'] for e in history}) == len(history)
+            and sum(e['type'] == 'comment' for e in history) < 2000
+            and all(instant(a['created_at']) <= instant(b['created_at']) for a, b in zip(history, history[1:])),
+            '旧等待轨迹缺失、重复或可能截断，请查原卡')
+    status = None
+    for row in history:
+        require(row['id'] and row.get('issue_id', card['id']) == card['id']
+                and row.get('workspace_id', card['workspace_id']) == card['workspace_id']
+                and ((row['type'] == 'activity' and row.get('action'))
+                     or (row['type'] == 'comment' and not row.get('action') and not row.get('deleted_at')
+                         and row.get('actor_id') and row.get('actor_type') and row.get('revision', 0) >= 1)),
+                '旧等待轨迹来源不完整或冲突')
+        if row.get('action') == 'status_changed':
+            src, dest = row['details']['from'], row['details']['to']
+            require(isinstance(src, str) and src.strip() and isinstance(dest, str) and dest.strip()
+                    and src != dest and (status is None or src == status), '原卡换列轨迹不连续')
+            status = dest
+    require(status == card['status'], '原卡现状与换列历史不符')
+
+
 def path_signature(rows):
     # 忽略成员头像、显示名称等展示字段。
     return [[row.get(k) for k in ('id', 'action', 'created_at', 'actor_type', 'actor_id', 'details')]
@@ -94,11 +117,7 @@ def path_signature(rows):
 def bind(card, wait, history, fingerprint, observed_path):
     # 0.15.0 每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
-    require(history and history[0].get('action') == 'created'
-            and len({e['id'] for e in history}) == len(history)
-            and sum(e['type'] == 'comment' for e in history) < 2000
-            and all(instant(a['created_at']) <= instant(b['created_at']) for a, b in zip(history, history[1:])),
-            '旧等待轨迹缺失、重复或可能截断，请查原卡')
+    check_history(card, history)
     registered = instant(wait['registered'])
     changes = [e for e in history if e.get('action') in ('created', 'status_changed', 'assignee_changed')]
     require(path_signature(changes[-3:]) == path_signature(observed_path),
@@ -124,6 +143,11 @@ def bind(card, wait, history, fingerprint, observed_path):
     require(not any(e.get('action') in ('assignee_changed', 'project_changed', 'title_changed',
                                          'description_updated') and instant(e['created_at']) >= start
                     for e in history), '旧等待后归属或原文有变化')
+    # 登记写入与转入 Blocked 是两次请求，期间的评论不能充作登记前证据。
+    require(all(instant(e['created_at']) <= registered for e in before
+                if e['type'] == 'comment' or e.get('action') in
+                ('created', 'status_changed', 'description_updated', 'property_changed')),
+            '旧登记与阻塞之间有未核实写入，保留原卡查证')
     count = registration_revision(card, before)
     require(not any(e.get('action') == 'property_changed' for e in after), '登记后属性已变化')
     receipts = sum(k in wait for k in ('consumed', 'dispatch', 'sealed'))

@@ -269,6 +269,28 @@ class Upgrade(unittest.TestCase):
                     with patch.object(self, 'request', side_effect=mismatch):
                         self.reject()
 
+    def test_registration_is_not_the_block_boundary(self):
+        self.start(True)
+        self.events[3]['created_at'] = stamp(11)
+        self.block['created_at'] = stamp(12)
+        self.reject()
+        self.history(82)
+        comment = self.events.pop(20)
+        self.events.insert(self.events.index(self.block), dict(comment, created_at=stamp(12)))
+        self.block['created_at'] = stamp(13)
+        self.reject()
+
+    def test_entire_status_path_must_be_continuous(self):
+        self.history(7)
+        for src in ('todo', 'in_review', None, ''):
+            with patch.dict(self.events[5]['details'], {'from': src}):
+                self.reject()
+        with patch.dict(self.events[4], action='created'):
+            self.reject()
+        for change in (dict(issue_id='other'), dict(workspace_id='other'), dict(deleted_at=stamp(9))):
+            with patch.dict(self.events[7], change):
+                self.reject()
+
     def test_missing_or_ambiguous_actor(self):
         self.history(7)
         self.events[1:3] = [self.events[2], dict(self.events[1], created_at=stamp(1))]
