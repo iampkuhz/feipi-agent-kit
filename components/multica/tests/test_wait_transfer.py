@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.config import CONFIG, load_json
 from lib.maintenance_recovery import SKILL, RECOVERY, reassessment
-from lib.workflow import check_release_window
+from lib.workflow import apply_workflow, check_release_window, plan_statuses, workflow_steps
 sys.path[:0] = [str(SKILL / 'scripts'), str(SKILL / 'tests')]
 import test_wait as split
 import test_wait_upgrade as old
@@ -48,8 +48,11 @@ class History:
         if args[:2] == ('issue', 'list'):
             return dict(total=1, issues=[self.card], offset=0, has_more=False)
         if args[:2] == ('issue', 'timeline'):
-            actions = args[args.index('--action')+1].split(',')
-            return [e for e in self.events if e.get('action') in actions]
+            rows = self.events
+            if '--action' in args:
+                actions = args[args.index('--action')+1].split(',')
+                rows = [e for e in rows if e.get('action') in actions]
+            return deepcopy(rows[-int(args[-1]):] if '--tail' in args else rows)
         if args[:2] == ('issue', 'runs'):
             return [] if '--active' in args else self.runs
         return {('issue', 'get'): self.card, ('workflow', 'list'): [self.flow],
@@ -186,6 +189,74 @@ class Transfer(unittest.TestCase):
         with patch.dict(self.post, content='改写过的原帖'), self.assertRaises(CommandError):
             check_release_window(read, [self.flow], targets)
         self.assertEqual(self.w.writes, [])
+
+    def prepare_publication(self):
+        definition = load_json(CONFIG / 'workflows/engineering.json')
+        definition['steps'][3]['instructions'] = self.target[3]['instructions']
+        agents = {a['handler']['id']: b['handler']['id'] for a, b in zip(definition['steps'], self.target)
+                  if (a.get('handler') or {}).get('type') == 'agent'}
+        self.w.card['status_category'] = 'blocked'
+        marker = self.plan()['marker']
+        self.flow.update(name=definition['name'], description=marker + '\n' + self.flow['description'])
+        current = deepcopy(self.flow)
+        self.updates = []
+
+        def client(*args, **kwargs):
+            if args[:2] == ('issue', 'list'):
+                fields = args[-1].split(',')
+                return dict(total=1, offset=0, has_more=False, issues=[{k: self.w.card[k] for k in fields}])
+            if args[:2] == ('issue', 'comment'):
+                return [self.post]
+            if args[:2] == ('workflow', 'get'):
+                return deepcopy(self.flow)
+            if args[:2] == ('issue-status', 'list'):
+                return [dict(key='delivery', name='Delivery', category='started', is_system=False)]
+            if args[:2] == ('workflow', 'update'):
+                self.updates.append(args[2])
+                self.flow['description'] = args[args.index('--description') + 1]
+                self.flow['steps'] = json.loads(Path(args[args.index('--steps-file') + 1]).read_text())
+                return
+            return self.read(*args)
+        client.workspace = old.WS
+        plan = plan_statuses(client, workflow_steps(definition, agents), current)
+        markers = check_release_window(client, [current], {old.FLOW: self.target})[old.FLOW]
+        self.assertEqual(markers, [marker])
+
+        def publish(transfers=markers):
+            apply_workflow(client, agents, definition, current, status_plan=plan, transfers=transfers)
+        return publish
+
+    def test_property_changed_after_preview_never_updates_workflow(self):
+        publish = self.prepare_publication()
+        self.w.card['properties']['p'] = 'new'
+        self.w.card['revision'] += 1
+        self.w.events.append(old.activity('property_changed', 17, property_id='p',
+                                          op='set', property_type='text', value='new'))
+        with self.assertRaisesRegex(ValueError, '登记后属性已变化'):
+            self.plan()
+        with self.assertRaisesRegex(CommandError, old.UID + '.*登记后属性已变化'):
+            publish()
+        self.assertEqual(self.updates, [])
+        self.assertEqual(self.w.writes, [])
+        self.assertEqual(self.w.data, self.original)
+
+    def test_publication_rechecks_original_run_and_revision(self):
+        publish = self.prepare_publication()
+        for obj, delta in ((self.w.first, dict(status='failed')), (self.w.first, dict(started_at=old.stamp(9))),
+                           (self.w.card, dict(revision=self.w.card['revision'] + 1))):
+            with self.subTest(delta=delta), patch.dict(obj, delta):
+                with self.assertRaises(ValueError):
+                    self.plan()
+                with self.assertRaises(CommandError):
+                    publish()
+        with self.assertRaisesRegex(CommandError, '接管清单变化'):
+            publish(transfers=[])
+        self.assertEqual(self.updates, [])
+        publish()
+        self.assertEqual(self.updates, [old.FLOW])
+        self.assertTrue(self.plan()['installed'])
+        self.assertEqual(self.w.writes, [])
+        self.assertEqual(self.w.data, self.original)
 
     def test_split_wait_has_one_reply_across_update_and_rollback(self):
         w = split.Wait()

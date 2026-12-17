@@ -2,7 +2,9 @@
 from datetime import datetime
 import json
 
-from delivery import CommandError
+# Kit 发布器从同一检出独立装载纯核验函数，不引入操作包的命令入口。
+if 'CommandError' not in globals():
+    from delivery import CommandError
 
 
 def require(ok, message):
@@ -201,13 +203,7 @@ def provenance(run):
             [(attr.get(k) or {}).get('id') for k in ('initiator', 'originator')]]
 
 
-def event(wait, run, runs, source, trigger, now):
-    def lookup(key):
-        match = one((r for r in runs if r['id'] == key), '旧等待缺少唯一原运行')
-        require(all(match[k] == run[k] for k in ('workspace_id', 'issue_id', 'agent_id')), '原运行已易主')
-        return match
-
-    old = lookup(wait['run'])
+def check_registration_run(wait, old):
     start, end = instant(old['started_at']), instant(old['completed_at'])
     require(old['status'] == 'completed'
             and instant(old['created_at']) <= start <= instant(wait['registered']) <= end
@@ -215,6 +211,24 @@ def event(wait, run, runs, source, trigger, now):
             and (start <= instant(wait['posted']) if not wait['at']
                  else instant(wait['blocked_at']) <= instant(wait['scheduled']) <= end),
             '未证实旧登记运行已完成及阻塞归属')
+    return end
+
+
+def registration(card, raw, history, fingerprint, path, now, run):
+    row = parse(raw)
+    bind(card, row, history, fingerprint, path, now)
+    check_registration_run(row, run)
+    return row
+
+
+def event(wait, run, runs, source, trigger, now):
+    def lookup(key):
+        match = one((r for r in runs if r['id'] == key), '旧等待缺少唯一原运行')
+        require(all(match[k] == run[k] for k in ('workspace_id', 'issue_id', 'agent_id')), '原运行已易主')
+        return match
+
+    old = lookup(wait['run'])
+    end = check_registration_run(wait, old)
     require([r['id'] for r in runs if r['status'] in ('queued', 'dispatched', 'running',
             'waiting_local_directory')] == [run['id']], '查回时存在其他在途运行')
     active = lookup(run['id'])

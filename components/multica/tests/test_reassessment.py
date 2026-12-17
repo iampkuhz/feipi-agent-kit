@@ -370,7 +370,8 @@ class MonitorTests(unittest.TestCase):
                             replay_batch=replay, replay_comment='proof', operation=operation, replay_count=0,
                             evidence='e')
         self.request.update(phase='workspace', pilot_receipt=self.receipt)
-        self.run = dict(trigger_comment_id='c', id='r', issue_id=pilot, agent_id='lead', status='completed',
+        self.run = dict(trigger_comment_id='c', delivered_comment_ids=['c'], id='r', issue_id=pilot,
+                        agent_id='lead', status='completed',
                         workspace_id='w', created_at='2026-01-02T01:00:01Z', completed_at='2026-01-02T01:10:00Z')
         self.comment = dict(author_id='m', author_type='agent', id='c', issue_id=pilot,
                             content=batch + ' ' + operation, revision=1, reply_count=1,
@@ -414,7 +415,29 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.apply()
         self.api.comments.pop()
-        self.api.runs[-1].update(trigger_comment_id=None, attribution=dict(rerun_of_task_id='r'))
+        self.api.runs[-1].update(trigger_comment_id=None, delivered_comment_ids=[], attribution=dict(rerun_of_task_id='r'))
+        with self.assertRaises(CommandError):
+            self.apply()
+        self.assertEqual(len(self.writes), 2)
+
+    def test_delivery_outside_trigger_blocks_expand(self):
+        self.prepare_replay()
+        other = dict(self.run, id='second', trigger_comment_id='outside', delivered_comment_ids=['outside'])
+        self.api.runs.append(other)
+        for fields in (dict(delivered_comment_ids=['c']), dict(delivered_comment_ids=['outside', 'c']),
+                       dict(delivered_comment_ids=['proof']), dict(supplement_comment_ids=['c']),
+                       dict(coalesced_comment_ids=['c']), dict(delivered_comment_ids=None)):
+            with self.subTest(fields=fields), patch.dict(other, fields), self.assertRaises(CommandError):
+                self.apply()
+        self.assertEqual(len(self.writes), 2)
+        self.assertEqual(self.apply()['after']['action'], 'verified')
+
+    def test_original_delivery_must_match_one_handoff(self):
+        self.prepare_replay()
+        for value in ([], ['another'], ['c', 'c'], ['c', 'proof'], 'c', None):
+            with self.subTest(value=value), patch.dict(self.run, delivered_comment_ids=value), self.assertRaises(CommandError):
+                self.apply()
+        del self.run['delivered_comment_ids']
         with self.assertRaises(CommandError):
             self.apply()
         self.assertEqual(len(self.writes), 2)

@@ -42,6 +42,19 @@ def pilot_binding(client, engine, pilot, manager, receipt=None):
     return dict(operation=op, owner=owner, flow=fingerprint([flow['id'], flow['steps']]))
 
 
+def comment_inputs(run):
+    # 触发、计划合并、实际投递及后续补充可能分别出现在不同运行。
+    ids = {run.get('trigger_comment_id')}
+    for field in ('coalesced_comment_ids', 'delivered_comment_ids', 'supplement_comment_ids'):
+        values = run.get(field, [])
+        if values is None and field != 'delivered_comment_ids':
+            continue
+        require(isinstance(values, list) and all(isinstance(v, str) and v for v in values)
+                and len(values) == len(set(values)), '试点评论投递字段无法核实')
+        ids.update(values)
+    return ids
+
+
 def verify_replay(client, engine, uid, manager, receipt):
     # 必须独立回查每个线程。仅按指定交接评论数 Run 会漏掉同一请求的第二条交接。
     operation = receipt.get('operation')
@@ -71,21 +84,23 @@ def verify_replay(client, engine, uid, manager, receipt):
     runs = client('issue', 'runs', uid)
     # 人工复制请求、合并触发、重试和回放报告自身触发的 Run 也算在这一请求内。
     references = {c['id'] for _, c in posts if operation in c['content']}
-    matched = [r for r in runs if r.get('trigger_comment_id') in references
-               or references.intersection(r.get('coalesced_comment_ids') or [])]
+    epoch = engine['epoch']
+    sent = epoch(handoff['created_at'])
+    matched = [r for r in runs if references.intersection(comment_inputs(r))]
+    require(all('delivered_comment_ids' in r or (r.get('completed_at') and epoch(r['completed_at']) < sent)
+                for r in runs), '交接后缺少实际投递记录，保留试点范围')
     require(len(matched) == 1 and len({r['id'] for r in runs}) == len(runs)
             and all(r['workspace_id'] == client.workspace and r['issue_id'] == uid
                     and r['status'] in engine['FINISHED'] for r in runs), '试点仍在途或同一交接存在重复执行')
     run = matched[0]
     require(run['id'] == receipt['run'] and run['agent_id'] == receipt['owner'] != manager
             and run['status'] == 'completed' and run.get('trigger_comment_id') == handoff['id']
-            and run.get('trigger_comment_revision', 1) == 1
+            and run.get('delivered_comment_ids') == [handoff['id']]
+            and not run.get('supplement_comment_ids') and run.get('trigger_comment_revision', 1) == 1
             and not run.get('coalesced_comment_ids') and run.get('attempt', 1) == 1
             and not any(run['id'] in (obj.get('rerun_of_task_id'), obj.get('retry_of_task_id'))
                         for r in runs for obj in (r, r.get('attribution') or {})),
             '试点运行不属于原请求或存在重试')
-    epoch = engine['epoch']
-    sent = epoch(handoff['created_at'])
     require(sent <= epoch(run['created_at']) <= epoch(run['completed_at']) < epoch(report['created_at'])
             and client(*scan) == roots and client('issue', 'runs', uid) == runs,
             '复跑早于原席完成或取证期间发生变化')

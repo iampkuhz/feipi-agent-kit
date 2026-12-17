@@ -246,15 +246,32 @@ def verified_origin(card, flow, key, row, anchor, thread):
     return installed
 
 
-def protected_marker(read, card, flow, key, row, target):
-    path = read('issue', 'timeline', card['id'], '--action', 'created,status_changed,assignee_changed', '--tail', '3')
-    require(len(path) >= 2 and path[-1]['details']['to'] == 'blocked'
-            and row.get('anchor', path[-2]['id']) == path[-2]['id'], '原阶段不符')
-    thread = original_thread(read, card, row)
-    require(row.get('thread', thread) == thread, '等待帖指纹变化')
+def transfer_plan(read, card, flow, target, waiting, runs, now, legacy_registration):
+    """预演、写前、回读逐次核对同一份原证。目标指纹不能证明原等待仍可恢复。"""
+    uid = card['id']
+    key, row = waiting
+    require(card['status'] == 'blocked' and card['assignee_type'] == 'agent' and not card['blocked_count']
+            and all(r['status'] in ('completed', 'failed', 'cancelled', 'succeeded') for r in runs),
+            '等待归属、依赖或运行状态有变化')
+    run = original_run(card, runs, row['owner'], row['run'])
+    require(run['status'] == 'completed', '登记未正常结束')
     same_route(flow['steps'], target, row)
-    origin = verified_origin(card, flow, key, row, path[-2]['id'], thread)
+    path = read('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed', '--tail', '3')
+    require(len(path) >= 2 and path[-1]['details']['to'] == 'blocked', '原阶段不符')
+    thread = original_thread(read, card, row)
+    if key == KEY:
+        history = read('issue', 'timeline', uid, '--tail', '4000')
+        row = legacy_registration(card, card['metadata'][key], history, fingerprint, path, now, run)
+        require(not row.get('answers'), '原帖已有成员答复')
+    require(row['thread'] == thread and row['anchor'] == path[-2]['id'], '原帖或阶段锚点变化')
+    origin = verified_origin(card, flow, key, row, row['anchor'], thread)
+    before = transfer_marker(card, flow, key, row['anchor'], thread, origin)
     destination = dict(flow, steps=target)
-    require(transfer_origin(card, destination, key, path[-2]['id'], thread) == origin,
-            '缺少从当前来源到指定目标的接管指纹')
-    return transfer_marker(card, destination, key, path[-2]['id'], thread, origin)
+    after = transfer_marker(card, destination, key, row['anchor'], thread, origin)
+    installed = transfer_origin(card, destination, key, row['anchor'], thread)
+    require(not installed or installed == origin, '目标接管来源有冲突')
+    require(read('issue', 'runs', uid) == runs and original_thread(read, card, row) == thread
+            and read('issue', 'get', uid) == card, '原卡、运行或原帖在核对中变化')
+    return dict(marker=after, before=before, installed=before == after and installed == origin,
+                original=fingerprint([card['metadata'], path, row['run'], row['source'], thread]),
+                revision=card['revision'], dispatch=False)

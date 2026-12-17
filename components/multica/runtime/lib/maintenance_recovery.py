@@ -11,6 +11,8 @@ from lib.config import CONFIG, load_json
 SKILL = CONFIG.parents[3] / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
 DECISIONS = run_path(str(SKILL / 'scripts/decision.py'))
 WAIT_HISTORY = run_path(str(SKILL / 'scripts/wait_history.py'))
+LEGACY_REGISTRATION = run_path(str(SKILL / 'scripts/wait_legacy.py'),
+                               init_globals={'CommandError': ValueError})['registration']
 
 ACTIVE = {'queued', 'dispatched', 'running', 'waiting_local_directory', 'pending', 'retrying'}
 TERMINAL = {'done', 'cancelled'}

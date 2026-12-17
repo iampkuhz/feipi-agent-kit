@@ -1,5 +1,6 @@
 """发布工作区工程 Workflow。"""
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -7,7 +8,7 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from lib.cli import CommandError
-from lib.maintenance_recovery import WAIT_HISTORY
+from lib.maintenance_recovery import LEGACY_REGISTRATION, WAIT_HISTORY
 
 WORKFLOW_KEY_PREFIX = '[workbench workflow key: '
 VERSION_MARKER = re.compile(r'\[workbench workflow version: ([1-9][0-9]*)\]')
@@ -71,17 +72,19 @@ def check_delivery_status(client, current, steps, catalog, row):
         check_delivery_route(current, steps)
 
 
-def approved_transfer(client, flow, target, row, waiting):
+def approved_transfer(client, flow, target, row, waiting, runs, rules):
     uid = row['id']
     card = client('issue', 'get', uid)
     if (not all(card[k] == row[k] for k in row) or card['assignee_type'] != 'agent'
             or card['blocked_count'] or not target):
         raise ValueError('未消费等待没有可核实的目标')
-    key, wait = waiting
-    marker = WAIT_HISTORY['protected_marker'](client, card, flow, key, wait, target)
+    plan = WAIT_HISTORY['transfer_plan'](client, card, flow, target, waiting, runs,
+                                         datetime.now(timezone.utc), LEGACY_REGISTRATION)
+    marker = plan['marker']
     # 只认独立复核后由发布方写入源流程的精确目标指纹。卡片元数据和候选参数不能授权。
     if ((flow.get('description') or '').splitlines().count(marker) != 1
-            or client('issue', 'get', uid) != card or client('issue', 'runs', uid, '--active')):
+            or client('issue', 'wakeup', 'list', uid) != rules or client('issue', 'runs', uid, '--active')
+            or client('issue', 'get', uid) != card):
         raise ValueError('未消费等待缺少已复核接管指纹或在核对中变化')
     return marker
 
@@ -111,20 +114,21 @@ def check_release_window(client, flows, targets=None):
                     seen.add(uid)
                     if row.get('status_category') in ('done', 'closed') or row['status'] in ('done', 'cancelled'):
                         continue
+                    rules = client('issue', 'wakeup', 'list', uid)
                     if (client('issue', 'runs', uid, '--active')
-                            or any(w.get('enabled') is not False or w.get('paused_reason')
-                                   for w in client('issue', 'wakeup', 'list', uid))):
+                            or any(w.get('enabled') is not False or w.get('paused_reason') for w in rules)):
                         raise CommandError('仍有在途 Run 或待核实等待，保留原入口，暂停相关发布')
                     if any(k == 'kit_external_wait' or k.startswith(('kit_external_wait.', 'kit_wait.'))
                            for k in row['metadata']):
                         try:
-                            waiting = WAIT_HISTORY['pending'](client, row, client('issue', 'runs', uid))
+                            runs = client('issue', 'runs', uid)
+                            waiting = WAIT_HISTORY['pending'](client, row, runs)
                             if waiting:
                                 target = (targets or {}).get(flow['id'], flow.get('steps'))
-                                marker = approved_transfer(client, flow, target, row, waiting)
+                                marker = approved_transfer(client, flow, target, row, waiting, runs, rules)
                                 transfers.setdefault(flow['id'], []).append(marker)
-                        except (ValueError, TypeError, KeyError, IndexError) as exc:
-                            raise CommandError(f'等待尚未核实，保留原入口。{exc}') from exc
+                        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+                            raise CommandError(f'工单 {uid} 等待尚未核实，保留原入口。{exc}') from exc
                 if not page['has_more']:
                     if len(seen) != page['total']:
                         raise CommandError('发布前工单清单不完整')
@@ -246,11 +250,12 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
     if transfers:
         description = '\n'.join([*transfers, description])
     steps = workflow_steps(definition, agents)
-    if status_plan and resolve_workflow(client, definition, project_baseline=current) != current:
+    if (status_plan or transfers) and resolve_workflow(client, definition, project_baseline=current) != current:
         raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
     resolve_statuses(client, steps, current, status_plan)
-    if transfers:
-        expected = {current['id']: list(transfers)}
+    if current:
+        # 清单原为空时也要查新出现的等待，避免没有传入指纹就跳过写前检查。
+        expected = {current['id']: list(transfers)} if transfers else {}
         if check_release_window(client, [current], {current['id']: steps}) != expected:
             raise CommandError('写入前接管清单变化，停止发布')
     if (current and current['name'] == name and current.get('description') == description
@@ -274,5 +279,5 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError(f'{name} Workflow 读回结果与声明不符')
-    if transfers and check_release_window(client, [saved]) != expected:
+    if current and check_release_window(client, [saved]) != expected:
         raise CommandError('未能回读同版等待接管结果，停止扩大发布')

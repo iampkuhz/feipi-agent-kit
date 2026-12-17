@@ -48,4 +48,4 @@ v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://op
 
 事件入口和原席接回见本包根 `references/reassessment.md`。需求管理包单独交付筛选器，通用平台操作复用身份、决定、提及和等待入口。工程列统一使用 delivery，升级必须在目录、历史和旧等待迁移核实后进行。受管预演和反例见 [重审维护](../../../../components/multica/maintenance/reassessment.md)。
 
-等待只读预演、版本接管和回退见本包根 `references/engineering-waits.md` 的「等待接管与历史核对」及 [受管重审](../../../../components/multica/maintenance/reassessment.md)。按 [LangGraph 的中断与重放要求](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 保持一次请求与回执可查。操作包沿用原始凭证前缀和授权边界，框架本身不提供平台事务。用组件 test_wait_transfer 的单键与分键夹具核实目标改变、回退只读、封存缺失和历史释放。
+等待只读预演、版本接管和回退见本包根 `references/engineering-waits.md` 的「等待接管与历史核对」及 [受管重审](../../../../components/multica/maintenance/reassessment.md)。按 [LangGraph 的中断与重放要求](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 保持一次请求与回执可查。操作包沿用原始凭证前缀和授权边界，框架本身不提供平台事务。用组件 test_wait_transfer 的单键与分键夹具核实目标改变、回退只读、封存缺失和历史释放。预演与发布共用 `scripts/wait_history.py` 的 transfer_plan。测试在指纹登记后单独改变属性并推进修订，须在更新流程前查出旧单键已无法恢复，模拟写入为零。
