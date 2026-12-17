@@ -31,7 +31,13 @@ v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://op
 
 从本包根运行 `python3 -m unittest discover -s tests -p 'test_*.py'`。工程 Workflow v5 与四席 v8 使用同日修订的操作包 v15。返修入口和事件边界分别见 `references/engineering-repair.md`、`references/engineering-waits.md`。
 
-- **身份与恢复。** `test_task.py` 以隔离 CLI 对照任务文件和直接注入。旧入口要求明文环境变量，定时入口又忽略了直接注入的冲突。现在按 `scripts/project.py` 同一校验读取。保留 `test_wait_upgrade.py` 的单键原件和 `test_wait.py` 的竞争、崩溃与过期测试。
+- **身份与恢复。** `test_task.py` 以隔离 CLI 对照任务文件和直接注入。查询与原生引用直接使用官方 CLI。需要 Run 的接续才在 `scripts/project.py` 读取执行编号。保留 `test_wait_upgrade.py` 的单键原件和 `test_wait.py` 的竞争、崩溃与过期测试。
 - **原卡接回。** `test_archive.py` 用脱敏的 `issue wakeup runs` 结构和合成 Actions 响应重放。一次 `time.due` 只安排原席核查。前两次无包不动，第 3 次同版成功才静默恢复，重复只查回。模拟 GitHub、Multica 服务端，未验证线上触发或实际发包。
 - **退修。** `test_repair.py` 从四席与 Workflow 声明取接手人，运行返修命令，模拟平台按提及或换列派发，按状态、接手人、次数与原评论核对。保留新旧反例撤回、普通顶层等待和方案下回复等待的对照。新登记仅在评论触发时将 `reply_to` 纳入摘要，原顶层等待摘要不变。评论幂等键只覆盖同卡同阶段同动作。官方 CLI 不能原子核实在途与写入，发出前仍须独占。末次读取后如有竞争，保留回执并查原请求。
 - **升级与回退。** 运维按受管流程预览同版包文件差异、四席与工程 Workflow，保持原列和项目绑定。工作流指令也参与等待指纹，先核未消费的等待、已发请求及在途 Run，排空或按旧版接管后再切换。回退先停写，保留原卡凭证与已发请求，按发布前快照恢复同批包、四席与 Workflow 并核对绑定。禁止旧脚本消费新封存或重派已发交接。
+
+## 受管 CLI 的身份边界
+
+[0.15.0 的任务文件覆盖](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/agent/task_env_file.go#L123-L162)负责每轮更新凭据。[CLI 请求入口](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/multica/cmd_agent.go#L260-L281)拦截任务使用个人登录。查询无需预读文件。复用会话不向子进程传旧令牌，不支持任务文件的旧版 CLI 应升级。任务失效、错工作区和错 Run 要分别验证。项目入口 `project-run` 只用当前 Run 维护写入租约。平台拒绝时保持原状态。
+
+用 `python3 -B -m unittest discover -s tests -p test_task.py` 核对包入口，调用 `tests/run.sh` 覆盖受管项目入口。将目标官方 CLI 加入 PATH 后运行 `python3 -B tests/cli_session.py`，使用临时 HOME 和环回服务核对直接注入、池化、换轮、失效和个人身份混入，不碰真实凭据。

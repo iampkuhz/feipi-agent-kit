@@ -74,7 +74,7 @@ class ProjectRun(unittest.TestCase):
         repo = self.root / project / 'repo'
         env = dict(PATH=os.environ['PATH'], HOME=str(self.home), ISSUE=issue, MULTICA_AGENT_ID='a',
                    MULTICA_CLI_PATH=str(self.cli), MULTICA_SERVER_URL='https://example.test',
-                   MULTICA_TOKEN='mat_fixture', MULTICA_TASK_ID=issue, MULTICA_WORKSPACE_ID='ws')
+                   MULTICA_TASK_ID=issue, MULTICA_WORKSPACE_ID='ws')
         child = subprocess.Popen([sys.executable, '-I', '../project-run', issue, sys.executable, '-I', '-c', script],
                                  cwd=repo, env={**env, **extra}, stderr=subprocess.PIPE, text=True)
         self.addCleanup(self.collect, child)
@@ -133,7 +133,7 @@ class ProjectRun(unittest.TestCase):
     def test_lease_loss_and_wrong_identity(self):
         root = self.root / 'alpha'
         path = self.home / 'turn'
-        path.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='old', MULTICA_TOKEN='mat_test'))))
+        path.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='old'))))
         path.chmod(0o600)
         process = self.launch('old', MULTICA_TASK_ENV_FILE=str(path))
         self.until((root / 'repo/old').exists)
@@ -156,7 +156,7 @@ if cmd == ['issue', 'get'] and issue == 'old' and (root / 'running').exists():
     time.sleep(3)
 """)
         turn = self.home / 'turn'
-        turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='old', MULTICA_TOKEN='mat_test'))))
+        turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='old'))))
         turn.chmod(0o600)
         script = """
 from pathlib import Path

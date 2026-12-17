@@ -27,7 +27,7 @@
 
 这只是字段示例，不能覆盖现有 machine.json，daemon、runtime、Agent 和其他项目字段须保留。尚无绑定时，使用官方 `multica project list/get` 与 `project resource list` 核对项目；用户只要求本次平台操作时使用明确的 ID 即可。只有要求永久自动发现时才按运维流程备份并补充 projects。没有唯一匹配时集中询问项目归属，不按同名或相同 Git origin 自动接管。新建项目须有相应意图，不能因查询失败就创建。
 
-每次 context 校验当前 CLI 工作区与项目 UUID，返回项目 URL、实际目录用途和 enabled。项目 URL 来自现有 app_url、服务端 workspace slug 和项目 UUID，不猜 URL 中的工作区名称。任务身份优先，缺任务字段或与本机映射冲突时停止，不回退个人 profile。
+每次 context 校验当前 CLI 工作区与项目 UUID，返回项目 URL、实际目录用途和 enabled。项目 URL 来自现有 app_url、服务端 workspace slug 和项目 UUID，不猜 URL 中的工作区名称。后台认证交给本轮官方 CLI。本机映射与任务工作区或服务冲突时停止，不回退个人 profile。
 
 ## 从目录查项目
 

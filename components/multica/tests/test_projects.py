@@ -259,7 +259,14 @@ class ProjectTests(unittest.TestCase):
             os.environ['MULTICA_CLI_PATH'] = sys.executable
             output.return_value = '{}'
             self.assertEqual(project_run.query('issue', 'get', 'W-1'), {})
-            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json', watch=None)
+            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json',
+                                           watch=None, env=None)
+            with patch.dict(os.environ, MULTICA_TASK_ENV_FILE='turn', MULTICA_TOKEN='stale'):
+                self.assertEqual(project_run.query('issue', 'get', 'W-1'), {})
+                forwarded = output.call_args.kwargs['env']
+                self.assertNotIn('MULTICA_TOKEN', forwarded)
+                self.assertEqual(forwarded['MULTICA_TASK_ENV_FILE'], 'turn')
+                self.assertEqual(os.environ['MULTICA_TOKEN'], 'stale')
             output.side_effect = ValueError('private')
             with self.assertRaisesRegex(ValueError, 'issue runs 查询失败'):
                 project_run.query('issue', 'runs', 'i')

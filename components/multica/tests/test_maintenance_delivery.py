@@ -23,6 +23,9 @@ class Delivery(unittest.TestCase):
         with TemporaryDirectory() as folder:
             root = Path(folder)
             (root / 'local-delivery.json').write_text('{}')
+            # 不依赖宿主 umask 拒绝访问。固定为私有绑定，明确模拟无效项目入口。
+            (root / 'local-delivery.json').chmod(0o600)
+            (root / 'project-run').write_text('')
             def resources(*args):
                 return [dict(resource_type='local_directory', resource_ref=dict(local_path=str(root / 'repo')))]
             card = dict(project_id='project')

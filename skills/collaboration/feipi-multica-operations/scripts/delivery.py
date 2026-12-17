@@ -17,7 +17,11 @@ class CommandError(ValueError):
 
 
 def run_json(command, *, output=True):
-    result = subprocess.run(command, capture_output=True, text=True, timeout=90)
+    env = None
+    if os.environ.get('MULTICA_TASK_ENV_FILE'):
+        env = os.environ.copy()
+        env.pop('MULTICA_TOKEN', None)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=90, env=env)
     if result.returncode:
         raise CommandError(f'{Path(command[0]).name} 命令失败（退出码 {result.returncode}）')
     return json.loads(result.stdout) if output else None

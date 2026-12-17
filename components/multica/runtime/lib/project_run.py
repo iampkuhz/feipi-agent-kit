@@ -22,10 +22,10 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def output(*argv, watch=None):
+def output(*argv, watch=None, env=None):
     # 远端复查和 Git 查询可能很慢。分段排空管道，期间持续核对本地任务与目录。
     deadline = time.monotonic() + 30
-    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+    with subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         try:
             while True:
                 if watch:
@@ -93,8 +93,9 @@ def current_task():
         data = json.loads(path.read_text())
         require(data.get('active') is True, '任务上下文已失效')
         env = data['env']
-    require(env.get('MULTICA_TASK_ID') and env.get('MULTICA_TOKEN', '').startswith('mat_'),
-            '缺少本轮任务身份，禁止回退到个人登录')
+    # 这里只跟踪执行租约。凭据由下面的官方 CLI 请求核实。
+    require(isinstance(env.get('MULTICA_TASK_ID'), str) and env['MULTICA_TASK_ID'].strip(),
+            '任务身份缺少本轮 Run，无法绑定项目写入')
     return env['MULTICA_TASK_ID']
 
 
@@ -103,7 +104,11 @@ def query(*args, watch=None):
     require(os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK),
             '缺少任务注入的 Multica CLI，禁止回退到 PATH')
     try:
-        return json.loads(output(cli, *args, '--output', 'json', watch=watch))
+        env = None
+        if os.environ.get('MULTICA_TASK_ENV_FILE'):
+            env = os.environ.copy()
+            env.pop('MULTICA_TOKEN', None)
+        return json.loads(output(cli, *args, '--output', 'json', watch=watch, env=env))
     except (ValueError, OSError, subprocess.SubprocessError):
         if watch:
             watch()
