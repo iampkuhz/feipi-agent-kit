@@ -153,7 +153,9 @@ SQLite 文件只存异常指纹及已核实操作与 Run 的对应关系。两�
 
 ## 运维、日常和资讯
 
-以同一批次的 routes 固定项目，按 operations、daily、news 依次执行。填写 kind、project 和已核实的全部仓库验收证据。运行 ./workbench multica maintenance routes plan "$request" 取得 expected，补入私有记录再用 apply 执行，使用 verify 回读。计划中的卡片和唤醒指纹含历史停点，出现变化停止。日常与资讯仅补空缺负责人。运维原身份只更新模板与版本。资讯核对暂停状态、触发器、指派与执行方式，不启用或补发。
+以同一批次的 routes 固定项目，按 operations、daily、news 依次执行。填写 kind、project 和已核实的全部仓库验收证据。运行 `./workbench multica maintenance routes plan "$request"` 查看当前配置与 General 的差异。输出的 `general_drift` 列出流程（`workflow`）、负责人（`lead`）或运维指令（`instructions`）中的待改项。只读复查时检查命令成功且此列表为空。回退预览的 `destination` 单独标明要恢复的流程。
+
+需变更时，把计划的 `expected` 补入私有记录，再运行 `./workbench multica maintenance routes apply "$request"`。`apply` 和 `rollback` 都会自动回读，结果不符则退出并停止推广。计划中的卡片和唤醒指纹含历史停点，出现变化停止。日常与资讯仅补空缺负责人。运维原身份只更新模板与版本。资讯核对暂停状态、触发器、指派与执行方式，不启用或补发。
 
 回退在私有记录追加 rollback 为真、成功的 receipt 和已核实的 side_effects_checked，重新 plan，用 routes rollback 恢复项目绑定。运维指令版本单独管理。完成全部试点与回退演练后才清理无项目引用的旧定义。
 
