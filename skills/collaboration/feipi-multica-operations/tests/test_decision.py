@@ -152,8 +152,22 @@ class Decisions(unittest.TestCase):
                        observed=dict(self.row['observed'], status='in_review', stage='decision'))
         self.assertNotIn('确认方案', report(pending, self.sources))
         self.assertIn('确认预算', report(pending, self.sources))
-        answer['decisions'][0]['questions'].append('确认预算')
-        self.assertIn('已验收', report(self.row, self.sources))
+        second = evidence('accept', ref='other', artifact='current', questions=['确认预算'])
+        self.sources.append(second)
+        self.row['origins'].append(origin('accept', ref='other'))
+        for ref in ('choice', 'other'):
+            self.row['decision']['comment_id'] = ref
+            self.assertIn('已验收', report(self.row, self.sources))
+            self.sources.reverse()
+        self.row['decision']['comment_id'] = 'choice'
+        for change in (dict(author_id='different'), dict(author_type='agent'), dict(revision=2),
+                       dict(decisions=[dict(second['decisions'][0], artifact='old')])):
+            bad = [dict(s, **change) if s['ref'] == 'other' else s for s in self.sources]
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                report(self.row, bad)
+        self.row['decision']['comment_id'] = 'missing'
+        with self.assertRaises(ValueError):
+            report(self.row, self.sources)
 
     def test_blocked_impact_before_evidence(self):
         self.row['observed']['wait'] = dict(missing='发布权限', impact='线上尚未生效', provider='平台',

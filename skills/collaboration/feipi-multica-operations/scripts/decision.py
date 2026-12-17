@@ -123,7 +123,10 @@ def bound_decisions(record, action, sources):
             or not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
         return []
     scope = 'implement' if action == 'implement' else record.get('scope')
-    return list(matches_for(record, action, scope, sources=sources, ref=decision['comment_id']))
+    answers = list(matches_for(record, action, scope, sources=sources))
+    bound = [a for a in answers if a['ref'] == decision['comment_id']]
+    # 当前回执必须能定位。逐项验收可由同一决定人对同版产物的多条已核实评论共同覆盖。
+    return answers if bound and action == 'accept' else bound
 
 
 def pending_reviews(record, sources, answers):
