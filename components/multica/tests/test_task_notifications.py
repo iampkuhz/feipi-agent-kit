@@ -75,6 +75,8 @@ class Notifications(unittest.TestCase):
         if args[:2] == ('project', 'list'):
             return ([{'id': 'p1', 'title': '词汇管理'}], '')
         if args[:2] == ('issue', 'get'):
+            if args[2] == 'dep':
+                return self.previous, ''
             if hasattr(self, 'live'):
                 return self.live, ''
             return (dict(snapshot('in_review')['issues']['i1'], id='i1', workspace_id='w1'), '')
@@ -212,6 +214,28 @@ class Notifications(unittest.TestCase):
                 self.save_source(**change)
                 self.assertEqual(self.tick(current), {'delivered': 0})
         self.send.assert_not_called()
+
+    def test_visible_history_needs_a_matching_successful_result(self):
+        current = self.register()
+        ref = dict(id='dep', identifier='TASK-0', status='done', via='manual', closed=True)
+        self.live['blocked_by'] = [ref]
+        reverse = dict(id='i1', identifier='TASK-1', via='manual', status='blocked', closed=False)
+        self.previous = dict(id='dep', identifier='TASK-0', status='done', status_category='done',
+                             workspace_id='w1', project_id='p1', revision=4, blocking=[reverse])
+        for obj, change in (
+                (self.live, dict(blocked_count=1, blocked_by=[])), (self.live, dict(blocked_count=False)),
+                (self.live, dict(blocked_by=[ref, ref])), (self.live, dict(blocked_by=[{}])),
+                (ref, dict(status='cancelled')), (ref, dict(closed=False)), (ref, dict(closed=None)),
+                (self.previous, dict(id='unknown')), (self.previous, dict(status='cancelled')),
+                (self.previous, dict(status_category='closed')), (self.previous, dict(workspace_id='other')),
+                (self.previous, dict(project_id=None)), (self.previous, dict(blocking=[])),
+                (reverse, dict(closed=True)), (reverse, dict(via='other'))):
+            with self.subTest(change=change), patch.dict(obj, change):
+                self.assertEqual(self.tick(current), {'delivered': 0})
+        self.send.assert_not_called()
+        self.assertEqual(self.tick(current), {'delivered': 1})
+        self.assertEqual(self.tick(current), {'delivered': 0})
+        self.send.assert_called_once()
 
     def test_live_issue_and_comment_must_still_match(self):
         current = self.register()
