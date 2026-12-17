@@ -66,10 +66,13 @@ class Wait(unittest.TestCase):
             return self.value.copy()
         if args[:3] == ('issue', 'metadata', 'set'):
             value = json.loads(args[-1])
-            step = 'dispatch' if 'dispatch' in value else 'consume' if 'consumed' in value else 'register'
+            step = next((name for field, name in [('sealed', 'seal'), ('dispatch', 'dispatch'),
+                                                    ('consumed', 'consume')] if field in value), 'register')
             self.inject('before_' + step)
             self.writes.append(step)
-            self.value[wait.KEY] = args[-1]
+            key = args[args.index('--key') + 1]
+            self.assertNotIn(key, self.value)
+            self.value[key] = args[-1]
             self.revision += 1
             self.inject('after_' + step)
             return
@@ -125,10 +128,10 @@ class Wait(unittest.TestCase):
         result = wait.handle(self.args)
         self.assertEqual((result['status'], result['transition'], result['revision']),
                          ('in_review', '2', self.revision))
-        self.assertEqual(self.writes, ['consume', 'dispatch', 'in_review'])
+        self.assertEqual(self.writes, ['consume', 'dispatch', 'seal', 'in_review'])
         self.run = 'fourth'
         self.assertTrue(wait.handle(self.args)['read_only'])
-        self.assertEqual(self.writes, ['consume', 'dispatch', 'in_review'])
+        self.assertEqual(self.writes, ['consume', 'dispatch', 'seal', 'in_review'])
 
     def test_reply(self):
         self.start()
@@ -189,7 +192,7 @@ class Wait(unittest.TestCase):
 
     def test_lost_receipts(self):
         self.start()
-        self.faults = {k: TimeoutError() for k in ('after_consume', 'after_dispatch', 'after_status')}
+        self.faults = {k: TimeoutError() for k in ('after_consume', 'after_dispatch', 'after_seal', 'after_status')}
         self.recovered()
 
     def test_changed_while_consumed(self):
@@ -247,7 +250,7 @@ class Wait(unittest.TestCase):
 
         with patch.object(wait, 'client', side_effect=overlap):
             self.recovered()
-        self.assertEqual(len(attempts), 2)
+        self.assertEqual(len(attempts), 3)
         self.assertTrue(wait.record('issue')['dispatch'])
 
     def test_cancel_after_metadata_read(self):
@@ -256,7 +259,7 @@ class Wait(unittest.TestCase):
 
         def cancel(*args):
             result = check(*args)
-            if self.writes == ['consume', 'dispatch']:
+            if self.writes == ['consume', 'dispatch', 'seal']:
                 self.stage = 'cancelled'
                 self.revision += 1
             return result
@@ -264,22 +267,59 @@ class Wait(unittest.TestCase):
         with patch.object(wait, 'checked', side_effect=cancel), self.assertRaises(wait.CommandError):
             wait.handle(self.args)
         self.assertEqual(self.stage, 'cancelled')
-        self.assertEqual(self.writes, ['consume', 'dispatch'])
+        self.assertEqual(self.writes, ['consume', 'dispatch', 'seal'])
         self.reject()
 
-    def test_competing_record_after_consume(self):
+    def test_late_consume_cannot_replace_sender(self):
+        self.late_writer('consumed')
+
+    def test_late_dispatch_cannot_replace_sender(self):
+        self.late_writer('dispatch')
+
+    def late_writer(self, field):
         self.start()
-        self.interrupt('after_consume')
-        move = wait.move
+        winners = []
 
-        def compete(*args):
-            self.value[wait.KEY] = json.dumps(dict(wait.record('issue'), dispatch='another'))
-            self.revision += 1
-            return move(*args)
+        def interleave(*args, **kwargs):
+            if args[:3] == ('issue', 'metadata', 'set') and field in json.loads(args[-1]):
+                # 模拟不共享目录锁的写入者在检查完成后率先执行整次恢复。
+                with patch.object(wait, 'client', side_effect=self.call):
+                    wait.handle_locked(self.args)
+                    winners.append(wait.record('issue')['dispatch'])
+            return self.call(*args, **kwargs)
 
-        with patch.object(wait, 'move', compete):
-            self.reject()
-        self.assertEqual(wait.record('issue')['dispatch'], 'another')
+        with patch.object(wait, 'client', side_effect=interleave), self.assertRaises(wait.CommandError):
+            wait.handle(self.args)
+        self.assertEqual(self.writes.count('in_review'), 1)
+        self.assertEqual(winners, [wait.record('issue')['dispatch']])
+        self.run = 'third'
+        self.assertTrue(wait.handle(self.args)['read_only'])
+        self.assertEqual(wait.record('issue')['sealed'], winners[0])
+
+    def test_unconfirmed_sender_stays_blocked(self):
+        self.start()
+        self.interrupt('after_seal')
+        self.reject()
+        self.assertEqual(self.stage, 'blocked')
+
+    def test_timer_expires_during_last_read(self):
+        self.start(timer=True)
+        expires = self.args.at + timedelta(minutes=1)
+        self.rules[0]['expires_at'] = expires.isoformat()
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            check = wait.checked
+
+            def expire(*args):
+                result = check(*args)
+                if self.writes[-1:] == ['seal'] and len(args) == 3:
+                    clock.now.return_value = expires
+                return result
+
+            with patch.object(wait, 'checked', side_effect=expire), self.assertRaisesRegex(wait.CommandError, '过期'):
+                wait.handle(self.args)
+            self.assertEqual(self.stage, 'blocked')
+            self.assertNotIn('in_review', self.writes)
 
     def test_unknown_metadata_does_not_move(self):
         self.start()
@@ -307,6 +347,8 @@ class Wait(unittest.TestCase):
                 with patch.dict(self.rules[0], {field: wrong}):
                     self.reject()
             self.interrupt('after_consume')
+            with patch.dict(self.trigger, wakeup_id='wake'):
+                self.reject()
             with patch.dict(self.trigger, trigger_comment_id='other'):
                 self.reject()
             with patch.dict(self.rules[0], revision=2):

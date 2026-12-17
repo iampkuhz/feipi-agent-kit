@@ -64,9 +64,40 @@ def wakeups(uid):
     return client('issue', 'wakeup', 'list', uid)
 
 
+def receipt_prefix(wait):
+    return 'kit_wait.' + wait['digest'][:20] + '.'
+
+
 def record(uid):
-    raw = client('issue', 'metadata', 'list', uid).get(KEY)
-    return json.loads(raw) if isinstance(raw, str) else raw
+    metadata = client('issue', 'metadata', 'list', uid)
+    raw = metadata.get(KEY)
+    wait = json.loads(raw) if isinstance(raw, str) else raw
+    if not wait or not wait.get('anchor'):
+        return wait
+    prefix = receipt_prefix(wait)
+    # 每个候选独立留证。迟到的写入不能替换已核实的发送者。
+    rows = {key[len(prefix):]: json.loads(value) for key, value in metadata.items() if key.startswith(prefix)}
+    if not rows:
+        return wait
+    require(not {'consumed', 'dispatch', 'sealed'}.intersection(wait), '登记记录与消费凭证冲突')
+    sealed = [r['sealed'] for r in rows.values() if 'sealed' in r]
+    requests = [r for r in rows.values() if 'dispatch' in r]
+    if sealed:
+        require(len(sealed) == 1, '多个发送回执，停止恢复')
+        requests = [r for r in requests if r['dispatch'] == sealed[0]]
+    if requests or sealed:
+        require(len(requests) == 1, '无法核实唯一的换列请求')
+        request = requests[0]
+        require(rows[request['dispatch']] == request, '换列凭证不符')
+        intent = rows[request['ticket']]
+        if sealed:
+            wait['sealed'] = sealed[0]
+        wait['dispatch'] = request['dispatch']
+    else:
+        require(len(rows) == 1, '多个消费意图，停止恢复')
+        intent = next(iter(rows.values()))
+    require(rows[intent['ticket']] == intent, '消费凭证不符')
+    return dict(wait, **{k: intent[k] for k in ('ticket', 'consumed', 'consumed_revision', 'proof')})
 
 
 def fingerprint(value):
@@ -116,9 +147,19 @@ def checked(uid, snapshot, expected, delta=0):
 
 def save(uid, snapshot, prior, value):
     checked(uid, snapshot, prior)
+    key, payload = KEY, value
+    if 'consumed' in value:
+        if 'sealed' in value:
+            suffix, fields = uuid4().hex, ('sealed',)
+        elif 'dispatch' in value:
+            suffix, fields = value['dispatch'], ('dispatch', 'ticket')
+        else:
+            suffix, fields = value['ticket'], ('ticket', 'consumed', 'consumed_revision', 'proof')
+        key = receipt_prefix(value) + suffix
+        payload = {k: value[k] for k in fields}
     try:
-        client('issue', 'metadata', 'set', uid, '--key', KEY, '--type', 'string',
-               '--value', json.dumps(value, ensure_ascii=False), output=False)
+        client('issue', 'metadata', 'set', uid, '--key', key, '--type', 'string',
+               '--value', json.dumps(payload, ensure_ascii=False), output=False)
     except (ValueError, OSError, subprocess.SubprocessError):
         pass
     # 只认同一条写入及其修订。回执丢失时不重发。
@@ -146,11 +187,13 @@ def evidence(uid, wait, run, args):
         require(rule['agent_id'] == wait['owner'] and rule['issue_id'] == uid
                 and rule['kind'] == POLICY['external']['kind'] and rule['mode'] == POLICY['external']['mode']
                 and rule['last_task_id'] == wait.get('consumed', run['id'])
-                and (run.get('wakeup_id') == rule['id'] or (wait.get('consumed') and not run.get('wakeup_id')))
+                and ((run.get('wakeup_id') == rule['id'] and rule['last_task_id'] == run['id'])
+                     or (wait.get('consumed') and not run.get('wakeup_id')))
                 and not rule.get('timed_out_at') and now >= instant(wait['at'])
                 and (not rule.get('expires_at') or now < instant(rule['expires_at'])),
                 '唤醒未到期、已失效或不属于本次等待')
-        return fingerprint([rule['id'], rule['revision'], rule['last_task_id'], rule['instruction']])
+        expires = rule.get('expires_at')
+        return fingerprint([rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]), expires
 
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     root = thread_root(replies, uid, wait['source'], wait['owner'])
@@ -160,7 +203,7 @@ def evidence(uid, wait, run, args):
                and not r.get('deleted_at') and instant(r['created_at']) > instant(wait['registered'])]
     require(len(answers) == 1, '未找到原线程有效成员答复')
     row = answers[0]
-    return fingerprint([row['id'], row['author_id'], row['revision'], row['created_at'], row['content']])
+    return fingerprint([row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]), None
 
 
 def thread_root(rows, uid, source, owner):
@@ -171,19 +214,24 @@ def thread_root(rows, uid, source, owner):
 
 
 def move(uid, snapshot, dest, wait, args):
+    expires = None
     if dest != 'blocked':
         # 记录可能发出的请求。此边界后的结果未知时只对账，不再发出换列。
-        sending = dict(wait, dispatch=str(uuid4()))
+        sending = dict(wait, dispatch=uuid4().hex)
         snapshot = save(uid, snapshot, wait, sending)
-        wait = sending
+        # 只有从同一消费修订恰好前进一次的请求能取得发送权，保留该 UUID 供跨进程查回。
+        wait = dict(sending, sealed=sending['dispatch'])
+        snapshot = save(uid, snapshot, sending, wait)
         check_path(uid, wait, False)
-        require(evidence(uid, wait, snapshot[3], args) == wait['proof'], '消费后证据已变化')
+        proof, expires = evidence(uid, wait, snapshot[3], args)
+        require(proof == wait['proof'], '消费后证据已变化')
     checked(uid, snapshot, wait)
     # 最后一次读取贴近状态请求。0.15 的 status 没有条件写参数，不能替代服务端冲突保护。
     card = client('issue', 'get', uid)
     fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
               'revision', 'blocked_count')
     require(all(card[k] == snapshot[0][k] for k in fields), '发送前原卡已变化，禁止换列')
+    require(not expires or datetime.now(timezone.utc) < instant(expires), '发送前定时凭证已过期')
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
     except (ValueError, OSError, subprocess.SubprocessError):
@@ -206,11 +254,12 @@ def resume(args, before, wait):
     restored = stage == wait['stage']
     require(stage == 'blocked' or restored, '原阶段已变化')
     event = check_path(uid, wait, restored)
-    proof = evidence(uid, wait, run, args)
+    proof, _ = evidence(uid, wait, run, args)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
         if 'dispatch' in wait:
-            require(restored and wait['dispatch'] and card['revision'] >= wait['consumed_revision'] + 2,
+            require(restored and wait['dispatch'] == wait.get('sealed')
+                    and card['revision'] >= wait['consumed_revision'] + 3,
                     '换列结果未知，只查原卡，禁止重发')
             checked(uid, before, wait)
             return dict(status=stage, transition=event, revision=card['revision'], read_only=True)
@@ -218,12 +267,13 @@ def resume(args, before, wait):
     else:
         require(not restored and not {'proof', 'consumed_revision', 'dispatch'}.intersection(wait),
                 '无法核实消费记录')
-        consumed = dict(wait, consumed=run['id'], proof=proof, consumed_revision=card['revision'] + 1)
+        consumed = dict(wait, consumed=run['id'], proof=proof, ticket=uuid4().hex,
+                        consumed_revision=card['revision'] + 1)
         before = save(uid, before, wait, consumed)
         wait = consumed
     require(not restored, '未找到换列请求，先核对原卡')
     check_path(uid, wait, False)
-    require(evidence(uid, wait, run, args) == proof, '消费后证据已变化')
+    require(evidence(uid, wait, run, args)[0] == proof, '消费后证据已变化')
     after = move(uid, before, wait['stage'], wait, args)
     return dict(status=after[0]['status'], transition=check_path(uid, wait, True),
                 revision=after[0]['revision'], read_only=False)
