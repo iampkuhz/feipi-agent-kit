@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 import os
 import json
 from pathlib import Path
+from runpy import run_path
 from tempfile import NamedTemporaryFile
 import subprocess
 import time
@@ -12,7 +13,7 @@ from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
 from lib.project_run import current_task
 from lib.maintenance_review import recheck, review_receipt, submission_key
-from lib.maintenance_recovery import (DECISIONS, WAKE, binding, evaluate, fingerprint, registered_check,
+from lib.maintenance_recovery import (DECISIONS, SKILL, WAKE, binding, evaluate, fingerprint, registered_check,
                                       review_key, verified)
 
 
@@ -94,6 +95,20 @@ def verify_sources(client, card, sources, workflow):
     require(not changed, '已刷新原卡，运行方须重核新增、更正或缺失的成员输入，不索取审批。'
             + '、'.join(ref for ref in changed if ref in observed))
     return comments
+
+
+def local_gate(client, card, run, record):
+    """从实际项目资源找交付目标，检查点不能指定另一个仓库。"""
+    if record.get('scope') != 'implement' or record.get('delivery') == 'non_code':
+        return
+    resources = client('project', 'resource', 'list', card['project_id'])
+    repos = [Path(item['resource_ref']['local_path']) for item in resources
+             if item['resource_type'] == 'local_directory']
+    bound = [repo for repo in repos if os.path.lexists(repo.parent / 'local-delivery.json')]
+    if bound or record.get('delivery') == 'local':
+        require(len(bound) == len(repos) == 1, '缺少唯一的本地交付绑定')
+        proof = run_path(str(SKILL / 'scripts/local_delivery.py'))['gate'](bound[0], card, run, client)
+        require(proof['head'] == record['artifact'], '验收候选与本地交付不符')
 
 
 def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
@@ -250,6 +265,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             if register:
                 save_intent(journal, dict(intent, state='expired_before_status'))
             raise CommandError('写入前凭证已过期，未提交换列')
+    if target == 'done':
+        local_gate(client, card, run, record)
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):

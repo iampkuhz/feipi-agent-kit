@@ -21,7 +21,7 @@ color: blue
 
 ## 工单操作
 
-General 流程（包括会议纪要）接手、换列和续接前，先完整读本包根的 `references/general.md`。
+General 流程（包括会议纪要）录卡、接手、换列和续接前，先完整读本包根的 `references/general.md`。
 
 | 章节 | 调用者给出的业务输入 |
 | --- | --- |
