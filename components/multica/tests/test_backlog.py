@@ -497,7 +497,11 @@ class BacklogTest(unittest.TestCase):
         self.assertEqual(self.scan()['new_attempts'], 1)
         self.fixture['receipt_missing'] = True
         self.fixture['dispatch'] = 'success'
-        for reply in [{'marker': 'another-operation'}, {'run_id': str(UUID(int=111))}]:
+        for reply in [
+            {'marker': 'another-operation'},
+            {'run_id': str(UUID(int=111))},
+            {'protocol': 'kit-backlog-take-v1'},
+        ]:
             with self.subTest(reply=reply):
                 self.fixture['receipt_override'] = {'--marker': reply}
                 self.assertEqual(self.scan()['new_replays'], 0)

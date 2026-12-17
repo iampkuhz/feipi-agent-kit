@@ -7,7 +7,7 @@ import re
 import sqlite3
 from uuid import UUID
 
-from lib.backlog_admission import RECOVERY
+from lib.backlog_admission import PROTOCOL, RECOVERY
 
 
 @dataclass(frozen=True)
@@ -27,7 +27,8 @@ class TakeReceipt:
             except (ValueError, TypeError, AttributeError):
                 return None
             return cls(outcome, run_id=str(run)) if run.int and reason in (None, '') else None
-        if raw_run is not None:
+        # 旧协议只证明已派发的历史 Run。影响待定操作的结果须来自准入协议。
+        if data.get('protocol') != PROTOCOL or raw_run is not None:
             return None
         if ((outcome, reason) in (('unknown', 'receipt_missing'), ('retryable_not_applied', 'transaction_rolled_back'))
                 or (outcome in ('rejected', 'not_admitted') and isinstance(reason, str) and reason in RECOVERY)):
