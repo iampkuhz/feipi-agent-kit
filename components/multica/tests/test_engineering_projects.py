@@ -132,6 +132,16 @@ class EngineeringProjects(unittest.TestCase):
         self.seats['feitato-analyst']['runtime_id'] = 'local'
         self.check(1, '设备')
 
+    def test_resource_list_must_be_complete(self):
+        cmd = ('project', 'resource', 'list', 'p')
+        for malformed in ({}, '', None):
+            with self.subTest(reply=malformed), patch.dict(self.commands, {cmd: malformed}):
+                self.check(1, '无法核实项目资源')
+        self.project['resource_count'] = 1
+        self.check(1, '无法核实项目资源')
+        self.commands[cmd] = [dict(workspace_id='ws', project_id='p', resource_type='github_repo')]
+        self.check(0, '一致')
+
     def test_second_local_connection(self):
         self.client.connections.append(SimpleNamespace(daemon_id='second', runtime_ids={'other'}, cli_version='1'))
         self.seats['feitato-analyst']['runtime_id'] = 'other'

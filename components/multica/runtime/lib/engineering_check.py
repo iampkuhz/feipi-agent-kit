@@ -156,6 +156,9 @@ class EngineeringCheck:
     def row(self, project, flow, agents, tag):
         try:
             resources = self.client('project', 'resource', 'list', project['id'])
+            require(isinstance(resources, list), '项目资源应为列表')
+            count = project.get('resource_count', len(resources))
+            require(type(count) is int and count == len(resources), '项目资源数量不符')
             require(all(r['workspace_id'] == self.client.workspace and r['project_id'] == project['id']
                         for r in resources), '项目资源归属不符')
             devices = {r['resource_ref']['daemon_id'] for r in resources if r['resource_type'] == 'local_directory'}
