@@ -111,8 +111,9 @@ elif command == ('agent', 'create') or command == ('agent', 'update'):
     options = {flag[2:].replace('-', '_'): value for flag, value in zip(pairs[::2], pairs[1::2], strict=True)}
     if 'max_concurrent_tasks' in options:
         options['max_concurrent_tasks'] = int(options['max_concurrent_tasks'])
-    if 'custom_args' in options:
-        options['custom_args'] = json.loads(options['custom_args'])
+    for key in ('custom_args', 'conversation_starters'):
+        if key in options:
+            options[key] = json.loads(options[key])
     agent_id = args[2] if command[1] == 'update' else f'00000000-0000-4000-8000-{len(agents)+1:012}'
     if 'runtime_id' in options and not runtime_profiles:
         assert options['runtime_id'] == runtime
@@ -151,7 +152,7 @@ elif args[:3] == ['project', 'workflow', 'get']:
     response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
                                        {'status_key': 'started_2', 'next_status_key': 'done'}]}}
 elif command == ('issue-status', 'list'):
-    response = [{'key': 'started_2', 'name': '待合入', 'category': 'in_progress'}]
+    response = [{'key': 'started_2', 'name': 'Delivery', 'category': 'in_progress'}]
 elif command[0] == 'squad':
     squads = state['squads']
     if command == ('squad', 'list'):

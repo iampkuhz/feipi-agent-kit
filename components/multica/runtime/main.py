@@ -7,8 +7,10 @@ import sys
 
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
 from lib.backlog import add_backlog_command, run_backlog
+from lib.bindings import declarations
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
+from lib.maintenance import add_commands, maintenance
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
 from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
@@ -19,7 +21,7 @@ from lib.workflow import apply_workflow, resolve_workflow
 
 def apply_fields(client):
     kit = CONFIG.parents[3]
-    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-manage-tasks']
+    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
     definition = load_json(skill / 'assets/engineering-fields.json')
     properties = client('property', 'list', '--include-archived')
     for field in definition['fields'].values():
@@ -42,36 +44,41 @@ def apply_fields(client):
         print(f'工单字段已{action}：{name}')
 
 
-def publish(client, roles, sources, versions, squad, workflow):
+def publish(client, roles, sources, versions, squad, workflow, *, sync=False, refresh=False):
     path, previous = skill_receipts(client)
     skills, agents, squads, workflows, receipts = inspect_workspace(
         client, roles, versions, previous, squad, workflow)
+    if refresh:
+        from lib.skills import refresh_platform_skill
+        refresh_platform_skill(client, skills, sources)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
-    for label, changes in groups:
-        if not choose_group(label, changes):
+    blocked = []
+    if not sync:
+        for label, changes in groups:
+            if not choose_group(label, changes):
+                print('已取消发布。')
+                return
+        if not choose_group('Agent', agents, runtime_name=client.runtime_name):
             print('已取消发布。')
             return
-    if not choose_group('Agent', agents, runtime_name=client.runtime_name):
-        print('已取消发布。')
-        return
-    blocked = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
-
-    rebind = choose_rebind(agents)
+        blocked = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+    rebind = choose_rebind(client, agents, sync=sync)
     if rebind is None:
         print('已取消发布。')
         return
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
-    targets = agent_targets(client, agent_changes, rebind)
+    targets = ({key: change.current['runtime_id'] for key, change in agent_changes.items()} if sync
+               else agent_targets(client, agent_changes, rebind))
     explicit_runtimes = {targets[key] for key, change in agent_changes.items() if key in rebind or change.current is None}
     if len(explicit_runtimes) == 1:
         client = client.for_runtime(explicit_runtimes.pop())
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
-    workflow_change = workflows[workflow['key']]
+    chosen_flows = [(item, workflows[item['key']]) for item in workflow if workflows[item['key']].selected]
     for change in blocked:
         detail = f'{change.name} · {change.reason}'
         print(f'  {action_line(change.action, detail)}')
-    if not (skill_changes or agent_changes or squad_change.selected or workflow_change.selected):
+    if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
         print('没有选中的变更。')
         return
 
@@ -89,9 +96,10 @@ def publish(client, roles, sources, versions, squad, workflow):
         agent_refs.update(squad['members'])
         if resolve_squad(client, squad) != squad_change.current:
             raise CommandError('Squad 在确认后发生变化，请重新运行 apply')
-    if workflow_change.selected:
-        agent_refs.update(step['handler']['id'] for step in workflow['steps'] if step.get('handler'))
-        if resolve_workflow(client, workflow) != workflow_change.current:
+    for definition, change in chosen_flows:
+        agent_refs.update(step['handler']['id'] for step in definition['steps']
+                          if (step.get('handler') or {}).get('type') == 'agent')
+        if resolve_workflow(client, definition) != change.current:
             raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
     if agent_refs:
         recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
@@ -106,7 +114,7 @@ def publish(client, roles, sources, versions, squad, workflow):
             if current != skills[key].current:
                 raise CommandError(f'工作区 Skill 在确认后发生变化，请重新运行 apply：{key}')
 
-    if workflow_change.selected or squad_change.selected:
+    if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
         apply_fields(client)
     skill_ids = {key: change.current['id'] for key, change in skills.items() if change.current}
     if skill_refs:
@@ -120,8 +128,8 @@ def publish(client, roles, sources, versions, squad, workflow):
         apply_squad(client, agent_ids, squad, squad_change.current)
         detail = f'{squad_change.name} · {squad_change.version_label()}'
         print(f'Squad  {action_line(squad_change.action, detail)}')
-    if workflow_change.selected:
-        apply_workflow(client, agent_ids, workflow, workflow_change.current)
+    for definition, workflow_change in chosen_flows:
+        apply_workflow(client, agent_ids, definition, workflow_change.current)
         detail = f'{workflow_change.name} · {workflow_change.version_label()}'
         print(f'Workflow  {action_line(workflow_change.action, detail)}')
 
@@ -130,26 +138,56 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='./workbench multica', description='管理 Multica 工程配置与 Backlog 扫描')
     actions = parser.add_subparsers(dest='action', required=True)
-    apply = actions.add_parser('apply', help='发布工程配置')
-    apply.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
+    apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
+    publication = apply.add_mutually_exclusive_group()
+    add_commands(actions)
+    device = actions.add_parser('device', help='在本机独立试跑，不重绑已有 Agent')
+    device.add_argument('--engineering', action='store_true', help='同时装配本机工程四席及路由')
+    device.add_argument('--apply', action='store_true', help='只写本机试跑身份，默认只读预览')
+    publication.add_argument('--sync-runtime-skills', action='store_true',
+                             help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
+    publication.add_argument('--refresh-platform-skill', action='store_true',
+                             help='比较同版平台操作包的实际内容，有差异时纳入升级计划')
+    publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
+    project = actions.add_parser(
+        'projects', help='查看平台关联，或准备单个项目的本机入口',
+        description='只读核对现有配置。受管路由经 maintenance 分批切换。')
+    project.add_argument('names', nargs='*', metavar='项目', help='全名或 ID，默认查看全部项目')
+    project.add_argument('--prepare', action='store_true', help='仅安装指定项目本机副本旁的运行入口')
+    if sys.argv[1:2] == ['projects'] and {'--apply', '--restore'}.intersection(sys.argv[2:]):
+        project.error('请在 Multica 项目页面选择或恢复负责人和工作流。旧版登记快照保留在本机。')
     add_backlog_command(actions)
     args = parser.parse_args()
     if args.action == 'backlog':
         return run_backlog(args)
+    if args.action == 'projects' and args.prepare and len(args.names) != 1:
+        project.error('--prepare 需要一个项目全名或 ID')
     try:
+        if args.action == 'maintenance':
+            return maintenance(args)
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
         squad = squad_config(roles)
         sources = workspace_skill_sources(roles)
         versions = skill_versions(sources)
+        if args.action == 'device':
+            from lib.device import device as publish_device
+            publish_device(Multica(purpose='设备试跑'), roles, sources, workflow,
+                           include_engineering=args.engineering, apply=args.apply)
+            return 0
+        if args.action == 'projects':
+            from lib.projects import projects
+            return projects(Multica(purpose='核对工作区'), args, roles, workflow, versions) or 0
         if args.preview:
             fields = ('version', 'name', 'workspace_skills', 'inherit_runtime_skills', 'forbidden')
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
                              ensure_ascii=False, indent=2))
             return 0
-        publish(Multica(), roles, sources, versions, squad, workflow)
-    except (ValueError, OSError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        print(f'Multica 配置发布失败：{error}', file=sys.stderr)
+        publish(Multica(), roles, sources, versions, squad, [workflow, declarations()[1]],
+                sync=args.sync_runtime_skills, refresh=args.refresh_platform_skill)
+    except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
+        action = '项目配置核对或执行失败' if args.action == 'projects' else '配置发布失败'
+        print(f'Multica {action}（{error}）', file=sys.stderr)
         return 1
     return 0
 

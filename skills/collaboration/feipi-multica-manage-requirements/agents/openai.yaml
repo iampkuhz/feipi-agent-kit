@@ -1,0 +1,10 @@
+version: 1
+interface:
+  display_name: "Multica 需求管理"
+  short_description: "定位项目、查重、补卡或推进，按项目实际工作流核实接手结果。"
+  icon_small: "./assets/multica-manage-tasks.png"
+  icon_large: "./assets/multica-manage-tasks.png"
+  default_prompt: "请使用 $feipi-multica-manage-requirements 受理需求，核对目标和已有工单，按我的意图登记、补充或推进并回报结果。"
+
+policy:
+  allow_implicit_invocation: true

@@ -79,7 +79,7 @@ skill v2 已发布到5个客户端及 Multica workspace；服务端只更新共�
 | 验证 | 本轮结果 |
 | --- | --- |
 | 研发回归 | 10组检查全部通过：Mac、Multica、OpenClaw、OpenClash、Skills Harness、services、workbench、安装器、Multica skill、video ASR 契约。修复后补跑 Multica 31项与 workbench 6项，全部通过；安装器11项、服务18项、oMLX HTTP契约19项通过 |
-| 统一检查 | `./workbench doctor`、当时的私有资料检查、`multica-ops verify`（当时由工作台转发）返回0，受管运行文件一致，LiteLLM就绪且配置来自运行副本 |
+| 统一检查 | `./workbench doctor`、当时的私有资料检查返回0，受管运行文件一致，LiteLLM就绪且配置来自运行副本 |
 | 终端与编辑器 | 实际登录Zsh发现 compdef/nvm，Node v26.11.1；实际Neovim启动并返回验收标记 |
 | OpenClaw | 本机 Gateway 模型请求返回 `FEIPI_INTEGRATION_MODEL_OK_20261104`，provider=qwen，model=litellm-code-openai；4.257秒；未请求外部投递 |
 | OpenClash | 路由器真实请求 Baidu/Google 均HTTP200；连接表分别命中 Domestic→DIRECT、PROXY→地区优先→香港自动 |

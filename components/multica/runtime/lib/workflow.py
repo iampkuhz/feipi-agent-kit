@@ -1,4 +1,5 @@
 """发布工作区工程 Workflow。"""
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -12,7 +13,7 @@ VERSION_MARKER = re.compile(r'\[workbench workflow version: ([1-9][0-9]*)\]')
 LEGACY_NAMES = {'kit-engineering': 'Feipi Agent Kit · 原生审查与交付'}
 
 
-def resolve_statuses(client, steps):
+def resolve_statuses(client, steps, current=None):
     custom = [step for step in steps if step.get('new_status')]
     if not custom:
         return
@@ -21,12 +22,26 @@ def resolve_statuses(client, steps):
     for step in custom:
         status = step.pop('new_status')
         key, name, category = status['key'], status['name'], status['category']
-        matches = [row for row in catalog if row.get('name') == name and not row.get('archived_at')]
+        matches = [row for row in catalog if not row.get('archived_at') and
+                   (row.get('name') == name or row.get('key') == key or
+                    (key == 'delivery' and row.get('name') == '待合入'))]
         allowed_categories = {category, 'in_progress'} if category == 'started' else {category}
         if len(matches) > 1 or (matches and matches[0]['category'] not in allowed_categories):
             raise CommandError(f'状态目录中的名称或类别冲突：{name}')
         if matches:
             actual = matches[0]['key']
+            if matches[0]['name'] != name:
+                route = {s['status_key']: s for s in (current or {}).get('steps', [])}
+                if (key != 'delivery' or matches[0]['name'] != '待合入' or actual != 'started_2'
+                        or route.get('in_review', {}).get('next_status_key') != actual
+                        or route.get(actual, {}).get('next_status_key') != 'done'
+                        or route[actual].get('handler') != step.get('handler')):
+                    raise CommandError('状态标识已被其他阶段占用')
+                client('issue-status', 'update', actual, '--name', name, output=False)
+                saved = [row for row in client('issue-status', 'list')
+                         if row['key'] == actual and row['name'] == name and not row.get('archived_at')]
+                if len(saved) != 1:
+                    raise CommandError('Delivery 改名未核实')
         else:
             if any(row['key'] == key for row in catalog):
                 raise CommandError(f'状态目录中已使用此状态键：{key}')
@@ -91,11 +106,12 @@ def apply_workflow(client, agents, definition, current):
     name = definition['name']
     description = (f'{definition["description"]}\n\n[workbench workflow version: {definition["version"]}]\n'
                    f'{workflow_marker(definition)}')
-    steps = definition['steps']
+    steps = deepcopy(definition['steps'])
     for step in steps:
-        if handler := step.get('handler'):
+        handler = step.get('handler')
+        if handler and handler['type'] == 'agent':
             handler['id'] = agents[handler['id']]
-    resolve_statuses(client, steps)
+    resolve_statuses(client, steps, current)
     if (current and current['name'] == name and current.get('description') == description
             and step_settings(current['steps']) == step_settings(steps)):
         return
@@ -114,4 +130,4 @@ def apply_workflow(client, agents, definition, current):
     if (saved.get('id') != workflow_id or saved['workspace_id'] != client.workspace
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
-        raise CommandError('工程 Workflow 读回结果与声明不符')
+        raise CommandError(f'{name} Workflow 读回结果与声明不符')

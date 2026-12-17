@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "name": "Multica Requirements Manager",
+  "provider": "codex",
+  "description": "需求管理员。跨项目整理想法、查重、补充原卡，按项目流程推进并核实接手。",
+  "permission_mode": "private",
+  "max_concurrent_tasks": 1,
+  "conversation_starters": [
+    {
+      "label": "讨论一个想法",
+      "prompt": "帮我梳理这个想法，先讨论，不建卡。\n"
+    },
+    {
+      "label": "登记或补充需求",
+      "prompt": "请查重后登记或补充到原卡，只记录，暂不启动。\n"
+    },
+    {
+      "label": "推进一个需求",
+      "prompt": "请查重并按项目流程推进，先交分析方案，暂不实施。\n"
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 2,
+  "name": "项目维护员",
+  "provider": "codex",
+  "description": "按当前工单所属项目的规则，在该项目独立副本中维护和验证。",
+  "permission_mode": "private",
+  "max_concurrent_tasks": 1
+}

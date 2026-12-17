@@ -184,7 +184,7 @@ def prepare_agents(client, roles, changes, rebind, targets):
             mcp = named_ids(servers, desired['mcp_servers'], 'MCP server') if 'mcp_servers' in desired else None
             env = environment(desired)
         else:
-            flags = ['--runtime-id', runtime] if runtime != current.get('runtime_id') else []
+            flags = ['--runtime-id', runtime] if runtime and runtime != current.get('runtime_id') else []
             mcp = env = None
         prepared[key] = (agent_client, flags, mcp, env, policy)
     return prepared
@@ -237,6 +237,8 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             after = client.runtime_name(targets[key])
             detail = f'{change.name} · Runtime {before} → {after}'
             print(f'Agent  {action_line("覆盖", detail)}')
+        elif key in rebind:
+            print(f'本机技能策略已同步  {change.name} · 保留原 Runtime')
         applied[key] = agent_id
     if applied:
         saved = {row['id']: row for row in client('agent', 'list', '--include-archived')}

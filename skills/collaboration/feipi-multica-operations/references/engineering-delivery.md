@@ -1,0 +1,37 @@
+# Multica 工程交付
+
+供工程 Workflow 中已获授权的 Agent 使用。先按 `operations.md` 核对本轮工单、身份和权限，沿项目规约完成独立验收或合入门禁。用本次加载的 Skill 根定位 `scripts/delivery.py`。
+
+## 锁定交付目标
+
+此步骤由工程 Workflow 选定，包含写入仓库、目标分支和关闭单卡 PR 自动结卡。分析席核对实际项目仓库的无凭据 Git origin。正文指定目标分支时使用指定值，否则采用项目约定的主干，项目未约定时核对 GitHub 默认分支。核实目标确实存在。正文与字段冲突时先澄清。先关闭自动结卡，再写两个字段。每步成功后才继续，最终读回属性和结卡开关。部分写入时保留本次输入，按实际读回补完缺项。
+
+```bash
+multica issue update "$issue" --pr-auto-complete off --no-start --output json &&
+multica issue property set "$issue" --name "工程交付仓库" --value "$repo" --output json &&
+multica issue property set "$issue" --name "工程交付分支" --value "$base" --output json
+```
+
+成功后用 `multica issue property list "$issue" --output json` 核对两个字段，并用 `multica issue pull-requests "$issue" --output json` 核对 `auto_complete.issue_disabled`。
+
+工程项目选定先登记或启动分析后，分别用项目的 `backlog` 或 `todo`。实际建卡和读回按 Skill 根的 `references/operations.md`「创建工单」。
+
+## 记录验收
+
+独立验证 Agent 按项目规约作出验收结论。只有项目已明确授权「记录验收并推进Delivery」时，才把工单、实测 PR 编号和完整 head 交给脚本。脚本核对目标信息，写入并读回结构化回执，然后换列。仅发布这次验证意见时按 `references/operations.md`「回复与发布材料」。
+
+```bash
+python3 "$SKILL_DIR/scripts/delivery.py" review --issue "$issue" --pr "$pr" --head "$reviewed_head"
+```
+
+## 核实合入
+
+协调席按项目规约推进 PR，并明确选择「核实合入并结卡」后调用同一包内脚本。脚本读取工单里的独立回执，核对实际合入和目标分支上的可达性，满足条件才写 Done。候选变更时按 Workflow 退回重验。
+
+```bash
+python3 "$SKILL_DIR/scripts/delivery.py" close --issue "$issue"
+```
+
+## 等待后续合入
+
+协调席确认继续等待目标 PR 后，把工单、该 PR 合入条件、接手 Agent、等待窗口和真实回复目标交给 `references/operations.md`「单卡唤醒与续接」。续接指令写明收到事件后按「核实合入」再核对并执行获授权的结卡。活动规则无法精确匹配该 PR 时，回报缺项和恢复条件。

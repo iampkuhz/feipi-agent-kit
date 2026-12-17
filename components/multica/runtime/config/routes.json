@@ -1,0 +1,37 @@
+{
+  "repository": {
+    "workflow": "kit-general",
+    "role": "project-maintainer",
+    "visibility": "private",
+    "resource": "local_directory",
+    "mode": "in_place"
+  },
+  "operations": {
+    "workflow": "kit-general",
+    "role": "multica-operator",
+    "visibility": "private",
+    "resource": "github_repo"
+  },
+  "daily": {
+    "workflow": "kit-general",
+    "role": "general-task-executor",
+    "visibility": "workspace",
+    "resource": "local_directory",
+    "mode": "worktree"
+  },
+  "news": {
+    "workflow": "kit-general",
+    "role": "general-task-executor",
+    "visibility": "workspace",
+    "resource": null
+  },
+  "engineering": {
+    "workflow": "kit-engineering",
+    "handlers": [
+      "feitato-analyst",
+      "feitato-implementer",
+      "feitato-verifier",
+      "feitato-coordinator"
+    ]
+  }
+}

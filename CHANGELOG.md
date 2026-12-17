@@ -1,5 +1,29 @@
 # 变更记录
 
+## 2026-12-17
+
+- workbench multica 增加 device 命令，允许另一台设备独立接单，隔离原角色、项目与巡检
+
+## 2026-12-16
+
+- feipi-multica-operations v14：统一验收、阻塞恢复和交付
+- workbench multica：统一 Cloud 工作流与项目路由，迁入通知入口，按正文与附件核对同版操作包
+- feipi-multica-manage-requirements v1：保留原始授权与交付边界
+- feipi-requirements-define-scope v1：区分方案验收和后续授权
+- workbench multica：新增独立的需求管理员和三个聊天入口
+
+## 2026-12-15
+
+- workbench multica：五个 Agent 与工程 Workflow 切换平台操作入口，工程四席接入原生等待与资源交还
+- feipi-multica-operations v13：保护工单编辑，核验依赖、唤醒与接手
+- feipi-skill-govern v22：登记 Multica 平台通用入口名称
+- feitato-mode v10：切换 Multica 平台操作入口
+- feitato-mode-analyst v6：切换 Multica 平台操作入口
+- feitato-mode-coordinator v6：切换 Multica 平台操作入口
+- feitato-mode-implementer v4：切换 Multica 平台操作入口
+- feitato-mode-verifier v5：切换 Multica 平台操作入口
+- feitato-worker-contract v2：切换 Multica 平台操作入口
+
 ## 2026-12-14
 
 - feipi-video-read-url v28：无字幕视频支持有界视觉采样

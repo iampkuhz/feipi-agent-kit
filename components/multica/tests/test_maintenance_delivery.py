@@ -1,0 +1,259 @@
+"""隔离验证。合成发布端只允许一次创建，合成业务卡只允许原卡换列和一次条件。"""
+from copy import deepcopy
+import json
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import test_maintenance as fixtures
+from lib.cli import CommandError
+from lib.maintenance_checks import advance
+from lib.maintenance_delivery import DefinitionWriter, deliver
+from lib.maintenance_recovery import binding, fingerprint
+from lib.maintenance_release import preview
+
+
+class Delivery(unittest.TestCase):
+    def setUp(self):
+        self.temp = TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.ledger = Path(self.temp.name) / 'ledger.db'
+        self.c = fixtures.Cloud()
+        self.plan = preview(self.c, self.c.pid)
+        self.request = self.prepare(self.plan)
+        for key in ('check_operator', 'verify_checkout'):
+            hook = patch('lib.maintenance_delivery.' + key)
+            setattr(self, key, hook.start())
+            self.addCleanup(hook.stop)
+        hook = patch('builtins.input', side_effect=AssertionError('无需用户操作'))
+        hook.start()
+        self.addCleanup(hook.stop)
+
+    def prepare(self, plan, **extra):
+        helper = fixtures.Release()
+        helper.cloud = self.c
+        auth = helper.approval(plan)
+        auth['review'].update(expected=plan['expected'], issue='card', description='scope',
+                              projects=list(auth['projects']), main='merge')
+        return dict(auth, grant=dict(issue='card', description='scope'), plan=plan, **extra)
+
+    def submit(self, request=None, writer=lambda c, r, s: c):
+        return deliver(self.c, request or self.request, self.ledger, writer=writer)
+
+    def test_no_input_and_same_result(self):
+        first = self.submit()
+        self.assertEqual(first['status'], 'verified')
+        self.assertEqual(first, self.submit())
+        self.assertEqual(self.c.writes, ['publish'])
+        self.assertEqual(self.c.flows[1]['project_ids'], [])
+        self.check_operator.side_effect = CommandError('权限撤销')
+        with self.assertRaises(CommandError):
+            self.submit()
+
+    def test_lost_receipt_after_execution(self):
+        def writer(c, request, spec):
+            def send(*args):
+                c(*args)
+                raise TimeoutError()
+            return send
+        response = self.submit(writer=writer)
+        self.assertEqual(response, self.submit())
+        self.assertEqual(self.c.writes, ['publish'])
+
+    def test_ambiguous_response_never_resent(self):
+        def writer(c, request, spec):
+            def send(*args):
+                raise TimeoutError()
+            return send
+        with self.assertRaises(CommandError):
+            self.submit(writer=writer)
+        with self.assertRaises(CommandError):
+            self.submit()
+        self.assertEqual(self.c.writes, [])
+
+    def test_preconditions(self):
+        for key in ('expected', 'issue', 'description', 'main', 'head', 'projects'):
+            with patch.dict(self.request['review'], {key: 'stale'}), self.assertRaises(CommandError):
+                self.submit()
+        with patch.dict(self.request['review'], reviewer='release'), self.assertRaises(CommandError):
+            self.submit()
+        with patch.dict(self.request['ci'], passed=False), self.assertRaises(CommandError):
+            self.submit()
+        with patch.dict(self.c.role, permission_mode='public'), self.assertRaises(CommandError):
+            self.submit()
+        with patch.dict(self.request, candidate='other'), self.assertRaises(CommandError):
+            self.submit()
+        self.assertFalse(self.c.writes)
+
+    def test_binding_event_and_safe_rollback(self):
+        self.submit()
+        switch = self.prepare(preview(self.c, self.c.pid))
+        self.assertEqual(self.submit(switch)['status'], 'verified')
+        self.assertEqual(self.c.writes, ['publish', self.c.flows[1]['id']])
+        receipt = self.submit(switch)['receipt']
+        rollback = self.prepare(preview(self.c, self.c.pid, True), switch_receipt=receipt,
+                                side_effects_checked=True)
+        self.assertEqual(self.submit(rollback)['status'], 'verified')
+        after = self.submit(rollback)['receipt']['after']
+        self.assertEqual(after['source'], after['previous_flow'])
+        self.assertEqual(len(self.c.writes), 3)
+        previous = self.submit(rollback)
+        request = self.prepare(preview(self.c, self.c.pid), previous_operation=previous)
+        request['review']['previous_operation'] = previous['operation']
+        self.assertEqual(self.submit(request)['status'], 'verified')
+        self.assertEqual(self.submit(request)['status'], 'verified')
+        self.assertEqual(len(self.c.writes), 4)
+
+    def test_writer_rejects_wrong_definition(self):
+        with self.assertRaises(CommandError):
+            DefinitionWriter(self.c, self.request, fixtures.definition())('workflow', 'create', '--name', 'other')
+
+
+class CheckEvent(unittest.TestCase):
+    def setUp(self):
+        self.fx = fixtures.Recovery()
+        self.fx.setUp()
+        self.card = self.fx.card
+        self.journal = Path(self.enterContext(TemporaryDirectory())) / 'intent'
+        self.workspace = self.card['workspace_id']
+        self.card['description'] = '合成'
+        self.record = self.fx.record
+        self.source = fixtures.uid()
+        self.record.update(gates_passed=False, check_source=self.source, check_expires=120,
+                           workflow='v2', description=fingerprint('合成'), scope='proposal')
+        self.record['origins'] = [self.fx.origin('authorize')]
+        self.other = dict(self.card, id=self.source)
+        self.wakes, self.writes = [], []
+        self.checkpoint = dict(current_run=self.fx.run['id'], record=self.record)
+        env = patch.dict(os.environ, MULTICA_AGENT_ID=self.fx.lead, MULTICA_TASK_ID=self.fx.run['id'])
+        env.start()
+        self.addCleanup(env.stop)
+        current = patch('lib.maintenance_checks.current_task', side_effect=lambda: self.fx.run['id'])
+        current.start()
+        self.addCleanup(current.stop)
+
+    def __call__(self, *args, **kwargs):
+        if not args or args[0] != 'issue':
+            return super().__call__(*args, **kwargs)
+        if args[1] == 'get':
+            return deepcopy(self.card if args[2] == self.card['id'] else self.other)
+        if args[1] == 'runs':
+            return [self.fx.run]
+        if args[1:3] == ('wakeup', 'runs'):
+            return [dict(task_id=self.fx.run['id'])]
+        if args[1:3] == ('wakeup', 'list'):
+            return deepcopy(self.wakes)
+        raise AssertionError(args)
+
+    def write(self, client, *args):
+        self.writes.append(args)
+        if args[0] == 'status':
+            self.assertEqual(args[1], self.card['id'])
+            self.assertEqual(args[-1], '--no-start')
+            self.card.update(status=args[2], revision=self.card['revision'] + 1)
+        else:
+            self.assertEqual(args[:3], ('wakeup', 'create', self.card['id']))
+            self.assertEqual(args[args.index('--until-issue') + 1], self.source)
+            self.wakes.append(dict(id=fixtures.uid(), instruction=args[-1], agent_id=self.fx.lead,
+                                   mode='once', enabled=True))
+        raise TimeoutError('写入后丢回执')
+
+    def invoke(self):
+        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
+
+    def test_actual_commands_rebound_gate(self):
+        step = self.invoke()
+        self.assertEqual(step['wakeup'], self.wakes[0]['id'])
+        with self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(len(self.writes), 2)
+        self.wakes[0]['enabled'] = False
+        self.other['status'] = 'done'
+        self.fx.run['id'] = self.checkpoint['current_run'] = fixtures.uid()
+        self.record.update(binding=step['binding'], review_for='checks', gates_passed=True,
+                           event=dict(issue=self.card['id'], source=self.source, current=True,
+                                      version='v3', artifact='sample', revision=self.other['revision'],
+                                      expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))
+        with patch.dict(self.other, status='cancelled'), self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(self.invoke()['binding']['status'], 'done')
+        self.assertEqual(len(self.writes), 3)
+
+    def test_same_run_requires_review_and_readback(self):
+        self.record.pop('check_source')
+        self.record.update(gates_passed=True)
+        first = self.invoke()
+        self.assertEqual((first['target'], first['review_for']), ('in_review', 'local'))
+        self.record.update(binding=first['binding'], review_for='local')
+        with patch.dict(self.record, artifact='unreviewed'), self.assertRaises(CommandError):
+            self.invoke()
+        self.assertEqual(self.invoke()['target'], 'done')
+        self.assertEqual([w[2] for w in self.writes], ['in_review', 'done'])
+
+    def test_verified_check_returns_to_execution(self):
+        self.record.update(remaining=['implement'])
+        self.record['origins'].append(self.fx.origin('authorize', scope='implement'))
+        step = self.invoke()
+        self.wakes[0]['enabled'] = False
+        self.other['status'] = 'done'
+        self.fx.run['id'] = self.checkpoint['current_run'] = fixtures.uid()
+        self.record.update(binding=step['binding'], review_for='checks', gates_passed=True,
+                           event=dict(issue=self.card['id'], source=self.source, current=True,
+                                      version='v3', artifact='sample', revision=self.other['revision'],
+                                      expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))
+        with patch.dict(self.other, status='cancelled'), self.assertRaises(CommandError):
+            self.invoke()
+        active = self.invoke()['binding']
+        self.assertEqual(active['status'], 'in_progress')
+        self.assertEqual(len(self.writes), 3)
+        for field in ('event', 'check_source', 'check_expires'):
+            self.record.pop(field)
+        self.record.update(scope='implement', remaining=[], artifact='new', binding=active)
+        next_step = self.invoke()
+        self.record.update(binding=next_step['binding'], review_for='local')
+        self.assertEqual(self.invoke()['binding']['status'], 'done')
+
+    def test_wait_intent_survives_registration_failure(self):
+        with TemporaryDirectory() as directory:
+            journal = Path(directory) / 'intent'
+            def fail_registration(client, *args):
+                if args[0] == 'wakeup':
+                    raise TimeoutError()
+                self.write(client, *args)
+            with self.assertRaises(CommandError):
+                advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'),
+                        fail_registration, journal)
+            self.assertEqual(json.loads(journal.read_text())['state'], 'prepared')
+            self.assertEqual(self.card['status'], 'in_review')
+            self.assertEqual(len(self.wakes), 0)
+
+    def test_lost_checkpoint_cannot_erase_registered_wait(self):
+        step = self.invoke()
+        self.wakes[0]['enabled'] = False
+        self.other['status'] = 'cancelled'
+        self.fx.run['id'] = self.checkpoint['current_run'] = fixtures.uid()
+        self.record.update(binding=step['binding'], review_for='checks', gates_passed=True)
+        del self.record['check_source']
+        for wakes in [self.wakes, []]:
+            with self.subTest(wakes=len(wakes)), patch.object(self, 'wakes', wakes), self.assertRaises(CommandError):
+                self.invoke()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 2)
+
+    def test_current_delivery_task(self):
+        from lib.maintenance_delivery import check_operator
+        with patch('lib.maintenance_delivery.current_task', return_value='other'), \
+                patch('lib.maintenance_delivery.in_task_context', return_value=True), \
+                self.assertRaises(CommandError):
+            check_operator(self, dict(grant=dict(run='stale')))
+
+    def test_no_historical_card_or_other_project(self):
+        with patch('lib.maintenance_checks.current_task', return_value='other'), self.assertRaises(CommandError):
+            self.invoke()
+        with patch.dict(self.other, project_id=fixtures.uid()), self.assertRaises(CommandError):
+            self.invoke()
+        with patch.dict(self.card, status='in_review'), self.assertRaises(CommandError):
+            self.invoke()
+        self.assertFalse(self.writes)

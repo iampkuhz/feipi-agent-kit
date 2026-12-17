@@ -37,7 +37,9 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 | `feipi-skill-govern` | Skill 创建、重构与审计；功能交付契约、主题归类、验收与源码维护资料隔离 |
 | [feitato-mode](skills/feitato/feitato-mode/SKILL.md) | 显式启用工程协作，按需分工、做最小改动并实测 |
 | [feitato-control-ui](skills/feitato/feitato-control-ui/SKILL.md) / [feitato-control-cli](skills/feitato/feitato-control-cli/SKILL.md) | 在获准的实际界面或交互终端验证行为，仅项目级显式启用 |
-| [feipi-multica-manage-tasks](skills/collaboration/feipi-multica-manage-tasks/SKILL.md) | 执行已选定的 Multica 工单动作，读回状态与 Run，按需查官方手册和同版源码。[设计依据](docs/multica-project-skill.md) |
+| [feipi-requirements-define-scope](skills/collaboration/feipi-requirements-define-scope/SKILL.md) | 独立整理需求目标、验收、范围和变更，不依赖具体平台。 |
+| [feipi-multica-manage-requirements](skills/collaboration/feipi-multica-manage-requirements/SKILL.md) | 通过 [Multica 需求管理员](components/multica/README.md#跨项目受理需求) 查重、建卡、补充或推进。 |
+| [feipi-multica-operations](skills/collaboration/feipi-multica-operations/SKILL.md) | 管理 Multica 项目、工单和进展，生成与核验[原生引用和提及](skills/collaboration/feipi-multica-operations/references/mentions.md)，读回状态与 Run。[设计依据](docs/multica-project-skill.md) |
 | `feipi-video-read-url` | 视频 URL 取证、本地音视频提取与总结、覆盖复核；领域流程由调用方维护 |
 | [feipi-reading-create-bilingual-html](skills/content/feipi-reading-create-bilingual-html/SKILL.md) | 将英文文章和视频做成离线中英对照 HTML，保留原图、图解、关键帧和时间锚点 |
 | [feipi-image-localize-text](skills/media/feipi-image-localize-text/SKILL.md) | 局部汉化图表、截图或视频帧，保留原图、数据与图形结构 |

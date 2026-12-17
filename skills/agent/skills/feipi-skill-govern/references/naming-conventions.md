@@ -8,7 +8,7 @@
 feipi-<domain>-<action>-<object...>
 ```
 
-保留 `feipi-skill-govern` 的历史特例和本版搬迁 Skill 的实际调用 ID。新建时使用现行规则，已有调用者不因目录调整而改名。
+保留治理入口 `feipi-skill-govern`、Multica 平台通用入口 `feipi-multica-operations` 两个固定名称和本版搬迁 Skill 的实际调用 ID。新建时使用现行规则，已有调用者不因目录调整而改名。
 
 显式进入、约束当前会话协作并根据任务选择内部路线的工作模式使用 `feipi-<领域>-<模式名>-mode`。模式名称标识可辨识的协作方式。普通 Skill 继续使用动作与对象命名。
 

@@ -60,6 +60,9 @@ run_case() {
 
   case "$case_name" in
     validate-self)
+      source "$SKILL_DIR/scripts/skill_identity.sh"
+      validate_skill_name feipi-multica-operations || return 1
+      ! validate_skill_name feipi-other-operations 2>/dev/null || return 1
       bash "$VALIDATE_SCRIPT" "$SKILL_DIR" --require-maintenance >/dev/null
       ;;
     init-generated-skill)
