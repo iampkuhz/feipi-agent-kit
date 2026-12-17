@@ -234,7 +234,7 @@ def test_commit(repo, config, head, files):
         return sha(result.stdout)
 
 
-def check_history(repo, card, base, head, current, *, confirm=False):
+def check_history(repo, card, base, head, current, *, reserve=False, reserved=None):
     """校验 project-run v2 交接记录。任务外授权的历史补交沿用各自的终端入口。"""
     if card['status'] in ('sync', 'done'):
         return
@@ -258,10 +258,14 @@ def check_history(repo, card, base, head, current, *, confirm=False):
             and not os.path.lexists(repo / '.git/info/grafts')
             and value(repo, 'rev-parse', '--is-shallow-repository') == 'false'
             and history['base'] == value(repo, 'merge-base', history['base'], base)
-            and history['local_floor'] == value(repo, 'merge-base', history['local_floor'], current), reason)
-    if confirm and history['local_floor'] != head:
-        # 与正式回执独立。即使回执丢失，入口也不会把已交付历史重新放行。
-        require(current == head, reason)
+            and history['base'] == value(repo, 'merge-base', history['base'], history['local_floor']), reason)
+    if reserved is not None:
+        # 仅本次调用在 fetch 后可以凭刚刚保存在内存的摘要继续快进。
+        require(checksum == reserved and history['local_floor'] == head, reason)
+        return
+    require(history['local_floor'] == value(repo, 'merge-base', history['local_floor'], current), reason)
+    if reserve and history['local_floor'] != head:
+        # 在任何传输前独立占用整个区间。仅表示禁止重发，不能代替目标读回。
         updated = dict(record, history=dict(history, local_floor=head))
         updated['checksum'] = sha(json.dumps(updated, sort_keys=True).encode())
         with tempfile.TemporaryDirectory(dir=repo.parent) as folder:
@@ -269,7 +273,10 @@ def check_history(repo, card, base, head, current, *, confirm=False):
             persist_intent(staged, updated)
             require(private(path) == dict(record, checksum=checksum), '交接记录已变化，保留现场')
             staged.replace(path)
+            sync_directory(repo.parent)
         require(private(path) == updated, '本地交付下限读回失败')
+        return updated['checksum']
+    return checksum
 
 
 def evidence(config, card, base, head, files):
@@ -317,12 +324,16 @@ def persist_intent(pending, proof):
         json.dump(proof, stream)
         stream.flush()
         os.fsync(stream.fileno())
-    directory = os.open(pending.parent, os.O_RDONLY | os.O_DIRECTORY)
+    sync_directory(pending.parent)
+    require(private(pending) == proof, '交付待核记录读回不符')
+
+
+def sync_directory(folder):
+    directory = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(directory)
     finally:
         os.close(directory)
-    require(private(pending) == proof, '交付待核记录读回不符')
 
 
 def deliver(repo, card, base, head, files, recheck):
@@ -363,22 +374,24 @@ def deliver(repo, card, base, head, files, recheck):
             proof['test'] = test_commit(repo, config, head, files)
         require(recheck() == card and binding(repo) == config
                 and inspect(repo, config, base, head, files) == (current, files), '测试期间工单、绑定或目标已变化')
-        check_history(repo, card, base, head, current)
         if not recovering:
             persist_intent(pending, proof)
+        reserved = check_history(repo, card, base, head, current, reserve=True)
         if current != head:
             # fetch 即可把对象带到目标，取回前和快进前分别重核。
             git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
             require(recheck() == card and binding(repo) == config
                     and inspect(repo, config, base, head, files) == (current, files), '取回期间原卡或目标已变化')
-            check_history(repo, card, base, head, current)
+            check_history(repo, card, base, head, current, reserved=reserved)
+            require(private(pending) == proof, '待核记录已变化，暂停快进')
             git(target, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-edit', head)
         require(binding(repo) == config and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
         compare(target, head, files)
-        check_history(repo, card, base, head, head, confirm=True)
+        check_history(repo, card, base, head, head, reserved=reserved)
         require(private(pending) == proof and (private(saved) if os.path.lexists(saved) else None) == old,
                 '本地交付记录发生变化，保留现场')
         os.replace(pending, saved)
+        sync_directory(saved.parent)
         return verify(repo, card)
     finally:
         os.close(lock)

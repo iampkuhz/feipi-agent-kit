@@ -288,6 +288,14 @@ exec "{shutil.which('git')}" "$@"
         self.deliver('A', self.base, False, RUN='retry', MULTICA_TASK_ID='retry', **env)
         self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
         self.unchanged(self.head())
+        # 再丢失待核文件仍须由入口拦住，不能只依赖一张回执。
+        pending = self.repo.with_name('delivery-A.pending')
+        lost = self.home / 'lost-pending'
+        pending.rename(lost)
+        self.deliver('A', self.base, False, RUN='lost', MULTICA_TASK_ID='lost', **env)
+        self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
+        self.unchanged(self.head())
+        lost.rename(pending)
         self.target.rename(snapshot)
         confirmed.rename(self.target)
         self.deliver('A', self.base, RUN='recover', MULTICA_TASK_ID='recover', **env)
