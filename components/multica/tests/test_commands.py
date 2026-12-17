@@ -748,20 +748,120 @@ class MulticaCase(unittest.TestCase):
         mounted = {item['id'] for agent in saved['agents'].values() for item in agent['skills']}
         self.assertEqual(set(saved['skills']), mounted)
 
-    def test_apply_blocks_squad_and_workflow_from_reusing_unregistered_agents(self):
+    def legacy_engineering(self):
         initial = self.state()
+        flow_id = '00000000-0000-4000-8001-000000000009'
+        initial['workflows'][flow_id] = {
+            'id': flow_id, 'workspace_id': WORKSPACE, 'name': '工程审查与交付', 'steps': [],
+            'description': '[workbench workflow key: kit-engineering]',
+        }
         for number, role in enumerate(('Analyst', 'Coordinator', 'Implementer', 'Verifier'), 10):
             agent_id = f'00000000-0000-4000-8000-{number:012}'
             initial['agents'][agent_id] = {
                 'id': agent_id, 'name': f'Kit Feitato {role}', 'workspace_id': WORKSPACE,
                 'runtime_id': RUNTIME, 'instructions': '外部同名角色',
             }
+        return initial
+
+    def test_apply_requires_a_decision_before_a_partial_plan(self):
+        initial = self.legacy_engineering()
+        self.save(initial)
+        for decision in ('\n', 'y\n', 'add\nn\n'):
+            with self.subTest(decision=decision):
+                output = self.apply('apply', stdin='\nnone\n\n\n' + decision).stdout
+                self.assertIn('Workflow「工程审查与交付」缺少已登记且可用的 Agent', output)
+                self.assertIn('已取消发布', output)
+                if decision.startswith('add'):
+                    self.assertIn('工程审查与交付 · 未登记 → v4', output.split('发布计划')[1])
+                else:
+                    self.assertNotIn('确认发布', output)
+                    self.assertNotIn('发布计划', output)
+                self.assertEqual(self.state(), initial)
+
+    def test_apply_explicitly_skips_squad_and_workflow_without_adopting_agents(self):
+        initial = self.legacy_engineering()
         initial.update(runtime_rows=[], admin_requests=[])
         self.save(initial)
-        output = self.apply('apply', stdin='none\nall\n1\nnone\ny\n').stdout
+        output = self.apply('apply', stdin='none\nall\n1\nnone\nskip\nskip\n').stdout
         self.assertEqual(output.count('缺少已登记且可用的 Agent'), 2)
+        self.assertIn('本次已跳过：Squad「工程协作」、Workflow「工程审查与交付」', output)
         self.assertIn('没有选中的变更', output)
         self.assertEqual(self.state(), initial)
+        output = self.apply('apply', stdin='none\nnone\nall\nnone\nskip\ny\n').stdout
+        self.assertIn('本次已跳过：Workflow「工程审查与交付」', output)
+        self.assertIn('发布计划（部分发布）', output)
+        self.assertIn('确认仅发布以上剩余变更', output)
+        saved = self.state()
+        self.assertEqual(saved['agents'], initial['agents'])
+        self.assertEqual([w[0] for w in saved['writes']], ['create-workflow'])
+        self.assertEqual(saved['workflows'][saved['writes'][0][1]]['name'], 'General')
+
+    def test_apply_adds_only_missing_agents_once_for_both_consumers(self):
+        initial = self.legacy_engineering()
+        initial['agents'][AGENT] = dict(id=AGENT, name=GENERAL_EXECUTOR, workspace_id=WORKSPACE,
+                                        runtime_id=RUNTIME, instructions='不参与本次登记')
+        initial['expected_runtime'] = SECOND_RUNTIME
+        for agent in initial['agents'].values():
+            agent['runtime_id'] = SECOND_RUNTIME
+        self.save(initial)
+        output = self.apply('apply', stdin='none\nall\nall\nnone\nadd\ny\n').stdout
+        self.assertEqual(output.count('缺少已登记且可用的 Agent'), 1)
+        plan = output.split('发布计划')[1].split('确认发布')[0]
+        self.assertIn('工程审查与交付 · 未登记 → v4', plan)
+        self.assertIn('General', plan)
+        self.assertEqual(plan.count('登记并升级'), 4)
+        saved = self.state()
+        self.assertEqual(saved['agents'].keys(), initial['agents'].keys())
+        self.assertEqual(saved['agents'][AGENT], initial['agents'][AGENT])
+        flow = saved['workflows'][next(iter(initial['workflows']))]
+        handlers = {step['status_key']: step['handler']['id'] for step in flow['steps'] if step.get('handler')}
+        roles = ('Analyst', 'Implementer', 'Verifier', 'Coordinator')
+        for status, role in zip(('todo', 'in_progress', 'in_review', 'started_2'), roles):
+            agent_id = handlers[status]
+            self.assertEqual(initial['agents'][agent_id]['name'], f'Kit Feitato {role}')
+            agent = saved['agents'][agent_id]
+            self.assertEqual(agent['runtime_id'], SECOND_RUNTIME)
+            self.assertIn(f'[workbench agent key: feitato-{role.lower()} version: 7]', agent['description'])
+            self.assertEqual(saved['writes'].count(['skills', agent_id]), 1)
+        self.apply('apply', stdin='none\nnone\n')
+        self.assertEqual(self.state(), saved)
+
+    def test_apply_supplements_archived_role_and_reuses_registered_agent(self):
+        initial = self.legacy_engineering()
+        analyst, coordinator, implementer, verifier = initial['agents'].values()
+        analyst['description'] = '[workbench agent key: feitato-analyst version: 7]'
+        coordinator['archived_at'] = '2026-01-01'
+        del initial['agents'][verifier['id']]
+        self.save(initial)
+        inputs = 'none\nnone\n1\n2\n'
+        self.apply('apply', stdin=inputs + '\n')
+        self.assertEqual(self.state(), initial)
+        output = self.apply('apply', stdin=inputs + 'add\ny\n').stdout
+        missing = output.split('缺少已登记且可用的 Agent')[1].split('输入 add')[0]
+        self.assertIn('已归档，选择后恢复', missing)
+        self.assertIn(coordinator['name'], missing)
+        self.assertNotIn(analyst['name'], missing)
+        self.assertNotIn(implementer['name'], missing)
+        saved = self.state()
+        self.assertEqual(saved['agents'][analyst['id']], analyst)
+        self.assertEqual(saved['writes'].count(['restore', coordinator['id']]), 1)
+        self.assertEqual(len(saved['agents']), 4)
+        flow, = saved['workflows'].values()
+        self.assertEqual({s['handler']['id'] for s in flow['steps'] if s.get('handler')}, set(saved['agents']))
+
+    def test_apply_cannot_add_ambiguous_agent_or_leak_dependencies_on_skip(self):
+        initial = self.legacy_engineering()
+        analyst, _, _, verifier = initial['agents'].values()
+        initial['agents'][AGENT] = dict(analyst, id=AGENT)
+        del initial['agents'][verifier['id']]
+        self.save(initial)
+        output = self.apply('apply', stdin='none\nnone\nall\nnone\nadd\nskip\ny\n').stdout
+        self.assertIn('存在不可选的 Agent', output)
+        self.assertNotIn('输入 add 补选', output)
+        saved = self.state()
+        self.assertEqual(saved['agents'], initial['agents'])
+        self.assertFalse(saved['skills'])
+        self.assertEqual([w[0] for w in saved['writes']], ['create-workflow'])
 
     def test_apply_keeps_agent_runtime_on_upgrade_then_supports_rebind_only(self):
         initial = self.state()
