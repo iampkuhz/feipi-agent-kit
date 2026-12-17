@@ -3,7 +3,6 @@ import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
-from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -15,9 +14,10 @@ from delivery import client, CommandError
 from project import task_identity
 import archive
 import wait_legacy
+import wait_history
+from wait_history import KEY, context_digests, fingerprint, wait_digest
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
-KEY = 'kit_external_wait'
 SENDER = ('sender', 'sender_trigger', 'sealed_at')
 
 
@@ -56,10 +56,8 @@ def current(key):
         project = client('project', 'get', pid)
         require(project['lead_id'] == owner and project['lead_type'] == 'agent', '负责人已变更')
         owned = ['todo'] + [s for s in ('in_progress', 'in_review') if steps.get(s) == {'type': 'none'}]
-    digest = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('title'),
-                          issue.get('description_revision'), issue.get('description')])
-    previous = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('description')])
-    return issue, owned, digest, active, previous
+    digest, previous = context_digests(issue, flow)
+    return issue, owned, digest, active, previous, flow
 
 
 def wakeups(uid):
@@ -115,26 +113,26 @@ def record(uid, *, previous=False):
     return dict(wait, **{k: intent[k] for k in ('ticket', 'consumed', 'consumed_revision', 'proof')})
 
 
-def fingerprint(value):
-    return sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
-
-
-def wait_digest(digest, wait):
-    fields = ('stage', 'source', 'registered', 'run', 'at', 'anchor', 'revision', 'reason')
-    payload = [digest, *(wait[k] for k in fields), wait.get('thread')]
-    if 'until' in wait:
-        payload.append(wait['until'])
-    if 'reply_to' in wait:
-        payload.append({'reply_to': wait['reply_to']})
-    return fingerprint(payload)
+def transferred(snapshot, wait):
+    card, flow = snapshot[0], snapshot[5]
+    lines = (flow.get('description') or '').splitlines()
+    if wait['at'] or wait.get('reply_to') or not any(s.startswith('[workbench wait transfer: ') for s in lines):
+        return False
+    try:
+        keys = [k for k, r, _ in wait_history.registrations(card['metadata'])
+                if r['run'] == wait['run'] and r['digest'] == wait['digest']]
+        require(len(keys) == 1, '无法确认接管登记')
+        return wait_history.transfer_origin(card, flow, keys[0], wait['anchor'], wait['thread'])
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CommandError('无法核实本卡对应的接管凭证') from exc
 
 
 def read_wait(snapshot, observed_path=None):
-    card, _, digest, _, previous = snapshot
+    card, _, digest, _, previous, _ = snapshot
     uid = card['id']
     wait = record(uid)
     if wait and 'legacy' in wait:
-        require(wait['digest'] == previous and fingerprint(card['metadata'].get(KEY)) == wait['legacy'],
+        require(fingerprint(card['metadata'].get(KEY)) == wait['legacy'],
                 '旧等待的原卡、授权、负责人、工作流或登记已变化')
         # 只在内存中补齐原生锚点。每轮写前重新核实，绝不覆写旧记录。
         try:
@@ -143,6 +141,11 @@ def read_wait(snapshot, observed_path=None):
                              datetime.now(timezone.utc))
         except (KeyError, TypeError, AttributeError) as error:
             raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
+        if wait['digest'] != previous:
+            origin = transferred(snapshot, wait)
+            require(origin, '旧等待工作流变化，缺少同版接管凭证')
+            # 换列证据仍用原登记上下文。受管流程回退后只能查回同一回执。
+            wait['original_proof'] = wait_digest(origin, wait)
         wait['digest'] = wait_digest(digest, wait)
     return wait
 
@@ -179,7 +182,7 @@ def checked(uid, snapshot, expected, delta=0, observed_path=None):
     latest = current(uid)
     observed = record(uid, previous=True) if expected and 'anchor' not in expected else read_wait(latest, observed_path)
     require(latest[0]['revision'] == snapshot[0]['revision'] + delta
-            and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3]
+            and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3] and latest[5] == snapshot[5]
             and trigger(latest[3]) == trigger(snapshot[3]) and observed == expected,
             '原卡、运行或等待记录已变化，停止写入')
     return latest
@@ -378,7 +381,7 @@ def move(uid, snapshot, dest, wait, args):
         pass
     after = current(uid)
     require(after[0]['status'] == dest and after[0]['revision'] == snapshot[0]['revision'] + 1
-            and after[1:3] == snapshot[1:3] and trigger(after[3]) == trigger(snapshot[3])
+            and after[1:3] == snapshot[1:3] and after[5] == snapshot[5] and trigger(after[3]) == trigger(snapshot[3])
             and read_wait(after) == wait,
             '未核实换列，核对回执，禁止重发')
     return after, wait
@@ -403,12 +406,12 @@ def confirmed_result(args, snapshot, wait, read_only):
 
 
 def resume(args, before, wait):
-    card, owned, digest, run, _ = before
+    card, owned, digest, run, _, _ = before
     uid, stage = card['id'], card['status']
     require(wait and wait.get('anchor') and wait['stage'] in owned and wait['stage'] not in
             ('done', 'cancelled', 'backlog', 'blocked') and wait['owner'] == run['agent_id']
             and wait['run'] != run['id'] and wait['revision'] < card['revision']
-            and wait['digest'] == wait_digest(digest, wait),
+            and (wait['digest'] == wait_digest(digest, wait) or transferred(before, wait)),
             '等待记录已过期或缺少同版凭证，核对原卡')
     if 'dispatch' in wait:
         require(wait.get('consumed'), '缺少消费记录，禁止重发')
@@ -454,7 +457,7 @@ def handle(args):
 
 def handle_locked(args):
     before = current(args.issue)
-    card, owned, digest, run, _ = before
+    card, owned, digest, run, _, _ = before
     uid, stage = card['id'], card['status']
     if args.action == 'block':
         prior = record(uid, previous=True)

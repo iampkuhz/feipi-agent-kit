@@ -143,7 +143,7 @@ class Reassessment(unittest.TestCase):
         self.assertFalse(self.scan(event='i')['candidates'])
 
     def test_project_and_wait_exclusions(self):
-        for change in (dict(metadata={'kit_external_wait.old': {}}), dict(metadata={'paused': True}),
+        for change in (dict(metadata={'paused': True}),
                        dict(labels=[{'name': '仅登记'}]), dict(status='backlog'), dict(status='done'),
                        dict(blocked_count=1), dict(assignee_type='member'), dict(id='except')):
             self.api = Sample()
@@ -171,7 +171,7 @@ class Reassessment(unittest.TestCase):
         replies = [dict(root, id=str(i)) for i in range(30)]
         older = dict(root, id='older', author_type='member', author_id='member')
         pages = Mock(side_effect=[[root], [root, *replies], [root, older]])
-        self.assertEqual(engine['member_signal'](pages, 'i', NOW - DAY), [('older', 1)])
+        self.assertEqual(engine['member_signal'](pages, 'i', NOW - DAY), ([('older', 1)], True))
         self.assertIn('--before-id', pages.call_args.args)
         pages = Mock(side_effect=[[root], [root, *replies], [root, replies[0]]])
         with self.assertRaises(ValueError):
@@ -187,6 +187,48 @@ class Reassessment(unittest.TestCase):
         self.assertFalse(replay['dispatch'])
         self.assertEqual(first['operation'], replay['candidates'][0]['operation'])
         self.assertNotEqual(first['snapshot'], replay['candidates'][0]['snapshot'])
+
+    def test_earlier_member_correction_is_immediate(self):
+        self.api.history.append(dict(id='m', action='status_changed', created_at='2026-01-01T01:00:00Z',
+                                     details={'from': 'todo', 'to': 'in_review'}))
+        self.api.comments = [dict(id='old', author_type='member', revision=1, created_at=START, reply_count=0),
+                             dict(id='robot', author_type='agent', revision=1, created_at=START, reply_count=0)]
+        now = NOW + DAY
+        self.save(self.scan(now))
+        self.api.comments[1]['revision'] += 1
+        self.assertFalse(self.scan(now+1, 'i')['candidates'])
+        self.api.comments[0]['revision'] += 1
+        new = self.scan(now+2, 'i')
+        self.assertEqual(new['candidates'][0]['reason'], 'changed')
+        self.save(new)
+        self.assertFalse(self.scan(now+3, 'i')['candidates'])
+
+    def test_missing_or_mismatched_artifact_never_spends_claim(self):
+        batch = self.scan()
+        obs, = batch['candidates']
+        from decision import digest
+        sign = dict(action='authorize', scope='implement', version=obs['snapshot'])
+        for action in ('review', 'revise'):
+            gate = dict(sign, action=action, artifact='A')
+            sources = [dict(ref='x', author_id='u', author_type='member', revision=1, mode='quote',
+                            sha256=digest('q'), decisions=[sign, gate])]
+            origins = [dict(i, kind='user', ref='x', revision=1, quote='q') for i in (sign, gate)]
+            for fields in ({}, {'artifact': 'B'}, {'artifact': 'A'}):
+                decision = dict(sign, issue='i', decider='u', origins=origins, **fields)
+                review = dict(batch=batch['batch'], issue='i', result='reserved', evidence='e', difference='d',
+                              exclusive_evidence='lock', pending_effects=False, decision=decision)
+                with self.subTest(action=action, fields=fields), self.assertRaises(ValueError):
+                    engine['record'](self.api, self.scope, self.db, NOW, batch, review, sources)
+                self.assertIsNone(engine['last'](self.db, obs['operation']))
+        self.assertEqual(self.save(batch, 'reserved')['result'], 'reserved')
+
+    def test_unverifiable_wait_is_visible_and_blocks_release(self):
+        self.api.card['metadata'] = {'kit_external_wait.old': {}}
+        batch = engine['scan'](self.api, self.scope, self.db, NOW, 'schedule')
+        self.assertEqual(batch['conflicts'], ['i'])
+        self.assertFalse(batch['candidates'])
+        with self.assertRaises(CommandError):
+            check_release_window(self.api, [self.api.flow])
 
     def test_pilot_never_lists_other_issues(self):
         self.scope['only'] = 'i'
@@ -225,6 +267,8 @@ class MonitorTests(unittest.TestCase):
                             sources=[dict(issue=str(uuid4()), comment=str(uuid4()), revision=1)])
         key = engine['ROLE']
         role = agent_configs('codex')[key]
+        self.api = Sample()
+        self.api.card['id'] = self.request['pilot']
         self.manager = dict(id='m', name=role['name'], workspace_id='w', status='idle', updated_at=START,
                             instructions=role['instructions'], runtime_mode='local', visibility='private',
                             runtime_bound=True, runtime_id='host', permission_mode='private',
@@ -251,9 +295,15 @@ class MonitorTests(unittest.TestCase):
             elif args[:2] == ('autopilot', 'trigger-add'):
                 self.triggers.append(dict(kind=args[4], enabled=True, cron_expression='TZ=' + args[8] + ' ' + args[6],
                                           timezone=args[8]))
+            elif args[:2] == ('autopilot', 'update'):
+                self.rows[-1]['description'] = args[4]
             else:
                 self.fail('unexpected write')
             return
+        if args[:2] == ('issue', 'comment') and '--thread' in args:
+            return [self.comment, *self.replies]
+        if args[0] in ('project', 'workflow', 'issue'):
+            return self.api(*args)
         if args == ('agent', 'list'):
             return [self.manager]
         if args == ('autopilot', 'list'):
@@ -310,32 +360,71 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             review_plan(self.client, self.request)
 
+    def prepare_replay(self):
+        self.apply()
+        self.apply()
+        pilot = self.request['pilot']
+        operation = engine['digest'](['w', 'p', pilot, 'in_review', 'entry'])
+        batch, replay = 'a' * 32, 'b' * 32
+        self.receipt = dict(root='c', comment='c', revision=1, run='r', owner='lead', batch=batch,
+                            replay_batch=replay, replay_comment='proof', operation=operation, replay_count=0,
+                            evidence='e')
+        self.request.update(phase='workspace', pilot_receipt=self.receipt)
+        self.run = dict(trigger_comment_id='c', id='r', issue_id=pilot, agent_id='lead', status='completed',
+                        workspace_id='w', created_at='2026-01-02T01:00:01Z', completed_at='2026-01-02T01:10:00Z')
+        self.comment = dict(author_id='m', author_type='agent', id='c', issue_id=pilot,
+                            content=batch + ' ' + operation, revision=1, reply_count=1,
+                            created_at='2026-01-02T01:00:00Z')
+        self.report = dict(self.comment, id='proof', reply_count=0, parent_id='c',
+                           content=f'Kit replay {operation} {batch} {replay} r 0',
+                           created_at='2026-01-02T01:11:00Z')
+        self.api.runs = [self.run]
+        self.api.comments = [self.comment]
+        self.replies = [self.report]
+
     def test_expand_requires_readback_of_manager_handoff(self):
-        self.apply()
-        self.apply()
-        receipt = dict(root='c', comment='c', revision=1, run='r', owner='lead', batch='batch',
-                       replay_batch='repeat', operation='op', replay_count=0, evidence='e')
-        request = dict(self.request, phase='workspace', pilot_receipt=receipt)
-        run = dict(trigger_comment_id='c', id='r', issue_id=request['pilot'], agent_id='lead',
-                   status='completed', workspace_id='w')
-        comment = dict(author_id='m', author_type='agent', id='c', content='batch op', revision=1, reply_count=0)
-        def read(*args):
-            if args[:2] == ('issue', 'runs'):
-                return [run]
-            if args[:2] == ('issue', 'comment'):
-                return [comment]
-            return self.read(*args)
-        self.client.side_effect = read
-        expanded = review_plan(self.client, request)
+        self.prepare_replay()
+        expanded = review_plan(self.client, self.request)
         self.assertEqual(expanded['action'], 'expand')
         self.assertIsNone(expanded['scope']['only'])
         self.assertEqual(expanded['scope']['pilot_sources'], [])
-        comment['author_id'] = 'other'
+        for obj, change in ((self.comment, dict(author_id='other')), (self.receipt, dict(replay_count=1)),
+                            (self.report, dict(revision=2)), (self.report, dict(created_at=START)),
+                            (self.receipt, dict(replay_comment='absent')), (self.run, dict(attempt=2)),
+                            (self.api.flow['steps'][1], dict(instructions='changed'))):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(CommandError):
+                self.apply()
+        self.assertEqual(len(self.writes), 2)
+        self.assertEqual(self.apply()['after']['action'], 'verified')
+
+    def test_wrong_owner_or_replaced_binding_never_expands(self):
+        self.prepare_replay()
+        self.run['agent_id'] = self.receipt['owner'] = 'other'
         with self.assertRaises(CommandError):
-            review_plan(self.client, request)
-        receipt['replay_count'] = 1
+            self.apply()
+        self.api.card['assignee_id'] = self.api.project['lead_id'] = 'other'
         with self.assertRaises(CommandError):
-            review_plan(self.client, request)
+            self.apply()
+        self.assertEqual(len(self.writes), 2)
+
+    def test_second_handoff_or_indirect_retry_blocks_expand(self):
+        self.prepare_replay()
+        self.api.comments.append(dict(self.comment, id='extra', reply_count=0))
+        self.api.runs.append(dict(self.run, id='r2', trigger_comment_id='extra'))
+        with self.assertRaises(CommandError):
+            self.apply()
+        self.api.comments.pop()
+        self.api.runs[-1].update(trigger_comment_id=None, attribution=dict(rerun_of_task_id='r'))
+        with self.assertRaises(CommandError):
+            self.apply()
+        self.assertEqual(len(self.writes), 2)
+
+    def test_stage_reentry_requires_original_anchor(self):
+        self.prepare_replay()
+        self.api.history += [dict(id='again', action='status_changed', created_at='2026-01-01T23:00:00Z',
+                                  details={'from': 'in_progress', 'to': 'in_review'})]
+        with self.assertRaises(CommandError):
+            self.apply()
 
     def test_existing_concurrency_is_preserved(self):
         roles = agent_configs('codex')

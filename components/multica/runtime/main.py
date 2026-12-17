@@ -12,7 +12,8 @@ from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_
 from lib.maintenance import add_commands, maintenance
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
+from lib.skills import (apply_skills, check_wait_package, resolve_skill, skill_receipts, skill_versions,
+                        workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
@@ -149,13 +150,33 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         if listed != workflow_rows:
             raise CommandError('操作包引用的流程或项目在预览后变化')
         protected.extend(row for row in listed if row.get('project_ids'))
+    transfers = {}
     if protected:
-        check_release_window(client, protected)
+        workflow_targets = {}
+        for definition, change in chosen_flows:
+            if change.current:
+                target = workflow_steps(definition, agent_ids, planning=True)
+                for step in target:
+                    if 'new_status' in step:
+                        step['status_key'] = step.pop('new_status')['key']
+                workflow_targets[change.current['id']] = target
+        transfers = check_release_window(client, protected, workflow_targets)
+        if transfers:
+            name = 'feipi-multica-operations'
+            if not skills[name].current or (shared and (agent_changes or squad_change.selected
+                    or chosen_flows or len(skill_changes) != 1)):
+                raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
+            if not shared:
+                check_wait_package(client, skills[name].current, sources[name])
     if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
         apply_fields(client)
     skill_ids = {key: change.current['id'] for key, change in skills.items() if change.current}
     if skill_refs:
         skill_ids = apply_skills(client, skill_changes, sources, path, receipts, skill_ids)
+    if transfers and shared:
+        check_wait_package(client, skills[name].current, sources[name])
+        if check_release_window(client, protected) != transfers:
+            raise CommandError('操作包发布后等待接管清单不符，停止后续写入')
     if agent_refs and skill_changes:
         recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
     agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
@@ -170,7 +191,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             saved = client('workflow', 'get', current['id'])
             check_projects(current, client('workflow', 'list'), saved)
         apply_workflow(client, agent_ids, definition, workflow_change.current,
-                       status_plan=status_plans[workflow_change.key])
+                       status_plan=status_plans[workflow_change.key],
+                       transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
         detail = f'{workflow_change.name} · {workflow_change.version_label()}'
         print(f'Workflow  {action_line(workflow_change.action, detail)}')
 

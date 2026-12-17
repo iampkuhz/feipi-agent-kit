@@ -10,6 +10,7 @@ from lib.config import CONFIG, load_json
 # 维护命令使用同一已验提交内的工作区技能，不读取个人安装副本。
 SKILL = CONFIG.parents[3] / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
 DECISIONS = run_path(str(SKILL / 'scripts/decision.py'))
+WAIT_HISTORY = run_path(str(SKILL / 'scripts/wait_history.py'))
 
 ACTIVE = {'queued', 'dispatched', 'running', 'waiting_local_directory', 'pending', 'retrying'}
 TERMINAL = {'done', 'cancelled'}
@@ -30,7 +31,7 @@ def reassessment():
     """按调用装载同一份已分发筛选器。旧的 General 本机巡检仍保持只读。"""
     packages = load_json(CONFIG / 'workspace-skills.json')
     package = CONFIG.parents[3] / packages['feipi-multica-manage-requirements']
-    engine = run_path(str(package / 'scripts/reassess.py'))
+    engine = run_path(str(package / 'scripts/reassess.py'), init_globals={'wait_pending': WAIT_HISTORY['pending']})
     engine['validate'](RECOVERY['reassessment'])
     return engine
 

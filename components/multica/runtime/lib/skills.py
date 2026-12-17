@@ -157,3 +157,15 @@ def refresh_platform_skill(client, changes, sources):
     remote['SKILL.md'] = saved['content']
     if remote != local:
         change.action, change.reason = '升级', '同版平台操作包内容变化'
+
+
+def check_wait_package(client, row, source):
+    """接管须确认原席能读取新凭证。同版同名不代表程序相同。"""
+    remote = client('skill', 'get', row['id'], '--with-content')
+    with TemporaryDirectory() as tmp:
+        local = stage_skill(source, Path(tmp) / source.name)
+    actual = {item['path']: item['content'] for item in remote['files']}
+    actual['SKILL.md'] = remote['content']
+    if (remote['workspace_id'] != client.workspace or remote['id'] != row['id']
+            or remote['name'] != source.name or actual != local):
+        raise CommandError('原席未安装同版接管入口，保留原流程')

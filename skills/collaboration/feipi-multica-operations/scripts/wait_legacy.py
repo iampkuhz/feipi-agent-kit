@@ -287,7 +287,7 @@ def event(wait, run, runs, source, trigger, now):
     require(actor and attr['initiator']['id'] == attr['originator']['id'] == actor
             and attr['evidence'] == dict(kind=kind, ref_id=source['id']), '旧等待实际触发者或来源不符')
     clock = [source['created_at'], source['updated_at'], source.get('last_fired_at')] if wait['at'] else None
-    return [clock, wait['legacy'], wait['block'], wait['blocked_at'], wait['digest'], old['id'],
+    return [clock, wait['legacy'], wait['block'], wait['blocked_at'], wait.get('original_proof', wait['digest']), old['id'],
             old['started_at'], old['completed_at'], wait.get('posted'), wait.get('post_updated'), wait.get('scheduled'),
             wait.get('fired_at'), trigger(original)]
 

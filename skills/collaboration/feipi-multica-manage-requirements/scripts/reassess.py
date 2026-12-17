@@ -15,6 +15,7 @@ STAGES = ('todo', 'in_progress', 'in_review', 'delivery', 'blocked')
 FINISHED = {'failed', 'cancelled', 'completed', 'succeeded'}
 FIELDS = 'workspace_id,project_id,id,status,revision,blocked_count,assignee_id,assignee_type,labels,metadata'
 ROLE = 'multica-requirements-manager'
+wait_pending = globals().get('wait_pending')
 
 
 def check(condition, message):
@@ -48,8 +49,7 @@ def eligible(card, scope):
     if (any(md.get(k) for k in ('paused', 'hold', 'registration_only'))
             or any(label['name'].casefold() in ('暂停', '仅登记', 'paused', 'hold') for label in card['labels'])):
         return False
-    # 旧等待与新版注册可以并存。不得从期限、格式或另一轮的封存推断已消费。
-    return not any(k == 'kit_external_wait' or k.startswith('kit_external_wait.') for k in md)
+    return True
 
 
 def owner(project, flow, stage):
@@ -133,10 +133,12 @@ def member_signal(read, uid, since):
     roots = read('issue', 'comment', 'list', uid, '--roots-only', '--summary', '--compact')
     replies = []
     for row in roots:
-        if row['reply_count'] and epoch(row['last_activity_at']) >= since:
+        # 旧帖或旧回复也能被修订。保留全部成员基线，不能用线程最近活动推断作者。
+        if row['reply_count']:
             replies.extend(thread_replies(read, uid, row))
-    return sorted((c['id'], c['revision']) for c in roots + replies
-                  if c['author_type'] == 'member' and epoch(c['created_at']) >= since)
+    rows = [c for c in roots + replies if c['author_type'] == 'member']
+    signal = sorted((c['id'], c['revision']) for c in rows)
+    return signal, any(epoch(c['created_at']) >= since or c['revision'] > 1 for c in rows)
 
 
 def observe(read, scope, project, flow, card, now, task=None):
@@ -156,6 +158,12 @@ def observe(read, scope, project, flow, card, now, task=None):
     row = read('issue', 'get', uid)
     check(all(row.get(k) == card.get(k) for k in FIELDS.split(',')) and row['project_id'] == project['id'],
           '工单快照漂移')
+    if any(k == 'kit_external_wait' or k.startswith(('kit_external_wait.', 'kit_wait.')) for k in row['metadata']):
+        # 未升级的操作包无法核对历史等待。显式报冲突，不能据此忽略或释放。
+        if not wait_pending:
+            raise ValueError('操作包缺等待核对入口')
+        if wait_pending(read, row, runs):
+            return None
     history = read('issue', 'timeline', uid, '--action', 'created,status_changed,description_updated')
     moves = [e for e in history if e['action'] == 'status_changed']
     if moves:
@@ -176,12 +184,15 @@ def observe(read, scope, project, flow, card, now, task=None):
     if target != row['assignee_id'] or target == scope['manager']:
         target = None
     binding = [ws, project['id'], uid, stage, anchor['id']]
-    members = member_signal(read, uid, entered)
+    if scope.get('pilot_binding'):
+        check(scope['only'] == uid and scope['pilot_binding'] == dict(operation=digest(binding), owner=target,
+              flow=digest([flow['id'], flow['steps']])), '首卡绑定变化，停止重审')
+    members, member_update = member_signal(read, uid, entered)
     signal = digest([binding, row['description_revision'], row['title'], row['properties'], target,
                      members, recent['id'] if exhausted else None])
     # operation 与机器人评论、重评批次、设备和修订无关。换版只重审，不重发。
     return dict(issue=uid, project=project['id'], stage=stage, owner=target, entered=entered, progress=progress,
-                exhausted=exhausted, repeated=bounce, updated=bool(members or progress > entered), signal=signal, operation=digest(binding),
+                exhausted=exhausted, repeated=bounce, updated=member_update or progress > entered, signal=signal, operation=digest(binding),
                 revision=row['revision'], description_revision=row['description_revision'],
                 snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'],
                                  sorted(r['id'] for r in runs), sorted(w['id'] for w in wakes)]))
@@ -261,7 +272,7 @@ def scan(read, scope, db, now, source, event=None, task=None):
 
 def record(read, scope, db, now, batch, review, sources):
     """最后复查并登记一轮。reserved 仅交出一个请求号，不修改 Cloud，也不证明获准派发。"""
-    from decision import authority
+    from decision import authority, current_sources
     obs, = [x for x in batch['candidates'] if x['issue'] == review['issue']]
     check(0 <= now - batch['observed'] <= 3600 and review['batch'] == batch['batch'], '重评批次已过期')
     result = review['result']
@@ -274,6 +285,14 @@ def record(read, scope, db, now, batch, review, sources):
     check(latest and all(obs[k] == v for k, v in latest.items()), '原卡、等待、项目绑定或执行已变化')
     if result == 'reserved':
         decision = review['decision']
+        # authority 按产物筛选审批。先在筛选前核实本阶段的产物边界，避免漏项绕过待审原件。
+        applicable = [item for row in current_sources(sources) for item in row['decisions']
+                      if item['version'] == obs['snapshot'] and item['scope'] == decision['scope']
+                      and 'artifact' in item]
+        artifact = decision.get('artifact')
+        check(not applicable or (isinstance(artifact, str) and artifact.strip()
+              and all(item['artifact'] == artifact for item in applicable)),
+              '同版产物缺失、错配或存在多个待核范围，只能诊断')
         auth = authority(decision, sources)
         check(obs['owner'] and obs['stage'] != 'blocked' and not obs['exhausted']
               and decision['issue'] == uid and decision['version'] == obs['snapshot']
@@ -327,6 +346,7 @@ def check_schedule(read, scope):
 
 
 def main():
+    global wait_pending
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument('scope', type=Path)
     parser.add_argument('--operations', required=True, type=Path, help='工作区已挂载的平台操作包根')
@@ -339,6 +359,10 @@ def main():
           (args.operations / 'SKILL.md').is_file(), '需要已核实的工作区操作包')
     sys.path.insert(0, str(args.operations.resolve() / 'scripts'))
     from delivery import client
+    try:
+        from wait_history import pending as wait_pending
+    except ModuleNotFoundError:
+        wait_pending = None
     from project import task_identity
     os.umask(0o077)
     scope = private(args.scope)

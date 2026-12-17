@@ -244,34 +244,18 @@ def review_plan(client, request):
             and all(str(UUID(ref[k])) == ref[k] for k in ('issue', 'comment'))
             and type(ref['revision']) is int and ref['revision'] > 0 for ref in sources),
             '试点缺少可回查的授权和原文定位')
-    proof = None
-    if request['phase'] == 'workspace':
-        receipt = request['pilot_receipt']
-        runs = client('issue', 'runs', pilot)
-        matches = [r for r in runs if r.get('trigger_comment_id') == receipt['comment']]
-        require(len(matches) == 1 and matches[0]['workspace_id'] == client.workspace
-                and matches[0]['id'] == receipt['run'] and matches[0]['issue_id'] == pilot
-                and matches[0]['agent_id'] == receipt['owner'] != manager['id']
-                and matches[0]['status'] == 'completed' and receipt['evidence'] and receipt['replay_count'] == 0,
-                '首张真实回执或重放证据不符')
-        roots = client('issue', 'comment', 'list', pilot, '--roots-only', '--summary')
-        from lib.maintenance_checks import thread
-        root, = [r for r in roots if r['id'] == receipt['root']]
-        comment, = [c for c in thread(client, pilot, root) if c['id'] == receipt['comment']]
-        require(comment['author_type'] == 'agent' and comment['author_id'] == manager['id']
-                and comment['revision'] == receipt['revision'] and receipt['operation']
-                and receipt['operation'] in comment['content']
-                and receipt['batch'] and receipt['batch'] in comment['content']
-                and receipt['replay_batch'] and receipt['replay_batch'] != receipt['batch'],
-                '未找到需求席试点交接或独立复跑证据')
-        proof = fingerprint(receipt)
+    from lib.pilot import pilot_binding
+    receipt = request.get('pilot_receipt') if request['phase'] == 'workspace' else None
+    require(request['phase'] == 'pilot' or receipt, '缺少首卡接手与重放证据')
+    binding = pilot_binding(client, engine, pilot, manager['id'], receipt)
+    proof = fingerprint(receipt) if receipt else None
     scope = dict(workspace=client.workspace, manager=manager['id'], runtime=manager['runtime_id'],
                  marker=f"[workbench agent key: {key} version: {role['version']}]",
                  policy=RECOVERY['reassessment'], only=None if proof else pilot,
                  schedule={k: spec[k] for k in ('title', 'instructions', 'trigger')},
                  instructions_digest=fingerprint(role['instructions']), skills=sorted(role['workspace_skills']),
                  engine_digest=engine_digest, excluded=excluded, pilot_receipt=proof,
-                 pilot_sources=[] if proof else sources)
+                 pilot_sources=[] if proof else sources, pilot_binding=None if proof else binding)
     prompt = spec['instructions'] + '\n' + json.dumps(scope, ensure_ascii=False, sort_keys=True)
     snapshot = client('autopilot', 'list')
     rows = snapshot['autopilots']
@@ -298,7 +282,7 @@ def review_plan(client, request):
                 '时间、时区或启用状态漂移，禁止重建')
         if task['description'] != prompt:
             # 扩围只能由原试点定义升级，禁止覆盖人工修改。
-            previous = dict(scope, only=pilot, pilot_receipt=None, pilot_sources=sources)
+            previous = dict(scope, only=pilot, pilot_receipt=None, pilot_sources=sources, pilot_binding=binding)
             require(proof and task['description'] == spec['instructions'] + '\n'
                     + json.dumps(previous, ensure_ascii=False, sort_keys=True), '重评指令漂移')
             action = 'expand'

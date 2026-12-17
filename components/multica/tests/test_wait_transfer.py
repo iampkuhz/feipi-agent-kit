@@ -1,0 +1,303 @@
+"""隔离演练。使用操作包实际生成的等待和回执，不访问 Cloud。"""
+from copy import deepcopy
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+import sqlite3
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
+from lib.cli import CommandError
+from lib.config import CONFIG, load_json
+from lib.maintenance_recovery import SKILL, RECOVERY, reassessment
+from lib.workflow import check_release_window
+sys.path[:0] = [str(SKILL / 'scripts'), str(SKILL / 'tests')]
+import test_wait as split
+import test_wait_upgrade as old
+import wait
+import wait_transfer
+
+ENGINE = reassessment()
+
+
+def engineering(owner):
+    steps = load_json(CONFIG / 'workflows/engineering.json')['steps']
+    steps[4]['status_key'] = steps[4].pop('new_status')['key']
+    steps[3]['handler']['id'] = owner
+    steps[3]['instructions'] = '旧版步骤'
+    for step in steps:
+        step.setdefault('handler', {'type': 'none'})
+    return steps
+
+
+class History:
+    """仅有命中、空清单和原生只读命令。"""
+    def __init__(self, card, flow, runs, events):
+        self.card = card
+        self.flow = flow
+        self.workspace = card['workspace_id']
+        self.runs = runs
+        self.events = events
+        self.uid = card['id']
+        self.project = dict(id=card['project_id'], workflow_id=flow['id'], workspace_id=self.workspace,
+                            status='in_progress', lead_type='agent', lead_id=card['assignee_id'])
+
+    def __call__(self, *args):
+        if args[:2] == ('issue', 'list'):
+            return dict(total=1, issues=[self.card], offset=0, has_more=False)
+        if args[:2] == ('issue', 'timeline'):
+            actions = args[args.index('--action')+1].split(',')
+            return [e for e in self.events if e.get('action') in actions]
+        if args[:2] == ('issue', 'runs'):
+            return [] if '--active' in args else self.runs
+        return {('issue', 'get'): self.card, ('workflow', 'list'): [self.flow],
+                ('project', 'list'): [self.project], ('issue', 'wakeup'): [], ('issue', 'comment'): []}[args[:2]]
+
+    def scan(self):
+        db = ENGINE['initialize'](sqlite3.connect(':memory:'))
+        scope = dict(workspace=self.workspace, excluded=['except'], only=None, manager='manager',
+                     policy=RECOVERY['reassessment'])
+        now = ENGINE['epoch'](self.events[-1]['created_at']) + 72 * 3600
+        try:
+            return ENGINE['scan'](self, scope, db, now, 'schedule')
+        finally:
+            db.close()
+
+
+class Transfer(unittest.TestCase):
+    def setUp(self):
+        self.w = w = old.Upgrade()
+        self.addCleanup(w.doCleanups)
+        w.setUp()
+        w.card.update(labels=[], properties={})
+        self.flow = dict(id=old.FLOW, workspace_id=old.WS, project_ids=[old.PID], is_default=False,
+                         description='[workbench workflow key: kit-engineering]', steps=engineering(old.OWNER))
+        w.old['digest'] = wait.context_digests(w.card, self.flow)[1]
+        w.data[wait.KEY] = json.dumps(w.old, ensure_ascii=False)
+        self.original = deepcopy(w.data)
+        self.post, self.answer = w.root, w.events.pop()
+        self.before = deepcopy(self.flow)
+        self.target = deepcopy(self.flow['steps'])
+        self.target[3]['instructions'] = '新版步骤'
+        w.card['revision'] -= 1
+        self.read = History(w.card, self.flow, [w.first], w.events)
+        self.reply = False
+        request = w.request
+
+        def native(domain, command, *args):
+            if (domain, command) == ('project', 'workflow'):
+                return dict(workflow=self.flow)
+            if (domain, command) == ('issue', 'comment') and not self.reply:
+                return [self.post]
+            if (domain, command) == ('issue', 'runs') and not self.reply:
+                return [w.first]
+            return request(domain, command, *args)
+        self.enterContext(patch.object(w, 'request', side_effect=native))
+
+    def plan(self):
+        return wait_transfer.preview(self.w.call, old.WS, old.UID, self.target, old.BASE + timedelta(seconds=5000))
+
+    def enable_reply(self):
+        self.reply = True
+        self.w.events.append(self.answer)
+        self.w.card['revision'] += 1
+
+    def test_real_wait_survives_instruction_change_without_consumption(self):
+        w = self.w
+        record = self.plan()
+        self.assertEqual(record, self.plan())
+        self.assertFalse(record['dispatch'])
+        self.assertNotEqual(record['before'], record['marker'])
+        self.assertEqual(wait.context_digests(w.card, self.flow)[1], w.old['digest'])
+        self.flow['steps'] = self.target
+        self.assertNotEqual(wait.context_digests(w.card, self.flow)[1], w.old['digest'])
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.flow.update(self.before)
+        self.assertEqual(self.plan(), record)
+        self.assertEqual(w.writes, [])
+        self.assertEqual(w.data, self.original)
+        self.flow.update(steps=self.target, description=record['marker'] + '\n' + self.before['description'])
+        self.assertTrue(self.plan()['installed'])
+        self.assertEqual(w.data, self.original)
+        self.enable_reply()
+        with patch.dict(self.flow, description=self.before['description']):
+            w.reject()
+        with patch.dict(self.target[3], instructions='第三版'):
+            w.reject()
+        with patch.dict(w.root, revision=2):
+            w.reject()
+        with patch.dict(w.card, title='授权范围变更'):
+            w.reject()
+        self.assertFalse(w.resume()['read_only'])
+        self.assertTrue(w.resume()['read_only'])
+        self.assertEqual(w.writes, ['consumed', 'dispatch', 'sealed', 'status'])
+        self.assertEqual(w.data[wait.KEY], self.original[wait.KEY])
+        # 已发送后回退只允许查回原请求，绝不重发。
+        self.flow.update(self.before)
+        self.assertTrue(w.resume()['read_only'])
+        self.assertEqual(w.writes.count('status'), 1)
+
+    def test_no_transfer_on_drift_or_answer(self):
+        with patch.dict(self.target[3]['handler'], id='other'), self.assertRaises(ValueError):
+            self.plan()
+        with patch.dict(self.target[3], back_status_key='todo'), self.assertRaises(ValueError):
+            self.plan()
+        with patch.dict(self.w.card, description='不同的原始授权'), self.assertRaises(ValueError):
+            self.plan()
+        with patch.dict(self.post, source_task_id='other'), self.assertRaises(ValueError):
+            self.plan()
+        self.enable_reply()
+        with self.assertRaises(ValueError):
+            self.plan()
+        self.assertEqual(self.w.writes, [])
+
+    def test_delivery_key_rehearsal_is_structural_and_reversible(self):
+        source = self.flow['steps']
+        source[4]['status_key'] = source[3]['next_status_key'] = 'retired-column'
+        self.w.old['digest'] = wait.context_digests(self.w.card, self.flow)[1]
+        self.w.data[wait.KEY] = json.dumps(self.w.old, ensure_ascii=False)
+        original = deepcopy(self.w.data)
+        record = self.plan()
+        with patch.dict(self.flow, steps=self.target, description=record['marker']):
+            self.assertTrue(self.plan()['installed'])
+        self.assertEqual(self.plan(), record)
+        self.assertEqual(self.w.data, original)
+        self.assertEqual(self.w.writes, [])
+
+    def test_release_requires_target_marker_and_original_post(self):
+        record = self.plan()
+        targets = {old.FLOW: self.target}
+        def read(*args):
+            if args[:2] == ('issue', 'comment'):
+                return [self.post]
+            return self.read(*args)
+        read.workspace = old.WS
+        with self.assertRaises(CommandError):
+            check_release_window(read, [self.flow], targets)
+        self.flow['description'] = record['marker'] + '\n' + self.before['description']
+        self.assertEqual(check_release_window(read, [self.flow], targets), {old.FLOW: [record['marker']]})
+        with patch.dict(self.flow['steps'][3], instructions='预演后原步骤漂移'), self.assertRaises(CommandError):
+            check_release_window(read, [self.flow], targets)
+        with patch.dict(self.target[3], instructions='未验版本'), self.assertRaises(CommandError):
+            check_release_window(read, [self.flow], targets)
+        with patch.dict(self.post, content='改写过的原帖'), self.assertRaises(CommandError):
+            check_release_window(read, [self.flow], targets)
+        self.assertEqual(self.w.writes, [])
+
+    def test_split_wait_has_one_reply_across_update_and_rollback(self):
+        w = split.Wait()
+        self.addCleanup(w.doCleanups)
+        w.setUp()
+        native = w.call
+        flow = dict(id='flow', workspace_id='ws', is_default=False, steps=engineering('owner'))
+        def call(*args, **kw):
+            if args[:2] == ('project', 'workflow'):
+                return dict(workflow=flow)
+            result = native(*args, **kw)
+            if args[:2] == ('issue', 'get'):
+                result.update(metadata=w.value.copy(), description_revision=0)
+            return result
+        with patch.object(wait, 'client', side_effect=call):
+            w.start()
+            w.revision -= 1  # 此时尚无答复
+            original = deepcopy(w.value)
+            reg = json.loads(next(iter(original.values())))
+            at = datetime.fromisoformat(reg['registered'])
+            def stamp(n):
+                return (at + timedelta(seconds=n)).isoformat()
+            for event, n in zip(w.events, (-3, 1)):
+                event['created_at'] = stamp(n)
+            w.root.update(source_task_id='first', created_at=stamp(-1))
+            run = dict(id='first', status='completed', issue_id='issue', workspace_id='ws',
+                       agent_id='owner', created_at=stamp(-2), completed_at=stamp(2))
+            def read(*args):
+                if args[:2] == ('issue', 'runs'):
+                    return [run]
+                if args[:2] == ('issue', 'timeline'):
+                    return deepcopy(w.events)
+                if args[:2] == ('issue', 'comment'):
+                    return [w.root]
+                return call(*args)
+            target = deepcopy(flow['steps'])
+            target[3]['instructions'] = '新步骤'
+            preview = wait_transfer.preview(read, 'ws', 'issue', target, at + timedelta(seconds=4))
+            self.assertFalse(preview['dispatch'])
+            self.assertEqual(w.value, original)
+            w.revision += 1
+            with patch.dict(flow, steps=target):
+                w.reject()
+                flow['description'] = preview['marker']
+                w.recovered()
+            self.assertTrue(wait.handle(w.args)['read_only'])
+            self.assertEqual(w.writes.count('in_review'), 1)
+            self.assertTrue(original.items() <= w.value.items())
+
+    def test_completed_single_key_with_sender_and_history(self):
+        self.enable_reply()
+        w = self.w
+        w.resume()
+        w.run.update(status='completed', completed_at=old.stamp(6100))
+        self.read.runs = w.runs
+        self.assert_released(self.read)
+        with patch.dict(w.events[-1], actor_id='someone'):
+            self.assert_held(self.read)
+        with patch.dict(w.run, completed_at=old.stamp(100)):
+            self.assert_held(self.read)
+        with patch.dict(w.data):
+            del w.data[next(k for k, v in w.data.items() if 'sealed' in json.loads(v))]
+            self.assert_held(self.read)
+
+    def assert_held(self, read):
+        batch = read.scan()
+        self.assertEqual(batch['conflicts'], [read.uid])
+        self.assertFalse(batch['candidates'])
+        with self.assertRaises(CommandError):
+            check_release_window(read, [read.flow])
+
+    def assert_released(self, read):
+        original = deepcopy(read.card['metadata'])
+        batch = read.scan()
+        self.assertFalse(batch['conflicts'])
+        candidate, = batch['candidates']
+        self.assertEqual(candidate['issue'], read.uid)
+        self.assertEqual(candidate['reason'], 'stalled')
+        self.assertFalse(batch['dispatch'])
+        self.assertEqual(check_release_window(read, [read.flow]), {})
+        self.assertEqual(read.card['metadata'], original)
+
+    def test_prior_split_registration_with_seal_does_not_block_next_stage(self):
+        w = split.Wait()
+        self.addCleanup(w.doCleanups)
+        w.setUp()
+        w.general = True
+        w.start()
+        w.recovered()
+        card = w.call('issue', 'get', 'issue')
+        card.update(labels=[], properties={}, description_revision=0, metadata=w.value)
+        flow = w.call('project', 'workflow', 'get', 'project')['workflow']
+        flow.update(project_ids=['project'], description='[workbench workflow key: kit-general]')
+        reg = json.loads(next(iter(w.value.values())))
+        at = datetime.fromisoformat(reg['registered'])
+        def stamp(n):
+            return (at + timedelta(seconds=n)).isoformat()
+        for event, seconds in zip(w.events, (-2, 1, 6)):
+            event['created_at'] = stamp(seconds)
+        runs = [dict(id=name, status='completed', issue_id='issue', workspace_id='ws', agent_id='owner',
+                     created_at=stamp(n), started_at=stamp(n), completed_at=stamp(n+4))
+                for name, n in [('first', -1), ('second', 4)]]
+        read = History(card, flow, runs, w.events)
+        self.assert_released(read)
+        card['status'] = 'in_progress'
+        w.events.append(dict(id='later', action='status_changed', created_at=stamp(10),
+                             details={'from': 'in_review', 'to': 'in_progress'}))
+        self.assert_released(read)
+        with patch.dict(w.value, {'kit_external_wait.next': json.dumps(dict(reg, revision=10, anchor='later'))}):
+            self.assert_held(read)
+        with patch.dict(w.value):
+            key = next(k for k, v in w.value.items() if 'sealed' in json.loads(v))
+            w.value[key] = json.dumps(dict(sealed='wrong'))
+            self.assert_held(read)
+        self.assertEqual(w.writes.count('in_review'), 1)
