@@ -234,6 +234,7 @@ def confirm_card(snapshot, expires=None):
 
 def move(uid, snapshot, dest, wait, args):
     expires = None
+    checked(uid, snapshot, wait)
     if dest != 'blocked':
         # 记录可能发出的请求。此边界后的结果未知时只对账，不再发出换列。
         sending = dict(wait, dispatch=uuid4().hex)
@@ -242,9 +243,11 @@ def move(uid, snapshot, dest, wait, args):
         wait = dict(sending, sealed=sending['dispatch'])
         snapshot = save(uid, snapshot, sending, wait)
         check_path(uid, wait, False)
+        checked(uid, snapshot, wait)
         proof, expires = evidence(uid, wait, snapshot[3], args)
         require(proof == wait['proof'], '消费后证据已变化')
-    checked(uid, snapshot, wait)
+    else:
+        require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
     confirm_card(snapshot, expires)
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
@@ -252,9 +255,24 @@ def move(uid, snapshot, dest, wait, args):
         pass
     after = current(uid)
     require(after[0]['status'] == dest and after[0]['revision'] == snapshot[0]['revision'] + 1
-            and after[2] == snapshot[2] and after[3]['id'] == snapshot[3]['id'] and record(uid) == wait,
+            and after[1:3] == snapshot[1:3] and trigger(after[3]) == trigger(snapshot[3])
+            and record(uid) == wait,
             '未核实换列，核对回执，禁止重发')
-    return after
+    return after, wait
+
+
+def confirmed_result(args, snapshot, wait, read_only):
+    card = snapshot[0]
+    uid = card['id']
+    require(card['status'] == wait['stage'] and wait['dispatch'] == wait.get('sealed')
+            and card['revision'] >= wait['consumed_revision'] + 3,
+            '换列结果未知，只查原卡，禁止重发')
+    event = check_path(uid, wait, True)
+    latest = checked(uid, snapshot, wait)
+    proof, expires = evidence(uid, wait, latest[3], args)
+    require(proof == wait['proof'], '换列后来源或凭证已变化，只查原卡')
+    confirm_card(latest, expires)
+    return dict(status=card['status'], transition=event, revision=card['revision'], read_only=read_only)
 
 
 def resume(args, before, wait):
@@ -265,35 +283,26 @@ def resume(args, before, wait):
             and wait['run'] != run['id'] and wait['revision'] < card['revision']
             and wait['digest'] == wait_digest(digest, wait),
             '等待记录已过期或缺少同版凭证，核对原卡')
-    restored = stage == wait['stage']
-    require(stage == 'blocked' or restored, '原阶段已变化')
-    event = check_path(uid, wait, restored)
-    proof, expires = evidence(uid, wait, run, args)
+    if 'dispatch' in wait:
+        require(wait.get('consumed'), '缺少消费记录，禁止重发')
+        return confirmed_result(args, before, wait, True)
+    require(stage == 'blocked', '原阶段已变化')
+    check_path(uid, wait, False)
+    proof, _ = evidence(uid, wait, run, args)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
-        if 'dispatch' in wait:
-            require(restored and wait['dispatch'] == wait.get('sealed')
-                    and card['revision'] >= wait['consumed_revision'] + 3,
-                    '换列结果未知，只查原卡，禁止重发')
-            checked(uid, before, wait)
-            confirm_card(before, expires)
-            return dict(status=stage, transition=event, revision=card['revision'], read_only=True)
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
     else:
-        require(not restored and not {'proof', 'consumed_revision', 'dispatch'}.intersection(wait),
+        require(not {'proof', 'consumed_revision', 'ticket', 'sealed'}.intersection(wait),
                 '无法核实消费记录')
         consumed = dict(wait, consumed=run['id'], proof=proof, ticket=uuid4().hex,
                         consumed_revision=card['revision'] + 1)
         before = save(uid, before, wait, consumed)
         wait = consumed
-    require(not restored, '未找到换列请求，先核对原卡')
     check_path(uid, wait, False)
     require(evidence(uid, wait, run, args)[0] == proof, '消费后证据已变化')
-    after = move(uid, before, wait['stage'], wait, args)
-    event = check_path(uid, wait, True)
-    confirm_card(after, expires)
-    return dict(status=after[0]['status'], transition=event,
-                revision=after[0]['revision'], read_only=False)
+    after, sending = move(uid, before, wait['stage'], wait, args)
+    return confirmed_result(args, after, sending, False)
 
 
 def handle(args):
@@ -332,7 +341,7 @@ def handle_locked(args):
         intent['digest'] = wait_digest(digest, intent)
         require(not prior or prior['run'] != run['id'], '已登记等待，先核对原记录')
         fresh = save(uid, before, prior, intent)
-        after = move(uid, fresh, 'blocked', intent, args)
+        after, _ = move(uid, fresh, 'blocked', intent, args)
         check_path(uid, intent, False)
         if args.at:
             marker = 'Kit wait ' + run['id']

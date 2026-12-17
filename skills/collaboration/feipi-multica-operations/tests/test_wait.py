@@ -348,18 +348,55 @@ class Wait(unittest.TestCase):
         self.rules[0]['expires_at'] = expires.isoformat()
         with patch.object(wait, 'datetime', wraps=datetime) as clock:
             clock.now.return_value = self.args.at
-            check = wait.checked
+            confirm = wait.confirm_card
 
-            def expire(*args):
-                result = check(*args)
-                if self.writes[-1:] == ['seal'] and len(args) == 3:
+            def expire(snapshot, deadline=None):
+                if deadline:
                     clock.now.return_value = expires
-                return result
+                return confirm(snapshot, deadline)
 
-            with patch.object(wait, 'checked', side_effect=expire), self.assertRaisesRegex(wait.CommandError, '过期'):
+            with patch.object(wait, 'confirm_card', side_effect=expire), self.assertRaisesRegex(wait.CommandError, '过期'):
                 wait.handle(self.args)
             self.assertEqual(self.stage, 'blocked')
             self.assertNotIn('in_review', self.writes)
+
+    def test_changed_trigger_after_move(self):
+        self.start()
+        self.interrupt('after_consume')
+        self.changed_after_move(self.trigger, wakeup_joined=True)
+
+    def test_wrong_comment_after_move(self):
+        self.start()
+        self.changed_after_move(self.trigger, trigger_comment_id='other')
+
+    def test_changed_reply_after_move(self):
+        self.start()
+        self.changed_after_move(self.reply, revision=2)
+
+    def test_timer_reassigned_after_move(self):
+        self.start(timer=True)
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            self.changed_after_move(self.rules[0], last_task_id='other')
+
+    def test_timer_expired_after_move(self):
+        self.start(timer=True)
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            self.changed_after_move(self.rules[0], expires_at=self.args.at.isoformat())
+
+    def changed_after_move(self, target, **changes):
+        def alter(*args, **kwargs):
+            result = self.call(*args, **kwargs)
+            if args[:2] == ('issue', 'status'):
+                target.update(changes)
+            return result
+
+        with patch.object(wait, 'client', side_effect=alter), self.assertRaises(wait.CommandError):
+            wait.handle(self.args)
+        self.assertEqual(self.stage, 'in_review')
+        self.reject()
+        self.assertEqual(self.writes.count('in_review'), 1)
 
     def test_cancel_during_readback(self):
         self.start()
