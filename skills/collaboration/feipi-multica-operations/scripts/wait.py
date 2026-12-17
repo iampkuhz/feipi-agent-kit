@@ -130,7 +130,7 @@ def wait_digest(digest, wait):
     return fingerprint([digest, *(wait[k] for k in fields), wait.get('thread')])
 
 
-def read_wait(snapshot):
+def read_wait(snapshot, observed_path=None):
     card, _, digest, _, previous = snapshot
     uid = card['id']
     wait = record(uid)
@@ -139,7 +139,8 @@ def read_wait(snapshot):
                 '旧等待的原卡、授权、负责人、工作流或登记已变化')
         # 只在内存中补齐原生锚点。每轮写前重新核实，绝不覆写旧记录。
         try:
-            wait_legacy.bind(card, wait, client('issue', 'timeline', uid, '--tail', '4000'), fingerprint)
+            history = client('issue', 'timeline', uid, '--tail', '4000')
+            wait_legacy.bind(card, wait, history, fingerprint, observed_path or transitions(uid))
         except (KeyError, TypeError, AttributeError) as error:
             raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
         wait['digest'] = wait_digest(digest, wait)
@@ -163,7 +164,7 @@ def check_path(uid, wait, restored):
         require(row['action'] == 'status_changed' and row['actor_type'] == 'agent'
                 and row['actor_id'] == wait['owner'] and row['details']['from'] == src
                 and row['details']['to'] == dest, '未核实原席换列轨迹')
-    return rows[-1]
+    return history
 
 
 OTHER_TRIGGERS = ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopilot_run_id')
@@ -174,9 +175,9 @@ def trigger(run):
         fingerprint(wait_legacy.provenance(run)),)
 
 
-def checked(uid, snapshot, expected, delta=0):
+def checked(uid, snapshot, expected, delta=0, observed_path=None):
     latest = current(uid)
-    observed = record(uid, previous=True) if expected and 'anchor' not in expected else read_wait(latest)
+    observed = record(uid, previous=True) if expected and 'anchor' not in expected else read_wait(latest, observed_path)
     require(latest[0]['revision'] == snapshot[0]['revision'] + delta
             and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3]
             and trigger(latest[3]) == trigger(snapshot[3]) and observed == expected,
@@ -331,8 +332,9 @@ def confirmed_result(args, snapshot, wait, read_only):
     require(card['status'] == wait['stage'] and wait['dispatch'] == wait.get('sealed')
             and card['revision'] >= wait['consumed_revision'] + 3,
             '换列结果未知，只查原卡，禁止重发')
-    event = check_path(uid, wait, True)
-    latest = checked(uid, snapshot, wait)
+    history = check_path(uid, wait, True)
+    event = history[-1]
+    latest = checked(uid, snapshot, wait, 0, history)
     proof, expires = evidence(uid, wait, latest[3], args, event)
     require(proof == wait['proof'], '换列后来源或凭证已变化，只查原卡')
     confirm_card(latest, expires)

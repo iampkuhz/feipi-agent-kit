@@ -78,13 +78,15 @@ class Upgrade(unittest.TestCase):
             self.run.update(kind='direct', wakeup_id=RULE, created_at=stamp(3612))
             self.run['attribution'].update(source='trigger_owner', delegated_from_task_id=FIRST,
                                            evidence=dict(kind='issue_wakeup', ref_id=RULE))
-            info = dict(id=RULE, agent_id=OWNER, kind='at', mode='once', next_fire_at=stamp(3610))
+            info = dict(id=RULE, agent_id=OWNER, kind='at', mode='once', next_fire_at=stamp(3610),
+                        created_by=MEMBER, created_by_agent_id=OWNER)
             self.events.insert(5, activity('wakeup_created', 12, wakeup=info))
             self.events.append(dict(activity('wakeup_triggered', 3612, wakeup=info, task_id=SECOND,
                                              events=['time.due'], count=1), actor_type='system'))
             self.rules.append(dict(id=RULE, source_task_id=FIRST, last_task_id=SECOND, workspace_id=WS,
                                    issue_id=UID, agent_id=OWNER, kind='at', mode='once', revision=1, fire_count=1,
-                                   enabled=False, created_by=MEMBER, instruction='Kit wait ' + FIRST +
+                                   enabled=False, created_by=MEMBER, created_at=stamp(12), updated_at=stamp(3612),
+                                   created_by_agent=True, source_agent_id=OWNER, instruction='Kit wait ' + FIRST +
                                    '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。'))
         else:
             self.argv.extend(['--reply', ANSWER])
@@ -247,6 +249,42 @@ class Upgrade(unittest.TestCase):
                         return rows
                     with patch.object(self, 'request', side_effect=mismatch):
                         self.reject()
+
+    def test_missing_or_ambiguous_actor(self):
+        self.history(7)
+        self.events[1:3] = [self.events[2], dict(self.events[1], created_at=stamp(1))]
+        for change in (dict(actor_id=None), dict(actor_id=''), dict(actor_type=None)):
+            with patch.dict(self.events[1], change):
+                self.reject()
+
+    def test_rule_clock(self):
+        self.start(True)
+        for change in (dict(created_at=stamp(5010)), dict(last_fired_at=stamp(5010)),
+                       dict(updated_at=stamp(5010)), dict(created_at=stamp(15)),
+                       dict(last_fired_at=stamp(12)), dict(created_by_agent=False)):
+            with patch.dict(self.rules[0], change):
+                self.reject()
+
+    def test_disagreeing_timeline_views(self):
+        for timer in (False, True):
+            self.start(timer)
+            self.fault = 'sealed'
+            with self.assertRaises(Crash):
+                self.resume()
+            self.run.update(status='failed', completed_at=stamp(6100))
+            self.take_over()
+            self.card.update(status='in_review', revision=self.card['revision']+1)
+            self.events.append(activity('status_changed', 7000, **{'from': 'blocked', 'to': 'in_review'}))
+            request = self.request
+
+            def different_view(*args):
+                rows = request(*args)
+                if args[:2] == ('issue', 'timeline') and '--action' in args:
+                    return rows[:-1] + [dict(rows[-1], created_at=stamp(6000))]
+                return rows
+
+            with patch.object(self, 'request', side_effect=different_view):
+                self.reject()
 
     def test_both_sources(self):
         for timer in (False, True):

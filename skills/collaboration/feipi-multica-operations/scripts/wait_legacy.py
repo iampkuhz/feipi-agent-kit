@@ -45,13 +45,17 @@ def registration_revision(card, before):
     properties = {}
     for row in before:
         action = row.get('action')
+        if action in ('status_changed', 'description_updated', 'property_changed'):
+            require(row['type'] == 'activity' and row['actor_type'] in ('member', 'agent')
+                    and isinstance(row.get('actor_id'), str) and row['actor_id'].strip(),
+                    '缺少修订作者，无法核实独立写入')
         if row['type'] == 'comment' or action == 'created':
             count += 1
         elif action == 'status_changed':
-            statuses.add((row['actor_type'], row['actor_id']))
+            statuses.add(row['actor_id'])
             count += 1
         elif action == 'description_updated':
-            require(not row['details'] and row['actor_id'] and (row['actor_type'], row['actor_id']) not in statuses,
+            require(row['details'] == {} and row['actor_id'] not in statuses,
                     '无法排除合并更新或协作编辑，须查原卡写入回执')
             descriptions += 1
         elif action == 'property_changed':
@@ -69,7 +73,13 @@ def registration_revision(card, before):
     return count + descriptions + len(properties)
 
 
-def bind(card, wait, history, fingerprint):
+def path_signature(rows):
+    # 忽略成员头像、显示名称等展示字段。
+    return [[row.get(k) for k in ('id', 'action', 'created_at', 'actor_type', 'actor_id', 'details')]
+            for row in rows]
+
+
+def bind(card, wait, history, fingerprint, observed_path):
     # 0.15.0 每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
     require(history and history[0].get('action') == 'created'
@@ -79,6 +89,8 @@ def bind(card, wait, history, fingerprint):
             '旧等待轨迹缺失、重复或可能截断，请查原卡')
     registered = instant(wait['registered'])
     changes = [e for e in history if e.get('action') in ('created', 'status_changed', 'assignee_changed')]
+    require(path_signature(changes[-3:]) == path_signature(observed_path),
+            '原卡完整时间线和换列记录冲突，停止恢复')
     restored = card['status'] == wait['stage']
     require(card['status'] == 'blocked' or restored, '旧等待已离开原阶段')
     pos = len(changes) - (2 if restored else 1)
@@ -121,6 +133,7 @@ def bind(card, wait, history, fingerprint):
                 and instant(triggered['created_at']) >= instant(wait['at']),
                 '旧定时事件已变化、未到期或非计划触发')
         wait.update(wake=rule['id'], fired=event['task_id'], scheduled=created['created_at'],
+                    creator=rule.get('created_by'), creator_agent=rule.get('created_by_agent_id'),
                     fired_at=triggered['created_at'])
     else:
         root = one((e for e in before if e['id'] == wait['source']), '旧等待缺少登记前的原帖')
@@ -194,6 +207,15 @@ def event(wait, run, runs, source, trigger, now):
             '未核实事件来源或触发时间')
     if wait['at']:
         actor, kind = source['created_by'], 'issue_wakeup'
+        scheduled, fired = instant(wait['scheduled']), instant(wait['fired_at'])
+        created = instant(source['created_at'])
+        updated = instant(source['updated_at'])
+        require(scheduled <= created <= instant(wait['at']) and created.replace(microsecond=0) <= end
+                and fired <= updated <= now and instant(source.get('last_fired_at', wait['fired_at'])) == fired
+                and source.get('created_by_agent') is True
+                and source.get('source_agent_id') == wait['owner']
+                and wait['creator'] == actor and wait['creator_agent'] == wait['owner'],
+                '定时原件与登记、触发时间或归属冲突')
         instruction = ('Kit wait ' + wait['run'] +
                        '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。')
         require(original['kind'] == 'direct' and original.get('trigger', 'wakeup') == 'wakeup'
@@ -220,7 +242,8 @@ def event(wait, run, runs, source, trigger, now):
                 and end <= instant(source['created_at']) <= when, '旧等待答复非本次原生触发或已修改')
     require(actor and attr['initiator']['id'] == attr['originator']['id'] == actor
             and attr['evidence'] == dict(kind=kind, ref_id=source['id']), '旧等待实际触发者或来源不符')
-    return [wait['legacy'], wait['block'], wait['blocked_at'], wait['digest'], old['id'],
+    clock = [source['created_at'], source['updated_at'], source.get('last_fired_at')] if wait['at'] else None
+    return [clock, wait['legacy'], wait['block'], wait['blocked_at'], wait['digest'], old['id'],
             old['started_at'], old['completed_at'], wait.get('posted'), wait.get('scheduled'),
             wait.get('fired_at'), trigger(original)]
 
