@@ -9,7 +9,7 @@ import time
 from uuid import UUID
 
 from lib.bindings import require
-from lib.cli import Multica, in_task_context, run_json
+from lib.cli import CommandError, Multica, in_task_context, run_json
 from lib.config import load_json
 from lib.maintenance_checks import advance
 from lib.maintenance_delivery import deliver
@@ -110,6 +110,21 @@ def release_lock(client):
         yield
 
 
+@contextmanager
+def advance_lock(checkpoint):
+    # 与等待入口共用任务目录锁。检查点和回执都可被原子替换，不能锁它们的旧 inode。
+    directory = Path(os.environ.get('MULTICA_TASK_ENV_FILE') or checkpoint).resolve().parent
+    lock = os.open(directory, os.O_RDONLY)
+    try:
+        try:
+            flock(lock, LOCK_EX | LOCK_NB)
+        except BlockingIOError as exc:
+            raise CommandError('本轮已有等待或验收操作在执行，禁止并发写入') from exc
+        yield
+    finally:
+        os.close(lock)
+
+
 def maintenance(args):
     # 管理员选择工作区等交互提示不能混进可复用的 JSON 回执。
     with redirect_stdout(sys.stderr):
@@ -143,8 +158,9 @@ def _run(args):
     elif task == 'advance':
         require(in_task_context() and args.checkpoint.is_file() and not args.checkpoint.is_symlink()
                 and not args.checkpoint.stat().st_mode & 0o077, '须由原任务提供私有检查点')
-        result = advance(Reader(), load_json(args.checkpoint), now, scope, started=started,
-                         journal=args.checkpoint.with_suffix('.wait.json'), sources=checked_sources(args))
+        with advance_lock(args.checkpoint):
+            result = advance(Reader(), load_json(args.checkpoint), now, scope, started=started,
+                             journal=args.checkpoint.with_suffix('.wait.json'), sources=checked_sources(args))
     elif task == 'deliver':
         require(in_task_context() and not args.request.is_symlink() and args.request.is_file()
                 and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,

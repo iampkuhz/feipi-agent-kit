@@ -92,6 +92,20 @@ advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查
 
 可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint" --sources "$sources"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
+### 原帖撤回人工等待后重新验收
+
+仅适用于已完成本地检查、允许低风险自动验收且无独立门禁的交付物。一个成员原帖单独要求等待，该决策者随后直接回复原帖撤回要求。保留原任务授权和其他限制。真实批准、返修、独立复核、前置检查和 Blocked 仍走各自的入口。
+
+1. **保留原交付。** 首次从 `in_progress` 进入 `in_review` 时，受管命令在检查点旁保存私有 `.wait.json.review`。交接使用同一可信目录和原回执，不能从来稿重建。旧版回执缺少原帖依据时只支持原运行原修订。跨机器没有可信回执时，先核对原卡和交付记录。
+2. **刷新原卡。** 按上节独立重读决定，更新 `current_run`、`record.binding` 和 `origins`，保持交付物、版本、授权、原文和工作流不变。把原帖的 review 从 decisions 移到 history，答复行的 decisions 为空，history 中记录同范围、同版的 withdraw。显式给出的 question、questions、review_ref、review_revision 必须对应原等待。其余来源保持原样。新答复必须是原决策者的直接回复，且此前不存在。只接受原卡修订不变或因这次回复加一。除修订和活动时间外，原卡字段指纹须保持不变。原运行中编辑原帖撤回时，更新该来源修订、内容及决定。
+3. **新运行先查事件。** 运行同一条 `advance`。从 CLI 核实唯一运行、原帖及触发评论，没有混合唤醒、重跑、合并触发或已编辑的回复。跨运行必须有精确成员触发归属，答复时间晚于交付换列时间且不晚于新运行创建时间。缺失时间或无法判断先后时保持原阶段。原运行可按原门禁继续。新运行首次返回 `reason=recheck_required`、`target=null` 和 `ticket`，仍在 `in_review`。中断后原运行和原事件重试取回同一 ticket，禁止另造入口。
+4. **复验后提交。** 当前执行者重新取回实物并执行适用检查，更新 `record.checks` 为本次新的非空回执标识列表。独立的 `--sources` 中，在撤回答复行追加 `"recheck": {"ticket": "上步返回值", "checks": ["本次回执标识"]}`，两处检查逐项一致，不能复用原运行或签发 ticket 时已有的检查标识。再次执行同一命令，复查触发、所有原件与门禁后才按原范围推进。工具核对关联和防重，检查本身由受信执行者实施，不能把换标识当成重验。
+5. **中断先查回。** 同一任务目录串行操作。回执有 `sending` 时禁止重发，按原卡、唯一运行、修订、目标状态和 `confirmed` 查回。发送结果未知时保留现场，由运维核实副作用和当前阶段再恢复。升级异常停止使用新路径，只在无冲突时回退本次代码，保留私有回执，不反向换列。
+
+[OpenAI Agents SDK 的持久化审批与中断恢复](https://openai.github.io/openai-agents-python/human_in_the_loop/#long-running-approvals)要求从可信状态核对具体请求并协调消费。[LangGraph 的中断实践](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)建议写前重读外部状态。这里用本地回执、原生触发和两次核验实现。按 Multica 0.15.0 的 [Run 字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/agent.go#L520-L545)和[评论修订](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/comment.sql#L500-L530)核对。私有文件只在同一受信执行环境内有效，不能保证跨主机或末次读取与远端提交之间的原子性。可用[合成反例](../tests/test_maintenance_sources.py)复验错人、旧版、混合触发、重复提交和回执丢失。
+
+[Multica 的原生重试](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/agent.sql#L602-L636)会复制评论和触发证据。[运行归属字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/agent.go#L677-L698)中的 `retry_of_task_id` 或 `rerun_of_task_id` 即使只出现在 `attribution` 内，也不能签发或消费重验票据。顶层同名字段同样拦截。若最初提交验收的运行本身是一次重试，仅当运行 ID 和原始触发归属均未变化时，可在本运行继续验收自己的提交，不签发跨运行票据。查回原始派发时沿用同一判定。
+
 ### 自动检查跨过截止时间
 
 换列和登记唤醒是两次独立的写入。每次提交前取当前系统时间和按 [Python 单调时钟](https://docs.python.org/3/library/time.html#time.monotonic)推算时间的较大值，保留亚秒精度。到达截止秒即停止。客户端检查覆盖查询和回读耗时，无法保证请求在服务端落地的时间。

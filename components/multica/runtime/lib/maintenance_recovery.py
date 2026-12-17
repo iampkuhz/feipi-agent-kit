@@ -157,6 +157,12 @@ def resume(record, version):
     return outcome('resume', origin)
 
 
+def replay_links(run):
+    # 原生重试会复制原触发评论和归属。兼容旧回执的顶层字段。
+    return [(name, key, section[key]) for name, section in (('run', run), ('attribution', run.get('attribution') or {}))
+            for key in ('retry_of_task_id', 'rerun_of_task_id') if section.get(key)]
+
+
 def reconcile(card, lead, runs, intent, version):
     """只按已保存的派发意图归因。普通 CLI 没有操作标记时保留未知结果。"""
     if (intent.get('version') != version or not intent.get('key')
@@ -167,7 +173,7 @@ def reconcile(card, lead, runs, intent, version):
         attribution = run.get('attribution') or {}
         evidence = attribution.get('evidence') or {}
         if (run.get('agent_id') != lead or run.get('kind') != 'direct'
-                or run.get('attempt') != 1 or run.get('rerun_of_task_id') or run.get('retry_of_task_id')
+                or run.get('attempt') != 1 or replay_links(run)
                 or run.get('handoff_note') != intent['key'] or attribution.get('precise') is not True
                 or evidence.get('kind') != 'issue_assignment' or evidence.get('ref_id') != card['id']):
             continue

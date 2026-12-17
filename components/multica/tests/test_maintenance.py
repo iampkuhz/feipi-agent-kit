@@ -359,6 +359,9 @@ class Recovery(unittest.TestCase):
         recovered = self.evaluate(False, extra=[retry, original])
         self.assertEqual(recovered['run_id'], original['id'])
         self.assertEqual(self.evaluate(False, extra=[retry])['reason'], 'receipt_unconfirmed')
+        for key in ('retry_of_task_id', 'rerun_of_task_id'):
+            replay = dict(original, id=uid(), attribution=dict(original['attribution'], **{key: original['id']}))
+            self.assertEqual(self.evaluate(False, extra=[replay])['reason'], 'receipt_unconfirmed')
         other = dict(original, id=uid())
         self.assertEqual(self.evaluate(False, extra=[other, original])['reason'], 'receipt_conflict')
         with TemporaryDirectory() as folder:
