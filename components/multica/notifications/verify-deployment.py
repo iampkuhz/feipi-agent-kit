@@ -312,13 +312,16 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     checked = datetime.now(timezone.utc)
     if target.get('locator') == 'project_workflow':
         candidate = client.public_candidate(card)
+        checks['candidate_context'] = 'unresolved'
         require(candidate, '无关联 PR，首屏正式版本缺失或无法区分发行候选和历史提交')
+        checks['candidate_context'] = 'history' if candidate.history else 'single_sha'
         target['tag'] = candidate.tag
         checks['stage'] = 'identity'
         require(checks['profile_link'], '两端本人身份未核实')
         checks['stage'] = 'github'
         sha = tag_commit(get, '/repos/' + target['repository'], target['tag'])
-        require(candidate.matches_tag_commit(sha), '首屏候选与正式标签冲突')
+        checks['tag_matches'] = candidate.matches_tag_commit(sha)
+        require(checks['tag_matches'], '首屏候选与正式标签冲突')
         target['target_sha'] = sha
     else:
         commits, tags = client.visible_release_refs(card)
@@ -401,6 +404,9 @@ def diagnostic(exc, checks, scope):
                   reason=str(exc) if isinstance(exc, Unverified) else '原系统读取失败或返回结构不完整，未核验')
     if not inactive:
         result.update(owner='运维', recovery=RECOVERY[checks.get('stage', 'scope')])
+        if checks.get('candidate_context') == 'unresolved' or checks.get('tag_matches') is False:
+            result['recovery'] = ('请发行系统核对原卡与正式标签，提供 git.release.authorization 或唯一已合入的关联 PR，'
+                                  '并在原卡首屏明确唯一当前提交。勿从历史、评论或链接猜配。')
     return result
 
 

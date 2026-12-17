@@ -22,6 +22,11 @@ PENDING = RUN + '/pending_deployments'
 ENTRY = 'https://github.com/sample/demo/actions/runs/47/attempts/2'
 
 
+def release_body():
+    """完整脱敏的原始换行、等宽关联项及相对位置。不得只摘取版本与提交。"""
+    return Path(__file__).with_name('fixtures').joinpath('release-card-r4.txt').read_text(encoding='utf-8')
+
+
 class Deployment(unittest.TestCase):
     def setUp(self):
         self.release = dict(issue_id='card', schema='release-tag-authorization.v1', repository=REPO,
@@ -145,7 +150,7 @@ class Deployment(unittest.TestCase):
 
     def assert_gap(self, observation):
         result, records = observation
-        self.assertEqual((result['state'], result['count']), ('unverified', 0))
+        self.assertEqual((result.get('state'), result['count']), ('unverified', 0))
         self.assertNotIn('entry', result)
         self.assertEqual(set(records), {'card'})
         marker = records['card']
@@ -230,10 +235,18 @@ class Deployment(unittest.TestCase):
         tick, send, _ = self.channel()
         tick({})
         history = ['b' * 40, 'c' * 40]
-        # r4 的首屏在第 3 行说明发行，第 12 行是两个关联项，提交在链接之外。
-        links = (f'[甲](https://example.invalid/a)对应 `{history[0]}`，'
-                 f'下一条是[乙](https://example.invalid/b)对应的 `{history[1]}`。')
-        body = '## 目标\n\n组织发布 v1.2.3。\n\n## 依据\n\n已完成。\n\n## 记录\n\n关联项\n' + links
+        body = release_body()
+        lines = body.splitlines()
+        self.assertEqual(len(body), 3364)
+        self.assertEqual(list(map(len, lines)), [8, 0, 36, 0, 8, 0, 102, 0, 17, 0, 186, 448, 180, 191, 193, 0,
+                                               16, 0, 390, 271, 0, 14, 0, 174, 150, 235, 0, 15, 0, 316, 163, 220])
+        self.assertEqual(lines[2].index('v1.2.3'), 12)
+        self.assertGreater(body.index('v1.2.4'), 2000)
+        row = lines[11]
+        self.assertEqual(len(row), 448)
+        self.assertEqual([row.index(token) for token in ('[条目1', history[0], '[条目2', history[1])],
+                         [19, 118, 166, 265])
+        self.assertEqual(row[305:307], '`。')
         self.card.update(description_revision=4, description=body)
         result, records = self.probe()
         self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
@@ -248,6 +261,11 @@ class Deployment(unittest.TestCase):
         text = send.call_args.args[1]['rich_message']['markdown']
         self.assertIn(SHA, text)
         self.assertNotIn(history[0], text)
+        self.responses[PENDING] = []
+        inactive, empty = self.probe()
+        self.assertEqual((inactive['state'], tick(empty), tick(records)), ('inactive', 0, 0))
+        send.assert_called_once()
+        self.responses[PENDING] = [self.pending]
         # 多个提交中有一个恰好是标签目标，不能从混合候选里择一。
         self.card.update(description=body.replace(history[1], SHA))
         self.assert_gap(self.probe())
@@ -258,7 +276,6 @@ class Deployment(unittest.TestCase):
         for body in (
                 f'组织发布 v1.2.3。\n\n[甲](https://example.invalid/a)对应 `{b}`，'
                 f'下一条是[乙](https://example.invalid/b)对应的 `{c}`。',
-                f'组织发布 v1.2.3。\n\n甲对应 `{b}`，下一条是乙对应的 `{c}`。',
                 f'组织发布 v1.2.3。\n[甲](mention://issue/a) 已合入 `{b}`，[乙](mention://issue/b) 已合入 `{c}`。',
                 f'组织发布 v1.2.3。\n[甲](/a)`{b}`，[乙](/b)`{c}`。',
                 f'组织发布 v1.2.3。\n[甲](/a "说明")（`{b}`）和[乙](/b)（`{c}`）。',
@@ -272,6 +289,30 @@ class Deployment(unittest.TestCase):
                 self.assertEqual([tick(records), tick(records)], [1, 0])
                 send.assert_called_once()
 
+    def test_instructions_and_candidate_claims_are_independent_of_wrapping(self):
+        self.without_pr()
+        self.card.update(description_revision=4)
+        b, c = 'b' * 40, 'c' * 40
+        pair = f'[甲](/a)对应 `{b}`，下一条是[乙](/b)对应的 `{c}`'
+        self.card.update(description='组织发布 v1.2.3。\n' + pair + '。')
+        valid = self.probe()[1]
+        for wrap in ('', ' ', '\n', '\r\n', '\n\n'):
+            for tail, expected in (('。实现席先复核远端和新增差异。', 1),
+                                   ('，其中后者为当前候选', 0), ('。前者是本次发行的唯一提交。', 0),
+                                   ('。以第二个提交作为最终候选。', 0), ('。当前候选为后者。', 0)):
+                with self.subTest(wrap=wrap, tail=tail):
+                    self.card['description'] = '组织发布 v1.2.3。\n' + pair + tail[0] + wrap + tail[1:]
+                    tick, send, _ = self.channel()
+                    tick({})
+                    preview, records = self.probe()
+                    if expected:
+                        self.assertEqual(preview['entry'], ENTRY)
+                        self.assertEqual([tick(records), tick(records)], [1, 0])
+                    else:
+                        self.assert_gap((preview, records))
+                        self.assertEqual(tick(valid), 0)
+                    self.assertEqual(send.call_count, expected)
+
     def test_history_never_overrides_a_candidate_on_either_side(self):
         self.without_pr()
         self.card.update(description_revision=4)
@@ -282,6 +323,16 @@ class Deployment(unittest.TestCase):
         self.assertEqual(records['card']['run']['tag_commit'], SHA)
         for body in (
                 f'v1.2.3 本次唯一候选 {b}', f'v1.2.3 本次唯一候选 {b}\n\n上一版本 {c}',
+                f'v1.2.3\n发行版唯一提交对应 {b}', f'v1.2.3\n发行版唯一提交对应 {b}，上一版本对应 {c}',
+                f'v1.2.3\n发行版唯一提交对应 [甲](/a) {b}，上一版本对应 [乙](/b) {c}',
+                f'v1.2.3\n甲对应 `{b}`，下一条是乙对应的 `{c}`。',
+                f'v1.2.3\n[甲](/a)对应 {b}，[甲](/a)对应 {c}',
+                f'v1.2.3\n[甲](/a)对应 {b}，[乙](/b)对应 {c}。\n其中后\n者为当**前候选**。',
+                f'v1.2.3\n[甲](/a)对应 {b}，[乙](/b)对应 {c}。当前候选是[甲](/a)。',
+                f'v1.2.3\n[甲](/a)对应 {b}，[乙](/b)对应 {c}。\n当前候选是乙。',
+                f'v1.2.3\n[甲](/a)对应 {b}，[乙](/b)对应 {c}。\n后一个为本次发布目标。',
+                f'v1.2.3\n非历史提交 {b}、{c}', f'v1.2.3\n历史 {b} {c}\n{b}',
+                f'v1.2.3\n历史提交 {b}、{c}。\n[丙](/c)对应 {"d"*40}，[丁](/d)对应 {"e"*40}',
                 f'v1.2.3\n\n上一版本 {c}\n\n本次唯一候选 `{b}`',
                 f'v1.2.3\n本次唯一候选 {b}\n{history}', f'v1.2.3\n{history}\n**当前** {c}',
                 f'v1.2.3\n历史 {c}，本次候选 {b}', f'v1.2.3 {b} {c}', f'v1.2.3\n{b}\n{c}',
@@ -293,9 +344,56 @@ class Deployment(unittest.TestCase):
             with self.subTest(body=body), patch.dict(self.card, description=body):
                 tick, send, _ = self.channel()
                 tick({})
-                self.assert_gap(self.probe())
+                result = self.assert_gap(self.probe())
+                self.assertIn('git.release.authorization', result['recovery'])
                 self.assertEqual(tick(records), 0)
                 send.assert_not_called()
+
+    def test_full_card_transformations_preserve_evidence_boundaries(self):
+        self.without_pr()
+        body = release_body()
+        self.card.update(description=body, description_revision=4)
+        valid = self.probe()[1]
+        row = body.splitlines()[11]
+        for pos in (19, 114, 117, 159, 166, 260, 264, 306, 307, 417):
+            with self.subTest(wrap=pos):
+                self.card['description'] = body.replace(row, row[:pos] + '\n' + row[pos:])
+                tick, send, _ = self.channel()
+                tick({})
+                preview, records = self.probe()
+                self.assertEqual(preview.get('entry'), ENTRY)
+                self.assertEqual([tick(records), tick(records)], [1, 0])
+                send.assert_called_once()
+        claim = '其中后者为当前候选'
+        for pos in range(len(claim) + 1):
+            with self.subTest(conflict=pos):
+                altered = row[:307] + claim[:pos] + '\n' + claim[pos:] + '。' + row[307:]
+                self.card['description'] = body.replace(row, altered)
+                tick, send, _ = self.channel()
+                tick({})
+                self.queries.clear()
+                result = self.assert_gap(self.probe())
+                self.assertEqual(result['checks']['candidate_context'], 'unresolved')
+                self.assertEqual(self.queries, [])
+                self.assertEqual(tick(valid), 0)
+                send.assert_not_called()
+
+    def test_full_card_cannot_supply_identity_or_override_an_attempt(self):
+        self.without_pr()
+        self.card.update(description=release_body(), description_revision=4)
+        for obj, change, stage in (
+                (self.resource, dict(resource_ref={}), 'locator'),
+                (self.profile, dict(github_noreply_email=None), 'identity'),
+                (self.responses['/user'], dict(id=74), 'identity'),
+                (self.run, dict(run_attempt=3), 'github'),
+                (self.workflow, dict(id=1234), 'github')):
+            with self.subTest(stage=stage, change=change), patch.dict(obj, change):
+                result = self.assert_gap(self.probe())
+                self.assertEqual(result['checks']['stage'], stage)
+        for change in (dict(current_user_can_approve=False), dict(reviewers=[])):
+            with self.subTest(change=change), patch.dict(self.pending, change):
+                result, records = self.probe()
+                self.assertEqual((result['state'], records), ('inactive', {}))
 
     def test_history_rechecks_annotated_tag_and_detects_tag_move(self):
         self.without_pr()

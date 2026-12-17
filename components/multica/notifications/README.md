@@ -38,6 +38,19 @@
 
 上线前用隔离状态和模拟投递运行 `python3 -m unittest discover -s components/multica/tests -p test_task_notifications.py`。对比切换前后的有效请求、误报、重复、来源延迟与权限。出现差异就停止切换，保留新旧回执。恢复旧版本前先核对未发送批次和已送达请求，防止旧队列重放。
 
+## 发行提醒的证据与边界
+
+本次漏报暴露了两个问题。原来的缩短样例丢失了发行卡的段落结构。实现又用单行措辞同时判断历史记录和发行候选，软换行可能改变结论。现在把原卡的查找线索与原系统的事实分开。四项检查都通过才允许生成入口。
+
+| 检查 | 可信依据 | 缺失或冲突时 |
+| --- | --- | --- |
+| 范围和来源 | 本轮任务身份、私有视图、原卡、项目绑定、GitHub 仓库 ID 及启用的正式工作流 | 来源不唯一或查询不完整，停止定位。正文链接不决定查询地址 |
+| 候选关联 | 已有发行记录或已合入的原生关联 PR。缺少两者时，仅在下述限定条件下按版本查标签，标签最终提交必须等于正式运行的 `head_sha` | 不从历史 SHA 选候选。原卡有冲突、用途不明或标签移动，返回 `unverified` |
+| 本人资格 | 服务端跨端身份绑定、隔离只读 GitHub 用户、同一环境的具名审核人及当前 `current_user_can_approve`，投递前核私有接收绑定 | 身份不可核交运维。已证实非本人或不可操作则撤下。正文、标题、URL、审批措辞均不能授予资格 |
+| 当前尝试 | 等待列表与运行详情一致的仓库、运行、尝试、环境及待部署请求。发送前重新核实，客户端持久化最高尝试号及回执 | 旧尝试、已撤回、已处理、过期证据均不投递。暂时读失败保留故障标记 |
+
+**何时需要上游补充定位。** 多仓、多版本、多个未分清用途的提交、缺少可见版本或关联项、替换候选、非约定工作流，均不能靠补写一段自然语言解决。由发行系统提供与原卡绑定的 `git.release.authorization`（下述版本、仓库、标签、完整提交和环境），或在适用时提供唯一可回查的已合入 PR。还须让原卡首屏明确展示唯一当前提交，并消除冲突。字段损坏先修来源，已有冲突不能降级绕过。一个版本可能对应多张卡时，接入端须先用可信映射选定原卡，不能把全部 Blocked 卡逐一猜配。检查无法证明关联时，运维接收缺项，用户端保持静默。
+
 ## 单次核验 GitHub 待部署请求
 
 在已核实的 Kit checkout 中运行。参数只选择已有私有视图和原卡。程序不接收授权文件，也不创建绑定。无须安装服务。
@@ -50,7 +63,8 @@ python3 -IB components/multica/notifications/verify-deployment.py --view "$VIEW_
 1. **核对范围与主体。** 使用本次任务的官方 CLI 回读当前成员、私有视图归属、项目和原卡。按 Multica 0.15.0 的[身份绑定逻辑](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/github_user_identity.go#L374-L387)和[资料返回字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/auth.go#L131)，只从服务端生成的 `github_noreply_email` 提取数字 ID，连同 `github_login` 交叉核对 [GitHub 当前主体](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)。不采信同名登录、可编辑 Git 邮箱或工单中的账号声明。字段缺失时仍能核对仓库和运行，但无本人预览。
 2. **定位已有发行。** 使用项目绑定的仓库和原卡已有的 `git.release.authorization` 记录，核对 `release-tag-authorization.v1` 的工单 ID、仓库、标签、目标 SHA 和环境。无该记录时，手动晋升可使用原生关联的唯一已合入 PR。要求平台快照有效，回查 [GitHub PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) 确认合入目标仓库的 main，且首屏只有一个完整候选 SHA 和一个正式版本标签，二者都与原系统一致。这两条路径均核对首屏完整 SHA 的唯一性和版本标签冲突，包括 Markdown 强调的候选。首屏前 2000 字内的标识须完整连续，边缘后续字符只用于排除截断误认。旧标签推送可以省略工作流 ID，显式提供时必须是正整数。手动晋升必须提供该 ID。去除常见行内格式的结果只能排除冲突，不会把拼接的提交或标签当作证据。此检查不等同于完整渲染 Markdown。没有可靠关联就报告缺项。存在冲突时不切换来源。不读取置顶 JSON，不要求补写批准。标签、评论、外部等待和元数据中的 `approved` 均不能证明审核资格。
    - **没有发行字段且原生 PR 清单确实为空。** 仅核对受管入口选中的原卡。项目只能有一个 GitHub 仓库资源。用 [GitHub 仓库](https://docs.github.com/en/rest/repos/repos#get-a-repository)核实全名、数字 ID 和可用状态，按固定文件名获取[当前工作流](https://docs.github.com/en/rest/actions/workflows#get-a-workflow)，要求路径和启用状态匹配。用指定原卡首屏唯一可见的正式版本 `vX.Y.Z` 和项目仓库定位 [GitHub 标签引用](https://docs.github.com/en/rest/git/refs#get-a-reference)。核对精确的 `refs/tags/版本` 和目标类型。附注标签还要按对象 SHA [解引用](https://docs.github.com/en/rest/git/tags#get-a-tag)，核对对象、标签名和最终提交。用这个提交筛选正式运行，要求标签、工作流、仓库、运行详情、环境和本人权限全都一致。
-   - **逐项区分历史提交和本次候选。** 唯一完整 SHA 必须与标签目标一致。存在多个不同 SHA 时，版本须单独陈述，每次出现的 SHA 都须属于明确的历史清单或同一行内逐项对应提交的关联记录。例如先写正式版本，另起一行写甲对应的提交、乙对应的提交。只有这些历史记录时，最终发行提交可未写入原卡，核验端从正式标签取回并记录 `run.tag_commit`。客户端重读同修订的原卡，复核相同约束。当前候选混入清单、重复出现在其他位置、无上下文的多个 SHA，或标签指向清单内某项，均停止核验。新增历史项不能消除已有冲突。
+   - **逐项区分历史提交和本次候选。** 唯一完整 SHA 必须与标签目标一致。存在多个不同 SHA 时，只接受明确的历史清单，或至少两个标签不同、各自带有链接外完整 SHA 的关联项。仅有“对应”字样不足以证明用途。重复的提交、同名关联项、用途不明的混排，或标签目标落在历史清单内，均停止核验。最终发行提交可未写入原卡，核验端从正式标签取回并记录 `run.tag_commit`。客户端重读同修订的原卡，复核相同约束。
+   - **换行不能解除冲突。** [CommonMark 软换行](https://spec.commonmark.org/0.31.2/#soft-line-breaks)可以渲染为空格。核验端和客户端在首屏内按语句核对候选声明。历史清单后可以继续写普通操作说明。若其他语句又将关联项指定为本次候选，例如“其中后者为当前候选”，即使分行也停止核验。这里只识别受支持的历史格式、常见指代和候选措辞，无法推断任意自然语言的含义。遇到 `unverified` 由运维回查原系统。
    - **只取链接外的明文。** 按 [CommonMark 行内链接](https://spec.commonmark.org/0.31.2/#inline-link)区分可见正文与链接目标、标题。两端都跳过完整的单行链接，保留前后正文及后续普通行。HTML 属性、元素内部、注释、链接标签、URL 和标题不能提供版本或提交。遇到未解析的链接或可跨行的[引用定义](https://spec.commonmark.org/0.31.2/#link-reference-definitions)，保守跳过该行及同段余文。原文仍可否决冲突。支持范围限于上述格式，无法判定的关联项由运维核实。链接不会被访问，也不会替代仓库标签、实际运行和本人资格核查。
 3. **回查原系统。** 隔离环境仅向本进程注入专用 GitHub 只读用户身份 `FEIPI_GITHUB_PREVIEW_TOKEN`。标签和 Actions 核查分别使用 Contents、Actions 读取能力。仅在已有 Pull requests 读取能力时才能走关联 PR 路径。缺少权限时停止对应核查，不借用主机登录态，不向命令行、CLI 子进程或文件提供身份。回查[标签引用](https://docs.github.com/en/rest/git/refs#get-a-reference)及[附注标签](https://docs.github.com/en/rest/git/tags#get-a-tag)，按完整 SHA 和事件搜索[等待运行](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository)。列表必须完整且唯一匹配。复查仓库、运行尝试及[待部署请求](https://docs.github.com/en/rest/actions/workflow-runs#get-pending-deployments-for-a-workflow-run)的环境、具名审核人和当前可操作性。
    - **标签推送。** 保留 `push` 与准确标签匹配的路径。普通 CI 或手动封存不能代替标签发行。
@@ -94,11 +108,22 @@ result, records = deployment.probe(
 
 **重试与回退。** 在原系统事件或重试时读取最新事实。相同尝试沿用同一请求，新的尝试须重新核实。来源被确认移除后，同一修订的原请求不能被旧快照恢复。对照上版核验器、来源与回执，发现漏报、误报或重复就停用本次接入。核实没有并发变更后成对恢复上版核验器和客户端。先停消费，撤下本版记录，重核最新请求后恢复。保留尝试号、故障时间、去重与撤回回执，避免旧版把故障标记当成撤回。线上验证只用届时仍有效、获准核验的请求，不重开已处理审批。
 
-**离线复验。** 从仓库根运行以下命令。前两条命令覆盖链接外的历史提交、混合候选、隐藏文本、尝试回退和故障恢复。后两条覆盖伪造来源、身份、过期、历史依赖、故障去重及原路径回归。
+## 共同验收
+
+实现席与独立席从各自取回的同版代码运行下列两条命令。仅使用合成应答和持久化假通道。独立席还须从授权的原系统只读核对来源、实际版面和试合并树。离线通过不代表已接入或已实投，不重开已处理的审批。
 
 ```sh
-python3 -IB components/multica/tests/test_verify_deployment.py Deployment.test_history_only_card_resolves_the_tag_not_a_body_commit Deployment.test_inline_links_preserve_adjacent_text_and_following_lines Deployment.test_history_never_overrides_a_candidate_on_either_side
-python3 -IB components/multica/tests/test_verify_deployment.py Deployment.test_hidden_markup_never_provides_release_evidence_on_either_side Deployment.test_unseen_lower_attempt_cannot_return_after_an_inactive_snapshot Deployment.test_failure_fences_stale_data_but_allows_fresh_same_revision
 python3 -IB components/multica/tests/test_verify_deployment.py
 python3 -IB components/multica/tests/test_task_notifications.py
 ```
+
+**夹具与变形。** `components/multica/tests/fixtures/release-card-r4.txt` 保留原始 32 行、3,364 个字符、换行、格式及标识相对位置。方框替换业务文本，链接、版本和完整 SHA 均为合成值。第 3 行第一个版本始于偏移 12。第 12 行共 448 字符，关联项始于偏移 19、166，SHA 始于 118、265，偏移 307 起仍有操作说明。偏移从零起算。首屏之外保留后续版本位置。不要裁短原件或对它自动折行。
+
+| 回归组 | 预期 |
+| --- | --- |
+| 无 PR、无发行字段、两条历史关联、正式标签指向第三个提交 | 首次、重复、撤回、回放分别为 1、0、0、0，入口只指向当前尝试 |
+| 链接前后、提交前后、尾文及同段换行 | 标识完整时定位不变，隐藏标题、URL 和 HTML 属性不能提供证据 |
+| 混合候选、无归属的“对应”、追加旧版本、指代声明逐字换行 | 预览和消费均为零。用途不明由运维回查上游结构化定位 |
+| 仓库或工作流不符、身份缺失、异人、无具名资格、机器等待、过期 | 不提供动作。核验失败与明确不可操作分别返回 `unverified`、`inactive` |
+| 新尝试、撤回、迟到的旧尝试 | 1、0、0 |
+| 接入故障、旧快照、重新双端核实、重复读取 | 0、0、1、0。已发送请求恢复后仍不重发 |

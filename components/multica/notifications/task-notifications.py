@@ -539,35 +539,61 @@ class PublicCandidate(NamedTuple):
         return bool(self.history) and sha not in self.history
 
 
-def history_line(line):
-    # 标签文本保留用于否决候选声明。链接地址、标题、图片不提供历史关系。
-    context = INLINE_LINK.sub(lambda m: '' if m[0].startswith('!') else '[' + m[1] + ']', line)
-    context = re.sub(r'[*_~\x60\\\s\u200b-\u200f\ufeff]', '', context)
-    if re.search(r'候选|本次|当前|目标|最终|待发|新版|candidate|current|target|\bhead\b', context, re.I):
-        return False
-    parts = re.split(r'[a-f0-9]{40}', context)
-    if len(parts) < 2 or parts[-1].strip('。，,、；;.)）'):
-        return False
-    if re.fullmatch(r'历史(?:提交|记录|版本)?[：:]?', parts[0]):
-        return all(not part.strip('，,、；;') for part in parts[1:-1])
-    # 关联项在同一行逐个对应提交。只接受每项都有标识的列表，裸 SHA 不补作历史。
-    return len(parts) >= 3 and all(
-        re.search(r'(?:[^，,、；;：:]+(?:对应的?|已合入|已合并|合入提交|合并提交)|'
-                  r'\[[^\[\]]+\](?:的?(?:提交|合入|合并|SHA))?)[：:（(]?$', part)
-        for part in parts[:-1])
+# 关联项只提供上下文，不决定发行提交。换行不切断声明，句末后的说明也不归到最后一项。
+RELEASE_ROLE = re.compile(
+    r'候选|本次|当前|目标|最终|待发|新版|唯一提交|发行版提交|本轮发[行布]|'
+    r'取用|选用|作为发[行布]|candidate|current|target|\bhead\b', re.I)
+ITEM_REFERENCE = re.compile(
+    r'前者|后者|二者|两者|[前后上下]一?[项条个笔]|第[一二三四五六七八九十0-9]+[项条个笔次]|'
+    r'(?:上述|以上|前述|上面|其中|该|此|前|后)(?:的|一个|一条|一项)?(?:提交|记录|版本|SHA)|'
+    r'former|latter', re.I)
+ITEM_PREFIX = re.compile(
+    r'\x00([^\x00]+)\x00(?:对应的?|已合入|已合并|的?(?:合入|合并)?提交|合入|合并|SHA)?[：:（(]?$')
+
+
+def historical_items(text, sha, count):
+    """只认一种一致的记录结构。返回关联项标识，显式历史清单没有标识。"""
+    # 只用原文中已经可见的完整提交分隔记录，不使用换行划分记录。
+    parts = sha.split(text)
+    if len(parts) != count + 1:
+        return None
+    if re.search(r'(?:^|[。！？!?；;：:]|v[0-9]+\.[0-9]+\.[0-9]+)历史(?:提交|记录|版本)?[：:]?$', parts[0]):
+        if all(not part.strip('，,、；;') for part in parts[1:-1]):
+            return set()
+        return None
+
+    labels = set()
+    for prefix in parts[:-1]:
+        item = ITEM_PREFIX.search(prefix)
+        if not item:
+            return None
+        labels.add(item[1].casefold())
+    return labels if len(labels) == count else None
 
 
 def history_only(card, commits):
-    """每次出现都须在历史清单或逐项对应的关联记录中，不能按去重后的数量推断。"""
-    seen = set()
-    for line in card['description'][:FIRST_SCREEN].splitlines():
-        found, tags = release_tokens(line, '')
-        if not found:
+    """正文只能限定查找范围和否决冲突。标签提交始终来自受管仓库。"""
+    text = card['description'][:FIRST_SCREEN]
+    if '\x00' in text:
+        return False
+    # 链接仅作为记录边界。地址、标题、图片均不提供候选或身份。
+    text = INLINE_LINK.sub(lambda m: '' if m[0].startswith('!') else '\x00' + m[1] + '\x00', text)
+    text = re.sub(r'[*_~\x60\\\s\u200b-\u200f\ufeff]', '', text)
+    sha = re.compile('|'.join(sorted(commits)))
+    if set(sha.findall(text)) != commits:
+        return False
+    labels = historical_items(text, sha, len(commits))
+    if labels is None:
+        return False
+
+    # 再核对整个首屏，包括不含 SHA 的说明。角色和指代只能否决，不能产生正证。
+    for statement in re.split(r'[。！？!?；;]', text):
+        if not RELEASE_ROLE.search(statement):
             continue
-        if tags or not found <= commits or not history_line(line):
+        if (sha.search(statement) or ITEM_REFERENCE.search(statement)
+                or any(label in statement.casefold() for label in labels)):
             return False
-        seen.update(found)
-    return seen == commits
+    return True
 
 
 def public_candidate(card):
