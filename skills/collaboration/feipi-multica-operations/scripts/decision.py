@@ -140,7 +140,12 @@ def pending_reviews(record, sources, answers):
 
 def decided(record, action, sources=()):
     answers = bound_decisions(record, action, sources)
-    return bool(answers) and (action != 'accept' or not pending_reviews(record, sources, answers))
+    if not answers or action == 'revise':
+        return bool(answers)
+    # 实施许可不能替代方案验收。原件中另有明确的同版验收时才扣除停点。
+    if action == 'implement':
+        answers = list(matches_for(record, 'accept', sources=sources))
+    return not pending_reviews(record, sources, answers)
 
 
 def independent_passed(record, review):
@@ -245,6 +250,11 @@ def verify_intake(record, sources, body):
             block = f"**受限来源摘要** {index}\n\n{item['summary']}"
         if blocks.setdefault(ref, block) != block:
             raise ValueError('同一来源重复且内容冲突')
+    required = {ref for ref, row in indexed.items()
+                if row.get('author_type') == 'member' and row['author_id'] == record.get('decider')
+                and any(d['version'] == record.get('version') for d in row['decisions'])}
+    if required - blocks.keys():
+        raise ValueError('用户来源段漏交了本版原件')
     expected = '## 用户来源\n\n' + '\n\n'.join(blocks.values())
     sections = re.split(r'(?m)(?=^## )', body)
     actual = [part.rstrip('\n') for part in sections if part.startswith('## 用户来源\n')]

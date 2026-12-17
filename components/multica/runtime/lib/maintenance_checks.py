@@ -142,8 +142,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
             receipts = client('issue', 'wakeup', 'runs', key, links[0]['id'])
             require(any(run in (r.get('task_id'), r.get('run_id')) for r in receipts),
                     '当前 Run 并非原检查唤醒')
-            require(card['status'] == 'in_review' and record.get('review_for') == 'checks'
-                    and other['status'] == 'done' and event['revision'] == other['revision']
+            require(other['status'] == 'done' and event['revision'] == other['revision']
                     and event['expires'] == record['check_expires'] and event.get('evidence')
                     and event['evidence'] in record['checks'], '前置尚未验收或已变化')
     verify_sources(client, card, sources, version)

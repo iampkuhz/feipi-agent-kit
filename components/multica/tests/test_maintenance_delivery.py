@@ -194,7 +194,7 @@ class CheckEvent(unittest.TestCase):
         self.wakes[0]['enabled'] = False
         self.other['status'] = 'done'
         self.fx.run['id'] = self.checkpoint['current_run'] = fixtures.uid()
-        self.record.update(binding=step['binding'], review_for='checks', gates_passed=True,
+        self.record.update(binding=step['binding'], review_for='acceptance', gates_passed=True,
                            event=dict(issue=self.card['id'], source=self.source, current=True,
                                       version='v3', artifact='sample', revision=self.other['revision'],
                                       expires=120, evidence='ok', passed=True, timeout=False, wakeup=step['wakeup']))

@@ -110,6 +110,9 @@ class Handoff(unittest.TestCase):
     def test_draft_and_restricted_index(self):
         body = f'## 用户来源\n\n**逐字原文** 入口 · r1 · v2\n\n> {self.text}'
         decision.verify_intake(self.record, [self.source], body)
+        hold = dict(original('等本人确认', 'review'), ref='补充决定')
+        with self.assertRaisesRegex(ValueError, '漏交'):
+            decision.verify_intake(self.record, [self.source, hold], body)
         for bad in (body.replace(self.text, '转述'), body.replace('r1', 'r0'), body + '\n' + body, ''):
             with self.assertRaises(ValueError):
                 decision.verify_intake(self.record, [self.source], bad)

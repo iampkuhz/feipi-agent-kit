@@ -171,7 +171,18 @@ class Recovery(unittest.TestCase):
         d['action'] = 'implement'
         self.sources[-1] = self.original('implement', 'implement', ref=d['comment_id'])
         self.record['origins'][-1] = self.origin('implement', ref=d['comment_id'], scope='implement')
+        self.assertIsNone(self.evaluate()['target'])
+        self.sources[1]['decisions'][0]['question'] = '确认方案'
+        self.sources[1]['decisions'].append(dict(self.sources[1]['decisions'][0], question='确认范围'))
+        grant = self.original('accept', 'proposal', ref='approved')
+        grant['decisions'][0]['questions'] = ['确认方案']
+        self.sources.append(grant)
+        self.record['origins'].insert(1, self.origin('accept', ref='approved'))
+        self.assertIsNone(self.evaluate()['target'])
+        grant['decisions'][0]['questions'].append('确认范围')
         self.assertEqual(self.evaluate()['scope'], 'implement')
+        self.sources.pop()
+        self.record['origins'].pop(1)
         d['action'] = 'revise'
         self.sources[-1] = self.original('revise', 'proposal', ref=d['comment_id'])
         self.record['origins'][-1] = self.origin('revise', ref=d['comment_id'])
