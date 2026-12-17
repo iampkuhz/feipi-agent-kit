@@ -149,6 +149,8 @@ class Deployment(unittest.TestCase):
                 (self.card, dict(description='历史 v1.2.3 ' + SHA + ' 当前 v1.2.4 ' + 'ab' * 20)),
                 (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 ' + 'ab' * 20 + '.')),
                 (self.card, dict(description='历史 v1.2.3 当前 v1.2.4 ' + SHA)),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 __v1.2.4__')),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 __' + 'ab' * 20 + '__。')),
                 (pr, dict(merged=False)), (pr, dict(merge_commit_sha='ab' * 20)),
                 (pr['base']['repo'], dict(id=90)), (self.card, dict(description='v1.2.30 ' + SHA)),
                 (self.responses, {PENDING: []}), (self.profile, dict(github_login=None))):
@@ -200,10 +202,20 @@ class Deployment(unittest.TestCase):
             tag = self.release['tag']
             self.card.update(description=tag + '. 候选 ' + SHA + '.')
             self.assertEqual(self.preview()['count'], 1)
-            for extra in ('历史 ' + 'b2' * 20, '当前 ' + 'b2' * 20 + '.', '版本 v2.1.0.'):
+            for extra in ('历史 ' + 'b2' * 20, '当前 ' + 'b2' * 20 + '.', '版本 v2.1.0.',
+                          '当前 __' + 'b2' * 20 + '__。', '版本 __v2.1.0__', '版本 v2.1.0-rc.1+demo'):
                 with self.subTest(event=event, extra=extra), patch.dict(self.card, description=tag + ' ' + SHA + ' ' + extra):
                     with self.assertRaises(verify.Unverified):
                         self.preview()
+
+    def test_markdown_emphasis_preserves_only_complete_candidates(self):
+        self.dispatch()
+        self.card.update(description='__v1.2.3__，候选 _' + SHA + '_。')
+        self.assertEqual(self.preview()['count'], 1)
+        for candidate in ('prefix_' + SHA, SHA + '_suffix', SHA + 'a', SHA[:20] + '__' + SHA[20:]):
+            with self.subTest(candidate=candidate), self.assertRaises(verify.Unverified):
+                self.card.update(description='v1.2.3 ' + candidate)
+                self.preview()
 
     def test_push_workflow_need_not_use_the_manual_release_path(self):
         self.run.update(path='.github/workflows/publish.yml', workflow_id=52)

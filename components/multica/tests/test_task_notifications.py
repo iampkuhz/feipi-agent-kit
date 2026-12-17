@@ -145,7 +145,7 @@ class Notifications(unittest.TestCase):
         self.cli_mock.assert_not_called()
         self.send.assert_not_called()
 
-    def register(self):
+    def register(self, *, initial_source=True):
         self.clock = patch.object(notify.time, 'time', return_value=notify.instant(NEW).timestamp())
         self.now = self.clock.start()
         self.addCleanup(self.clock.stop)
@@ -165,7 +165,10 @@ class Notifications(unittest.TestCase):
                            checked_at=NEW, expires_at='2026-11-22T15:00:00Z', last_activity_at=NEW,
                            revision=6, description_revision=3, author_id='coordinator',
                            comment_id='c1', comment_revision=2)
-        self.save_source()
+        if initial_source:
+            self.save_source()
+        else:
+            notify.private_write(self.source, {})
         self.tick(snapshot())
         return snapshot('blocked', NEW)
 
@@ -173,8 +176,7 @@ class Notifications(unittest.TestCase):
         notify.private_write(self.source, {'i1': dict(self.record, **updates)})
 
     def test_source_arrives_late_and_reposted_request_survives_restart_without_duplicates(self):
-        current = self.register()
-        notify.private_write(self.source, {})
+        current = self.register(initial_source=False)
         self.tick(current)
         self.send.assert_not_called()
         self.save_source()
@@ -297,6 +299,32 @@ class Notifications(unittest.TestCase):
         self.assertEqual(self.tick(stale)['delivered'], 1)
         self.assertEqual(self.tick(stale)['delivered'], 0)
 
+    def test_source_removed_after_lagging_list_cannot_return(self):
+        current = self.register(initial_source=False)
+        delayed = snapshot()
+        delayed['issues']['i1'].update(revision=6)
+        current['issues']['i1'].update(revision=7)
+        self.live.update(revision=7)
+        self.save_source(revision=7)
+        self.tick(delayed)
+        notify.private_write(self.source, {})
+        self.tick(current)
+        self.save_source(revision=7)
+        self.tick(current)
+        self.tick(current)
+        self.send.assert_not_called()
+        self.save_source(request_id='new', revision=7)
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+
+    def test_source_seen_at_baseline_then_removed_is_not_late(self):
+        current = self.register()
+        notify.private_write(self.source, {})
+        self.tick(current)
+        self.save_source()
+        self.tick(current)
+        self.send.assert_not_called()
+
     def test_same_version_withdrawal_and_queue_gap_do_not_revive_action(self):
         stale = self.register()
         self.save_source(state='withdrawn', can_act=False)
@@ -415,6 +443,9 @@ class Notifications(unittest.TestCase):
         self.record.update(action='github_deployment', source='live_protection_rule', run=run,
                            source_ref='example/sample:77:2:1', candidate=sha, current_candidate=sha, entry=link)
         self.live.update(description='待决定 ' + sha)
+        self.save_source()
+        with patch.dict(self.live, description=sha + ' 当前 __' + 'b' * 40 + '__。'):
+            self.assertEqual(self.tick(current)['delivered'], 0)
         for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
                        dict(current_user_can_approve=False), dict(reviewer_user_ids=[74]),
                        dict(user_id=74), dict(repository='example/other'), dict(environment_id=2)):

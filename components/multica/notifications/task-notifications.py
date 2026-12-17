@@ -420,8 +420,10 @@ def same_source_scope(config, key, issue, record):
 def release_refs(card):
     """同一首屏出现不同候选时，不能推断哪一个是当前版本。"""
     first = (card.get('description') or '')[:2000]
+    # Markdown 的下划线强调符是分隔符。保留标识符内部的下划线，避免拼出候选。
+    first = re.sub(r'(?<!\w)_+|_+(?!\w)', ' ', first, flags=re.ASCII)
     commits = re.findall(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)', first, re.ASCII)
-    tags = re.findall(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+){1,2}(?:[-+][\w-]+(?:\.[\w-]+)*)?(?![\w+-]|\.\w)',
+    tags = re.findall(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)',
                       first, re.ASCII)
     return set(commits), set(tags)
 
@@ -705,12 +707,16 @@ class Observations:
                 self.remember(self.withdrawn, token, revision)
             if not token or self.active.get(key, {}).get('token') == token:
                 self.retire(key)
-        elif token and record.get('state') == 'pending' and (not issue or issue.get('status') == 'blocked'):
+        elif token and record.get('state') == 'pending':
+            # 列表可能落后于来源。先登记已见请求，是否允许动作另由 eligible 判断。
             if self.withdrawn.get(token, 0) >= revision:
                 return
             if key in self.active and self.active[key]['token'] != token:
                 self.retire(key)
-            self.active[key] = {'token': token, 'revision': revision}
+            request = {'token': token, 'revision': revision}
+            if self.active.get(key) != request:
+                self.active[key] = request
+                self.changed = True
 
     def sources(self, config, issues):
         # 来源读失败时让异常上抛，只有成功读取的完整集合才能表明请求已移除。
@@ -742,7 +748,6 @@ def process(config, state_path, state, seen, collect, deliver):
     seen.page(previous.get('issues', {}))
     current = collect(config, previous, seen.page) if collect is snapshot else collect(config, previous)
     seen.page(current['issues'])
-    before = seen.active.copy()
     records = seen.sources(config, current['issues'])
     if 'snapshot' not in state:
         state.update(snapshot=current, initialized_at=datetime.now(timezone.utc).isoformat())
@@ -752,7 +757,6 @@ def process(config, state_path, state, seen, collect, deliver):
     defaults, projects = policies(config)
     now = time.time()
     if state.get('retry_at', 0) > now:
-        seen.changed |= seen.active != before
         return {'delivered': 0, 'backoff': True}
     retries = {key: until for key, until in state.get('retries', {}).items() if until > now}
     receipts = dict(state.get('receipts', {}))
@@ -824,7 +828,6 @@ def process(config, state_path, state, seen, collect, deliver):
         state.clear()
         state.update(updated)
         seen.changed = True
-    seen.changed |= seen.active != before
     if rejection:
         raise rejection
     if deferred and not delivered:
