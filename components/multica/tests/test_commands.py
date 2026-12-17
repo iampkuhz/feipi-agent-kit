@@ -292,6 +292,94 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply', stdin='\n')
         self.assertEqual(self.state(), drifted)
 
+    def test_upgrade_legacy_delivery_after_runtime_switch(self):
+        self.save(dict(self.state(), statuses=[], expected_runtime=SECOND_RUNTIME))
+        self.apply('apply')
+        initial = self.state()
+        self.assertEqual([s['key'] for s in initial['statuses']], ['delivery'])
+        workflow, = [w for w in initial['workflows'].values() if w['name'] == '工程审查与交付']
+        flow_id = workflow['id']
+        initial['workflows'] = {flow_id: workflow}
+        initial['writes'] = []
+        self.assertEqual(len(initial['agents']), 7)
+        self.assertEqual({a['runtime_id'] for a in initial['agents'].values()}, {SECOND_RUNTIME})
+        workflow['description'] = '[workbench workflow key: kit-engineering]'
+        for key in ('engineering_merge_ready', 'started_2'):
+            with self.subTest(key=key):
+                initial['statuses'] = [dict(key=key, name='待合入', category='in_progress')]
+                initial['issue'].update(status=key, project_id=PROJECT)
+                workflow['project_ids'] = [PROJECT]
+                workflow['steps'][3]['next_status_key'] = workflow['steps'][4]['status_key'] = key
+                self.save(initial)
+                output = self.apply('apply', stdin='\ny\n').stdout
+                self.assertIn('待合入 → Delivery', output)
+                saved = self.state()
+                upgraded = saved['workflows'][flow_id]
+                self.assertEqual(upgraded['project_ids'], [PROJECT])
+                self.assertEqual(upgraded['steps'], workflow['steps'])
+                self.assertIn('[workbench workflow version: 4]', upgraded['description'])
+                self.assertEqual(saved['statuses'], [dict(key=key, name='Delivery', category='in_progress')])
+                self.assertEqual(saved['issue'], initial['issue'])
+                self.assertEqual(saved['agents'], initial['agents'])
+                general, = [w for w in saved['workflows'].values() if w['name'] == 'General']
+                self.assertEqual(saved['writes'], [['rename', key], ['update-workflow', flow_id],
+                                                    ['create-workflow', general['id']]])
+                self.apply('apply', stdin='\n')
+                self.assertEqual(self.state(), saved)
+
+        self.save(dict(initial, first_projects=[PROJECT, '00000000-0000-4000-8002-000000000019']))
+        drift = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('项目关联', drift.stderr)
+        self.assertEqual(self.state()['writes'], [])
+
+        self.save(dict(initial, projects_after_update=[]))
+        result = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('项目关联', result.stderr)
+        self.assertEqual(self.state()['writes'], [['rename', key], ['update-workflow', flow_id]])
+        self.assertEqual(set(self.state()['workflows']), {flow_id})
+        self.assertEqual(self.state()['workflows'][flow_id]['project_ids'], [PROJECT])
+        self.assertEqual(self.state()['agents'], initial['agents'])
+
+        interrupted = self.state()
+        retry = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('项目关联', retry.stderr)
+        self.assertEqual(self.state(), interrupted)
+        interrupted.pop('projects_after_update')
+        self.save(interrupted)
+        self.apply('apply', stdin='\ny\n')
+        self.assertEqual(self.state(), saved)
+
+        initial['fail_workflow'] = True
+        self.save(initial)
+        self.apply('apply', stdin='\ny\n', status=1)
+        partial = self.state()
+        self.assertEqual(partial['writes'], [['rename', key]])
+        partial.pop('fail_workflow')
+        self.save(partial)
+        self.apply('apply', stdin='\ny\n')
+        self.assertEqual(self.state(), saved)
+
+        initial.pop('fail_workflow')
+        initial['expected_runtime'] = RUNTIME
+        for change in (dict(handler=workflow['steps'][1]['handler']), dict(next_status_key='done')):
+            with patch.dict(workflow['steps'][2], change):
+                self.save(initial)
+                result = self.apply('apply', stdin='\nall\ny\n', status=1)
+                self.assertIn('路由或接手人不符', result.stderr)
+                self.assertEqual(self.state()['writes'], [])
+                self.assertEqual(self.state()['agents'], initial['agents'])
+
+        initial['statuses'][0]['category'] = 'done'
+        self.save(initial)
+        result = self.apply('apply', stdin='\nall\ny\n', status=1)
+        self.assertIn('类别冲突', result.stderr)
+        self.assertEqual(self.state()['writes'], [])
+        self.assertEqual(self.state()['agents'], initial['agents'])
+        self.apply('apply', stdin='2\n\ny\n')
+        general_only = self.state()
+        self.assertEqual([op for op, _ in general_only['writes']], ['create-workflow'])
+        self.assertEqual(general_only['workflows'][flow_id], workflow)
+
     def test_apply_adopts_existing_squad_then_skips_same_or_newer_version(self):
         initial = self.state()
         squad_id = '00000000-0000-4000-8004-000000000009'
@@ -347,7 +435,7 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         initial['workflows'][legacy_id] = {
             'id': legacy_id, 'workspace_id': WORKSPACE,
-            'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [],
+            'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [], 'project_ids': [],
         }
         self.save(initial)
         self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\n1\n\ny\n')
@@ -752,7 +840,7 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         flow_id = '00000000-0000-4000-8001-000000000009'
         initial['workflows'][flow_id] = {
-            'id': flow_id, 'workspace_id': WORKSPACE, 'name': '工程审查与交付', 'steps': [],
+            'id': flow_id, 'workspace_id': WORKSPACE, 'name': '工程审查与交付', 'steps': [], 'project_ids': [],
             'description': '[workbench workflow key: kit-engineering]',
         }
         for number, role in enumerate(('Analyst', 'Coordinator', 'Implementer', 'Verifier'), 10):
