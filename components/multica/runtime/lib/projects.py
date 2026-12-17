@@ -3,7 +3,7 @@ import subprocess
 
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declarations, identity,
-                          load_state, render, require)
+                          load_state, operator_limits, render, require)
 from lib.cli import CommandError, select
 from lib.config import concurrency_problem, maintainer_limit
 from lib.engineering_check import READ_ERRORS, EngineeringCheck, engineering_tag, runtime_problem
@@ -51,7 +51,7 @@ def operation_package(checks):
         return None, '无法核实平台操作包，请复查版本和发布回执'
 
 
-def general_problems(checks, agent, resources, key, package):
+def general_problems(checks, agent, resources, key, package, operator=None):
     skill_id, problem = package
     problems = [problem] if problem else []
     attached = agent.get('skills') or []
@@ -73,7 +73,10 @@ def general_problems(checks, agent, resources, key, package):
             or agent.get('invocation_targets')):
         problems.append('权限异常，请核对私有范围和调用对象')
     if single:
-        limit = maintainer_limit(checks.roles[key]) if key == MAINTAINER else 1
+        if key == MAINTAINER:
+            limit = maintainer_limit(checks.roles[key])
+        else:
+            limit = operator_limits(operator if operator is not None else declarations()[0][OPERATOR])[0]
         if issue := concurrency_problem(agent, limit):
             problems.append(issue + '，请复核现场设置')
     return problems
@@ -92,7 +95,7 @@ def maintenance_row(client, p, flow, agents, checks, templates, definition, pack
     if key not in (MAINTAINER, f'{OPERATOR}-{pid}', 'general-task-executor'):
         return p['title'], flow['name'], agent['name'], '其他负责人', '仅展示'
     resources = client('project', 'resource', 'list', pid)
-    problems = general_problems(checks, agent, resources, key, package)
+    problems = general_problems(checks, agent, resources, key, package, templates[OPERATOR])
     require(not problems, '；'.join(problems))
     if key == 'general-task-executor':
         from lib.routes import executor

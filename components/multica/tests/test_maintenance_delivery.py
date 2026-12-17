@@ -1,9 +1,11 @@
 """隔离验证。合成发布端只允许一次创建，合成业务卡只允许原卡换列和一次条件。"""
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
@@ -80,6 +82,45 @@ class Delivery(unittest.TestCase):
             return send
         response = self.submit(writer=writer)
         self.assertEqual(response, self.submit())
+        self.assertEqual(self.c.writes, ['publish'])
+
+    def another_candidate(self):
+        second = deepcopy(self.request)
+        second['candidate'] = second['ci']['head'] = second['review']['head'] = 'second'
+        return second
+
+    def test_different_candidate_during_platform_write(self):
+        entered, resume = Event(), Event()
+
+        def writer(c, request, spec):
+            entered.set()
+            self.assertTrue(resume.wait(10))
+            return c
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self.submit, writer=writer)
+            try:
+                self.assertTrue(entered.wait(10))
+                with self.assertRaisesRegex(CommandError, '未确认的发布'):
+                    self.submit(self.another_candidate())
+                self.assertFalse(self.c.writes)
+            finally:
+                resume.set()
+            self.assertEqual(first.result(), self.submit())
+        self.assertEqual(self.c.writes, ['publish'])
+
+    def test_crash_after_send_only_original_can_reconcile(self):
+        def writer(c, request, spec):
+            def send(*args):
+                c(*args)
+                raise SystemExit('模拟进程退出')
+            return send
+
+        with self.assertRaises(SystemExit):
+            self.submit(writer=writer)
+        with self.assertRaisesRegex(CommandError, '未确认的发布'):
+            self.submit(self.another_candidate())
+        self.assertEqual(self.submit()['status'], 'verified')
         self.assertEqual(self.c.writes, ['publish'])
 
     def test_ambiguous_response_never_resent(self):

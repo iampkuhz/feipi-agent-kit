@@ -138,6 +138,10 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
             require(prior[0] == plan['expected'], '已有另一发布意图，先核实原始结果')
             db.commit()
         else:
+            # 提交意图后必须释放 SQLite 事务才能调用平台。用同一账本的未决记录
+            # 覆盖此后的调用、读回和进程中断窗口，仅原操作可回查。
+            require(db.execute('SELECT 1 FROM jobs WHERE result IS NULL LIMIT 1').fetchone() is None,
+                    '同一工作区仍有未确认的发布，须先用原请求核对结果')
             require(preview(client, pid, action == 'rollback') == plan, '发布前态变化，未执行')
             db.execute('INSERT INTO jobs VALUES(?,?,NULL)', (key, plan['expected']))
             db.commit()

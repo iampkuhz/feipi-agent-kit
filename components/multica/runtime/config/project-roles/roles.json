@@ -2,6 +2,8 @@
   "multica-operator": {
     "name": "Multica 运维维护员",
     "version": 2,
-    "resource": "github_repo"
+    "resource": "github_repo",
+    "max_concurrent_tasks": 1,
+    "candidate_checks": 2
   }
 }
