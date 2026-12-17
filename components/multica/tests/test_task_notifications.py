@@ -145,7 +145,7 @@ class Notifications(unittest.TestCase):
         self.cli_mock.assert_not_called()
         self.send.assert_not_called()
 
-    def register(self):
+    def register(self, *, initial_source=True):
         self.clock = patch.object(notify.time, 'time', return_value=notify.instant(NEW).timestamp())
         self.now = self.clock.start()
         self.addCleanup(self.clock.stop)
@@ -165,7 +165,10 @@ class Notifications(unittest.TestCase):
                            checked_at=NEW, expires_at='2026-11-22T15:00:00Z', last_activity_at=NEW,
                            revision=6, description_revision=3, author_id='coordinator',
                            comment_id='c1', comment_revision=2)
-        self.save_source()
+        if initial_source:
+            self.save_source()
+        else:
+            notify.private_write(self.source, {})
         self.tick(snapshot())
         return snapshot('blocked', NEW)
 
@@ -173,8 +176,7 @@ class Notifications(unittest.TestCase):
         notify.private_write(self.source, {'i1': dict(self.record, **updates)})
 
     def test_source_arrives_late_and_reposted_request_survives_restart_without_duplicates(self):
-        current = self.register()
-        notify.private_write(self.source, {})
+        current = self.register(initial_source=False)
         self.tick(current)
         self.send.assert_not_called()
         self.save_source()
@@ -256,6 +258,201 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_not_called()
 
+    def test_interrupted_pagination_keeps_revision_without_advancing_cursor(self):
+        stale = self.register()
+        newer = dict(self.live, revision=8, status='in_progress')
+        for failure in (notify.Unavailable('第二页超时'), (dict(issues=[], has_more=True), '')):
+            initial = json.loads(self.state.read_text())['snapshot']
+            with patch.object(notify, 'cli', side_effect=[(dict(issues=[newer], has_more=True), ''), failure]):
+                with self.assertRaises(notify.Unavailable):
+                    notify.tick(self.config, self.state, deliver=self.send)
+            state = json.loads(self.state.read_text())
+            self.assertEqual(state['snapshot'], initial)
+            self.assertEqual(state['revisions']['i1'], 8)
+            self.assertEqual(self.tick(stale)['delivered'], 0)
+
+    def test_newer_pending_source_remains_known_when_summary_does_not_match(self):
+        stale = self.register()
+        self.save_source(revision=8, comment_revision=3)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source()
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.comments[0]['revision'] = 3
+        self.live.update(revision=8)
+        self.save_source(revision=8, comment_revision=3)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+        self.send.assert_called_once()
+
+    def test_dependency_revision_seen_in_source_survives_stale_card_and_stale_source(self):
+        stale = self.register()
+        self.live.update(blocked_by=[dict(id='dep', identifier='TASK-0', via='manual', closed=True, status='done')])
+        self.previous = dict(id='dep', identifier='TASK-0', revision=3, workspace_id='w1', project_id='p1',
+                             status='done', status_category='done', blocking=[
+                                 dict(id='i1', identifier='TASK-1', via='manual', closed=False, status='blocked')])
+        self.save_source(dependency_revisions={'dep': 4})
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.assertEqual(json.loads(self.state.read_text())['revisions']['dep'], 4)
+        self.save_source(dependency_revisions={'dep': 3})
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source(dependency_revisions={'dep': 4})
+        self.previous.update(revision=4)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+
+    def test_source_removed_after_lagging_list_cannot_return(self):
+        current = self.register(initial_source=False)
+        delayed = snapshot()
+        delayed['issues']['i1'].update(revision=6)
+        current['issues']['i1'].update(revision=7)
+        self.live.update(revision=7)
+        self.save_source(revision=7)
+        self.tick(delayed)
+        notify.private_write(self.source, {})
+        self.tick(current)
+        self.save_source(revision=7)
+        self.tick(current)
+        self.tick(current)
+        self.send.assert_not_called()
+        self.save_source(request_id='new', revision=7)
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+
+    def test_source_seen_at_baseline_then_removed_is_not_late(self):
+        current = self.register()
+        notify.private_write(self.source, {})
+        self.tick(current)
+        self.save_source()
+        self.tick(current)
+        self.send.assert_not_called()
+
+    def test_source_observation_is_independent_of_list_project(self):
+        current = self.register(initial_source=False)
+        current['issues']['i1'].update(revision=7)
+        self.live.update(revision=7)
+        for index, project in enumerate(('previous', None, '')):
+            with self.subTest(project=project):
+                delayed = snapshot('blocked')
+                delayed['issues']['i1'].update(project_id=project, revision=6)
+                request = 'req-' + str(index)
+                self.save_source(request_id=request, revision=7)
+                self.tick(delayed)
+                notify.private_write(self.source, {})
+                self.tick(current)
+                self.save_source(request_id=request, revision=7)
+                self.tick(current)
+                self.send.assert_not_called()
+        self.save_source(request_id='valid', revision=7)
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+
+    def test_same_version_withdrawal_and_queue_gap_do_not_revive_action(self):
+        stale = self.register()
+        self.save_source(state='withdrawn', can_act=False)
+        self.tick(stale)
+        self.save_source()
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source(request_id='other', revision=8, state='withdrawn', can_act=False)
+        self.tick({'issues': {}})
+        self.save_source(request_id='another')
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.live.update(revision=9)
+        self.save_source(request_id='new', revision=9)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+
+    def test_removed_source_or_closed_member_record_fences_replay(self):
+        stale = self.register()
+        with patch.object(notify, 'decision_records', side_effect=[{'i1': self.record}, {}]):
+            self.tick(stale)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source(request_id='other')
+        with patch.dict(self.origin, resolved_at=NEW):
+            self.tick(stale)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.origin['revision'] = 2
+        self.save_source(request_id='other', source_revision=2)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+
+    def test_removed_request_while_backing_off_cannot_be_replayed(self):
+        current = self.register()
+        self.send.side_effect = notify.Rejected('明确拒收')
+        with self.assertRaises(notify.Rejected):
+            self.tick(current)
+        self.send.side_effect = None
+        notify.private_write(self.source, {})
+        self.tick({'issues': {}})
+        self.now.return_value += 61
+        self.save_source()
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_called_once()
+
+    def test_newer_execution_blocks_old_reads_but_not_a_new_request(self):
+        current = self.register()
+        self.save_source(revision=7)
+        self.live.update(status='in_progress', revision=8)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.assertEqual(json.loads(self.state.read_text())['revisions']['i1'], 8)
+        self.live.update(status='blocked', revision=7)
+        self.tick({'issues': {}})
+        for _ in range(2):
+            self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_not_called()
+        self.live.update(revision=9)
+        self.save_source(revision=9, request_id='req-19')
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_called_once()
+
+    def test_revision_observed_during_global_backoff_survives_restart(self):
+        current = self.register()
+        state = json.loads(self.state.read_text())
+        notify.private_write(self.state, dict(state, retry_at=self.now.return_value + 60))
+        new = snapshot('in_progress', NEW)
+        new['issues']['i1']['revision'] = 8
+        self.assertTrue(self.tick(new)['backoff'])
+        self.now.return_value += 61
+        current['issues']['i1']['revision'] = 6
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_not_called()
+
+    def test_newer_withdrawal_prevents_stale_source_replay(self):
+        current = self.register()
+        old = {'i1': self.record}
+        withdrawn = {'i1': dict(self.record, revision=8, state='withdrawn', can_act=False)}
+        with patch.object(notify, 'decision_records', side_effect=[old, withdrawn]):
+            self.assertEqual(self.tick(current)['delivered'], 0)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_not_called()
+
+    def test_cross_project_history_requires_live_ownership_on_consumer(self):
+        current = self.register()
+        self.live['blocked_by'] = [dict(id='dep', identifier='TASK-0', via='manual', status='done', closed=True)]
+        self.previous = dict(id='dep', identifier='TASK-0', status='done', status_category='done',
+                             workspace_id='w1', project_id='p2', revision=5, blocking=[
+                                 dict(id='i1', identifier='TASK-1', via='manual', status='blocked', closed=False)])
+        projects = [dict(id=p, workspace_id='w1', workflow_id='flow', archived_at=None) for p in ('p1', 'p2')]
+
+        def source(config, *args):
+            if args == ('project', 'list'):
+                return projects, ''
+            return self.cli(config, *args)
+
+        self.cli_mock.side_effect = source
+        for change in (dict(id='unknown'), dict(workspace_id='w2'), dict(workflow_id='other'), dict(archived_at=OLD)):
+            with self.subTest(change=change), patch.dict(projects[1], change):
+                self.assertEqual(self.tick(current)['delivered'], 0)
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.send.assert_called_once()
+
+    def test_duplicate_pages_keep_the_latest_observation(self):
+        newer = dict(snapshot()['issues']['i1'], id='i1', revision=8)
+        stale = dict(newer, revision=7, status='blocked')
+        self.cli_mock.side_effect = [({'issues': [newer], 'has_more': True}, ''),
+                                     ({'issues': [stale], 'has_more': False}, '')]
+        current = notify.snapshot(self.config, {})
+        self.assertEqual(current['issues']['i1']['revision'], 8)
+        self.assertIn('revision', self.cli_mock.call_args.args[-1].split(','))
+
     def test_approval_requires_named_reviewer_current_run_and_exact_entry(self):
         current = self.register()
         self.config.update(github_user_id=73)
@@ -266,9 +463,14 @@ class Notifications(unittest.TestCase):
         self.record.update(action='github_deployment', source='live_protection_rule', run=run,
                            source_ref='example/sample:77:2:1', candidate=sha, current_candidate=sha, entry=link)
         self.live.update(description='待决定 ' + sha)
+        self.save_source()
+        for extra in ('__' + 'b' * 40 + '__。', 'b' * 8 + '**' + 'b' * 32 + '**'):
+            with patch.dict(self.live, description=sha + ' 当前 ' + extra):
+                self.assertEqual(self.tick(current)['delivered'], 0)
         for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
                        dict(current_user_can_approve=False), dict(reviewer_user_ids=[74]),
-                       dict(user_id=74), dict(repository='example/other'), dict(environment_id=2)):
+                       dict(user_id=74), dict(repository='example/other'), dict(environment_id=2),
+                       dict(workflow_id=' '), dict(workflow_id=None), dict(workflow_id=False)):
             with self.subTest(change=change):
                 self.save_source(run=dict(run, **change))
                 self.tick(current)
@@ -278,6 +480,13 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_called_once()
         self.assertIn('[打开本次审批](' + link + ')', markdown(self.send.call_args.args[1]))
+
+    def test_first_screen_must_not_truncate_a_longer_owner_candidate(self):
+        current = self.register()
+        self.live['description'] = 'v1.23'.rjust(2001)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.live['description'] = 'v1.2'.rjust(2000) + '。'
+        self.assertEqual(self.tick(current)['delivered'], 1)
 
     def test_project_override_cannot_bypass_or_enable_decisions(self):
         current = self.register()

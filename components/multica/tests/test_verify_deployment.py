@@ -84,6 +84,219 @@ class Deployment(unittest.TestCase):
         self.assertEqual(self.preview(), dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
         self.assertEqual(self.queries, ['/user', REF, TAG, LIST, RUN, PENDING] * 2)
 
+    def dispatch(self):
+        tag = 'v1.2.3'
+        self.release.update(tag=tag, release_environment='release-public')
+        self.card['description'] = tag + ' ' + SHA
+        self.run.update(event='workflow_dispatch', head_branch=tag, workflow_id=32,
+                        path='.github/workflows/release.yml', display_title='正式发行晋升 · ' + tag)
+        self.pending['environment'].update(name='release-public')
+        self.responses[REF.replace('v1.0', tag)] = dict(ref='refs/tags/' + tag, object=dict(type='commit', sha=SHA))
+        endpoint = LIST.replace('event=push', 'event=workflow_dispatch')
+        self.responses[endpoint] = dict(total_count=1, workflow_runs=[deepcopy(self.run)])
+        return self.responses[endpoint]
+
+    def test_public_promotion_ignores_same_commit_prepare_and_unrelated_workflows(self):
+        rows = self.dispatch()
+        prepare = dict(self.run, id=46, head_branch='main', display_title='私有候选构建 · v1.2.3')
+        unrelated = dict(self.run, id=45, path='.github/workflows/private.yml')
+        rows['workflow_runs'].extend([prepare, unrelated])
+        rows.update(total_count=3)
+        self.assertEqual(self.preview(), dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
+        self.assertEqual(self.queries.count(LIST), 2)
+        for item in (prepare, unrelated, dict(self.run, event='push'), dict(self.run, head_branch='main'),
+                     dict(self.run, display_title=prepare['display_title']), dict(self.run, head_branch='v1.2.4')):
+            rows.update(total_count=1, workflow_runs=[item])
+            with self.subTest(run=item['id']), self.assertRaises(verify.Unverified):
+                self.preview()
+
+    def test_manual_requires_unique_public_environment_and_stable_workflow(self):
+        rows = self.dispatch()
+        for obj, change in (
+                (rows, dict(total_count=2, workflow_runs=[self.run, dict(self.run, id=48)])),
+                (self.run, dict(workflow_id=33)), (self.run, dict(run_attempt=4)),
+                (self.run, dict(path='.github/workflows/prepare.yml')), (self.run, dict(event='push')),
+                (self.pending, dict(environment=dict(id=17, name='release-internal'))),
+                (self.release, dict(release_environment='release-internal')),
+                (self.pending, dict(current_user_can_approve=False)), (self.responses, {PENDING: []})):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(verify.Unverified):
+                self.preview()
+
+    def check_angle_conflicts_and_offscreen_identifiers(self):
+        tag = self.release['tag']
+        other = 'fe22' * 10
+        for extra in ('v**2.4.91**', other[:8] + '**' + other[8:] + '**'):
+            for angled in ('<' + extra + '>', '&lt;' + extra + '&gt;'):
+                with self.subTest(angled=angled), patch.dict(self.card, description=tag + ' ' + SHA + ' 当前 ' + angled):
+                    with self.assertRaises(verify.Unverified):
+                        self.preview()
+        edge = tag.ljust(1959) + SHA + '.'
+        for outside in (other, 'v2.4.91'):
+            with self.subTest(outside=outside), patch.dict(self.card, description=edge + outside):
+                self.assertEqual(self.preview()['count'], 1)
+
+    def test_native_merged_pr_can_locate_but_cannot_authorize_promotion(self):
+        self.dispatch()
+        self.responses[REF.replace('v1.0', 'v1.2.30')] = dict(ref='refs/tags/v1.2.30', object=dict(type='commit', sha=SHA))
+        link = dict(provider='github', workspace_id='ws', state='merged', repo_owner='sample',
+                    repo_name='demo', number=31, snapshot_available=True, snapshot_stale=False)
+        pr = dict(number=31, merged=True, merge_commit_sha=SHA, base=dict(ref='main', repo=dict(full_name=REPO, id=89)))
+        self.responses['/repos/sample/demo/pulls/31'] = pr
+        original = self.read
+
+        def read(*args):
+            if args[:2] == ('issue', 'pull-requests'):
+                return {'pull_requests': [link]}
+            data = original(*args)
+            if args == ('issue', 'get', 'card'):
+                data['metadata'] = {'kit_external_wait': '{}'}
+            return data
+
+        self.read = read
+        self.assertEqual(self.preview()['count'], 1)
+        self.check_angle_conflicts_and_offscreen_identifiers()
+        competing = dict(self.run, id=48, event='push', path='.github/workflows/publish.yml')
+        with patch.dict(self.responses[LIST], workflow_runs=[competing]), self.assertRaisesRegex(verify.Unverified, '唯一'):
+            self.preview()
+        for obj, change in (
+                (link, dict(snapshot_stale=True)), (link, dict(workspace_id='foreign')),
+                (self.card, dict(description='历史 v1.2.3 ' + SHA + ' 当前 v1.2.4 ' + 'ab' * 20)),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 ' + 'ab' * 20 + '.')),
+                (self.card, dict(description='历史 v1.2.3 当前 v1.2.4 ' + SHA)),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 __v1.2.4__')),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 __' + 'ab' * 20 + '__。')),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 v**8.2.1**。')),
+                (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 abababab**' + 'ab' * 16 + '**')),
+                (self.card, dict(description=SHA.ljust(1994) + 'v1.2.30')),
+                (self.card, dict(description='v1.2.3'.ljust(1960) + SHA + 'f')),
+                (pr, dict(merged=False)), (pr, dict(merge_commit_sha='ab' * 20)),
+                (pr['base']['repo'], dict(id=90)), (self.card, dict(description='v1.2.30 ' + SHA)),
+                (self.responses, {PENDING: []}), (self.profile, dict(github_login=None))):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaises(verify.Unverified):
+                self.preview()
+
+    def test_cross_project_requires_visible_same_workflow_and_confirmed_reverse_relation(self):
+        self.card['blocked_by'] = [self.history]
+        self.done.update(project_id='other')
+        self.view['query']['projectFilters'].append('other')
+        projects = [dict(id=p, workflow_id='engineering', workspace_id='ws', archived_at=None)
+                    for p in ('project', 'other')]
+        original = self.read
+        self.read = lambda *a: deepcopy(projects) if a == ('project', 'list') else original(*a)
+        self.dispatch()
+        self.assertEqual(self.preview()['count'], 1)
+        for obj, change in (
+                (projects[1], dict(id='unknown')), (projects[1], dict(workspace_id='foreign')),
+                (projects[0], dict(workflow_id='another')), (projects[1], dict(workflow_id='  ')), (projects[1], dict(archived_at='2026-10-01')),
+                (self.view['query'], dict(projectFilters=['project'])), (self.done, dict(status='cancelled')),
+                (self.done, dict(blocking=[])), (self.card, dict(blocked_count=1))):
+            with self.subTest(change=change), patch.dict(obj, change), self.assertRaisesRegex(verify.Unverified, '前置'):
+                self.preview()
+
+    def test_higher_revision_during_initial_delivery_fences_all_older_rereads(self):
+        original = self.read
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            for status in ('in_progress', 'done', 'blocked'):
+                versions = iter([7, 8, 7, 7])
+
+                def read(*args):
+                    data = original(*args)
+                    if args == ('issue', 'get', 'card'):
+                        data['revision'] = next(versions)
+                        if data['revision'] == 8:
+                            data.update(status=status, description='候选已撤回')
+                    return data
+
+                self.read = read
+                with self.subTest(event=event, status=status), self.assertRaises(verify.Unverified):
+                    self.preview()
+
+    def test_candidate_conflict_and_punctuation_for_both_events(self):
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            tag = self.release['tag']
+            self.card.update(description=tag + '. 候选 ' + SHA + '.')
+            self.assertEqual(self.preview()['count'], 1)
+            for extra in ('历史 ' + 'b2' * 20, '当前 ' + 'b2' * 20 + '.', '版本 v2.1.0.',
+                          '当前 __' + 'b2' * 20 + '__。', '版本 __v2.1.0__', '版本 v2.1.0-rc.1+demo',
+                          'v**8.2.1**', 'v[8.2.1](https://example.invalid/)', 'v8.2.&#49;',
+                          'b2' * 4 + '**' + 'b2' * 16 + '**', 'b2' * 4 + '`' + 'b2' * 16 + '`'):
+                with self.subTest(event=event, extra=extra), patch.dict(self.card, description=tag + ' ' + SHA + ' ' + extra):
+                    with self.assertRaises(verify.Unverified):
+                        self.preview()
+
+    def test_right_boundary_of_first_screen_cannot_create_release_evidence(self):
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            self.check_angle_conflicts_and_offscreen_identifiers()
+            tag = self.release['tag']
+            edge = SHA.ljust(2000 - len(tag)) + tag
+            for description in (edge + '1', edge + '-rc.1', edge + '.3', edge + '**1**',
+                                SHA.rjust(2000) + 'f', SHA.rjust(2001), SHA.rjust(2041)):
+                with self.subTest(event=event, suffix=description[1995:]), self.assertRaises(verify.Unverified):
+                    self.card['description'] = description
+                    self.preview()
+            for description in (edge + '。', SHA.rjust(2000) + '. ', SHA.ljust(2000) + 'v9.8.7'):
+                self.card['description'] = description
+                self.assertEqual(self.preview()['count'], 1)
+
+    def test_markdown_emphasis_preserves_only_complete_candidates(self):
+        self.dispatch()
+        self.card.update(description='__v1.2.3__，候选 _' + SHA + '_。')
+        self.assertEqual(self.preview()['count'], 1)
+        for candidate in ('prefix_' + SHA, SHA + '_suffix', SHA + 'a', SHA[:20] + '__' + SHA[20:],
+                          SHA[:8] + '**' + SHA[8:] + '**'):
+            with self.subTest(candidate=candidate), self.assertRaises(verify.Unverified):
+                self.card.update(description='v1.2.3 ' + candidate)
+                self.preview()
+
+    def test_push_workflow_need_not_use_the_manual_release_path(self):
+        self.run.update(path='.github/workflows/publish.yml', workflow_id=52)
+        self.responses[LIST]['workflow_runs'] = [deepcopy(self.run)]
+        self.assertEqual(self.preview()['count'], 1)
+        for invalid in (' ', 0, True, None):
+            with self.subTest(invalid=invalid), self.assertRaises(verify.Unverified):
+                self.run.update(workflow_id=invalid)
+                self.responses[LIST]['workflow_runs'] = [deepcopy(self.run)]
+                self.preview()
+
+    def test_public_environment_also_accepts_unique_push_but_not_two_matching_runs(self):
+        rows = self.dispatch()
+        pushed = dict(self.run, event='push', id=48, display_title='发布标签')
+        self.responses[LIST] = dict(total_count=1, workflow_runs=[pushed])
+        with self.assertRaisesRegex(verify.Unverified, '唯一'):
+            self.preview()
+        rows.update(total_count=0, workflow_runs=[])
+        self.run.update(event='push', display_title='发布标签')
+        pushed.update(id=47)
+        self.assertEqual(self.preview()['count'], 1)
+
+    def test_reopened_dependency_and_retracted_summary_remain_invalid_on_rollback(self):
+        original = self.read
+        self.card.update(blocked_by=[self.history])
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            for kind in ('dependency', 'summary'):
+                seen = []
+
+                def read(*args):
+                    row = original(*args)
+                    seen.append(args)
+                    if kind == 'dependency' and args == ('issue', 'get', 'dep') and seen.count(args) == 2:
+                        row.update(status='in_progress', status_category='started', revision=5)
+                    if kind == 'summary' and '--thread' in args and seen.count(args) == 1:
+                        row[0].update(revision=3, content='已撤回')
+                    return row
+
+                self.read = read
+                with self.subTest(event=event, kind=kind), self.assertRaises(verify.Unverified):
+                    self.preview()
+
     def test_scope_and_release_must_match_before_any_external_lookup(self):
         for obj, change in (
                 (self.view, dict(owner_id='other')), (self.view, dict(visibility='workspace')),
