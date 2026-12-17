@@ -325,6 +325,26 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_not_called()
 
+    def test_source_observation_is_independent_of_list_project(self):
+        current = self.register(initial_source=False)
+        current['issues']['i1'].update(revision=7)
+        self.live.update(revision=7)
+        for index, project in enumerate(('previous', None, '')):
+            with self.subTest(project=project):
+                delayed = snapshot('blocked')
+                delayed['issues']['i1'].update(project_id=project, revision=6)
+                request = 'req-' + str(index)
+                self.save_source(request_id=request, revision=7)
+                self.tick(delayed)
+                notify.private_write(self.source, {})
+                self.tick(current)
+                self.save_source(request_id=request, revision=7)
+                self.tick(current)
+                self.send.assert_not_called()
+        self.save_source(request_id='valid', revision=7)
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+
     def test_same_version_withdrawal_and_queue_gap_do_not_revive_action(self):
         stale = self.register()
         self.save_source(state='withdrawn', can_act=False)
@@ -444,11 +464,13 @@ class Notifications(unittest.TestCase):
                            source_ref='example/sample:77:2:1', candidate=sha, current_candidate=sha, entry=link)
         self.live.update(description='待决定 ' + sha)
         self.save_source()
-        with patch.dict(self.live, description=sha + ' 当前 __' + 'b' * 40 + '__。'):
-            self.assertEqual(self.tick(current)['delivered'], 0)
+        for extra in ('__' + 'b' * 40 + '__。', 'b' * 8 + '**' + 'b' * 32 + '**'):
+            with patch.dict(self.live, description=sha + ' 当前 ' + extra):
+                self.assertEqual(self.tick(current)['delivered'], 0)
         for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
                        dict(current_user_can_approve=False), dict(reviewer_user_ids=[74]),
-                       dict(user_id=74), dict(repository='example/other'), dict(environment_id=2)):
+                       dict(user_id=74), dict(repository='example/other'), dict(environment_id=2),
+                       dict(workflow_id=' ')):
             with self.subTest(change=change):
                 self.save_source(run=dict(run, **change))
                 self.tick(current)

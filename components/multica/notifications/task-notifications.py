@@ -4,7 +4,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
-from html import escape
+from html import escape, unescape
 import json
 import os
 from pathlib import Path
@@ -292,6 +292,7 @@ def action_entry(config, key, record):
         return None
     # 旧标签推送回执不带事件。手动晋升必须带齐本次工作流和公开环境。
     if (run.get('event', 'push') not in ('push', 'workflow_dispatch')
+            or (run.get('workflow_id') is not None and not positive(run['workflow_id']))
             or run.get('environment') == 'release-internal'):
         return None
     if run.get('event') == 'workflow_dispatch':
@@ -314,7 +315,7 @@ def eligible(config, key, issue, record, now):
               'author_id', 'comment_id', 'entry')
     if not all(isinstance(record.get(k), str) and record[k].strip() for k in fields):
         return None
-    if (not same_source_scope(config, key, issue, record)
+    if (not same_source_scope(config, key, record) or issue.get('project_id') != record['project_id']
             or record.get('state') != 'pending' or record.get('can_act') is not True
             or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', record['candidate'])
             or PRIVATE_TEXT.search(record['candidate']) or record.get('current_candidate') != record['candidate']
@@ -410,22 +411,34 @@ def dependencies_satisfied(card, lookup, projects=None):
     return True
 
 
-def same_source_scope(config, key, issue, record):
+def same_source_scope(config, key, record):
     return (isinstance(record, dict) and record.get('workspace_id') == config['workspace_id']
-            and record.get('issue_id') == key and record.get('project_id') == issue.get('project_id')
+            and record.get('issue_id') == key
+            and isinstance(record.get('project_id'), str) and record['project_id'].strip()
             and record.get('decider_id') == config.get('decision_owner_id')
             and record.get('chat_id') == config['telegram_chat_id'])
 
 
-def release_refs(card):
-    """同一首屏出现不同候选时，不能推断哪一个是当前版本。"""
-    first = (card.get('description') or '')[:2000]
+def release_tokens(text):
     # Markdown 的下划线强调符是分隔符。保留标识符内部的下划线，避免拼出候选。
-    first = re.sub(r'(?<!\w)_+|_+(?!\w)', ' ', first, flags=re.ASCII)
-    commits = re.findall(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)', first, re.ASCII)
+    text = re.sub(r'(?<!\w)_+|_+(?!\w)', ' ', text, flags=re.ASCII)
+    commits = re.findall(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)', text, re.ASCII)
     tags = re.findall(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)',
-                      first, re.ASCII)
+                      text, re.ASCII)
     return set(commits), set(tags)
+
+
+def release_refs(card):
+    """只用原文中的完整标识定位。去掉行内格式后发现其他候选，只能否决。"""
+    first = (card.get('description') or '')[:2000]
+    commits, tags = release_tokens(first)
+    # 局部强调、代码、链接文字或字符实体可能将另一个标识分隔成多个片段。
+    plain = re.sub(r'<!--.*?-->|</?[A-Za-z][^<>]*>|\]\([^()\n]*\)', '', unescape(first), flags=re.S)
+    plain = re.sub(r'[*_`~\\\[\]\u200b-\u200f\ufeff]', '', plain)
+    other_commits, other_tags = release_tokens(plain)
+    if other_commits - commits or other_tags - tags:
+        return set(), set()
+    return commits, tags
 
 
 def matches_candidate(card, record):
@@ -438,7 +451,7 @@ def matches_candidate(card, record):
     return re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])', (card.get('description') or '')[:2000], re.ASCII)
 
 
-def current_decision(config, key, record, seen, issues):
+def current_decision(config, key, record, seen):
     dependencies = {}
 
     def dependency(identifier):
@@ -472,7 +485,7 @@ def current_decision(config, key, record, seen, issues):
             or not live.get('last_activity_at')):
         return None
     # 读卡期间可能换候选、撤回、被处理或过期。来源更新时留到下轮重核。
-    if (seen.sources(config, issues).get(key) != record or seen.issues[key] > record['revision']
+    if (seen.sources(config).get(key) != record or seen.issues[key] > record['revision']
             or any(seen.issues.get(k, 0) > rev for k, rev in dependencies.items())):
         return None
     if not eligible(config, key, live, record, time.time()):
@@ -682,11 +695,9 @@ class Observations:
             self.changed = True
             self.remember(self.withdrawn, previous['token'], previous['revision'])
 
-    def source(self, config, key, issue, record):
-        if record is None:
+    def source(self, config, key, record):
+        if not same_source_scope(config, key, record):
             self.retire(key)
-            return
-        if not isinstance(record, dict) or not same_source_scope(config, key, issue or record, record):
             return
         # 前置、摘要和原卡分别修订。即使来源中的主卡滞后，也要保留其他对象的新事实。
         dependencies = record.get('dependency_revisions')
@@ -718,13 +729,13 @@ class Observations:
                 self.active[key] = request
                 self.changed = True
 
-    def sources(self, config, issues):
+    def sources(self, config):
         # 来源读失败时让异常上抛，只有成功读取的完整集合才能表明请求已移除。
         records = decision_records(config)
         for key in self.active.keys() - records.keys():
             self.retire(key)
         for key, record in records.items():
-            self.source(config, key, issues.get(key), record)
+            self.source(config, key, record)
         return records
 
 
@@ -748,7 +759,7 @@ def process(config, state_path, state, seen, collect, deliver):
     seen.page(previous.get('issues', {}))
     current = collect(config, previous, seen.page) if collect is snapshot else collect(config, previous)
     seen.page(current['issues'])
-    records = seen.sources(config, current['issues'])
+    records = seen.sources(config)
     if 'snapshot' not in state:
         state.update(snapshot=current, initialized_at=datetime.now(timezone.utc).isoformat())
         seen.changed = True
@@ -784,7 +795,7 @@ def process(config, state_path, state, seen, collect, deliver):
             time.sleep(1.1)
         if names is None:
             names = project_names(config, current['issues'], [(key, 'decision', None)])
-        result = current_decision(config, key, record, seen, current['issues'])
+        result = current_decision(config, key, record, seen)
         if not result:
             continue
         live, data = result

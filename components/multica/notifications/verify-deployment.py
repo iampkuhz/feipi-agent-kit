@@ -181,6 +181,7 @@ def waiting_run(get, target):
     require(all(run[k] == item[k] for k in ('id', 'run_attempt', 'head_sha', 'head_branch', 'event',
                                              'status', 'conclusion'))
             and all(run.get(k) == item.get(k) for k in ('path', 'workflow_id'))
+            and all('workflow_id' not in row or number(row['workflow_id']) for row in (item, run))
             and number(run['id']) and number(run['run_attempt'])
             and all(number(r[k]['id']) and r[k]['id'] == run['repository']['id'] and r[k]['full_name'] == repo
                     for r in (item, run) for k in ('repository', 'head_repository')),
