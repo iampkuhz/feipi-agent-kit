@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """仅向已核对的本人提醒可执行的待决请求。普通验收摘要保留显式预览。"""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
@@ -436,15 +437,21 @@ def same_source_scope(config, key, record):
             and record.get('chat_id') == config['telegram_chat_id'])
 
 
+class CommitRef(NamedTuple):
+    value: str
+    start: int
+    end: int
+
+
 def release_tokens(first, following):
     # 用等长空格替换下划线强调符，保留内部下划线及首屏边界。
     text = re.sub(r'(?<!\w)_+|_+(?!\w)', lambda m: ' ' * len(m[0]), first + following, flags=re.ASCII)
 
     def tokens(pattern):
-        return {m[0] for m in re.finditer(pattern, text, re.ASCII) if m.start() < len(first)}
+        return (m for m in re.finditer(pattern, text, re.ASCII) if m.start() < len(first))
 
-    commits = tokens(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)')
-    tags = tokens(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)')
+    commits = tuple(CommitRef(m[0], *m.span()) for m in tokens(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)'))
+    tags = {m[0] for m in tokens(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)')}
     return commits, tags
 
 
@@ -458,8 +465,10 @@ def inline_text(text):
 def checked_refs(first, following=''):
     commits, tags = release_tokens(first, following)
     other_commits, other_tags = release_tokens(inline_text(first), inline_text(following))
-    if other_commits - commits or other_tags - tags:
-        return set(), set()
+    # 去格式后多出一次相同的 SHA 也是冲突。不能先按值去重。
+    if (Counter(c.value for c in other_commits) - Counter(c.value for c in commits)
+            or other_tags - tags):
+        return (), set()
     return commits, tags
 
 
@@ -472,7 +481,7 @@ def release_refs(card):
     # 也不能用首屏外的字符补齐一个 SHA。
     following = text[FIRST_SCREEN:FIRST_SCREEN + 256]
     if following and checked_refs(first, following) != refs:
-        return set(), set()
+        return (), set()
     return refs
 
 
@@ -507,13 +516,16 @@ INLINE_LINK = re.compile(
 
 def visible_release_refs(card):
     """只用可见明文作正证。仍用原文否决冲突、拼接和截断的标识。"""
-    raw = release_refs(card)
+    commits, tags = release_refs(card)
+    values = tuple(c.value for c in commits)
+    if not values or len(set(values)) != len(values):
+        return (), set()
     parser = PlainText()
     # 不调用 close 将首屏截断的半个标签重新解释为文本。
     try:
         parser.feed((card.get('description') or '')[:FIRST_SCREEN])
     except (AssertionError, ValueError):
-        return set(), set()
+        return (), set()
     text = ' '.join(parser.parts)
     # 完整链接按原位去掉，保留同一行和后面的明文。引用定义和不完整链接
     # 的续行可能仍在标题内，保守跳过到段末。
@@ -524,8 +536,10 @@ def visible_release_refs(card):
             if re.search(r'\]\s*[:(]|^\s*>|<', line):
                 break
             lines.append(re.sub(r'\S*(?:://|/|[?&]\w+=)\S+', ' ', line))
-    visible = release_tokens('\n'.join(lines), '')
-    return raw if visible == raw else (set(), set())
+    visible, visible_tags = release_tokens('\n'.join(lines), '')
+    if tuple(c.value for c in visible) != values or visible_tags != tags:
+        return (), set()
+    return commits, tags
 
 
 class PublicCandidate(NamedTuple):
@@ -549,48 +563,75 @@ ITEM_REFERENCE = re.compile(
     r'former|latter', re.I)
 ITEM_PREFIX = re.compile(
     r'\x00([^\x00]+)\x00(?:对应的?|已合入|已合并|的?(?:合入|合并)?提交|合入|合并|SHA)?[：:（(]?$')
+HISTORY_PREFIX = re.compile(r'历史(?:提交|记录|版本)?[：:]?$')
+CANDIDATE_PREFIX = re.compile(
+    r'(?<!\w)(?:(?:本次|当前)?候选(?:提交|SHA)?|(?:current)?candidate(?:SHA)?)'
+    r'[：:=]?(?:\x00[^\x00]+\x00)?$', re.I)
 
 
-def historical_items(text, sha, count):
-    """只认一种一致的记录结构。返回关联项标识，显式历史清单没有标识。"""
-    # 只用原文中已经可见的完整提交分隔记录，不使用换行划分记录。
-    parts = sha.split(text)
-    if len(parts) != count + 1:
+def commit_context(card, commits):
+    """按原始位置切分，再单独处理各段的格式。链接地址和标题都不参与关联。"""
+    text = card['description'][:FIRST_SCREEN]
+    if '\x00' in text or '\x01' in text:
+        return ()
+    parts = []
+    start = 0
+    for ref in commits:
+        parts.append(text[start:ref.start])
+        start = ref.end
+    parts.append(text[start:])
+
+    def plain(part):
+        marked = INLINE_LINK.sub(lambda m: '' if m[0].startswith('!') else '\x00' + m[1] + '\x00', part)
+        return re.sub(r'[*_~\x60\\\s\u200b-\u200f\ufeff]', '', marked)
+
+    return tuple(map(plain, parts))
+
+
+def single_candidate(card, commits, *, public_tag=None):
+    """只接受一次出现的当前提交。单个历史项也不能充当发行回执。"""
+    if len(commits) != 1:
         return None
-    if re.search(r'(?:^|[。！？!?；;：:]|v[0-9]+\.[0-9]+\.[0-9]+)历史(?:提交|记录|版本)?[：:]?$', parts[0]):
-        if all(not part.strip('，,、；;') for part in parts[1:-1]):
-            return set()
+    parts = commit_context(card, commits)
+    if not parts or HISTORY_PREFIX.search(parts[0]):
         return None
-
-    labels = set()
-    for prefix in parts[:-1]:
-        item = ITEM_PREFIX.search(prefix)
-        if not item:
+    prefix, suffix = parts
+    # 无结构化定位时，只允许直接的版本与提交组合或显式候选字段。
+    # 关联项或历史记录不能因为其余项目被删掉就升级为候选。
+    # 版本可以紧邻候选字段。字段名须完整，不能只匹配较长说明的末尾。
+    field = prefix.replace(public_tag, ' ') if public_tag else prefix
+    if not CANDIDATE_PREFIX.search(field):
+        if ITEM_PREFIX.search(prefix):
             return None
-        labels.add(item[1].casefold())
-    return labels if len(labels) == count else None
+        if public_tag and not (prefix.endswith(public_tag) or (not prefix and suffix.startswith(public_tag))):
+            return None
+    return commits[0].value
 
 
 def history_only(card, commits):
-    """正文只能限定查找范围和否决冲突。标签提交始终来自受管仓库。"""
-    text = card['description'][:FIRST_SCREEN]
-    if '\x00' in text:
+    """多项须全部来自同一类清单，每个原始位置有独立归属。"""
+    parts = commit_context(card, commits)
+    if not parts or len(commits) < 2:
         return False
-    # 链接仅作为记录边界。地址、标题、图片均不提供候选或身份。
-    text = INLINE_LINK.sub(lambda m: '' if m[0].startswith('!') else '\x00' + m[1] + '\x00', text)
-    text = re.sub(r'[*_~\x60\\\s\u200b-\u200f\ufeff]', '', text)
-    sha = re.compile('|'.join(sorted(commits)))
-    if set(sha.findall(text)) != commits:
-        return False
-    labels = historical_items(text, sha, len(commits))
-    if labels is None:
-        return False
+    labels = set()
+    declaration = HISTORY_PREFIX.search(parts[0])
+    if declaration:
+        if not re.search(r'(?:^|[。！？!?；;：:]|v[0-9]+\.[0-9]+\.[0-9]+)$', parts[0][:declaration.start()]):
+            return False
+        if any(part.strip('，,、；;') for part in parts[1:-1]):
+            return False
+    else:
+        for prefix in parts[:-1]:
+            item = ITEM_PREFIX.search(prefix)
+            if not item or item[1].casefold() in labels:
+                return False
+            labels.add(item[1].casefold())
 
-    # 再核对整个首屏，包括不含 SHA 的说明。角色和指代只能否决，不能产生正证。
-    for statement in re.split(r'[。！？!?；;]', text):
+    # 用原始位置标出每个 SHA，保留首屏中没有 SHA 的指代声明。措辞只能否决。
+    for statement in re.split(r'[。！？!?；;]', '\x01'.join(parts)):
         if not RELEASE_ROLE.search(statement):
             continue
-        if (sha.search(statement) or ITEM_REFERENCE.search(statement)
+        if ('\x01' in statement or ITEM_REFERENCE.search(statement)
                 or any(label in statement.casefold() for label in labels)):
             return False
     return True
@@ -602,12 +643,13 @@ def public_candidate(card):
     if not commits or len(tags) != 1:
         return None
     tag, = tags
-    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or any(s != s.lower() for s in commits):
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or any(c.value != c.value.lower() for c in commits):
         return None
-    if len(commits) == 1:
-        return PublicCandidate(tag, next(iter(commits)), frozenset())
+    expected = single_candidate(card, commits, public_tag=tag)
+    if expected:
+        return PublicCandidate(tag, expected, frozenset())
     if history_only(card, commits):
-        return PublicCandidate(tag, None, frozenset(commits))
+        return PublicCandidate(tag, None, frozenset(c.value for c in commits))
 
 
 def matches_candidate(card, record):
@@ -621,7 +663,7 @@ def matches_candidate(card, record):
     if record['action'] == 'github_deployment':
         commits, tags = visible_release_refs(card)
         tag = record['run'].get('tag')
-        return (commits == {record['candidate']} and len(tags) <= 1
+        return (single_candidate(card, commits) == record['candidate'] and len(tags) <= 1
                 and (not tag or not tags or tags == {tag}))
     candidate = re.escape(record['candidate'])
     text = (card.get('description') or '')[:FIRST_SCREEN + 1]

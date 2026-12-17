@@ -464,7 +464,7 @@ class Notifications(unittest.TestCase):
                            source_ref='example/sample:77:2:1', candidate=sha, current_candidate=sha, entry=link)
         self.live.update(description='待决定 ' + sha)
         self.save_source()
-        for extra in ('__' + 'b' * 40 + '__。', 'b' * 8 + '**' + 'b' * 32 + '**'):
+        for extra in ('__' + 'b' * 40 + '__。', 'b' * 8 + '**' + 'b' * 32 + '**', sha, '`' + sha + '`'):
             with patch.dict(self.live, description=sha + ' 当前 ' + extra):
                 self.assertEqual(self.tick(current)['delivered'], 0)
         for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
@@ -480,6 +480,15 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_called_once()
         self.assertIn('[打开本次审批](' + link + ')', markdown(self.send.call_args.args[1]))
+
+    def test_release_occurrences_keep_original_offsets_before_uniqueness_check(self):
+        sha = 'ab' * 20
+        text = f'v1.2.3\n历史提交 __{sha}__、`{sha}`'
+        occurrences, tags = notify.release_refs(dict(description=text))
+        self.assertEqual(tags, {'v1.2.3'})
+        self.assertEqual([c.start for c in occurrences], [text.index(sha), text.rindex(sha)])
+        self.assertEqual([text[c.start:c.end] for c in occurrences], [sha, sha])
+        self.assertIsNone(notify.public_candidate(dict(description=text)))
 
     def test_first_screen_must_not_truncate_a_longer_owner_candidate(self):
         current = self.register()

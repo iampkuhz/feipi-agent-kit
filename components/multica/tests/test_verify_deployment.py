@@ -270,6 +270,88 @@ class Deployment(unittest.TestCase):
         self.card.update(description=body.replace(history[1], SHA))
         self.assert_gap(self.probe())
 
+    def test_history_occurrences_never_collapse_to_a_single_candidate(self):
+        self.without_pr()
+        self.card.update(description_revision=4)
+        # 同一修订的旧回执也要由消费端按现有正文否决，不能只测预览。
+        old_single = self.probe()[1]
+        self.card.update(description=release_body())
+        old_history = self.probe()[1]
+        b, c = 'b' * 40, 'c' * 40
+        for first in (SHA, b, c):
+            for second in (SHA, b, c):
+                with self.subTest(first=first[:4], second=second[:4]):
+                    # 按位置替换，防止交换两个历史项时发生级联替换。
+                    lines = release_body().splitlines()
+                    row = lines[11]
+                    lines[11] = row[:118] + first + row[158:265] + second + row[305:]
+                    self.card.update(description='\n'.join(lines))
+                    self.queries.clear()
+                    tick, send, _ = self.channel()
+                    tick({})
+                    result, records = self.probe()
+                    if first != second and SHA not in (first, second):
+                        self.assertEqual(result.get('candidate'), SHA)
+                        self.assertEqual([tick(records), tick(records)], [1, 0])
+                        send.assert_called_once()
+                    else:
+                        self.assert_gap((result, records))
+                        if first == second:
+                            self.assertEqual(result['checks']['stage'], 'locator')
+                            self.assertEqual(self.queries, [])
+                        self.assertEqual(tick(records), 0)
+                        send.assert_not_called()
+                        # 分开建立消费基线，避免故障标记或另一份回执掩盖错误放行。
+                        for old in (old_single, old_history):
+                            replay, delivered, _ = self.channel()
+                            self.assertEqual([replay({}), replay(old)], [0, 0])
+                            delivered.assert_not_called()
+
+    def test_declared_history_or_duplicate_is_never_a_single_candidate(self):
+        self.without_pr()
+        valid = self.probe()[1]
+        for body in (f'历史提交 {SHA}、{SHA}', f'历史提交 {SHA}', f'[甲](/a)对应 `{SHA}`',
+                     f'上一版本 {SHA}', f'历史提交为 {SHA}', f'甲对应 {SHA}',
+                     f'历史候选提交 {SHA}', f'上一版候选 {SHA}', f'previous candidate {SHA}',
+                     f'候选 {SHA}\n历史提交 {SHA}', f'历史提交 {SHA}\n候选 {SHA}',
+                     f'{SHA} {SHA}', f'**{SHA}**\n\n_{SHA}_', f'{SHA}\n{SHA}\n{SHA}',
+                     f'{SHA}\n<!-- {SHA} -->', f'{SHA} [来源](/a "{SHA}")',
+                     f'{SHA} {SHA[:20]}**{SHA[20:]}**'):
+            with self.subTest(body=body):
+                self.card['description'] = 'v1.2.3\n' + body
+                tick, send, _ = self.channel()
+                tick({})
+                self.queries.clear()
+                gap = self.assert_gap(self.probe())
+                self.assertEqual(gap['checks']['stage'], 'locator')
+                self.assertEqual(self.queries, [])
+                self.assertEqual(tick(valid), 0)
+                send.assert_not_called()
+
+    def test_repeated_candidate_in_structured_release_is_not_unique(self):
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            tag = self.release['tag']
+            with self.subTest(event=event):
+                self.card.update(description=f'{tag} {SHA}\n历史提交 {SHA}')
+                with self.assertRaises(verify.Unverified):
+                    self.preview()
+                self.card.update(description=(tag + ' ' + SHA).ljust(2000) + SHA)
+                self.assertEqual(self.preview()['count'], 1)
+
+    def test_only_a_complete_current_candidate_uses_the_single_commit_path(self):
+        self.without_pr()
+        for text in (f'v1.2.3 {SHA}', f'{SHA}\nv1.2.3', f'v1.2.3\n候选提交：`{SHA}`',
+                     f'v1.2.3 本次候选 {SHA}', f'v1.2.3\nCurrent candidate: {SHA}',
+                     f'v1.2.3\nCandidate SHA = {SHA}', f'v1.2.3\n候选 [核对](/entry) `{SHA}`'):
+            with self.subTest(text=text), patch.dict(self.card, description=text):
+                tick, send, _ = self.channel()
+                result, records = self.probe()
+                self.assertEqual(result.get('candidate'), SHA)
+                self.assertEqual([tick({}), tick(records), tick(records)], [0, 1, 0])
+                send.assert_called_once()
+
     def test_inline_links_preserve_adjacent_text_and_following_lines(self):
         self.without_pr()
         b, c = 'b' * 40, 'c' * 40
