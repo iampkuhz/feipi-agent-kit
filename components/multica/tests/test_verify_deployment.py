@@ -230,7 +230,11 @@ class Deployment(unittest.TestCase):
         tick, send, _ = self.channel()
         tick({})
         history = ['b' * 40, 'c' * 40]
-        self.card.update(description_revision=4, description='v1.2.3 ' + ' '.join(history))
+        # r4 的首屏在第 3 行说明发行，第 12 行是两个关联项，提交在链接之外。
+        links = (f'[甲](https://example.invalid/a)对应 `{history[0]}`，'
+                 f'下一条是[乙](https://example.invalid/b)对应的 `{history[1]}`。')
+        body = '## 目标\n\n组织发布 v1.2.3。\n\n## 依据\n\n已完成。\n\n## 记录\n\n关联项\n' + links
+        self.card.update(description_revision=4, description=body)
         result, records = self.probe()
         self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
         self.assertEqual(records['card']['run']['tag_commit'], SHA)
@@ -245,8 +249,53 @@ class Deployment(unittest.TestCase):
         self.assertIn(SHA, text)
         self.assertNotIn(history[0], text)
         # 多个提交中有一个恰好是标签目标，不能从混合候选里择一。
-        self.card.update(description='v1.2.3 ' + SHA + ' ' + history[0])
+        self.card.update(description=body.replace(history[1], SHA))
         self.assert_gap(self.probe())
+
+    def test_inline_links_preserve_adjacent_text_and_following_lines(self):
+        self.without_pr()
+        b, c = 'b' * 40, 'c' * 40
+        for body in (
+                f'组织发布 v1.2.3。\n\n[甲](https://example.invalid/a)对应 `{b}`，'
+                f'下一条是[乙](https://example.invalid/b)对应的 `{c}`。',
+                f'组织发布 v1.2.3。\n\n甲对应 `{b}`，下一条是乙对应的 `{c}`。',
+                f'组织发布 v1.2.3。\n[甲](mention://issue/a) 已合入 `{b}`，[乙](mention://issue/b) 已合入 `{c}`。',
+                f'组织发布 v1.2.3。\n[甲](/a)`{b}`，[乙](/b)`{c}`。',
+                f'组织发布 v1.2.3。\n[甲](/a "说明")（`{b}`）和[乙](/b)（`{c}`）。',
+                f'[详情](https://example.invalid/a_(b) "说明 (一)") v1.2.3\n候选 `{SHA}`',
+                f'v1.2.3 [详情](/a)\n候选 [核对](/b) `{SHA}` [说明](/c)'):
+            with self.subTest(body=body), patch.dict(self.card, description=body, description_revision=4):
+                tick, send, _ = self.channel()
+                tick({})
+                result, records = self.probe()
+                self.assertEqual(result, dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
+                self.assertEqual([tick(records), tick(records)], [1, 0])
+                send.assert_called_once()
+
+    def test_history_never_overrides_a_candidate_on_either_side(self):
+        self.without_pr()
+        self.card.update(description_revision=4)
+        b, c = 'b' * 40, 'c' * 40
+        history = f'历史提交 {b}、{c}'
+        self.card.update(description='组织发布 v1.2.3。\n\n' + history)
+        records = self.probe()[1]
+        self.assertEqual(records['card']['run']['tag_commit'], SHA)
+        for body in (
+                f'v1.2.3 本次唯一候选 {b}', f'v1.2.3 本次唯一候选 {b}\n\n上一版本 {c}',
+                f'v1.2.3\n\n上一版本 {c}\n\n本次唯一候选 `{b}`',
+                f'v1.2.3\n本次唯一候选 {b}\n{history}', f'v1.2.3\n{history}\n**当前** {c}',
+                f'v1.2.3\n历史 {c}，本次候选 {b}', f'v1.2.3 {b} {c}', f'v1.2.3\n{b}\n{c}',
+                f'v1.2.3\n[本次候选](/a)对应 {b}，[旧版](/b)对应 {c}',
+                f'v1.2.3\n本次**唯一候选** [甲](/a) {b}，[乙](/b) {c}',
+                f'v1.2.3\n[甲](/a "历史提交") {b} {c}',
+                f'v1.2.3\n[甲](/a)对应 {b}，[乙](/b)对应 {c}，其中后者为当前候选',
+                f'v1.2.3\n[甲](/a)对应 {b}，[乙](/b)对应 {c}，{b}'):
+            with self.subTest(body=body), patch.dict(self.card, description=body):
+                tick, send, _ = self.channel()
+                tick({})
+                self.assert_gap(self.probe())
+                self.assertEqual(tick(records), 0)
+                send.assert_not_called()
 
     def test_history_rechecks_annotated_tag_and_detects_tag_move(self):
         self.without_pr()
@@ -274,6 +323,10 @@ class Deployment(unittest.TestCase):
         text = ' v1.2.3 ' + SHA + ' '
         for body in (f'<span title="{text}">占位</span>', f"<span\ntitle='>{text}'>占位</span>",
                      f'[ref]: /url "{text}"', f'[ref]: /url\n  "{text}"', f'[链接](/url "{text}")',
+                     f'[链接](/a "(附注) {text}")', f'[链接](/a\n  "说明\n{text}")',
+                     f'[甲](/a) [乙](/b \'{text}\')', f'[甲](/a)\n[乙]: /b\n  "{text}"',
+                     f'[甲](/a) v1.2.3 [乙](/b "{SHA}")', f'[{text}](/a)',
+                     f'[甲](https://example.invalid/v1.2.3/{SHA})后文',
                      f'[ref]: https://example.invalid\n  (说明\n{text})', f'<!--{text}-->',
                      f'<span hidden>{text}</span>', f'<script>{text}</script>'):
             with self.subTest(body=body), patch.dict(self.card, description=body):

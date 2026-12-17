@@ -312,13 +312,13 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     checked = datetime.now(timezone.utc)
     if target.get('locator') == 'project_workflow':
         candidate = client.public_candidate(card)
-        require(candidate, '无关联 PR，首屏缺少可核实的正式版本或提交上下文')
-        target['tag'], commits = candidate
+        require(candidate, '无关联 PR，首屏正式版本缺失或无法区分发行候选和历史提交')
+        target['tag'] = candidate.tag
         checks['stage'] = 'identity'
         require(checks['profile_link'], '两端本人身份未核实')
         checks['stage'] = 'github'
         sha = tag_commit(get, '/repos/' + target['repository'], target['tag'])
-        require(client.matches_tag_commit(commits, sha), '首屏候选与正式标签冲突')
+        require(candidate.matches_tag_commit(sha), '首屏候选与正式标签冲突')
         target['target_sha'] = sha
     else:
         commits, tags = client.visible_release_refs(card)

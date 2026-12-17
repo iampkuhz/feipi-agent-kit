@@ -13,6 +13,7 @@ import re
 import stat
 import subprocess
 import time
+from typing import FrozenSet, NamedTuple, Optional
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urlsplit
@@ -497,6 +498,13 @@ class PlainText(HTMLParser):
             self.parts.append(data)
 
 
+# 只识别完整的单行链接。目的地址允许一层配对括号，标题可含右括号；
+# 不支持的格式交给下方的段落保护，不能从半个标题继续取证。
+INLINE_LINK = re.compile(
+    r'''!?\[([^\[\]\\\n]*)\]\([ \t]*(?:[^\s()\\<>]|\\.|\([^\s()\\]*\))+'''
+    r'''(?:[ \t]+(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\([^()\\\n]*\)))?[ \t]*\)''')
+
+
 def visible_release_refs(card):
     """只用可见明文作正证。仍用原文否决冲突、拼接和截断的标识。"""
     raw = release_refs(card)
@@ -507,10 +515,12 @@ def visible_release_refs(card):
     except (AssertionError, ValueError):
         return set(), set()
     text = ' '.join(parser.parts)
-    # 链接、引用定义的续行可能含跨行标题，只取此前的普通行。
+    # 完整链接按原位去掉，保留同一行和后面的明文。引用定义和不完整链接
+    # 的续行可能仍在标题内，保守跳过到段末。
     lines = []
     for paragraph in re.split(r'\n[ \t]*\n', text):
         for line in paragraph.splitlines():
+            line = INLINE_LINK.sub(' ', line)
             if re.search(r'\]\s*[:(]|^\s*>|<', line):
                 break
             lines.append(re.sub(r'\S*(?:://|/|[?&]\w+=)\S+', ' ', line))
@@ -518,30 +528,70 @@ def visible_release_refs(card):
     return raw if visible == raw else (set(), set())
 
 
+class PublicCandidate(NamedTuple):
+    tag: str
+    expected: Optional[str]
+    history: FrozenSet[str]
+
+    def matches_tag_commit(self, sha):
+        if self.expected is not None:
+            return sha == self.expected
+        return bool(self.history) and sha not in self.history
+
+
+def history_line(line):
+    # 标签文本保留用于否决候选声明。链接地址、标题、图片不提供历史关系。
+    context = INLINE_LINK.sub(lambda m: '' if m[0].startswith('!') else '[' + m[1] + ']', line)
+    context = re.sub(r'[*_~\x60\\\s\u200b-\u200f\ufeff]', '', context)
+    if re.search(r'候选|本次|当前|目标|最终|待发|新版|candidate|current|target|\bhead\b', context, re.I):
+        return False
+    parts = re.split(r'[a-f0-9]{40}', context)
+    if len(parts) < 2 or parts[-1].strip('。，,、；;.)）'):
+        return False
+    if re.fullmatch(r'历史(?:提交|记录|版本)?[：:]?', parts[0]):
+        return all(not part.strip('，,、；;') for part in parts[1:-1])
+    # 关联项在同一行逐个对应提交。只接受每项都有标识的列表，裸 SHA 不补作历史。
+    return len(parts) >= 3 and all(
+        re.search(r'(?:[^，,、；;：:]+(?:对应的?|已合入|已合并|合入提交|合并提交)|'
+                  r'\[[^\[\]]+\](?:的?(?:提交|合入|合并|SHA))?)[：:（(]?$', part)
+        for part in parts[:-1])
+
+
+def history_only(card, commits):
+    """每次出现都须在历史清单或逐项对应的关联记录中，不能按去重后的数量推断。"""
+    seen = set()
+    for line in card['description'][:FIRST_SCREEN].splitlines():
+        found, tags = release_tokens(line, '')
+        if not found:
+            continue
+        if tags or not found <= commits or not history_line(line):
+            return False
+        seen.update(found)
+    return seen == commits
+
+
 def public_candidate(card):
-    """原卡只定位正式版本。提交由当前仓库的同名标签解析。"""
+    """原卡确定版本和候选约束，实际发行提交从项目仓库同名标签解析。"""
     commits, tags = visible_release_refs(card)
     if not commits or len(tags) != 1:
         return None
     tag, = tags
-    if re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) and all(s == s.lower() for s in commits):
-        return tag, commits
-
-
-def matches_tag_commit(commits, sha):
-    # 保留唯一候选的精确校验。多条历史提交不能择一当作发行，也不能冒充标签回执。
-    return commits == {sha} or (len(commits) > 1 and sha not in commits)
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or any(s != s.lower() for s in commits):
+        return None
+    if len(commits) == 1:
+        return PublicCandidate(tag, next(iter(commits)), frozenset())
+    if history_only(card, commits):
+        return PublicCandidate(tag, None, frozenset(commits))
 
 
 def matches_candidate(card, record):
     if record.get('presentation') == 'project_workflow':
         candidate = public_candidate(card)
-        if not candidate or candidate[0] != record['run']['tag']:
+        if not candidate or candidate.tag != record['run']['tag']:
             return False
-        commits = candidate[1]
         sha = record['candidate']
-        tag_sha = record['run'].get('tag_commit', sha if len(commits) == 1 else None)
-        return tag_sha == sha and matches_tag_commit(commits, sha)
+        tag_sha = record['run'].get('tag_commit', candidate.expected)
+        return tag_sha == sha and candidate.matches_tag_commit(sha)
     if record['action'] == 'github_deployment':
         commits, tags = visible_release_refs(card)
         tag = record['run'].get('tag')
