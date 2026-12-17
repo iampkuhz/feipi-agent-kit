@@ -289,7 +289,7 @@ def confirm_card(snapshot, expires=None):
             and run['workspace_id'] == original['workspace_id'], '核实期间运行或触发来源已变化')
     card = client('issue', 'get', original['id'])
     fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
-              'revision', 'blocked_count', 'title', 'description_revision', 'description')
+              'revision', 'blocked_count', 'title', 'description_revision', 'description', 'properties', 'metadata')
     require(all(card.get(k) == original.get(k) for k in fields), '核实期间原卡已变化，停止恢复')
     check_expiry(expires)
 

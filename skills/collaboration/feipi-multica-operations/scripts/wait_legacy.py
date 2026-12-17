@@ -37,6 +37,18 @@ def parse(raw):
     return row
 
 
+def property_matches(current, key, fields):
+    # 活动只存展示值。选项名、拼接列表、截断文本等不能反推原始值。
+    if fields['op'] == 'cleared':
+        return key not in current and 'value' not in fields
+    value, shown = current.get(key), fields.get('value')
+    kind = fields.get('property_type')
+    if kind == 'checkbox' and type(value) is bool:
+        return shown == json.dumps(value)
+    return (kind in ('text', 'date', 'url') and isinstance(value, str)
+            and len(value) <= 120 and value == value.strip() and shown == value)
+
+
 def registration_revision(card, before):
     # 普通字段更新只推进一次。0.15.0 先记录换列，再记录同一更新的描述。
     # 没有事务 ID，不能从两行时间相近或相远猜测是否独立提交。
@@ -64,11 +76,11 @@ def registration_revision(card, before):
             key, op = fields['property_id'], fields['op']
             require(key and op in ('set', 'cleared') and key not in properties,
                     '属性多次写入或来源不明，须查原卡写入回执')
-            properties[key] = op
+            properties[key] = fields
         # pr_auto_complete_changed 写在独立的 PR 设置表，不推进 issue.revision。
     require(type(card.get('description_revision')) is int and card['description_revision'] == descriptions,
             '描述修订与独立更新轨迹不符，须查原卡写入回执')
-    require(all((key in card['properties']) == (op == 'set') for key, op in properties.items()),
+    require(all(property_matches(card['properties'], key, fields) for key, fields in properties.items()),
             '属性现状与原卡轨迹不符')
     return count + descriptions + len(properties)
 
@@ -210,7 +222,8 @@ def event(wait, run, runs, source, trigger, now):
         scheduled, fired = instant(wait['scheduled']), instant(wait['fired_at'])
         created = instant(source['created_at'])
         updated = instant(source['updated_at'])
-        require(scheduled <= created <= instant(wait['at']) and created.replace(microsecond=0) <= end
+        require(instant(wait['registered']) <= created <= end and created <= instant(wait['at'])
+                and scheduled in (created, created.replace(microsecond=0))
                 and fired <= updated <= now and instant(source.get('last_fired_at', wait['fired_at'])) == fired
                 and source.get('created_by_agent') is True
                 and source.get('source_agent_id') == wait['owner']

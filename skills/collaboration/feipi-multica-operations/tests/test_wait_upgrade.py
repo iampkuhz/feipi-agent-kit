@@ -1,4 +1,4 @@
-"""用 f6ccab4 的 wait.py block 原样生成两份合成记录，回放 0.15.0 的原生轨迹。"""
+"""用 f6ccab4 的 wait.py block 原样生成四份合成记录，回放 0.15.0 的原生轨迹。"""
 from contextlib import redirect_stdout
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
@@ -174,7 +174,8 @@ class Upgrade(unittest.TestCase):
             for i in range(2):
                 key = f'property-{i}'
                 properties[key] = str(i)
-                rows.append(dict(activity('property_changed', -77, property_id=key, op='set', value=str(i)), id=key))
+                rows.append(dict(activity('property_changed', -77, property_id=key, property_type='text',
+                                          op='set', value=str(i)), id=key))
             rows.extend(dict(as_comment(self.root), created_at=stamp(i-70), id=f'comment-{i}',
                              actor_type='member', actor_id=MEMBER, source_task_id=None) for i in range(57))
         rows.extend([move(1, 'backlog', 'todo'), move(4, 'todo', 'in_progress'),
@@ -195,6 +196,24 @@ class Upgrade(unittest.TestCase):
             self.data[wait.KEY] = json.dumps(dict(self.old, revision=revision+1, reason='改写'), ensure_ascii=False)
             self.card['revision'] += 1
             self.reject()
+
+    def test_property_values_must_match_the_original(self):
+        for value in ('changed', False, 0, None, ['0']):
+            self.history(82)
+            self.card['properties']['property-0'] = value
+            self.reject()
+        for kind in ('select', 'multi_text', None):
+            self.history(82)
+            self.events[18]['details']['property_type'] = kind
+            self.reject()
+        self.history(82)
+        self.events[18]['details'].update(property_type='checkbox', value='false')
+        self.card['properties']['property-0'] = False
+        self.events[19]['details']['op'] = 'cleared'
+        del self.events[19]['details']['value']
+        self.reject()
+        del self.card['properties']['property-1']
+        self.assertEqual(self.resume()['status'], 'in_progress')
 
     def test_unprovable_revision_budget(self):
         self.history(7)
@@ -256,6 +275,17 @@ class Upgrade(unittest.TestCase):
         for change in (dict(actor_id=None), dict(actor_id=''), dict(actor_type=None)):
             with patch.dict(self.events[1], change):
                 self.reject()
+
+    def test_rule_creation_window_preserves_precision(self):
+        for scheduled, created in ((10, 10.01), (14, 14.9), (11, 12)):
+            self.start(True)
+            self.block['created_at'] = stamp(10)
+            self.events[5]['created_at'] = stamp(scheduled)
+            self.rules[0]['created_at'] = stamp(created)
+            self.reject()
+        self.start(True)
+        self.rules[0]['created_at'] = stamp(12.000001)
+        self.assertEqual(self.resume()['status'], 'in_review')
 
     def test_rule_clock(self):
         self.start(True)
