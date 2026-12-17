@@ -88,7 +88,7 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
             linked = any(matches(item, original, decision, kind) for item in record.get('origins') or [])
             if action in ('deny', 'review', 'prerequisite') or boundary or linked:
                 yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
-                           revision=original['revision'], linked=linked or kind == 'rule')
+                           revision=original['revision'], linked=linked)
 
 
 def source(record, action, scope=None, kinds=('user',), **options):
@@ -102,7 +102,16 @@ def reviews(record, sources):
 def authority(record, sources=()):
     permit = source(record, 'authorize', sources=sources, ref=record.get('authority'))
     pending = pending_reviews(record, sources)
-    review = [r for r in pending if r['linked']]
+    # 回查已有答复但交接漏项或当前回执不符时，先补核，不让用户再答一次。
+    answers = list(matches_for(record, 'accept', sources=sources, boundary=True)) if pending else []
+    recheck = {r['ref'] for r in pending if not r['linked']}
+    review = []
+    for request in pending:
+        answered = {a['ref'] for a in answers if covers(a, request)}
+        if answered:
+            recheck.update(answered)
+        elif request['linked']:
+            review.append(request)
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
     revise = source(record, 'revise', sources=sources, boundary=True)
@@ -118,7 +127,7 @@ def authority(record, sources=()):
                 authority=permit['ref'] if permit else None,
                 human_stop=bool(review), review_source=review[0]['ref'] if review else None,
                 review_sources=sorted({r['ref'] for r in review}),
-                recheck_sources=sorted({r['ref'] for r in pending if not r['linked']}),
+                recheck_sources=sorted(recheck),
                 restriction=denied['ref'] if denied else None,
                 revision_source=revise['ref'] if revise else None,
                 prerequisite=wait['ref'] if wait else None)
@@ -277,6 +286,8 @@ def verify_intake(record, sources, body):
                 and any(d['version'] == record.get('version') for d in row['decisions'])}
     if required - blocks.keys():
         raise ValueError('用户来源段漏交了本版原件')
+    if authority(record, sources)['recheck_sources']:
+        raise ValueError('验收依据与原件未对应，运行方须重新核实')
     for ref in required:
         row = indexed[ref]
         for decision in row['decisions']:

@@ -20,7 +20,7 @@ python3 scripts/decision.py authority "$record" --sources "$sources" --body "$dr
 2. **私有 sources 数组每个 ref 一项。** 用稳定消息定位或受限索引，带整数 revision、author_type（member、policy、system）、author_id、原始 UTF-8 正文的 sha256 和 decisions 数组。用户来源的 mode 为 quote 或 summary。受限原件在原权限内先独立核对可公开的脱敏单行摘要，取其 UTF-8 指纹 summary_sha256。禁止从待验交接反填。每条决定带 action、scope、version。授权用 authorize，明确人工停点用 review（提问时含 question），禁止范围用 deny，事实前置用 prerequisite。后续 accept、revise 或 implement 另绑 artifact。修订只认同一定位的最高版，同版冲突先查原件。跨消息更正按实际替代关系重建当前清单，保留未撤销边界。私有清单不得随稿外发。
 3. **交接 record 保留 scope、version、decider 和 origins 数组。** 每项含 kind（user、rule、fact、handoff、suggestion）、ref、revision、action、scope、version。user 只填完整 quote 或脱敏单行 summary。多项决定共用同一来源定位，但每个 review 要有对应的 user 条目。同一原件、范围和版本下有多项确认时，逐条写明 question。无独立来源或只有旧 direct、verified、current 时不能授权或要求审批。逐项核对 authorized、human_stop、restriction 和 prerequisite，分别核验后续实施和真实数据范围。implementation_source 表示有未完成的实施阶段，前置未满足时保留已验收事项，不能整单结案。revision_source 表示本版产物尚有修改要求，核实后返工，禁止按交接标签结案。来源缺失时保留未解除的原有限制，先回查，不把缺据解释为已获同意。
 4. **按问题核对验收。** 每个具体问题都须明确覆盖，哪怕只有一项。运行方从答复原件核实后，在 accept 上写入 review_ref、review_revision 和 questions 数组，分别对应要求的原件定位、修订和已答问题名。一个答复涉及不同原件时分条记录。正文通过不解除预算等待。同名问题重新提出时核对新的定位或修订。仅在原要求没有具体问题时，才沿用同版整体答复。旧记录缺少绑定时先查原回执，不重复索取。
-5. **有出入先自行重核。** recheck_sources 非空时，按列出的定位核对当前动作，补正来源和条目后再验。未核实的停点不得向用户发问，也不能据此结案。其他已有独立依据的动作按原范围继续。
+5. **有出入先自行重核。** recheck_sources 非空时，按列出的定位核对当前动作，补正来源和条目后再验。交接漏抄已答事项不能重复索批。强制审批必须对应已核具体条文及 rule 条目，不能从整体流程指纹推定。未核实的停点不得向用户发问，也不能据此结案。其他已有独立依据的动作按原范围继续。
 
 ## 首屏
 

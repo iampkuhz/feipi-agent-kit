@@ -95,6 +95,64 @@ class CurrentInputs(unittest.TestCase):
         self.assertIn('已验收', DECISIONS['report'](self.screen('delivered'), self.sources))
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
+    def test_missing_answer_is_an_operator_check(self):
+        hold = self.member('review', '另验正文', question='接受正文')
+        ref = self.member('accept', '正文通过', review_ref=hold, review_revision=1, questions=['接受正文'])
+        self.r['origins'].pop()
+        self.assertEqual(DECISIONS['authority'](self.r, self.sources)['recheck_sources'], [ref])
+        with self.assertRaisesRegex(ValueError, '重核'):
+            DECISIONS['report'](self.screen('decision'), self.sources)
+        self.assertEqual(self.fx.evaluate()['reason'], 'check_sources')
+        with self.assertRaisesRegex(CommandError, '重核'):
+            self.cli.invoke()
+        self.assertEqual(self.cli.writes, [])
+
+    def test_workflow_hash_cannot_create_a_policy(self):
+        self.r['workflow'] = DECISIONS['digest']('当前 General 流程')
+        fake = dict(self.fx.original('review', 'proposal', ref='不存在的条款'),
+                    author_type='policy', sha256=self.r['workflow'])
+        self.sources.append(fake)
+        with self.assertRaisesRegex(ValueError, '对应'):
+            DECISIONS['verify_intake'](self.r, self.sources, self.draft())
+        self.assertFalse(DECISIONS['authority'](self.r, self.sources)['human_stop'])
+        with self.assertRaisesRegex(ValueError, '重核'):
+            DECISIONS['report'](self.screen('decision'), self.sources)
+        with self.assertRaisesRegex(CommandError, '条款'):
+            delivery.advance(self.cli, self.cli.checkpoint, 60, lambda c, p: (self.fx.lead, self.r['workflow']),
+                             self.cli.write, self.cli.journal, sources=self.sources)
+        self.assertEqual(self.cli.writes, [])
+
+    def test_withdrawal_reuses_only_the_same_review(self):
+        self.member('review', '等我单独确认', question='接受预算')
+        first = self.cli.invoke()
+        self.assertEqual(first['review_for'], 'acceptance')
+        self.r.update(binding=first['binding'])
+        msg = '撤回本次预算等待'
+        self.comments[-1].update(revision=2, content=msg)
+        self.sources[-1].update(revision=2, sha256=DECISIONS['digest'](msg), decisions=[])
+        with patch.dict(self.r, artifact='换过的产物'), self.assertRaises(CommandError):
+            self.cli.invoke()
+        with patch.dict(self.r, gates_passed=False), self.assertRaises(CommandError):
+            self.cli.invoke()
+        with patch.dict(self.sources[0]['decisions'][0], action='deny'), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_thread_growing_at_page_boundary_requires_refresh(self):
+        for i in range(30):
+            self.comments.append(dict(self.cli.comment, id=fixtures.uid(), parent_id=self.fx.request,
+                                      created_at=f'{i:02d}', author_type='agent'))
+        def changing(*args):
+            result = self.cli(*args)
+            if '--roots-only' in args and len(self.comments) == 31:
+                self.comments.append(dict(self.comments[-1], id=fixtures.uid(), created_at='30'))
+            return result
+        changing.workspace = self.cli.workspace
+        with self.assertRaisesRegex(CommandError, '回查期间'):
+            delivery.advance(changing, self.cli.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'),
+                             self.cli.write, self.cli.journal, sources=self.sources)
+        self.assertEqual(self.cli.writes, [])
+
     def test_relay_classification_is_not_private_evidence(self):
         forged = self.cli.checkpoint['sources']
         forged[0]['decisions'].append(dict(action='review', scope='proposal', version='v3'))

@@ -10,7 +10,8 @@ from uuid import UUID
 from lib.bindings import require
 from lib.cli import CommandError, in_task_context, run_json
 from lib.project_run import current_task
-from lib.maintenance_recovery import DECISIONS, WAKE, binding, evaluate, fingerprint, registered_check, review_key
+from lib.maintenance_recovery import (DECISIONS, WAKE, binding, evaluate, fingerprint, registered_check,
+                                      review_key, verified)
 
 
 def update(client, *args):
@@ -36,7 +37,8 @@ def thread(client, key, root):
     while True:
         page = client('issue', 'comment', 'list', key, '--thread', ref, '--tail', '30', *cursor)
         roots = [row for row in page if row['id'] == ref]
-        require(len(roots) == 1 and all(roots[0].get(k) == root.get(k) for k in
+        require(len(roots) == 1 and roots[0].get('reply_count', count) == count
+                and all(roots[0].get(k) == root.get(k) for k in
                 ('issue_id', 'author_type', 'author_id', 'revision')), '原帖在回查期间变化')
         replies = [row for row in page if row['id'] != ref]
         for row in replies:
@@ -54,7 +56,8 @@ def member_inputs(client, card):
     observed = {}
     if card.get('creator_type') == 'member':
         observed[key] = (card['creator_id'], card['description_revision'], DECISIONS['digest'](card['description']))
-    roots = client('issue', 'comment', 'list', key, '--roots-only', '--summary')
+    scan = ('issue', 'comment', 'list', key, '--roots-only', '--summary')
+    roots = client(*scan)
     require(isinstance(roots, list), '未取得原卡评论清单')
     for root in roots:
         require(root.get('issue_id') == key, '评论不属于原卡')
@@ -67,6 +70,8 @@ def member_inputs(client, card):
                 require(ref not in observed and not item.get('content_truncated')
                         and type(item.get('revision')) is int, '成员输入不完整或重复')
                 observed[ref] = (item['author_id'], item['revision'], DECISIONS['digest'](item['content']))
+    # 读页期间可能插入回复，旧总数恰等于页长也不能当成已读齐。
+    require(client(*scan) == roots, '回查期间原帖或回复变化，运行方须刷新后重核')
     return observed
 
 
@@ -77,6 +82,9 @@ def verify_sources(client, card, sources, workflow):
     for row in sources:
         if row.get('author_type') == 'policy':
             require(row.get('sha256') == workflow, '须重新核对当前强制规则')
+            # 当前 General 定义没有结构化人工审批条款，整体指纹不能为任意提问背书。
+            require(not any(d['action'] == 'review' for d in row['decisions']),
+                    '流程指纹不能证明人工审批条款，须另核具体规则')
         if row.get('author_type') == 'member':
             ref = row['ref']
             if ref == card['id'] and row['decisions']:
@@ -144,7 +152,11 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     if target == 'in_review' and decision.get('review_for') == 'checks':
         require(register, '须先确定唯一自动检查来源，其他检查沿原项目门禁')
     local = route == 'local' and card['status'] in ('in_progress', 'in_review')
-    if local:
+    # 已具备本地验收条件的同一产物可在明确撤回等待后恢复。仍须校验原 Run 和实物。
+    retain = (card['status'] == 'in_progress' and route == 'acceptance' and not source
+              and verified(record) and record.get('automatic') is True
+              and record.get('risk') == 'low' and record.get('independent') is False)
+    if local or retain:
         require(journal, '同一运行验收须保留提交记录')
         path = Path(str(journal) + '.review')
         if card['status'] == 'in_review':
@@ -206,7 +218,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     require(after['status'] == target and after['revision'] > card['revision']
             and after['description'] == card['description'], '状态回执不符，不重发')
     result = dict(decision, binding=binding(after, lead))
-    if local and target == 'in_review':
+    if (local or retain) and target == 'in_review':
         save_intent(path, dict(run=run, binding=result['binding'], artifact=review_key(record)))
     if register:
         verify_sources(client, after, sources, version)
