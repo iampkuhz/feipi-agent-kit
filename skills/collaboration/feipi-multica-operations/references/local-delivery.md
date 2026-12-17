@@ -2,15 +2,14 @@
 
 ## 接手与验收
 
-1. 在项目维护副本根工作。将 `tool` 设为本包根下 `scripts/local_delivery.py` 的绝对路径。`issue` 为原卡标识，`base` 为约定的目标基线，`head` 为项目副本或其工作树已检出的候选完整提交号。按本次约定独立列出文件，包含新增、删除及改名前后路径。仅从提交反推清单会漏掉未跟踪模块。
+1. 在项目维护副本根工作。将 `tool` 设为本包根下 `scripts/local_delivery.py` 的绝对路径。`issue` 为原卡标识，`base` 为约定的目标基线，`head` 为项目副本或其工作树已检出的候选完整提交号。工具从这两个提交自动生成本次清单，覆盖新增、修改、删除和改名前后路径。对照用户范围核实预检输出，尤其检查应交但被 Git 忽略的新模块。只有原约定明确限定文件时才追加独立清单，工具会要求完全一致。
 2. 经下列入口预检。工具会核对固定目录、分支、来源、提交中的路径、开发残留和目标文件。目标有新提交时先在隔离副本整合，重验并更新基线。忽略文件、未跟踪文件或本地修改占用交付路径时保留现场。禁止强制重置、整目录同步、清理或隐藏用户改动。
 3. 在 In Review 且原始授权、项目检查与适用审查均满足时执行交付。工具在独立临时目录只提取已提交的测试输入和本次源码，测试通过后重新查卡和目标，只允许快进，核对实际分支、提交、索引及每个路径的内容、执行位或删除结果。失败先查现状，同一版本重试复用已有回执。目标已交付但原卡修订变化时重新验收。
 4. 按本包根 `references/general.md` 的验收规则核对完整要求。按 `templates/progress.md` 在原卡静默回写项目标识、目标分支、完整提交号、回执号（输出的 `receipt`）、文件范围、测试与落盘结果。只新增一条结果评论并读回。工具只接受该评论推进一次修订，其他变化须重新核实。复核其余门禁后执行 finish。缺少回执、目标漂移或缺少本轮结果时不能结卡。发布安装、运行、业务数据同步和远端推送各按另行约定执行。
 
 ```bash
-files=(src/module.py checks/test_module.py)
-python3 -I ../project-run "$issue" python3 -I "$tool" plan "$base" "$head" "${files[@]}"
-python3 -I ../project-run "$issue" python3 -I "$tool" apply "$issue" "$base" "$head" "${files[@]}"
+python3 -I ../project-run "$issue" python3 -I "$tool" plan "$base" "$head"
+python3 -I ../project-run "$issue" python3 -I "$tool" apply "$issue" "$base" "$head"
 python3 -I ../project-run "$issue" python3 -I "$tool" verify "$issue"
 # 完成原卡回写、读回和其余门禁后
 python3 -I ../project-run "$issue" python3 -I "$tool" finish "$issue"
@@ -27,12 +26,29 @@ python3 -I ../project-run "$issue" python3 -I "$tool" finish "$issue"
   "source": "/path/to/project/repo",
   "target": "/path/to/local-checkout",
   "branch": "main",
-  "paths": ["src", "checks", "README.md"],
-  "inputs": ["src", "checks"],
+  "paths": ["src", "checks"],
+  "patterns": ["modules/**/src/**", "*.md"],
+  "exclude": ["**/records/**", "**/archive/**", "**/.env*"],
   "check": ["python3", "-m", "unittest", "discover", "-s", "checks"]
 }
 ```
 
-两个目录为独立 Git 根，来源与项目入口一致。路径按文件或整个子目录授权。混合目录列具体文件，禁止用目录授权其中的私有内容。只交付普通文件，含中间提交在内均不得夹带本次清单外路径。测试输入默认沿用允许范围，可另列必要依赖与合成夹具。测试命令由项目提供，工作目录为候选的临时源码目录。只运行受信任的检查，临时目录没有系统级沙箱能力。
+两个目录为独立 Git 根，来源与项目入口一致。只交付普通文件。私有配置描述长期范围，不把某次差异写入长期配置。
 
-仅只读评估可在任务外用 `plan --policy "$file"` 指定临时绑定。历史已完成卡补交另需明确授权。管理员用当前官方 CLI 的绝对路径设置 `MULTICA_CLI_PATH`，在项目副本根执行 `python3 -I "$tool" recover "$issue" "$base" "$head" "${files[@]}"`，再用 `verify "$issue"` 回读。需要时两条命令均追加 `--profile "$profile"`。只接收当前项目无在途运行的 Done 卡，保留原卡状态，不触发派发。
+- `paths` 按相对文件或目录授权，`patterns` 按仓库根相对模式授权，两者至少提供一项。单星匹配一段路径内的字符，独占一段的双星可以跨目录。两种允许规则取并集。新增文件落在允许范围内就自动纳入，不需要逐个登记。
+- `exclude` 采用相同模式且优先级最高，保护范围也不能作为测试输入。混合仓库先排除原始资料、历史副本、业务输入、凭据和运行产物，再按用途选择源码目录和规则。不能只按扩展名判断。中间提交夹带清单外文件、路径受保护、源码未提交或目标冲突时整批停止。
+- 测试默认提取允许的已提交文件。可在 `inputs` 指定必要依赖与合成夹具的路径，工具还会提取本次提交的变更文件。命令在临时源码目录运行，环境变量 `DELIVERY_FILES` 指向本次相对路径 JSON 数组，包含删除项。测试需要暂存样本时，按清单和存在性选择文件。只用受信任的检查，临时目录没有系统级沙箱能力。
+
+仅只读评估可在任务外用 `plan --policy "$file"` 指定临时绑定。历史已完成卡补交另需明确授权。管理员用当前官方 CLI 的绝对路径设置 `MULTICA_CLI_PATH`，在项目副本根执行 `python3 -I "$tool" recover "$issue" "$base" "$head"`，再用 `verify "$issue"` 回读。需要时两条命令均追加 `--profile "$profile"`。只接收当前项目无在途运行的 Done 卡，保留原卡状态，不触发派发。
+
+
+## 补齐项目历史
+
+多张卡或无工单的历史提交统一补交时，管理员核实本次授权后，在已绑定的维护副本根执行以下命令。先检查预检输出中的全部路径和提交范围。涉及一次性授权时，单独保留当次私有配置与回执，完成后恢复日常范围。禁止把多个提交冒记到某张历史工单。
+
+```bash
+python3 -I "$tool" plan "$base" "$head"
+python3 -I "$tool" sync "$base" "$head" --profile "$profile"
+```
+
+`sync` 仅限任务外。沿用上述官方 CLI 和私有绑定，回查项目与唯一维护副本，要求候选为副本当前提交。与单卡交付共用测试、快进和回读，回执按提交区间独立存放。重复执行相同区间会核实目标和回执，不修改工单或推送远端。

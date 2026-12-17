@@ -2,7 +2,7 @@
 
 ## 2026-12-17
 
-- feipi-multica-operations v15：补图标、兼容旧等待、核原件及本地源码交付
+- feipi-multica-operations v15：补图标、兼容旧等待、核原件并按差异交付源码
 - workbench multica 增加 device 命令，允许另一台设备独立接单，隔离原角色、项目与巡检
 
 ## 2026-12-16
