@@ -1,6 +1,6 @@
 # 本机 CLI：管理 Multica 项目
 
-项目用来组织 Issue，也保存会进入未来 Agent 任务的项目描述和资源。用本机 `multica` 和已授权的 CLI 登录态；本入口按本机验证过的 0.6.3 命令设计。先用 `multica --version` 和实际子命令的 `--help` 核对能力。服务不可达、认证失败、工作区不一致或命令不支持时，说明具体缺口；不读取凭据，不自行登录、切换默认工作区、升级或启动 daemon。
+项目用来组织 Issue，也保存会进入未来 Agent 任务的项目描述和资源。用本机 `multica` 和已授权的 CLI 登录态。基础命令按 0.6.3 设计，图标参数按 0.15.0 核对。先用 `multica --version` 和实际子命令的 `--help` 核对能力。服务不可达、认证失败、工作区不一致或命令不支持时，说明具体缺口；不读取凭据，不自行登录、切换默认工作区、升级或启动 daemon。
 
 ## 定位与查询
 
@@ -34,7 +34,7 @@ mc workspace get --output json
 
 | 意图 | 用法与验证 |
 |---|---|
-| 建项目 | `mc project list --output json` 核对已有同名和范围；明确要新建时 `mc project create --title "$title" --output json`，可按需加描述、日期、负责人、状态。用返回的 UUID 读回；若调用超时，先查清单和候选详情，不能再盲目建一次。 |
+| 建项目、补空图标 | 先按下文「项目图标」核对范围。建项目时同时提交图标。已有项目仅在获准补缺且图标仍为空时补写。 |
 | 改名称、描述、日期、负责人 | `mc project update "$project_id" --due-date "$date" --output json`。只传要求变更的字段；空字符串日期代表清空，省略代表不变。`--lead` 用 CLI 支持的已核实成员或 Agent 名称；若重名或无法核实，不猜。重新 `get` 验证字段。 |
 | 更新项目状态 | `mc project status "$project_id" "$status" --output json`，再 `get`。0.6.3 项目状态键为 `planned`、`in_progress`、`paused`、`completed`、`cancelled`；它们不是 Issue 状态。项目完成的判断应来自用户意图和交付证据，不因少量样本完成就批量修改任务。 |
 | 添加 GitHub 仓库 | 先 `mc project resource list "$project_id" --output json` 对照 URL 和 ref，再 `mc project resource add "$project_id" --type github_repo --url "$repo_url" --output json`；可加 `--ref` 指定分支、标签或 SHA。再次列资源验证。 |
@@ -42,3 +42,22 @@ mc workspace get --output json
 | 改动、解除资源 | 从资源清单核对资源 UUID 与归属，使用 `mc project resource update "$project_id" "$resource_id" ...` 只改必要字段；明确要求解除时用 `mc project resource remove "$project_id" "$resource_id" --output json`，列清单确认。 |
 
 资源会影响未来任务：项目资源不等于 `repo checkout`，也不等于本机目录映射或仓库协作启用。注册项目与资源按独立回执报告；项目已创建而资源未确认时，保留项目 UUID，只检查或续接资源步骤。项目删除、工作区管理、工作流管理、部署和批量改写不属于此入口。
+
+### 项目图标
+
+沿用上面的交互式写入身份。先查对应子命令的 `--help` 是否支持 `--icon`，用 `mc project list --output json` 核对可见的未归档项目、同名候选和授权范围。后台任务只读盘点，不切换身份。跨项目补缺先保存脱敏前态和预览，按项目规约独立复核后逐项执行。
+
+**选一个 Emoji。** 用户指定时原样使用。否则看名称中的具体对象或动作，弱化「项目」「研发」等通用前缀。例如「Multica 运维」可用 🛠️，「播客剪辑」可用 🎙️。名称含糊时参考已有简介或创建说明，仍无法判断用 📁。直接选定，无需额外开关或请用户确认。
+
+**新建时一次提交。** 明确要新建且查重通过后执行 `mc project create --title "$title" --icon "$emoji" --output json`，描述、日期、负责人和状态按原要求同传。用返回的 UUID 执行 `mc project get "$project_id" --output json`，核对工作区、项目、名称、`icon` 和其余要求。
+
+**创建超时先找原项目。** 重查清单，按 UUID 逐个查同名候选，结合创建前清单与本次参数核实归属。已创建就保留 UUID，分开报告创建和图标结果。只有确认未创建才按原参数重试。结果不明时停止重发，禁止为了补图标重复创建。
+
+**已有项目只补空缺。** 包括网页或其他客户端创建的项目。
+
+1. 只选盘点时 `icon` 明确为 `null` 或空字符串的项目。已有值一律保留，改名或复查不重选。
+2. 写前立即按 UUID 再次 `get`，核对工作区、项目、名称、归档状态和图标。跳过刚手改的值。字段缺失、已归档或归属不符时禁止写入。CLI 0.15.0 没有条件更新参数，发现其他并发变更时停下核对。
+3. 仍为空时只执行 `mc project update "$project_id" --icon "$emoji" --output json`，立即按同一 UUID 读回，确认图标等于所选值、其他配置未变。
+4. 补缺结束后再盘点一次。全部补齐且无新增空缺时应为零写入。
+
+**按实测报告。** 权限不足、图标被拒绝、读回为空或不符时，停止扩大范围，列出未完成项目、失败步骤与原因。更新超时先查同一 UUID，不盲重发。保留脱敏的前后值和跳过原因。
