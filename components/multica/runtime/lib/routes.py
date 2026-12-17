@@ -1,7 +1,9 @@
 """同一 General 扩展到运维、日常和资讯。只从当前已复核的发布批次取项目。"""
+from hashlib import sha256
+from uuid import UUID
 import json
 from pathlib import Path
-from tempfile import NamedTemporaryFile
+from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (OPERATOR, SKILL, agent_fields, declarations, identity, load_state,
@@ -74,7 +76,7 @@ def automation(client, pid, aid, kind):
     triggers = detail['triggers']
     require(task['id'] == row['id'] and task['workspace_id'] == client.workspace and task['project_id'] == pid
             and task['assignee_type'] == 'agent' and task['assignee_id'] == aid
-            and ROUTES[kind]['role'] == spec['assignee'] and task['status'] == spec['status']
+            and ROUTES[kind]['role'] == spec['assignee'] and task['status'] in spec['preserve_status']
             and task['execution_mode'] == spec['execution_mode'] and len(triggers) == 1
             and all(triggers[0][k] == v for k, v in spec['trigger'].items()), '计划任务与声明不符，不自动启用')
     return fingerprint(detail)
@@ -197,3 +199,147 @@ def route(client, req, mode):
     actual = snapshot(client, req)
     require(actual == wanted, '回读不符，停止推广')
     return dict(before=before, after=actual)
+
+
+def review_package(client, manager):
+    from lib.skills import KIT, stage_skill
+    name = 'feipi-multica-manage-requirements'
+    source = KIT / load_json(CONFIG / 'workspace-skills.json')[name]
+    with TemporaryDirectory() as directory:
+        local = stage_skill(source, Path(directory) / name)
+    skill, = [s for s in manager['skills'] if s['name'] == name and s['enabled']]
+    remote = client('skill', 'get', skill['id'], '--with-content')
+    require(remote['id'] == skill['id'] and remote['workspace_id'] == client.workspace
+            and remote['name'] == name, '需求管理包身份不符')
+    actual = {item['path']: item['content'] for item in remote['files']}
+    actual['SKILL.md'] = remote['content']
+    return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
+
+
+def review_plan(client, request):
+    """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
+    from lib.maintenance_recovery import RECOVERY, reassessment
+    spec = load_json(CONFIG / 'automations.json')['reassessment']
+    engine = reassessment()
+    key = spec['assignee']
+    role = agent_configs('codex')[key]
+    manager = resolve_agent(client, client('agent', 'list'), key, role)
+    require(request['workspace'] == client.workspace and RECOVERY['dispatch'] is False
+            and spec['execution_mode'] == 'run_only' and spec['project_id'] is None
+            and key == engine['ROLE'] and manager and manager['runtime_bound'] and manager['runtime_id']
+            and not manager.get('archived_at') and manager['status'] != 'disabled'
+            and manager['permission_mode'] == manager['visibility'] == 'private'
+            and manager['runtime_mode'] == 'local' and manager['name'] == role['name']
+            and not manager.get('invocation_targets') and agent_identity(manager)[0] == key,
+            '需求角色或工作区不符')
+    installed, engine_digest, package = review_package(client, manager)
+    deployed = (installed and agent_identity(manager)[1] == role['version'] and manager['instructions'] == role['instructions']
+                and {s['name'] for s in manager['skills'] if s['enabled']} == set(role['workspace_skills']))
+    pilot = str(UUID(request['pilot']))
+    excluded = sorted({str(UUID(i)) for i in request['excluded']})
+    require(excluded and pilot not in excluded and request['phase'] in ('pilot', 'workspace'),
+            '必须指定首张试点与排除范围')
+    sources = request['sources']
+    require(sources and all(set(ref) == {'issue', 'comment', 'revision'}
+            and all(str(UUID(ref[k])) == ref[k] for k in ('issue', 'comment'))
+            and type(ref['revision']) is int and ref['revision'] > 0 for ref in sources),
+            '试点缺少可回查的授权和原文定位')
+    proof = None
+    if request['phase'] == 'workspace':
+        receipt = request['pilot_receipt']
+        runs = client('issue', 'runs', pilot)
+        matches = [r for r in runs if r.get('trigger_comment_id') == receipt['comment']]
+        require(len(matches) == 1 and matches[0]['workspace_id'] == client.workspace
+                and matches[0]['id'] == receipt['run'] and matches[0]['issue_id'] == pilot
+                and matches[0]['agent_id'] == receipt['owner'] != manager['id']
+                and matches[0]['status'] == 'completed' and receipt['evidence'] and receipt['replay_count'] == 0,
+                '首张真实回执或重放证据不符')
+        roots = client('issue', 'comment', 'list', pilot, '--roots-only', '--summary')
+        from lib.maintenance_checks import thread
+        root, = [r for r in roots if r['id'] == receipt['root']]
+        comment, = [c for c in thread(client, pilot, root) if c['id'] == receipt['comment']]
+        require(comment['author_type'] == 'agent' and comment['author_id'] == manager['id']
+                and comment['revision'] == receipt['revision'] and receipt['operation']
+                and receipt['operation'] in comment['content']
+                and receipt['batch'] and receipt['batch'] in comment['content']
+                and receipt['replay_batch'] and receipt['replay_batch'] != receipt['batch'],
+                '未找到需求席试点交接或独立复跑证据')
+        proof = fingerprint(receipt)
+    scope = dict(workspace=client.workspace, manager=manager['id'], runtime=manager['runtime_id'],
+                 marker=f"[workbench agent key: {key} version: {role['version']}]",
+                 policy=RECOVERY['reassessment'], only=None if proof else pilot,
+                 schedule={k: spec[k] for k in ('title', 'instructions', 'trigger')},
+                 instructions_digest=fingerprint(role['instructions']), skills=sorted(role['workspace_skills']),
+                 engine_digest=engine_digest, excluded=excluded, pilot_receipt=proof,
+                 pilot_sources=[] if proof else sources)
+    prompt = spec['instructions'] + '\n' + json.dumps(scope, ensure_ascii=False, sort_keys=True)
+    snapshot = client('autopilot', 'list')
+    rows = snapshot['autopilots']
+    require(snapshot['total'] == len(rows) == len(index(client, rows)), '调度清单不完整')
+    candidates = [r for r in rows if r['title'] == spec['title'] or
+                  (not r.get('project_id') and r['assignee_id'] == manager['id'])]
+    require(len(candidates) <= 1, '存在重叠的需求调度，禁止新建')
+    expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
+                    title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
+    other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
+    action = 'create'
+    args = ['autopilot', 'create', '--title', spec['title'], '--description', prompt,
+            '--agent', manager['id'], '--mode', spec['execution_mode']]
+    if candidates:
+        row, = candidates
+        detail = client('autopilot', 'get', row['id'])
+        task, triggers = detail['autopilot'], detail['triggers']
+        require(task['id'] == row['id'] and not task.get('project_id') and not task.get('subscribers')
+                and all(task[k] == v for k, v in expected.items() if k != 'description')
+                and task['status'] == row['status'] and task['status'] in ('active', 'paused')
+                and len(triggers) <= 1, '现有调度身份、项目或数量冲突')
+        trigger = spec['trigger']
+        require(not triggers or all(triggers[0].get(k) == v for k, v in trigger.items()),
+                '时间、时区或启用状态漂移，禁止重建')
+        if task['description'] != prompt:
+            # 扩围只能由原试点定义升级，禁止覆盖人工修改。
+            previous = dict(scope, only=pilot, pilot_receipt=None, pilot_sources=sources)
+            require(proof and task['description'] == spec['instructions'] + '\n'
+                    + json.dumps(previous, ensure_ascii=False, sort_keys=True), '重评指令漂移')
+            action = 'expand'
+            args = ['autopilot', 'update', row['id'], '--description', prompt]
+        elif triggers:
+            action, args = 'verified', []
+        else:
+            action = 'schedule'
+            args = ['autopilot', 'trigger-add', row['id'], '--kind', trigger['kind'],
+                    '--cron', trigger['cron_expression'].split(' ', 1)[1], '--timezone', trigger['timezone']]
+        if task['status'] == 'paused':
+            action, args = 'paused', []
+    require(not proof or (candidates and triggers), '须先在原调度内完成受管试点')
+    state = dict(scope=scope, manager_state=manager['status'], manager_updated=manager['updated_at'],
+                 action=action, args=args if deployed else [], other=other, count=len(rows),
+                 package=package,
+                 deployed=deployed, manager_version=agent_identity(manager)[1],
+                 current=fingerprint(detail) if candidates else None)
+    return dict(**state, expected=fingerprint(state))
+
+
+def apply_review(client, request):
+    """在已验合并提交上一次提交一项原生命令。超时或回读不符时只查回。"""
+    approval = request['approval']
+    verify_checkout(approval)
+    before = review_plan(client, request)
+    action = before['action']
+    require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
+            and approval['expected'] == before['expected'] and approval['action'] == action
+            and approval['workspace'] == client.workspace and approval['operator']
+            and approval['review']['reviewer'] and approval['review']['reviewer'] != approval['operator']
+            and approval['exclusive_evidence'] and approval['rollback']
+            and all(check['head'] == approval['candidate'] and check['passed'] is True and check['evidence']
+                    for check in (approval['review'], approval['ci'])),
+            '缺少同版复核、写域或回退依据，或发布对象已变化')
+    require(review_plan(client, request) == before, '写入前预览已变化')
+    client(*before['args'], output=False)
+    after = review_plan(client, request)
+    require(after['action'] == ('schedule' if action == 'create' else 'verified')
+            and after['count'] == before['count'] + int(action == 'create')
+            and after['deployed'] and after['scope'] == before['scope']
+            and after['other'] == before['other'] and after['package'] == before['package'],
+            '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
+    return dict(action=action, before=before, after=after)

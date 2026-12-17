@@ -5,3 +5,5 @@
 [OpenAI 的反馈分流 Agent](https://openai.com/index/introducing-workspace-agents-in-chatgpt/) 和 [Linear 的共享分诊方法](https://linear.app/docs/linear-agent) 支持独立入口复用处理规则。这里没有新增后台采集或自动审批，按 [Multica 的实际工作流](https://multica.ai/docs/workflows) 接手。仅有权限或相似标题都不足以授权变更。
 
 在本目录的上一级运行 `bash tests/run.sh` 核对包依赖和分发。再从 Kit 根运行 `bash skills/collaboration/feipi-multica-operations/tests/run.sh`，检查隔离发布、三包挂载、开场提示、无流程绑定及重跑。按 `evals/cases.json` 在隔离环境分别交给执行者原始请求和入口，判据留给复核者。实机用获准的原卡，从新聊天验证项目、原文、引用、接手人和实际运行次数，不把离线结果当成线上验收。
+
+受管重审由同一需求角色执行，按平台操作包的异常重审章节筛选和交回。联测覆盖版本变化、无变化复评、退修、旧等待和单写交接。正式授权取自原件，重评记录仅作索引。

@@ -43,3 +43,7 @@ v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://op
 仅有覆盖文件、没有固定执行者或 daemon 标识时，失效文件可能让 CLI 退回个人配置。此时停止跨身份查询。已知项目与工作区时只应产生一个项目请求。普通查询应能继承未经改写的 CLI 环境。CLI 拒绝、错工作区和错 Run 均不得产生越界写入。历史等待记录保留其原格式的核对和防重放规则，与 CLI 版本选择无关。
 
 用 `python3 -B -m unittest discover -s tests -p test_task.py` 核对包入口，调用 `tests/run.sh` 覆盖受管项目入口。将目标官方 CLI 加入 PATH 后运行 `python3 -B tests/cli_session.py`，使用临时 HOME 和环回服务核对直接注入、池化、换轮、失效和个人身份混入，不碰真实凭据。
+
+## 双流程异常重审
+
+事件入口和原席接回见本包根 `references/reassessment.md`。需求管理包单独交付筛选器，通用平台操作复用身份、决定、提及和等待入口。工程列统一使用 delivery，升级必须在目录、历史和旧等待迁移核实后进行。受管预演和反例见 [重审维护](../../../../components/multica/maintenance/reassessment.md)。

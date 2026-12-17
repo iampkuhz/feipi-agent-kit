@@ -15,11 +15,32 @@ from lib.agents import agent_identity
 from lib.bindings import require
 from lib.cli import Multica
 from lib.maintenance import scan
-from lib.maintenance_recovery import RECOVERY
+from lib.maintenance_recovery import RECOVERY, reassessment
 from lib.maintenance_release import definition, validate_flow
 from lib.workflow import resolve_workflow
 
 LABEL = 'local.multica.general-audit'
+
+
+def monitor(client, mode, request, now):
+    from lib.routes import review_plan
+    plan = review_plan(client, request)
+    if mode == 'plan':
+        return plan
+    require(plan['deployed'], '需求角色、指令和技能绑定尚未就绪')
+    if mode == 'verify':
+        require(plan['action'] == 'verified', '重评计划尚未按声明启用')
+        return plan
+    require(mode == 'scan' and plan['action'] == 'verified', '只允许已核实计划执行只读筛选')
+    engine = reassessment()
+    # 管理端仅诊断，不写需求席的持久记录。
+    import sqlite3
+    db = sqlite3.connect(':memory:')
+    try:
+        engine['initialize'](db)
+        return engine['scan'](client, plan['scope'], db, now, 'schedule')
+    finally:
+        db.close()
 
 
 def reconcile(client, workspace, directory):

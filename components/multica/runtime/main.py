@@ -15,7 +15,8 @@ from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect
 from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
-from lib.workflow import apply_workflow, check_projects, plan_statuses, resolve_workflow, workflow_steps
+from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
+                          resolve_workflow, workflow_steps)
 
 
 def apply_fields(client):
@@ -103,10 +104,6 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan = plan_statuses(client, steps, change.current)
         status_plans[change.key] = plan
-        for step in steps:
-            status = step.get('new_status')
-            if status and (row := plan[status['key']]) and row['name'] != status['name']:
-                print(f"  工作区状态改名：{row['name']} → {status['name']}（保留 {row['key']}，Default 如有同一列也会改名）")
     prompt = '确认仅发布以上剩余变更？' if skipped else '确认发布以上变更？'
     if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
@@ -138,6 +135,22 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             if current != skills[key].current:
                 raise CommandError(f'工作区 Skill 在确认后发生变化，请重新运行 apply：{key}')
 
+    shared = any(c.key == 'feipi-multica-operations' and c.current for c in skill_changes)
+    seats = any(key.startswith('feitato-') and change.current and change.selected
+                for key, change in agent_changes.items())
+    if (shared or seats) and engineering.current and not engineering.selected:
+        spec = next(item for item in workflow if item['key'] == 'kit-engineering')
+        plan_statuses(client, workflow_steps(spec, agent_ids, planning=True), engineering.current)
+    protected = [change.current for _, change in chosen_flows if change.current]
+    if seats and engineering.current:
+        protected.append(engineering.current)
+    if shared:
+        listed = client('workflow', 'list')
+        if listed != workflow_rows:
+            raise CommandError('操作包引用的流程或项目在预览后变化')
+        protected.extend(row for row in listed if row.get('project_ids'))
+    if protected:
+        check_release_window(client, protected)
     if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
         apply_fields(client)
     skill_ids = {key: change.current['id'] for key, change in skills.items() if change.current}

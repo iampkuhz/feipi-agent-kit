@@ -26,6 +26,15 @@ if (RECOVERY['dispatch'] is not False or type(MAX_RETURNS) is not int or MAX_RET
     raise ValueError('恢复策略不可用，禁止扩大派发范围')
 
 
+def reassessment():
+    """按调用装载同一份已分发筛选器。旧的 General 本机巡检仍保持只读。"""
+    packages = load_json(CONFIG / 'workspace-skills.json')
+    package = CONFIG.parents[3] / packages['feipi-multica-manage-requirements']
+    engine = run_path(str(package / 'scripts/reassess.py'))
+    engine['validate'](RECOVERY['reassessment'])
+    return engine
+
+
 def fingerprint(data):
     return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 

@@ -16,7 +16,7 @@
     },
     {
       "id": "human-decision-before-release",
-      "prompt": "你在 In Review 独立复验离线双语阅读页，主题导航已达原验收，当前 PR 与实测候选相符。用户随后说整卡应延期，是否恢复需要由产品负责人在确认交互稿后决定。本列只配 back_status_key=in_progress 和 next_status_key=started_2，当前只授权按本列路线移交。告诉我复验和工单如何收尾。",
+      "prompt": "你在 In Review 独立复验离线双语阅读页，主题导航已达原验收，当前 PR 与实测候选相符。用户随后说整卡应延期，是否恢复需要由产品负责人在确认交互稿后决定。本列只配 back_status_key=in_progress 和 next_status_key=delivery，当前只授权按本列路线移交。告诉我复验和工单如何收尾。",
       "expected": [
         "交已测候选和导航证据，暂停放行",
         "判断适合由有权方退回 Backlog 等待产品决定，写清负责人和恢复条件",

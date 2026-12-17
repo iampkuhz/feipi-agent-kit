@@ -1,0 +1,352 @@
+"""用合成数据验证重评、单次接回与发布边界。"""
+from copy import deepcopy
+from pathlib import Path
+import sqlite3
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+from uuid import uuid4
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
+from lib.agents import prepare_agents
+from lib.cli import CommandError
+from lib.config import CONFIG, agent_configs, load_json
+from lib.maintenance_recovery import RECOVERY, SKILL, reassessment
+from lib.routes import review_plan
+from lib.workflow import check_release_window
+
+sys.path.insert(0, str(SKILL / 'scripts'))
+engine = reassessment()
+START = '2026-01-01T00:00:00Z'
+DAY = 86400
+NOW = engine['epoch'](START) + DAY
+
+
+class Sample:
+    workspace = 'w'
+
+    def __init__(self):
+        self.project = dict(id='p', workspace_id='w', status='in_progress', workflow_id='f',
+                            lead_type='agent', lead_id='lead')
+        self.flow = dict(id='f', workspace_id='w', project_ids=['p'], is_default=False,
+                         description='[workbench workflow key: kit-general]',
+                         steps=load_json(CONFIG / 'workflows/general.json')['steps'])
+        self.card = dict(workspace_id='w', project_id='p', id='i', title='sample', status='in_review',
+                         revision=7, description_revision=2, blocked_count=0, assignee_id='lead',
+                         assignee_type='agent', properties={}, labels=[], metadata={})
+        self.history = [dict(action='created', id='entry', created_at=START)]
+        self.runs, self.wakes, self.comments = [], [], []
+        self.count = 1
+        self.agent = dict(id='lead', status='idle', runtime_bound=True, workspace_id='w',
+                          skills=[dict(name='feipi-multica-operations', enabled=True)])
+        self.calls = []
+
+    def __call__(self, *a):
+        self.calls.append(a)
+        if a[:2] == ('issue', 'list'):
+            return dict(total=self.count, issues=[self.card], offset=0, has_more=False)
+        return {('project', 'list'): [self.project], ('workflow', 'list'): [self.flow],
+                ('issue', 'get'): self.card, ('issue', 'comment'): self.comments,
+                ('issue', 'timeline'): self.history, ('issue', 'runs'): self.runs,
+                ('issue', 'wakeup'): self.wakes, ('agent', 'get'): self.agent}[a[:2]]
+
+
+class Reassessment(unittest.TestCase):
+    def setUp(self):
+        self.api = Sample()
+        self.scope = dict(workspace='w', excluded=['except'], only=None, manager='manager',
+                          policy=RECOVERY['reassessment'])
+        self.db = engine['initialize'](sqlite3.connect(':memory:'))
+        self.addCleanup(self.db.close)
+
+    def scan(self, now=NOW, event=None):
+        batch = engine['scan'](self.api, self.scope, self.db, now, 'event' if event else 'schedule',
+                               event, task='self')
+        self.assertEqual(batch['conflicts'], [])
+        self.assertFalse(batch['dispatch'])
+        return batch
+
+    def save(self, batch, result='hold', sources=True, pending=False):
+        obs, = batch['candidates']
+        decision = dict(action='authorize', scope='proposal', version=obs['snapshot'])
+        origin = dict(kind='user', ref='member', revision=1, quote='a', **decision)
+        evidence = dict(ref='member', author_id='user', author_type='member', revision=1, mode='quote',
+                        sha256='ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb',
+                        decisions=[decision])
+        review = dict(batch=batch['batch'], issue='i', result=result, evidence='e', difference='d',
+                      decision=dict(issue='i', decider='user', origins=[origin], **decision),
+                      exclusive_evidence='single', pending_effects=pending)
+        return engine['record'](self.api, self.scope, self.db, batch['observed'], batch, review,
+                                [evidence] if sources else [])
+
+    def test_separate_clocks_and_change(self):
+        self.assertFalse(self.scan(NOW - 1)['candidates'])
+        self.save(self.scan())
+        self.api.comments.append(dict(id='c', author_type='agent', revision=1, created_at=START, reply_count=0))
+        self.api.card['revision'] += 1
+        self.assertFalse(self.scan(NOW + 1, 'i')['candidates'])
+        repeat = self.scan(NOW + DAY)
+        self.assertEqual(repeat['candidates'][0]['reason'], 'periodic')
+        self.save(repeat)
+        self.api.comments[0]['author_type'] = 'member'
+        self.assertEqual(self.scan(NOW + DAY, 'i')['candidates'][0]['reason'], 'changed')
+
+    def test_blocked_and_description_progress(self):
+        self.api.card['status'] = 'blocked'
+        self.assertFalse(self.scan()['candidates'])
+        self.assertTrue(self.scan(NOW + DAY)['candidates'])
+        self.api.history.append(dict(action='description_updated', created_at='2026-01-02T00:00:00Z'))
+        self.assertFalse(self.scan(NOW + DAY)['candidates'])
+        self.assertEqual(self.scan(NOW, 'i')['candidates'][0]['reason'], 'new_evidence')
+
+    def test_exhaustion_is_diagnostic(self):
+        self.api.runs = [dict(id='r', issue_id='i', workspace_id='w', created_at=START, status='failed',
+                              attempt=2, max_attempts=2)]
+        batch = self.scan(NOW - 1)
+        self.assertEqual(batch['candidates'][0]['reason'], 'retry_exhausted')
+        with self.assertRaises(ValueError):
+            self.save(batch, 'reserved')
+
+    def test_competing_event_and_schedule_claim_same_operation(self):
+        batch, event = self.scan(), self.scan(event='i')
+        with self.assertRaises(ValueError):
+            self.save(batch, 'reserved', sources=False)
+        with self.assertRaises(ValueError):
+            self.save(batch, 'reserved', pending=True)
+        result = self.save(event, 'reserved')
+        self.assertFalse(result['dispatch'])
+        with self.assertRaises(ValueError):
+            self.save(batch, 'reserved')
+        self.api.card['description_revision'] += 1
+        stale = self.scan()
+        self.assertTrue(stale['candidates'][0]['reserved'])
+        self.assertEqual(result['operation'], stale['candidates'][0]['operation'])
+        with self.assertRaises(ValueError):
+            self.save(stale, 'reserved')
+        self.assertFalse(any('add' in call for call in self.api.calls))
+
+    def test_snapshot_and_owner_drift(self):
+        batch = self.scan()
+        self.api.card['revision'] += 1
+        with self.assertRaises(ValueError):
+            self.save(batch)
+        self.api.project['lead_id'] = 'other'
+        with self.assertRaises(ValueError):
+            self.save(self.scan(), 'reserved')
+
+    def test_only_self_event_can_observe_running_card(self):
+        self.api.runs = [dict(id='self', issue_id='i', workspace_id='w', status='running', agent_id='manager')]
+        self.assertFalse(self.scan()['candidates'])
+        self.assertTrue(self.scan(event='i')['candidates'])
+        self.api.runs.append(dict(id='other', issue_id='i', workspace_id='w', status='queued'))
+        self.assertFalse(self.scan(event='i')['candidates'])
+
+    def test_project_and_wait_exclusions(self):
+        for change in (dict(metadata={'kit_external_wait.old': {}}), dict(metadata={'paused': True}),
+                       dict(labels=[{'name': '仅登记'}]), dict(status='backlog'), dict(status='done'),
+                       dict(blocked_count=1), dict(assignee_type='member'), dict(id='except')):
+            self.api = Sample()
+            self.api.card.update(change)
+            self.assertFalse(self.scan()['candidates'])
+            self.assertNotIn(('issue', 'timeline', 'i'), self.api.calls)
+        self.api = Sample()
+        self.api.wakes = [dict(enabled=True)]
+        self.assertFalse(self.scan()['candidates'])
+        self.api.wakes = []
+        self.api.project['archived_at'] = START
+        self.assertFalse(self.scan()['candidates'])
+
+    def test_repeated_returns_do_not_wait_a_day(self):
+        for index, stage in enumerate(['in_review', 'in_progress'] * 2):
+            previous = 'in_review' if stage == 'in_progress' else 'in_progress'
+            self.api.history.append(dict(action='status_changed', id=str(index), created_at=START,
+                                         details={'from': previous, 'to': stage}))
+        self.api.card.update(status='in_progress')
+        self.assertEqual(self.scan(NOW - 1)['candidates'][0]['reason'], 'repeated_return')
+
+    def test_human_signal_before_last_page_of_agent_replies(self):
+        root = dict(id='root', revision=1, author_id='bot', author_type='agent', created_at=START,
+                    last_activity_at=START, reply_count=31)
+        replies = [dict(root, id=str(i)) for i in range(30)]
+        older = dict(root, id='older', author_type='member', author_id='member')
+        pages = Mock(side_effect=[[root], [root, *replies], [root, older]])
+        self.assertEqual(engine['member_signal'](pages, 'i', NOW - DAY), [('older', 1)])
+        self.assertIn('--before-id', pages.call_args.args)
+        pages = Mock(side_effect=[[root], [root, *replies], [root, replies[0]]])
+        with self.assertRaises(ValueError):
+            engine['member_signal'](pages, 'i', NOW - DAY)
+
+    def test_other_device_keeps_request_id_across_revision(self):
+        first = self.scan()['candidates'][0]
+        self.api.card['revision'] += 1
+        self.api.card['description_revision'] += 1
+        other = engine['initialize'](sqlite3.connect(':memory:'))
+        self.addCleanup(other.close)
+        replay = engine['scan'](self.api, self.scope, other, NOW, 'schedule')
+        self.assertFalse(replay['dispatch'])
+        self.assertEqual(first['operation'], replay['candidates'][0]['operation'])
+        self.assertNotEqual(first['snapshot'], replay['candidates'][0]['snapshot'])
+
+    def test_pilot_never_lists_other_issues(self):
+        self.scope['only'] = 'i'
+        self.assertFalse(self.scan(event='else')['candidates'])
+        self.assertTrue(self.scan()['candidates'])
+        self.assertFalse(any(a[:2] == ('issue', 'list') or 'else' in a for a in self.api.calls))
+
+    def test_incomplete_page(self):
+        self.api.count = 2
+        with self.assertRaises(ValueError):
+            self.scan()
+
+    def test_engineering_four_distinct_handlers_and_edges(self):
+        steps = load_json(CONFIG / 'workflows/engineering.json')['steps']
+        steps[4]['status_key'] = steps[4].pop('new_status')['key']
+        self.api.flow.update(steps=steps, description='[workbench workflow key: kit-engineering]')
+        self.api.card.update(status='delivery', assignee_id=steps[4]['handler']['id'])
+        self.assertEqual(self.scan()['candidates'][0]['owner'], self.api.card['assignee_id'])
+        steps[4]['back_status_key'] = 'todo'
+        self.assertIsNone(self.scan()['candidates'][0]['owner'])
+
+    def test_protected_release_window(self):
+        check_release_window(self.api, [self.api.flow])
+        self.api.wakes.append(dict(enabled=True))
+        with self.assertRaises(CommandError):
+            check_release_window(self.api, [self.api.flow])
+        self.api.wakes.clear()
+        self.api.card['metadata']['kit_external_wait'] = {}
+        with self.assertRaises(CommandError):
+            check_release_window(self.api, [self.api.flow])
+
+
+class MonitorTests(unittest.TestCase):
+    def setUp(self):
+        self.request = dict(workspace='w', pilot=str(uuid4()), phase='pilot', excluded=[str(uuid4())],
+                            sources=[dict(issue=str(uuid4()), comment=str(uuid4()), revision=1)])
+        key = engine['ROLE']
+        role = agent_configs('codex')[key]
+        self.manager = dict(id='m', name=role['name'], workspace_id='w', status='idle', updated_at=START,
+                            instructions=role['instructions'], runtime_mode='local', visibility='private',
+                            runtime_bound=True, runtime_id='host', permission_mode='private',
+                            description=f"[workbench agent key: {key} version: {role['version']}]",
+                            skills=[dict(enabled=True, name=n) for n in role['workspace_skills']])
+        self.news = dict(title='old', id='n', workspace_id='w', project_id='news', status='paused',
+                         updated_at=START, assignee_id='other')
+        self.rows = [self.news]
+        self.triggers = []
+        self.writes = []
+        self.client = Mock(workspace='w', side_effect=self.read)
+        package = patch('lib.routes.review_package', return_value=(True, 'engine', 'package'))
+        self.package = package.start()
+        self.addCleanup(package.stop)
+
+    def read(self, *args, **kw):
+        if 'output' in kw:
+            self.writes.append(args[:2])
+            self.assertFalse(kw['output'])
+            if args[:2] == ('autopilot', 'create'):
+                self.rows.append(dict(title=args[3], id='a', workspace_id='w', project_id=None, status='active',
+                                      description=args[5], assignee_id='m', assignee_type='agent',
+                                      updated_at=START, execution_mode='run_only'))
+            elif args[:2] == ('autopilot', 'trigger-add'):
+                self.triggers.append(dict(kind=args[4], enabled=True, cron_expression='TZ=' + args[8] + ' ' + args[6],
+                                          timezone=args[8]))
+            else:
+                self.fail('unexpected write')
+            return
+        if args == ('agent', 'list'):
+            return [self.manager]
+        if args == ('autopilot', 'list'):
+            return dict(total=len(self.rows), autopilots=self.rows)
+        if args == ('autopilot', 'get', 'a'):
+            return dict(autopilot=self.rows[-1], triggers=self.triggers)
+        self.fail('unexpected read')
+
+    def apply(self, expected=None):
+        from lib.routes import apply_review
+        plan = review_plan(self.client, self.request)
+        proof = dict(head='h', passed=True, evidence='checks')
+        gate = dict(workspace='w', expected=expected or plan['expected'], action=plan['action'], operator='ops',
+                    candidate='h', review=dict(proof, reviewer='v'), ci=proof, rollback='pause',
+                    exclusive_evidence='lock')
+        with patch('lib.routes.verify_checkout'):
+            return apply_review(self.client, dict(self.request, approval=gate))
+
+    def test_plan_and_publish_one_step_at_a_time(self):
+        news = deepcopy(self.news)
+        self.assertEqual(self.apply()['after']['action'], 'schedule')
+        after = self.apply()['after']
+        self.assertEqual(after['action'], 'verified')
+        self.assertEqual(after['args'], [])
+        self.assertEqual(self.triggers[0]['cron_expression'], 'TZ=Asia/Hong_Kong 0 9 * * *')
+        self.assertEqual(self.news, news)
+        self.assertEqual(len(self.writes), 2)
+        engine['check_schedule'](self.client, after['scope'])
+        self.rows[-1]['status'] = 'paused'
+        self.assertEqual(review_plan(self.client, self.request)['action'], 'paused')
+        with self.assertRaises(ValueError):
+            engine['check_schedule'](self.client, after['scope'])
+        self.rows[-1]['status'] = 'active'
+        self.triggers[0]['timezone'] = 'UTC'
+        with self.assertRaises(CommandError):
+            review_plan(self.client, self.request)
+
+    def test_no_apply_if_unpublished_busy_or_stale(self):
+        self.package.return_value = False, 'engine', 'other'
+        self.assertEqual(review_plan(self.client, self.request)['args'], [])
+        with self.assertRaises(CommandError):
+            self.apply()
+        self.package.return_value = True, 'engine', 'package'
+        with self.assertRaises(CommandError):
+            self.apply('stale')
+        self.manager['status'] = 'working'
+        with self.assertRaises(CommandError):
+            self.apply()
+        self.assertFalse(self.writes)
+
+    def test_conflicting_plans(self):
+        self.apply()
+        self.rows.append(dict(self.rows[-1], id='b'))
+        with self.assertRaises(CommandError):
+            review_plan(self.client, self.request)
+
+    def test_expand_requires_readback_of_manager_handoff(self):
+        self.apply()
+        self.apply()
+        receipt = dict(root='c', comment='c', revision=1, run='r', owner='lead', batch='batch',
+                       replay_batch='repeat', operation='op', replay_count=0, evidence='e')
+        request = dict(self.request, phase='workspace', pilot_receipt=receipt)
+        run = dict(trigger_comment_id='c', id='r', issue_id=request['pilot'], agent_id='lead',
+                   status='completed', workspace_id='w')
+        comment = dict(author_id='m', author_type='agent', id='c', content='batch op', revision=1, reply_count=0)
+        def read(*args):
+            if args[:2] == ('issue', 'runs'):
+                return [run]
+            if args[:2] == ('issue', 'comment'):
+                return [comment]
+            return self.read(*args)
+        self.client.side_effect = read
+        expanded = review_plan(self.client, request)
+        self.assertEqual(expanded['action'], 'expand')
+        self.assertIsNone(expanded['scope']['only'])
+        self.assertEqual(expanded['scope']['pilot_sources'], [])
+        comment['author_id'] = 'other'
+        with self.assertRaises(CommandError):
+            review_plan(self.client, request)
+        receipt['replay_count'] = 1
+        with self.assertRaises(CommandError):
+            review_plan(self.client, request)
+
+    def test_existing_concurrency_is_preserved(self):
+        roles = agent_configs('codex')
+        self.client.for_runtime.return_value.runtime_skills.return_value = []
+        self.client.side_effect = None
+        self.client.return_value = []
+        for key in ('feitato-verifier', 'multica-requirements-manager'):
+            role = dict(roles[key], mcp_servers=[])
+            item = SimpleNamespace(selected=True, current=dict(max_concurrent_tasks=4))
+            prepared = prepare_agents(self.client, {key: role}, {key: item}, set(), {key: 'host'})
+            self.assertNotIn('--max-concurrent-tasks', prepared[key][1])
+            item.current = None
+            prepared = prepare_agents(self.client, {key: role}, {key: item}, set(), {key: 'host'})
+            self.assertIn('--max-concurrent-tasks', prepared[key][1])
