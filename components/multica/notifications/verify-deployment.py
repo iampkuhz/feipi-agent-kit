@@ -206,13 +206,16 @@ def pending(get, target, profile, checks):
                                and r['reviewer']['id'] == uid for r in deployment['reviewers'])
     require(checks['same_user'], '两端本人身份未核实')
     require(checks['can_approve'] and checks['named_user'], '当前用户不是可操作的具名审核人')
-    return dict(repository=target['repository'], repository_id=run['repository']['id'],
-                event=run['event'], tag=run['head_branch'], environment=target['release_environment'],
-                path=run.get('path'), display_title=run.get('display_title') if run['event'] == 'workflow_dispatch' else None,
-                workflow_id=run.get('workflow_id'), pull_request=target.get('pull_request'),
-                id=run['id'], run_attempt=run['run_attempt'], environment_id=deployment['environment']['id'],
-                head_sha=run['head_sha'], status=run['status'], conclusion=run['conclusion'],
-                user_id=uid, reviewer_user_ids=[uid], current_user_can_approve=True)
+    proof = dict(repository=target['repository'], repository_id=run['repository']['id'],
+                 event=run['event'], tag=run['head_branch'], environment=target['release_environment'],
+                 path=run.get('path'), display_title=run.get('display_title') if run['event'] == 'workflow_dispatch' else None,
+                 pull_request=target.get('pull_request'),
+                 id=run['id'], run_attempt=run['run_attempt'], environment_id=deployment['environment']['id'],
+                 head_sha=run['head_sha'], status=run['status'], conclusion=run['conclusion'],
+                 user_id=uid, reviewer_user_ids=[uid], current_user_can_approve=True)
+    if 'workflow_id' in run:
+        proof['workflow_id'] = run['workflow_id']
+    return proof
 
 
 def presentation(read, card):

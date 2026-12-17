@@ -470,7 +470,7 @@ class Notifications(unittest.TestCase):
         for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
                        dict(current_user_can_approve=False), dict(reviewer_user_ids=[74]),
                        dict(user_id=74), dict(repository='example/other'), dict(environment_id=2),
-                       dict(workflow_id=' ')):
+                       dict(workflow_id=' '), dict(workflow_id=None), dict(workflow_id=False)):
             with self.subTest(change=change):
                 self.save_source(run=dict(run, **change))
                 self.tick(current)
@@ -480,6 +480,13 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_called_once()
         self.assertIn('[打开本次审批](' + link + ')', markdown(self.send.call_args.args[1]))
+
+    def test_first_screen_must_not_truncate_a_longer_owner_candidate(self):
+        current = self.register()
+        self.live['description'] = 'v1.23'.rjust(2001)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.live['description'] = 'v1.2'.rjust(2000) + '。'
+        self.assertEqual(self.tick(current)['delivered'], 1)
 
     def test_project_override_cannot_bypass_or_enable_decisions(self):
         current = self.register()

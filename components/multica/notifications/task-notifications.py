@@ -64,6 +64,7 @@ SECTIONS = {
 }
 EVENT_LABEL = {'review': '验收摘要', 'decision': '待你决策'}
 MAX_EVIDENCE_AGE = 120
+FIRST_SCREEN = 2000
 PRIVATE_TEXT = re.compile(
     r'https?://|(?:\b(?:token|password|api[_ -]?key|secret|otp)\b|密码|验证码|密钥)'
     r'\s*[：:=]\s*\S+|\b[0-9]{5,}:[A-Za-z0-9_-]{20,}\b|\b(?:sk|ghp)[-_][A-Za-z0-9_-]{12,}',
@@ -292,7 +293,7 @@ def action_entry(config, key, record):
         return None
     # 旧标签推送回执不带事件。手动晋升必须带齐本次工作流和公开环境。
     if (run.get('event', 'push') not in ('push', 'workflow_dispatch')
-            or (run.get('workflow_id') is not None and not positive(run['workflow_id']))
+            or ('workflow_id' in run and not positive(run['workflow_id']))
             or run.get('environment') == 'release-internal'):
         return None
     if run.get('event') == 'workflow_dispatch':
@@ -428,9 +429,7 @@ def release_tokens(text):
     return set(commits), set(tags)
 
 
-def release_refs(card):
-    """只用原文中的完整标识定位。去掉行内格式后发现其他候选，只能否决。"""
-    first = (card.get('description') or '')[:2000]
+def checked_refs(first):
     commits, tags = release_tokens(first)
     # 局部强调、代码、链接文字或字符实体可能将另一个标识分隔成多个片段。
     plain = re.sub(r'<!--.*?-->|</?[A-Za-z][^<>]*>|\]\([^()\n]*\)', '', unescape(first), flags=re.S)
@@ -441,6 +440,20 @@ def release_refs(card):
     return commits, tags
 
 
+def release_refs(card):
+    """只用首屏完整原文定位。行内格式和截断处的后续字符只能否决。"""
+    text = card.get('description') or ''
+    first = text[:FIRST_SCREEN]
+    refs = checked_refs(first)
+    # 2000 字符不是词界。比较跨界标识，不能把 v1.2.30 截成 v1.2.3，
+    # 也不能用首屏外的字符补齐一个 SHA。
+    if len(text) > len(first):
+        adjacent = re.match(r'[\w.+*~`&;#\\-]{2,}', text[FIRST_SCREEN-1:FIRST_SCREEN+256], re.ASCII)
+        if adjacent and checked_refs(first[:-1] + adjacent[0]) != refs:
+            return set(), set()
+    return refs
+
+
 def matches_candidate(card, record):
     if record['action'] == 'github_deployment':
         commits, tags = release_refs(card)
@@ -448,7 +461,9 @@ def matches_candidate(card, record):
         return (commits == {record['candidate']} and len(tags) <= 1
                 and (not tag or not tags or tags == {tag}))
     candidate = re.escape(record['candidate'])
-    return re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])', (card.get('description') or '')[:2000], re.ASCII)
+    text = (card.get('description') or '')[:FIRST_SCREEN + 1]
+    match = re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])', text, re.ASCII)
+    return match and match.end() <= FIRST_SCREEN
 
 
 def current_decision(config, key, record, seen):

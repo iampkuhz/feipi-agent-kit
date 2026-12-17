@@ -153,6 +153,8 @@ class Deployment(unittest.TestCase):
                 (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 __' + 'ab' * 20 + '__。')),
                 (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 v**8.2.1**。')),
                 (self.card, dict(description='v1.2.3 ' + SHA + ' 当前 abababab**' + 'ab' * 16 + '**')),
+                (self.card, dict(description=SHA.ljust(1994) + 'v1.2.30')),
+                (self.card, dict(description='v1.2.3'.ljust(1960) + SHA + 'f')),
                 (pr, dict(merged=False)), (pr, dict(merge_commit_sha='ab' * 20)),
                 (pr['base']['repo'], dict(id=90)), (self.card, dict(description='v1.2.30 ' + SHA)),
                 (self.responses, {PENDING: []}), (self.profile, dict(github_login=None))):
@@ -211,6 +213,21 @@ class Deployment(unittest.TestCase):
                 with self.subTest(event=event, extra=extra), patch.dict(self.card, description=tag + ' ' + SHA + ' ' + extra):
                     with self.assertRaises(verify.Unverified):
                         self.preview()
+
+    def test_right_boundary_of_first_screen_cannot_create_release_evidence(self):
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            tag = self.release['tag']
+            edge = SHA.ljust(2000 - len(tag)) + tag
+            for description in (edge + '1', edge + '-rc.1', edge + '.3', edge + '**1**',
+                                SHA.rjust(2000) + 'f', SHA.rjust(2001), SHA.rjust(2041)):
+                with self.subTest(event=event, suffix=description[1995:]), self.assertRaises(verify.Unverified):
+                    self.card['description'] = description
+                    self.preview()
+            for description in (edge + '。', SHA.rjust(2000) + '. ', SHA.ljust(2000) + 'v9.8.7'):
+                self.card['description'] = description
+                self.assertEqual(self.preview()['count'], 1)
 
     def test_markdown_emphasis_preserves_only_complete_candidates(self):
         self.dispatch()
