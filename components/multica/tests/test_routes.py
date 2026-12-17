@@ -8,7 +8,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.routes import ROUTES, automation, route
 from lib.config import CONFIG, agent_configs, load_json, workflow_config
-from lib.workflow import resolve_statuses
+from lib.workflow import plan_statuses, resolve_statuses
+
+
+def legacy_flow(steps, key):
+    old = deepcopy(steps)
+    old[4].pop('new_status')
+    old[3]['next_status_key'] = old[4]['status_key'] = key
+    return dict(id='engineering', steps=old)
+
+
+class StatusClient:
+    def __init__(self, catalog, flows):
+        self.catalog = catalog
+        self.flows = flows
+        self.writes = []
+        self.ignore_rename = False
+
+    def __call__(self, *args, **kwargs):
+        if args[:2] == ('issue-status', 'list'):
+            return deepcopy(self.catalog)
+        if args == ('workflow', 'list'):
+            return self.flows
+        self.writes.append(args)
+        if not self.ignore_rename:
+            self.catalog[0]['name'] = args[-1]
 
 
 class Routes(unittest.TestCase):
@@ -24,23 +48,84 @@ class Routes(unittest.TestCase):
         self.assertEqual(ROUTES['daily']['role'], ROUTES['news']['role'])
         self.assertNotEqual(ROUTES['operations']['role'], ROUTES['news']['role'])
 
-    def test_legacy_status_preserves_key(self):
-        status = dict(key='started_2', category='in_progress', name='待合入')
-        def call(*args, **kwargs):
-            if args[1] == 'list':
-                return [status]
-            self.assertEqual(args, ('issue-status', 'update', 'started_2', '--name', 'Delivery'))
-            status['name'] = 'Delivery'
+    def test_legacy_status_preserves_key_and_routes(self):
         steps = workflow_config(agent_configs('codex'))['steps']
-        current = dict(steps=[dict(status_key='in_review', next_status_key='started_2'),
-                              dict(status_key='started_2', next_status_key='done', handler=steps[4]['handler'])])
-        with self.assertRaises(CommandError):
-            resolve_statuses(call, deepcopy(steps))
-        with patch.dict(status, key='unrelated'), self.assertRaises(CommandError):
-            resolve_statuses(call, deepcopy(steps), current)
-        resolve_statuses(call, steps, current)
-        self.assertEqual(steps[3]['next_status_key'], steps[4]['status_key'])
-        self.assertEqual(steps[4]['status_key'], 'started_2')
+        for key in ('started_2', 'engineering_merge_ready'):
+            with self.subTest(key=key):
+                target = deepcopy(steps)
+                target[-2]['back_status_key'] = 'delivery'
+                current = legacy_flow(steps, key)
+                catalog = [dict(key=key, category='started', name='待合入')]
+                default = dict(id='default', is_default=True, steps=[dict(status_key=key)])
+                client = StatusClient(catalog, [current, default])
+                resolve_statuses(client, target, current)
+                self.assertEqual(client.writes, [('issue-status', 'update', key, '--name', 'Delivery')])
+                self.assertEqual(target[4]['status_key'], key)
+                self.assertEqual(target[3]['next_status_key'], key)
+                self.assertEqual(target[-2]['back_status_key'], key)
+                self.assertEqual(target[4]['back_status_key'], 'in_review')
+                resolve_statuses(client, deepcopy(steps), current)
+                self.assertEqual(len(client.writes), 1)
+
+    def test_catalog_conflicts_stop_before_writes(self):
+        steps = workflow_config(agent_configs('codex'))['steps']
+        key = 'engineering_merge_ready'
+        row = dict(key=key, category='in_progress', name='待合入')
+        current = legacy_flow(steps, key)
+        for catalog in ([], [dict(row, key='unknown')], [dict(row, key='delivery')],
+                        [dict(row, category='done')], [dict(row, archived_at='old')],
+                        [row, row], [row, dict(row, key='other', name=key)],
+                        [row, dict(row, key='delivery', name='Delivery')],
+                        [row, dict(row, key='other', name='delivery')],
+                        [dict(row, key='delivery', name='其他')], [dict(row, is_system=True)]):
+            with self.subTest(catalog=catalog):
+                client = StatusClient(catalog, [current])
+                with self.assertRaises(CommandError):
+                    resolve_statuses(client, deepcopy(steps), current)
+                self.assertEqual(client.writes, [])
+
+    def test_unverified_or_shared_legacy_route_stops_before_writes(self):
+        steps = workflow_config(agent_configs('codex'))['steps']
+        for key in ('started_2', 'engineering_merge_ready', 'unknown'):
+            current = legacy_flow(steps, key)
+            client = StatusClient([dict(key=key, category='started', name='待合入')], [current])
+            with self.assertRaises(CommandError):
+                resolve_statuses(client, deepcopy(steps))
+            if key == 'unknown':
+                with self.assertRaises(CommandError):
+                    resolve_statuses(client, deepcopy(steps), current)
+            for index, field, value in ((3, 'next_status_key', 'done'), (4, 'next_status_key', 'todo'),
+                                        (3, 'back_status_key', 'todo'), (4, 'back_status_key', 'todo'),
+                                        (4, 'route_by_instructions', True), (3, 'handler', None),
+                                        (4, 'handler', dict(type='agent', id='other')),
+                                        (2, 'status_key', key), (6, 'status_key', 'other'),
+                                        (1, 'next_status_key', key)):
+                with self.subTest(key=key, field=field, index=index), \
+                        patch.dict(current['steps'][index], {field: value}), self.assertRaises(CommandError):
+                    resolve_statuses(client, deepcopy(steps), current)
+            for default, extra in ((False, {}), (True, {'next_status_key': 'done'})):
+                other = dict(id='other', is_default=default, steps=[dict(status_key=key, **extra)])
+                client.flows = [current, other]
+                with self.assertRaises(CommandError):
+                    resolve_statuses(client, deepcopy(steps), current)
+            self.assertEqual(client.writes, [])
+
+    def test_status_plan_detects_drift_and_checks_rename_receipt(self):
+        steps = workflow_config(agent_configs('codex'))['steps']
+        key = 'engineering_merge_ready'
+        current = legacy_flow(steps, key)
+        row = dict(id='old', key=key, category='in_progress', name='待合入')
+        client = StatusClient([row], [current])
+        plan = plan_statuses(client, steps, current)
+        client.catalog = [dict(row, id='different')]
+        with self.assertRaisesRegex(CommandError, '确认后发生变化'):
+            resolve_statuses(client, deepcopy(steps), current, plan)
+        self.assertEqual(client.writes, [])
+        client.catalog = [row]
+        client.ignore_rename = True
+        with self.assertRaisesRegex(CommandError, '改名未核实'):
+            resolve_statuses(client, deepcopy(steps), current, plan)
+        self.assertEqual(len(client.writes), 1)
 
     def test_schedule_drift_never_resumes(self):
         task = dict(id='a', workspace_id='w', project_id='p', assignee_id='x',
