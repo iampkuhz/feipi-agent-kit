@@ -185,7 +185,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
                     and not path.stat().st_mode & 0o077, '未找到原运行私有验收记录')
             prior = json.loads(path.read_text())
-            updated, pause = recheck(record, prior, active[0], sources, comments)
+            updated, pause = recheck(record, prior, active[0], sources, comments, card)
     consuming = card['status'] == 'in_review' and bool(source)
     if register or consuming:
         require(str(UUID(source)) == source and source != key, '检查来源须是独立前置卡')
@@ -257,7 +257,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             and after['description'] == card['description'], '状态回执不符，不重发')
     result = dict(decision, binding=binding(after, lead))
     if (local or retain) and target == 'in_review':
-        receipt = review_receipt(record, run, result['binding'], sources, retain, after.get('updated_at'), comments)
+        receipt = review_receipt(record, run, result['binding'], sources, retain, after, comments)
         save_intent(path, receipt)
     if updated:
         save_intent(path, dict(updated, confirmed=result['binding']))

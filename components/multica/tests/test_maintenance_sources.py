@@ -209,7 +209,7 @@ class CurrentInputs(unittest.TestCase):
         if new_run:
             self.fx.run.update(id=fixtures.uid(), kind='comment', trigger_comment_id=reply,
                                created_at='2026-12-17T00:01:00Z', attempt=1,
-                               attribution=dict(source='direct_human', precise=True,
+                               attribution=dict(source='direct_human', precise=True, initiator=dict(id=self.r['decider']),
                                                 evidence=dict(kind='comment', ref_id=reply)))
         self.cli.checkpoint['current_run'] = self.fx.run['id']
         self.cli.card['revision'] += revision_delta
@@ -340,6 +340,39 @@ class CurrentInputs(unittest.TestCase):
                 self.cli.invoke()
         self.assertEqual(len(self.cli.writes), 1)
         self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_retry_and_rerun_cannot_obtain_or_consume_ticket(self):
+        self.withdrawal()
+        path = self.cli.journal.with_name('intent.review')
+        for stage in ('签发', '交付'):
+            if stage == '交付':
+                self.recheck()
+            before = path.read_bytes()
+            for key in ('retry_of_task_id', 'rerun_of_task_id'):
+                for section in (self.fx.run['attribution'], self.fx.run):
+                    with self.subTest(stage=stage, field=key, nested=section is not self.fx.run), \
+                            patch.dict(section, {key: fixtures.uid()}), self.assertRaises(CommandError):
+                        self.cli.invoke()
+                    self.assertEqual(path.read_bytes(), before)
+                    self.assertEqual(len(self.cli.writes), 1)
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_changed_card_is_not_just_a_reply(self):
+        self.withdrawal()
+        with patch.dict(self.cli.card, title='已调整范围'), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.recheck()
+        with patch.dict(self.cli.card, metadata={'stage': '变更'}), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+
+    def test_same_run_rejects_edited_withdrawal_reply(self):
+        self.withdrawal(new_run=False)
+        for row in (self.comments[-1], self.sources[-1], self.r['origins'][-1]):
+            row['revision'] = 2
+        with self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
 
     def test_reply_cannot_withdraw_another_question_or_revision(self):
         root, _ = self.withdrawal()
