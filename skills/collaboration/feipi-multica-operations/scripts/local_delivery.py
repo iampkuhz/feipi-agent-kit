@@ -12,7 +12,7 @@ import secrets
 import subprocess
 import tempfile
 import unicodedata
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 
 def require(ok, reason):
@@ -236,16 +236,25 @@ def test_commit(repo, config, head, files):
 
 
 # 操作包和独立安装的 project-run 分开发布。地址判定须按相同格式计算。
+def directory_id(folder):
+    if not folder.is_dir():
+        return None
+    info = folder.stat()
+    return sha(json.dumps([info.st_dev, info.st_ino]).encode())
+
+
 def push_identity(url):
     """只接受本机明确仓根或网络地址，不用父仓、补后缀或远端别名猜测对象。"""
     address = os.fsdecode(url)
     if address.startswith('file://'):
-        parts = urlsplit(address)
-        if parts.query or parts.fragment or parts.netloc not in ('', 'localhost'):
+        # Git 按文件路径处理尾部的 ? 和 #。只接受规范 file:/// URI，拒绝不同解析。
+        path = unquote(address[len('file://'):], errors='strict')
+        if (not path.startswith('/') or path.startswith(('/~', '//')) or '\0' in path
+                or Path(path).as_uri() != address):
             return None
-        address = unquote(parts.path, errors='strict')
+        address = path
     elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
-        return 'network'
+        return dict(network=True)
     folder = Path(address)
     if not folder.is_absolute() or not folder.is_dir() or os.path.lexists(str(folder) + '.git'):
         return None
@@ -256,8 +265,10 @@ def push_identity(url):
     if (not (meta / 'HEAD').is_file() or not (meta / 'objects').is_dir()
             or not (meta / 'refs').is_dir() or os.path.lexists(meta / 'commondir')):
         return None
-    info = meta.stat()
-    return hashlib.sha256(json.dumps([info.st_dev, info.st_ino]).encode()).hexdigest()
+    # 同时绑定 Git 元数据目录和工作目录，避免只保留 .git 时误认原目标。
+    actual = meta.resolve(strict=True)
+    root = actual.parent if actual.name == '.git' else folder
+    return dict(git=directory_id(meta), root=directory_id(root))
 
 
 def push_destination(repo):
@@ -282,9 +293,7 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
     checksum = record.pop('checksum')
     history = record.get('history')
     policy = repo.with_name('local-delivery.json')
-    target = Path(private(policy)['target']) / '.git'
-    info = target.stat()
-    target_id = sha(json.dumps([info.st_dev, info.st_ino]).encode())
+    target_id = push_identity(private(policy)['target'])
     ids = [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
     revision = card.get('description_revision', card.get('revision'))
     scope = [project_identity(repo), card['assignee_id'], revision, card.get('description'), ids]
@@ -296,7 +305,8 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
             and history['targets'] == record['destinations']
             and (history['targets']['push'], history['targets']['endpoint']) == push_destination(repo)
             and history['targets']['local'] == sha(policy.read_bytes())
-            and history['targets']['target'] == target_id != history['targets']['endpoint']
+            and target_id and target_id.get('git') and history['targets']['target'] == target_id
+            and target_id['git'] != history['targets']['endpoint'].get('git')
             and not os.path.lexists(repo / '.git/info/grafts')
             and value(repo, 'rev-parse', '--is-shallow-repository') == 'false'
             and history['base'] == value(repo, 'merge-base', history['base'], base)

@@ -13,7 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import time
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote
 
 
 BINDING = None  # 本机安装时写入无凭据的项目标识和来源摘要
@@ -364,12 +364,14 @@ def push_identity(url):
     """只接受本机明确仓根或网络地址，不用父仓、补后缀或远端别名猜测对象。"""
     address = os.fsdecode(url)
     if address.startswith('file://'):
-        parts = urlsplit(address)
-        if parts.query or parts.fragment or parts.netloc not in ('', 'localhost'):
+        # Git 按文件路径处理尾部的 ? 和 #。只接受规范 file:/// URI，拒绝不同解析。
+        path = unquote(address[len('file://'):], errors='strict')
+        if (not path.startswith('/') or path.startswith(('/~', '//')) or '\0' in path
+                or Path(path).as_uri() != address):
             return None
-        address = unquote(parts.path, errors='strict')
+        address = path
     elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
-        return 'network'
+        return dict(network=True)
     folder = Path(address)
     if not folder.is_absolute() or not folder.is_dir() or os.path.lexists(str(folder) + '.git'):
         return None
@@ -380,8 +382,10 @@ def push_identity(url):
     if (not (meta / 'HEAD').is_file() or not (meta / 'objects').is_dir()
             or not (meta / 'refs').is_dir() or os.path.lexists(meta / 'commondir')):
         return None
-    info = meta.stat()
-    return hashlib.sha256(json.dumps([info.st_dev, info.st_ino]).encode()).hexdigest()
+    # 同时绑定 Git 元数据目录和工作目录，避免只保留 .git 时误认原目标。
+    actual = meta.resolve(strict=True)
+    root = actual.parent if actual.name == '.git' else folder
+    return dict(git=directory_id(meta), root=directory_id(root))
 
 
 def targets(repo):
@@ -395,7 +399,7 @@ def targets(repo):
                 and not info.st_mode & 0o077, '本地交付绑定不安全。' + RECOVERY)
         content = policy.read_bytes()
         local = hashlib.sha256(content).hexdigest()
-        target = directory_id(Path(json.loads(content)['target']) / '.git')
+        target = push_identity(json.loads(content)['target'])
     return dict(push=hashlib.sha256(urls[0]).hexdigest() if len(urls) == 1 else None,
                 endpoint=push_identity(urls[0]) if len(urls) == 1 else None, local=local, target=target)
 
@@ -434,8 +438,8 @@ def remote_head(repo, history, verify):
     require(live['push'] and live['endpoint'] and all(live[k] == expected[k] for k in ('push', 'endpoint', 'local')),
             HISTORY_ERROR)
     if live['local']:
-        require(live['target'] and expected['target'], '无法核实本地交付目标，暂停推送')
-        require(live['endpoint'] not in (expected['target'], live['target']),
+        require(live['target'] and live['target'] == expected['target'] and live['target'].get('git'), '无法核实本地交付目标，暂停推送')
+        require(live['endpoint'].get('git') != live['target']['git'],
                 '推送与本地交付指向同一仓库，暂停推送，请核实绑定。')
     url = inspect_git('remote', 'get-url', '--push', 'origin').rstrip(b'\n')
     require(inspect_git('ls-remote', '--get-url', '--', os.fsdecode(url)) == url + b'\n',

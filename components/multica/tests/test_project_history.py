@@ -372,12 +372,14 @@ exec "{shutil.which('git')}" "$@"
 
     def test_entry_and_delivery_bind_the_same_endpoint(self):
         local_identity = runpy.run_path(str(SKILL / 'scripts/local_delivery.py'))['push_identity']
+        bare = dict(git=directory_id(self.remote), root=directory_id(self.remote))
+        checkout = dict(git=directory_id(self.target / '.git'), root=directory_id(self.target))
         for url, expected in (
-                (str(self.remote), directory_id(self.remote)),
-                (self.target.as_uri(), directory_id(self.target / '.git')),
-                (str(self.target / '.git'), directory_id(self.target / '.git')),
-                ('example:owner/alpha', 'network'),
-                ('ssh://example/owner/alpha', 'network'),
+                (str(self.remote), bare), (self.remote.as_uri(), bare),
+                (self.target.as_uri(), checkout),
+                (str(self.target / '.git'), checkout),
+                ('example:owner/alpha', dict(network=True)),
+                ('ssh://example/owner/alpha', dict(network=True)),
                 ('backup', None), (str(self.target / 'missing'), None),
                 ('file://example/owner/alpha', None)):
             with self.subTest(url=url):
@@ -416,3 +418,23 @@ exec "{shutil.which('git')}" "$@"
         alias.unlink()
         alias.symlink_to(self.target, target_is_directory=True)
         self.step('A', verify, False)
+
+    def test_literal_uri_delimiters_do_not_alias_local_target(self):
+        self.git('-C', str(self.target), 'config', 'receive.denyCurrentBranch', 'updateInstead')
+        for suffix in ('#', '?'):
+            Path(str(self.remote) + suffix).symlink_to(self.target, target_is_directory=True)
+            self.git('remote', 'set-url', '--push', 'origin', self.remote.as_uri() + suffix)
+            self.step('A', change('a', suffix))
+            self.step('A', PUSH, False)
+            self.deliver('A', self.base, False)
+            self.unchanged(self.head())
+
+    def test_preserved_git_directory_cannot_authorize_replaced_worktree(self):
+        self.step('A', change('a', '甲'))
+        saved = self.home / 'original'
+        self.target.rename(saved)
+        shutil.copytree(saved, self.target, ignore=shutil.ignore_patterns('.git'))
+        (saved / '.git').rename(self.target / '.git')
+        self.assertEqual(self.head(self.target), self.base)
+        self.deliver('A', self.base, False)
+        self.unchanged(self.head())

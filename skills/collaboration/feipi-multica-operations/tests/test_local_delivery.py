@@ -70,9 +70,8 @@ class LocalDelivery(unittest.TestCase):
         scope = [local.project_identity(self.repo), card['assignee_id'], card['revision'], card.get('description'), ids]
         owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
         policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
-        info = (self.target / '.git').stat()
         url, endpoint = local.push_destination(self.repo)
-        targets = dict(local=policy, target=local.sha(json.dumps([info.st_dev, info.st_ino]).encode()),
+        targets = dict(local=policy, target=local.push_identity(str(self.target)),
                        push=url, endpoint=endpoint)
         history = dict(owner=owner, base=self.base, head=self.head, local_floor=self.base, targets=targets)
         record = dict(version=2, pending=True, sending=False, history=history, owner=owner, destinations=targets,
