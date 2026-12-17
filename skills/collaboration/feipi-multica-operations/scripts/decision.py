@@ -56,7 +56,7 @@ def matches(item, original, decision, kind):
             and not summary.lstrip().startswith('>') and digest(summary) != original['sha256'])
 
 
-def source(record, action, scope=None, kinds=('user',), *, sources=(), ref=None):
+def source(record, action, scope=None, kinds=('user',), *, sources=(), ref=None, boundary=False):
     scope = scope or record.get('scope')
     version = record.get('version')
     if not text(scope) or not text(version) or not text(action):
@@ -78,8 +78,11 @@ def source(record, action, scope=None, kinds=('user',), *, sources=(), ref=None)
             if (decision.get('scope') != scope or decision.get('version') != version
                     or decision.get('action') != action):
                 continue
-            # 交接漏抄不得抹掉原件中仍适用的硬边界。
-            if action in ('deny', 'review', 'prerequisite') or any(
+            if action in ('accept', 'revise', 'implement') and (
+                    not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
+                continue
+            # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
+            if action in ('deny', 'review', 'prerequisite') or (action == 'revise' and boundary) or any(
                     matches(item, original, decision, kind) for item in record.get('origins') or []):
                 return dict(decision, ref=original['ref'], kind=kind, author_id=author,
                             revision=original['revision'])
@@ -91,10 +94,12 @@ def authority(record, sources=()):
     review = source(record, 'review', kinds=('user', 'rule'), sources=sources)
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
+    revise = source(record, 'revise', sources=sources, boundary=True)
     return dict(authorized=bool(permit), scope=record.get('scope'), version=record.get('version'),
                 authority=permit['ref'] if permit else None,
                 human_stop=bool(review), review_source=review['ref'] if review else None,
                 restriction=denied['ref'] if denied else None,
+                revision_source=revise['ref'] if revise else None,
                 prerequisite=wait['ref'] if wait else None)
 
 
@@ -165,7 +170,7 @@ def report(record, sources=()):
         if record.get('independent') is not False and not independent_passed(record, observed.get('review')):
             raise ValueError('须核实独立复核结果，不向用户转派')
         if (observed.get('accepted') is not True or not auth['authorized']
-                or auth['prerequisite'] or record.get('remaining')):
+                or auth['prerequisite'] or auth['revision_source'] or record.get('remaining')):
             raise ValueError('须核实授权、未完成阶段或验收证据')
     elif auth['human_stop'] and not decided(record, 'accept', sources) and result == 'recovered':
         raise ValueError('查回执行不能解除人工停点，须核实决定')

@@ -92,7 +92,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
     registered = registered_check(wakes, record)
     route = decision.get('review_for', record.get('review_for'))
     if card['status'] == 'in_review' and (registered or route == 'checks'):
-        require(route == 'checks' and source and record.get('event')
+        require(source and record.get('event')
                 and record.get('check_expires') and registered,
                 '检查续接缺少原登记、来源或事件，先查原始回执')
     register = (target == 'in_review' and decision.get('review_for') == 'checks'

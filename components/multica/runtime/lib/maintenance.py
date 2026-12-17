@@ -91,7 +91,7 @@ def scan(client, pid, records, ledger, now):
         entry = records.get(key, {})
         finding = evaluate(card, owner, runs, wakes, entry.get('record', entry), now,
                            sources=entry.get('sources', []) if 'record' in entry else [])
-        if finding['reason'] == 'await_decision' and key not in records:
+        if finding['reason'] == 'check_sources' and key not in records:
             finding = {'reason': 'review_without_record'}
         observations.append((card, finding))
     require(scope(client, pid) == (owner, version) and rows == issues(client, pid, watch=True),

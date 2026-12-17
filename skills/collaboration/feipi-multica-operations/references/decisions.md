@@ -18,7 +18,7 @@ python3 scripts/decision.py authority "$record" --sources "$sources" --body "$dr
 
 1. **原件由本次运行方独立回查。** 禁止从交接 JSON 复制来源清单。原卡按本包 `references/operations.md`「查询工单与执行」取完整评论，核对归属、原作者、修订、正文和后续决定。其他渠道在原权限内核对原记录。先确认谁有权决定，再按上下文逐项核定语义。工具只校验记录关系，不能证明成员未代录、摘要忠实或来源齐全。
 2. **私有 sources 数组每个 ref 一项。** 用稳定消息定位或受限索引，带整数 revision、author_type（member、policy、system）、author_id、原始 UTF-8 正文的 sha256 和 decisions 数组。用户来源的 mode 为 quote 或 summary。每条决定带 action、scope、version。授权用 authorize，明确人工停点用 review（提问时含 question），禁止范围用 deny，事实前置用 prerequisite。后续 accept、revise 或 implement 另绑 artifact。修订只认同一定位的最高版，同版冲突先查原件。跨消息更正按实际替代关系重建当前清单，保留未撤销边界。私有清单不得随稿外发。
-3. **交接 record 保留 scope、version、decider 和 origins 数组。** 每项含 kind（user、rule、fact、handoff、suggestion）、ref、revision、action、scope、version。user 只填完整 quote 或脱敏单行 summary。多项决定共用同一来源定位。无独立来源或只有旧 direct、verified、current 时不能授权或要求审批。逐项核对 authorized、human_stop、restriction 和 prerequisite，分别核验后续实施和真实数据范围。来源缺失时保留未解除的原有限制，先回查，不把缺据解释为已获同意。
+3. **交接 record 保留 scope、version、decider 和 origins 数组。** 每项含 kind（user、rule、fact、handoff、suggestion）、ref、revision、action、scope、version。user 只填完整 quote 或脱敏单行 summary。多项决定共用同一来源定位。无独立来源或只有旧 direct、verified、current 时不能授权或要求审批。逐项核对 authorized、human_stop、restriction 和 prerequisite，分别核验后续实施和真实数据范围。revision_source 表示本版产物尚有修改要求，核实后返工，禁止按交接标签结案。来源缺失时保留未解除的原有限制，先回查，不把缺据解释为已获同意。
 
 ## 首屏
 

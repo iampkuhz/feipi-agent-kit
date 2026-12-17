@@ -107,6 +107,12 @@ class Recovery(unittest.TestCase):
             self.record['origins'].append(self.origin('accept', ref='agent-reply'))
             self.assertEqual(self.evaluate()['target'], None if hold else 'done')
 
+    def test_missing_sources_are_not_a_request_for_approval(self):
+        self.step('in_review')
+        self.sources.clear()
+        self.record.update(review_for='acceptance', human_stop=True)
+        self.assertEqual(self.evaluate(), outcome('check_sources'))
+
     def test_wrong_relay_keeps_local_and_independent_gates(self):
         self.step('in_review')
         for route in ('acceptance', 'implementation', 'changes'):
@@ -175,6 +181,28 @@ class Recovery(unittest.TestCase):
         self.assertEqual(self.evaluate()['returns'], 1)
         self.record['returns'] = 2
         self.assertEqual(self.evaluate()['reason'], 'review_limit')
+
+    def test_decision_beats_route_and_artifact_order(self):
+        self.step('in_review')
+        self.record.update(scope='proposal', returns=0)
+        for action, target in [('revise', 'in_progress'), ('accept', 'done'), ('implement', 'in_progress')]:
+            scope = 'implement' if action == 'implement' else 'proposal'
+            reply = self.original(action, scope, ref='reply')
+            reply['decisions'].append(dict(reply['decisions'][0], artifact='other'))
+            self.sources = [self.original('authorize', 'proposal'), reply]
+            self.record['origins'] = [self.origin('authorize'), self.origin(action, ref='reply', scope=scope)]
+            self.record['decision'] = dict(action=action, scope=scope, member=self.record['decider'],
+                                           actor_type='member', comment_id='reply', artifact='sample',
+                                           version='v3', current=True, reason='修改示例')
+            for route in ('local', 'acceptance', 'changes', 'implementation', 'independent', 'checks'):
+                self.record['review_for'] = route
+                for _ in range(2):
+                    reply['decisions'].reverse()
+                    with self.subTest(action=action, route=route):
+                        self.assertEqual(self.evaluate()['target'], target)
+            if action == 'revise':
+                self.record['origins'].pop()
+                self.assertEqual(self.evaluate()['reason'], 'check_revision')
 
     def test_automatic_checks_resume(self):
         self.record.update(scope='proposal', gates_passed=False)

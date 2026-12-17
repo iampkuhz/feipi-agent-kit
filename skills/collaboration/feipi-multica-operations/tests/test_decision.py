@@ -76,6 +76,14 @@ class Decisions(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 report(dict(self.row, decision={**decision, field: value}), self.sources)
 
+    def test_omitted_revision_cannot_be_reported_as_completion(self):
+        self.row.update(status='done', result='delivered', artifact='current')
+        self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        self.sources.append(evidence('revise', ref='reply', artifact='current'))
+        self.assertEqual(authority(self.row, self.sources)['revision_source'], 'reply')
+        with self.assertRaises(ValueError):
+            report(self.row, self.sources)
+
     def test_bound_refs_win_in_either_order(self):
         self.row.update(status='done', result='delivered', artifact='v3-example', authority='原始请求',
                         decision=dict(action='accept', version='v3', actor_type='member', member='reader',
