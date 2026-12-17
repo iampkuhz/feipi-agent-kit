@@ -151,6 +151,7 @@ def checked(uid, snapshot, expected, delta=0):
 
 def save(uid, snapshot, prior, value):
     checked(uid, snapshot, prior)
+    confirm_card(snapshot)
     key, payload = KEY + '.' + uuid4().hex, value
     if 'consumed' in value:
         if 'sealed' in value:
@@ -221,6 +222,16 @@ def check_expiry(expires):
     require(not expires or datetime.now(timezone.utc) < instant(expires), '定时凭证已过期，停止恢复')
 
 
+def confirm_card(snapshot, expires=None):
+    # 时间线、凭证和运行查询结束后再读原卡，使决定使用最后观察到的修订。
+    original = snapshot[0]
+    card = client('issue', 'get', original['id'])
+    fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
+              'revision', 'blocked_count', 'title', 'description_revision', 'description')
+    require(all(card.get(k) == original.get(k) for k in fields), '核实期间原卡已变化，停止恢复')
+    check_expiry(expires)
+
+
 def move(uid, snapshot, dest, wait, args):
     expires = None
     if dest != 'blocked':
@@ -234,12 +245,7 @@ def move(uid, snapshot, dest, wait, args):
         proof, expires = evidence(uid, wait, snapshot[3], args)
         require(proof == wait['proof'], '消费后证据已变化')
     checked(uid, snapshot, wait)
-    # 最后一次读取贴近状态请求。0.15 的 status 没有条件写参数，不能替代服务端冲突保护。
-    card = client('issue', 'get', uid)
-    fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
-              'revision', 'blocked_count')
-    require(all(card[k] == snapshot[0][k] for k in fields), '发送前原卡已变化，禁止换列')
-    check_expiry(expires)
+    confirm_card(snapshot, expires)
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
     except (ValueError, OSError, subprocess.SubprocessError):
@@ -270,7 +276,7 @@ def resume(args, before, wait):
                     and card['revision'] >= wait['consumed_revision'] + 3,
                     '换列结果未知，只查原卡，禁止重发')
             checked(uid, before, wait)
-            check_expiry(expires)
+            confirm_card(before, expires)
             return dict(status=stage, transition=event, revision=card['revision'], read_only=True)
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
     else:
@@ -285,7 +291,7 @@ def resume(args, before, wait):
     require(evidence(uid, wait, run, args)[0] == proof, '消费后证据已变化')
     after = move(uid, before, wait['stage'], wait, args)
     event = check_path(uid, wait, True)
-    check_expiry(expires)
+    confirm_card(after, expires)
     return dict(status=after[0]['status'], transition=event,
                 revision=after[0]['revision'], read_only=False)
 
@@ -341,6 +347,7 @@ def handle_locked(args):
             matches = [w for w in wakeups(uid) if marker in (w.get('instruction') or '')]
             require(len(matches) == 1 and matches[0]['agent_id'] == run['agent_id']
                     and matches[0]['enabled'], '唤醒登记结果未知，请查原操作，保留等待记录')
+        confirm_card(after)
         return dict(status=after[0]['status'], resume=stage, via='at' if args.at else POLICY['reply'])
     return resume(args, before, prior)
 

@@ -361,6 +361,40 @@ class Wait(unittest.TestCase):
             self.assertEqual(self.stage, 'blocked')
             self.assertNotIn('in_review', self.writes)
 
+    def test_cancel_during_readback(self):
+        self.start()
+        self.recovered()
+        self.change_during_readback('stage', 'cancelled')
+
+    def test_withdrawal_during_readback(self):
+        self.general = True
+        self.start()
+        self.recovered()
+        self.change_during_readback('description', '撤回授权')
+
+    def test_timer_withdrawal_during_readback(self):
+        self.start(timer=True)
+        with patch.object(wait, 'datetime', wraps=datetime) as clock:
+            clock.now.return_value = self.args.at
+            self.recovered()
+            self.change_during_readback('description', '撤回授权')
+
+    def change_during_readback(self, field, value):
+        read = wait.record
+        reads = []
+
+        def change(uid):
+            result = read(uid)
+            reads.append(uid)
+            if len(reads) == 2:
+                setattr(self, field, value)
+                self.revision += 1
+            return result
+
+        with patch.object(wait, 'record', side_effect=change):
+            self.reject()
+        self.assertEqual(getattr(self, field), value)
+
     def test_timer_expires_during_readback(self):
         self.start(timer=True)
         expires = self.args.at + timedelta(minutes=1)
