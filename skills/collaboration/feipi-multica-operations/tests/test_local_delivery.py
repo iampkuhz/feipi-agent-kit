@@ -62,7 +62,23 @@ class LocalDelivery(unittest.TestCase):
         git(repo, 'commit', '-m', 'test')
         return git(repo, 'rev-parse', 'HEAD')
 
+    def authorize(self, card):
+        # 合成受管入口的待执行记录。实际写入和跨卡反例见组件的 test_project_history。
+        ids = [(p.stat().st_dev, p.stat().st_ino) for p in (self.repo, self.repo / '.git')]
+        scope = [local.project_identity(self.repo), card['assignee_id'], card['revision'], card.get('description'), ids]
+        owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
+        policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
+        history = dict(owner=owner, base=self.base, head=self.head, targets=dict(local=policy))
+        record = dict(version=2, pending=True, sending=False, history=history, owner=owner,
+                      state=dict(head=self.head))
+        record['checksum'] = local.sha(json.dumps(record, sort_keys=True).encode())
+        self.repo.with_name('.project-run.pgid').write_text(str(os.getpgrp()))
+        path = self.repo.with_name('.project-run.json')
+        path.write_text(json.dumps(record))
+        path.chmod(0o600)
+
     def send(self, read=None):
+        self.authorize(self.card)
         return local.deliver(self.repo, self.card, self.base, self.head, self.files, read or (lambda: self.card))
 
     def blocked(self, match):
@@ -238,6 +254,9 @@ print(json.dumps(result))
                                            FEIPI_PROJECT_REPO=str(self.repo)), capture_output=True, text=True)
         self.assertNotEqual(run('finish', 'card').returncode, 0)
         self.assertNotEqual(run('recover', 'card', self.base, self.head, *self.files).returncode, 0)
+        self.assertNotEqual(run('apply', 'card', self.base, self.head).returncode, 0)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        self.authorize(json.loads(state.read_text()))
         result = run('apply', 'card', self.base, self.head)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(run('finish', 'card').returncode, 0)

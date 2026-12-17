@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import signal
 import stat
 import subprocess
@@ -325,7 +326,7 @@ def read_receipt(path):
             '交接记录类型或权限异常。' + RECOVERY)
     try:
         data = json.loads(path.read_bytes())
-        if (data.pop('checksum') == digest(data) and data['version'] == 1
+        if (data.pop('checksum') == digest(data) and data['version'] in (1, 2)
                 and re.fullmatch(r'[a-zA-Z0-9_-]+', data['owner']['issue'])):
             return data
     except (ValueError, TypeError, AttributeError, KeyError):
@@ -345,7 +346,130 @@ def save_receipt(path, previous, data):
         require(read_receipt(path) == data, '交接记录读回失败。' + RECOVERY)
 
 
-def begin_command(repo, owner, command, verify):
+MAIN = 'refs/heads/main'
+PUSH = ['git', 'push', 'origin', 'HEAD:' + MAIN]
+HISTORY_ERROR = ('本次交付含其他工单或无法证明归属的提交，或目标已变化。'
+                 '保留现场，原卡核对实际目标与提交范围，禁止重置或补推。')
+
+
+def targets(repo):
+    # 只存有效 push URL 与私有交付规则的摘要，不把凭据写入记录。
+    urls = inspect_git('remote', 'get-url', '--push', '--all', 'origin').splitlines()
+    policy = repo.with_name('local-delivery.json')
+    local = None
+    if os.path.lexists(policy):
+        info = policy.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid()
+                and not info.st_mode & 0o077, '本地交付绑定不安全。' + RECOVERY)
+        local = hashlib.sha256(policy.read_bytes()).hexdigest()
+    return dict(push=hashlib.sha256(urls[0]).hexdigest() if len(urls) == 1 else None, local=local)
+
+
+def complete_graph(repo):
+    require(not os.path.lexists(repo / '.git/info/grafts') and not os.getenv('GIT_GRAFT_FILE')
+            and not os.getenv('GIT_SHALLOW_FILE')
+            and inspect_git('rev-parse', '--is-shallow-repository') == b'false\n',
+            '须核对完整的原始提交历史。' + RECOVERY)
+
+
+def commit_range(repo, log, old, new, history, owner, destinations):
+    # 仅认本命令的 post-commit 逐个观察到的单亲提交。快进到旧对象、合并和改写均不认领。
+    if not log.exists() or old == '(initial)' or destinations != targets(repo):
+        return None
+    complete_graph(repo)
+    commits = log.read_text().splitlines()
+    parent = old
+    for commit in commits:
+        if not re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', commit):
+            return None
+        raw = inspect_git('--no-replace-objects', 'cat-file', 'commit', commit).split(b'\n\n', 1)[0]
+        if [line for line in raw.splitlines() if line.startswith(b'parent ')] != [b'parent ' + parent.encode()]:
+            return None
+        parent = commit
+    if parent != new:
+        return None
+    if history and history['owner'] == owner and history['targets'] == destinations:
+        return dict(history, head=new)
+    return dict(owner=owner, targets=destinations, base=old, head=new, floor=old)
+
+
+def remote_head(repo, history, verify):
+    require(history['targets']['push'] and targets(repo) == history['targets'], HISTORY_ERROR)
+    url = inspect_git('remote', 'get-url', '--push', 'origin').rstrip(b'\n')
+    try:
+        line = output('git', 'ls-remote', '--refs', '--exit-code', '--', os.fsdecode(url), MAIN,
+                      watch=verify)
+    except (subprocess.SubprocessError, ValueError):
+        raise ValueError('无法核实实际推送目标，先查远端 main，禁止盲目补推。') from None
+    require(re.fullmatch(r'(?:[0-9a-f]{40}|[0-9a-f]{64})\trefs/heads/main', line), HISTORY_ERROR)
+    return line.split()[0]
+
+
+def push_plan(repo, owner, history, sending, verify):
+    if history and history['owner'] != owner:
+        raise ValueError(f"当前提交属于原卡 {history['owner']['issue']} 的另一交付范围。" + HISTORY_ERROR)
+    require(history, HISTORY_ERROR)
+    complete_graph(repo)
+    tip = remote_head(repo, history, verify)
+    head = history['head']
+    if tip == head:
+        return None
+    require(not sending, '上次推送结果未核实，保留现场，禁止补推。')
+    # floor 是本卡起点或上次已核实的推送。远端回退、分叉或缺少前卡历史都不能放行。
+    for left, right in ((history['floor'], tip), (tip, head)):
+        require(subprocess.run([*GIT, '--no-replace-objects', 'merge-base', '--is-ancestor', left, right],
+                               capture_output=True, timeout=30).returncode == 0, HISTORY_ERROR)
+    return tip
+
+
+def run_hook(folder, name, *args):
+    """Git 在受管命令中回调。把原钩子的参数和标准输入原样传递。"""
+    info = json.loads((Path(folder) / 'hook.json').read_text())
+    data = None
+    if name == 'pre-push':
+        data = sys.stdin.buffer.read()
+        rows = data.splitlines()
+        history, tip = info['push']
+        expected = [history['head'].encode(), MAIN.encode(), tip.encode()]
+        if (len(args) != 2 or args[0] != 'origin'
+                or hashlib.sha256(os.fsencode(args[1])).hexdigest() != history['targets']['push']
+                or len(rows) != 1 or rows[0].split()[1:] != expected):
+            sys.exit('推送目的地、引用或历史已变化，拒绝交付')
+    elif (Path.cwd() == Path(info['repo'])
+          and inspect_git('branch', '--show-current') == b'main\n'):
+        with (Path(folder) / 'commits').open('ab') as stream:
+            stream.write(inspect_git('rev-parse', 'HEAD'))
+    old = info['previous']
+    if os.access(old, os.X_OK):
+        sys.exit(subprocess.run([old, *args], input=data).returncode)
+
+
+def command_hooks(repo, folder, env, push=None):
+    """只影响本次子进程。保留已有钩子，推送时核实接收端实际通告的旧值。"""
+    original = Path(os.fsdecode(inspect_git('rev-parse', '--path-format=absolute',
+                                            '--git-path', 'hooks').rstrip(b'\n')))
+    hooks = folder / 'hooks'
+    hooks.mkdir()
+    name = 'pre-push' if push else 'post-commit'
+    if original.is_dir():
+        for hook in original.iterdir():
+            if hook.name != name:
+                (hooks / hook.name).symlink_to(hook)
+    info = dict(repo=str(repo), previous=str(original / name), push=push)
+    (folder / 'hook.json').write_text(json.dumps(info))
+    script = hooks / name
+    invoke = shlex.join([sys.executable, '-I', '-c',
+                         "import sys, runpy; runpy.run_path(sys.argv[1])['run_hook'](*sys.argv[2:])",
+                         str(repo.with_name('project-run')), str(folder), name])
+    script.write_text('#!/bin/sh\nexec ' + invoke + ' "$@"\n')
+    script.chmod(0o700)
+    count = int(env.get('GIT_CONFIG_COUNT', 0))
+    env[f'GIT_CONFIG_KEY_{count}'] = 'core.hooksPath'
+    env[f'GIT_CONFIG_VALUE_{count}'] = str(hooks)
+    env['GIT_CONFIG_COUNT'] = str(count + 1)
+
+
+def begin_command(repo, owner, command, verify, folder, env):
     path = repo.parent / '.project-run.json'
     previous = read_receipt(path)
     # 记录只覆盖上次实际核实的改动。干净记录不能认领随后出现的任何文件。
@@ -361,7 +485,35 @@ def begin_command(repo, owner, command, verify):
     last = previous['commit'] if previous and previous['state'] == state else None
     require(last != key, '该命令已改变 HEAD，拒绝重复提交。' + RECOVERY)
     checkout = checkout_id(repo)
-    pending = dict(version=1, owner=owner, state=state, pending=True, commit=last)
+    history = previous.get('history') if previous and previous['version'] == 2 else None
+    sending = previous and previous.get('sending')
+    if history and history['head'] != state['head']:
+        history = None
+    if sending:
+        require(command == PUSH and history and owner == history['owner'],
+                '上次推送结果未核实，请原卡用相同请求核对远端，禁止补推。')
+    destinations = targets(repo)
+    log = folder / 'commits'
+    push = command == PUSH
+    if push:
+        require(not os.getenv('GIT_CONFIG_PARAMETERS'), '推送前请移除额外的 Git 配置覆盖。')
+        require(not state['changes'], '推送前请先核对未提交改动。')
+        tip = push_plan(repo, owner, history, sending, verify)
+        if tip is None:
+            verified = dict(previous, pending=False, sending=False, history=dict(history, floor=state['head']))
+            verify()
+            save_receipt(path, previous, verified)
+            print('已核实目标 main，未重复推送。')
+            return None
+        command_hooks(repo, folder, env, (history, tip))
+        command[:] = ['git', 'push', '--no-follow-tags', '--recurse-submodules=no',
+                      'origin', state['head'] + ':' + MAIN]
+    else:
+        # 普通脚本、别名、嵌套 Git 和 --no-verify 均不能经继承的 Git 传输发送对象。
+        env['GIT_ALLOW_PROTOCOL'] = ''
+        command_hooks(repo, folder, env)
+    pending = dict(version=2, owner=owner, state=state, pending=True, commit=last,
+                   history=history, sending=push)
     verify()
     save_receipt(path, previous, pending)
 
@@ -370,10 +522,17 @@ def begin_command(repo, owner, command, verify):
         environment(repo, BINDING['origin'])
         after = snapshot(repo)
         commit = last if after == state else None
-        if after['head'] != state['head']:
+        confirmed = history
+        if push:
+            require(after == state and remote_head(repo, history, verify) == state['head'],
+                    '推送结果未确认，请原卡核对目标，禁止补推。')
+            confirmed = dict(history, floor=state['head'])
+        elif after['head'] != state['head']:
             commit = key
+            confirmed = commit_range(repo, log, state['head'], after['head'], history, owner, destinations)
         verify()
-        save_receipt(path, pending, dict(pending, pending=False, state=after, commit=commit))
+        save_receipt(path, pending, dict(pending, pending=False, state=after, commit=commit,
+                                         history=confirmed, sending=False))
 
     return finish
 
@@ -410,12 +569,16 @@ def supervise(marker, command, env, task, issue, check, owner, check_at):
             verify_deadline()
 
     # 仅允许固定的诊断参数，不把任意脚本、别名或追加参数当成只读。
-    diagnostic = command[:2] == ['git', 'status'] and command[2:] in ([], ['-s'], ['--short'], ['--porcelain'])
-    if diagnostic:
-        command = [*GIT, *command[1:]]
-    else:
-        finish = begin_command(Path.cwd(), owner, command, verify_local)
+    diagnostic = (command == ['git', 'rev-parse', 'HEAD'] or
+                  (command[:2] == ['git', 'status'] and command[2:] in ([], ['-s'], ['--short'], ['--porcelain'])))
     with ExitStack() as stack:
+        if diagnostic:
+            command = [*GIT, *command[1:]]
+        else:
+            folder = stack.enter_context(TemporaryDirectory(dir=env['FEIPI_TMP_ROOT']))
+            finish = begin_command(Path.cwd(), owner, command, verify_due, Path(folder), env)
+            if finish is None:
+                return 0
         read_fd, write_fd = os.pipe()
         reader = stack.enter_context(os.fdopen(read_fd, 'rb'))
         writer = stack.enter_context(os.fdopen(write_fd, 'wb', buffering=0))

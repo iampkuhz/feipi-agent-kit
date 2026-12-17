@@ -234,10 +234,37 @@ def test_commit(repo, config, head, files):
         return sha(result.stdout)
 
 
+def check_history(repo, card, base, head):
+    """校验 project-run v2 交接记录。任务外授权的历史补交沿用各自的终端入口。"""
+    if card['status'] in ('sync', 'done'):
+        return
+    reason = '交付范围含其他工单或来源不明的提交，保留现场，由原卡核实历史和绑定'
+    path = repo.with_name('.project-run.json')
+    marker = repo.with_name('.project-run.pgid')
+    require(path.exists() and not marker.is_symlink() and marker.is_file()
+            and marker.read_text() == str(os.getpgrp()), reason)
+    record = private(path)
+    checksum = record.pop('checksum')
+    history = record.get('history')
+    ids = [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
+    revision = card.get('description_revision', card.get('revision'))
+    scope = [project_identity(repo), card['assignee_id'], revision, card.get('description'), ids]
+    owner = dict(issue=card['id'], scope=sha(json.dumps(scope, sort_keys=True).encode()))
+    require(record['version'] == 2 and checksum == sha(json.dumps(record, sort_keys=True).encode())
+            and path.stat().st_nlink == 1 and record['pending'] is True and record['sending'] is False
+            and record['owner'] == owner and history and history['owner'] == owner
+            and record['state']['head'] == history['head'] == head
+            and history['targets']['local'] == sha(repo.with_name('local-delivery.json').read_bytes())
+            and not os.path.lexists(repo / '.git/info/grafts')
+            and value(repo, 'rev-parse', '--is-shallow-repository') == 'false'
+            and history['base'] == value(repo, 'merge-base', history['base'], base), reason)
+
+
 def evidence(config, card, base, head, files):
     require(card['project_id'] == config['project'] and card['workspace_id'] == config['workspace']
             and re.fullmatch('[a-zA-Z0-9_-]+', card['id']), '原卡归属不符')
-    return dict(project=config['project'], issue=card['id'], revision=card['revision'], stage=card.get('status'),
+    version = dict(history_version=2) if card.get('status') == 'in_review' else {}
+    return dict(**version, project=config['project'], issue=card['id'], revision=card['revision'], stage=card.get('status'),
                 scope=sha(json.dumps({k: v for k, v in card.items() if k not in (
                     'revision', 'updated_at', 'last_activity_at', 'status', 'status_name',
                     'status_category', 'stage', 'position')}, sort_keys=True).encode()),
@@ -276,6 +303,7 @@ def deliver(repo, card, base, head, files, recheck):
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         current, files = inspect(repo, config, base, head, files)
+        check_history(repo, card, base, head)
         proof = evidence(config, card, base, head, files)
         saved = receipt(repo, card)
         old = private(saved) if current == head and saved.exists() else {}
@@ -286,11 +314,15 @@ def deliver(repo, card, base, head, files, recheck):
             return previous
         proof['receipt'] = secrets.token_hex(12)
         proof['test'] = test_commit(repo, config, head, files)
-        if current != head:
-            git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
         require(recheck() == card and binding(repo) == config
                 and inspect(repo, config, base, head, files) == (current, files), '测试期间工单、绑定或目标已变化')
         if current != head:
+            # fetch 即可把对象带到目标，取回前和快进前分别重核。
+            check_history(repo, card, base, head)
+            git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
+            require(recheck() == card and binding(repo) == config
+                    and inspect(repo, config, base, head, files) == (current, files), '取回期间原卡或目标已变化')
+            check_history(repo, card, base, head)
             git(target, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-edit', head)
         require(binding(repo) == config and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
         compare(target, head, files)

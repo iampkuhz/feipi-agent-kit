@@ -1,0 +1,244 @@
+"""实际受管入口、临时裸仓与本地交付。只允许本机文件传输。"""
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from test_project_handoff import WRITE
+from test_project_run import ProjectFixture
+from lib.maintenance_checks import SKILL
+
+
+PUSH = ['git', 'push', 'origin', 'HEAD:refs/heads/main']
+
+
+def change(name, body):
+    return WRITE + f"""
+Path({name!r}).write_text({body!r})
+git('add', '--', {name!r})
+git('commit', '--only', '-qm', 'B', '--', {name!r})
+"""
+
+
+class History(ProjectFixture):
+    def setUp(self):
+        super().setUp()
+        self.baseline()
+        self.repo = self.root / 'alpha/repo'
+        self.remote = self.home / 'origin.git'
+        self.target = self.home / 'daily'
+        self.record = self.repo.with_name('.project-run.json')
+        self.git('init', '--bare', '-q', '-b', 'main', str(self.remote))
+        self.git('remote', 'set-url', '--push', 'origin', str(self.remote))
+        self.git('clone', '--no-local', '-q', str(self.repo), str(self.target))
+        self.git('-C', str(self.target), 'remote', 'set-url', 'origin', 'example:owner/alpha')
+        self.base = self.head()
+        self.seed(self.base)
+        self.config = self.repo.with_name('local-delivery.json')
+        self.config.write_text(json.dumps(dict(project='alpha', workspace='ws', source=str(self.repo),
+            target=str(self.target), branch='main', paths=['a', 'b'], check=[sys.executable, '-c', 'pass'])))
+        self.config.chmod(0o600)
+        self.cli.write_text(self.cli.read_text().replace('print(json.dumps(row))', """
+if cmd == ['issue', 'get']:
+    row.update(status='in_review', revision=2, blocked_count=0)
+print(json.dumps(row))
+"""))
+        self.count = self.home / 'transfers'
+        hook = self.remote / 'hooks/post-receive'
+        hook.write_text('#!/bin/sh\ncat >> "' + str(self.count) + '"\n')
+        hook.chmod(0o700)
+
+    def head(self, folder=None):
+        return self.git('-C', str(folder or self.repo), 'rev-parse', 'main').decode().strip()
+
+    def seed(self, head):
+        subprocess.run(['git', 'push', '-q', 'origin', head + ':refs/heads/main'], cwd=self.repo,
+                       env=dict(HOME=str(self.home), PATH=os.environ['PATH'], GIT_ALLOW_PROTOCOL='file'), check=True)
+
+    def step(self, card, command, ok=True, **env):
+        return self.finish(self.launch(card, command, GIT_ALLOW_PROTOCOL='file', **env), ok)
+
+    def deliver(self, card, base, ok=True, **env):
+        tool = SKILL / 'scripts/local_delivery.py'
+        return self.step(card, [sys.executable, '-I', str(tool), 'apply', card, base, self.head()], ok, **env)
+
+    def unchanged(self, head):
+        for target in (self.remote, self.target):
+            self.assertEqual(self.head(target), self.base)
+            self.assertFalse(self.git('-C', str(target), 'rev-list', self.base + '..main'))
+            objects = self.git('-C', str(target), 'cat-file', '--batch-all-objects',
+                               '--batch-check=%(objectname)').splitlines()
+            self.assertNotIn(head.encode(), objects)
+        self.assertFalse(self.count.exists())
+
+    def test_cross_card_and_nested_transport(self):
+        self.step('A', change('a', '甲'))
+        a = self.head()
+        self.assertEqual(self.git('status', '--porcelain'), b'')
+        self.step('B', change('b', '乙'))
+        b = self.head()
+        self.git('update-ref', 'refs/remotes/origin/main', a)
+        for command in (PUSH, ['git', 'push', '--no-verify', 'origin', 'HEAD:refs/heads/main'],
+                        WRITE + "git('push', 'origin', 'HEAD:refs/heads/main')"):
+            self.step('B', command, False)
+        self.deliver('B', self.base, False)
+        self.deliver('B', a, False)
+        self.unchanged(a)
+        self.assertEqual(self.head(), b)
+        self.assertEqual(self.git('status', '--porcelain'), b'')
+        self.step('B', ['git', 'status', '--short'])
+        # 由独立授权的原卡把 A 实际交给同一远端，B 才能交自己的后缀。
+        self.seed(a)
+        self.step('B', PUSH)
+        self.assertEqual(self.head(self.remote), b)
+        self.assertEqual(len(self.count.read_text().splitlines()), 2)
+        self.deliver('B', self.base, False)
+        self.assertEqual(self.head(self.target), self.base)
+
+    def test_same_path_and_reverted_history(self):
+        self.step('A', change('a', '仅本地'))
+        a = self.head()
+        self.step('B', change('a', '新内容'))
+        self.step('B', PUSH, False)
+        self.deliver('B', self.base, False)
+        self.step('B', WRITE + """
+git('rm', '-q', 'a')
+git('commit', '-qm', '撤销')
+""" + change('b', '乙'))
+        self.assertEqual(self.git('diff', '--name-only', self.base, 'HEAD'), b'b\n')
+        self.step('B', PUSH, False)
+        self.unchanged(a)
+
+    def test_same_issue_reentry_and_successor(self):
+        self.step('A', change('a', '甲'))
+        self.step('A', change('a', '甲二'))
+        a = self.head()
+        self.step('B', 'pass')
+        self.step('B', PUSH, False)
+        self.step('A', PUSH, False, REVISION='1')
+        self.deliver('A', self.base, False, REVISION='1')
+        self.unchanged(a)
+        for run in ('next', 'retry'):
+            self.step('A', PUSH, RUN=run, MULTICA_TASK_ID=run)
+            self.deliver('A', self.base, RUN=run, MULTICA_TASK_ID=run)
+            self.assertEqual(self.head(self.remote), a)
+            self.assertEqual(self.head(self.target), a)
+        self.assertEqual(len(self.count.read_text().splitlines()), 1)
+        self.step('B', change('b', '乙'))
+        self.step('B', PUSH)
+        self.deliver('B', a)
+        for target in (self.remote, self.target):
+            self.assertEqual(self.head(target), self.head())
+            self.assertEqual(self.git('-C', str(target), 'rev-list', '--count', a + '..main'), b'1\n')
+
+    def test_unknown_history_after_upgrade(self):
+        self.step('A', change('a', '旧版'))
+        a = self.head()
+        old = json.loads(self.record.read_text())
+        for field in ('history', 'sending', 'checksum'):
+            old.pop(field)
+        old['version'] = 1
+        from lib.project_run import digest
+        self.record.write_text(json.dumps(dict(old, checksum=digest(old))))
+        self.step('A', PUSH, False)
+        self.record.unlink()
+        self.step('A', 'pass')
+        self.step('A', PUSH, False)
+        self.deliver('A', self.base, False)
+        self.step('B', change('b', '新卡'))
+        self.step('B', PUSH, False)
+        self.unchanged(a)
+
+    def test_unobserved_commit_cannot_be_claimed(self):
+        self.git('switch', '-qc', 'other')
+        (self.repo / 'a').write_text('外部')
+        self.git('add', '--', 'a')
+        self.git('commit', '-qm', 'B')
+        a = self.git('rev-parse', 'other').decode().strip()
+        self.git('switch', '-q', 'main')
+        self.step('B', WRITE + "git('merge', '-q', '--ff-only', 'other')\n" + change('b', '乙'))
+        self.step('B', PUSH, False)
+        self.deliver('B', self.base, False)
+        self.unchanged(a)
+
+    def test_drift_and_offline(self):
+        self.step('A', change('a', '甲'))
+        a = self.head()
+        self.step('A', ['git', 'push', 'origin', 'HEAD:refs/heads/other'], False)
+        self.assertEqual(self.git('-C', str(self.remote), 'branch', '--format=%(refname)'), b'refs/heads/main\n')
+        other = self.home / 'other.git'
+        shutil.copytree(self.remote, other)
+        self.git('remote', 'set-url', '--push', 'origin', str(other))
+        self.step('A', PUSH, False)
+        self.assertEqual(self.head(other), self.base)
+        self.git('remote', 'set-url', '--push', 'origin', str(self.remote))
+        self.git('remote', 'set-url', '--add', '--push', 'origin', str(other))
+        self.step('A', PUSH, False)
+        self.git('remote', 'set-url', '--delete', '--push', 'origin', 'other[.]git$')
+        self.remote.rename(self.home / 'away')
+        self.step('A', PUSH, False)
+        (self.home / 'away').rename(self.remote)
+        config = self.config.read_text()
+        self.config.write_text(config + '\n')
+        self.deliver('A', self.base, False)
+        self.config.write_text(config)
+        self.unchanged(a)
+        self.step('A', PUSH)
+        self.assertEqual(self.head(self.remote), a)
+
+    def test_receipt_lost_after_push(self):
+        self.step('A', change('a', '甲'))
+        wrapper = self.home / 'git'
+        wrapper.write_text(f"""#!/bin/sh
+if [ "$1" = ls-remote ] && [ -e "{self.count}" ]; then exit 1; fi
+exec "{shutil.which('git')}" "$@"
+""")
+        wrapper.chmod(0o700)
+        self.step('A', PUSH, False, PATH=str(self.home) + os.pathsep + os.environ['PATH'])
+        self.assertTrue(json.loads(self.record.read_text())['sending'])
+        self.assertEqual(self.head(self.remote), self.head())
+        self.step('B', PUSH, False)
+        self.step('A', PUSH, RUN='new', MULTICA_TASK_ID='new')
+        self.step('A', PUSH)
+        self.assertEqual(len(self.count.read_text().splitlines()), 1)
+        self.assertFalse(json.loads(self.record.read_text())['sending'])
+
+    def test_destination_changes_after_preflight(self):
+        other = self.home / 'other.git'
+        shutil.copytree(self.remote, other)
+        self.step('A', change('a', '甲'))
+        wrapper = self.home / 'git'
+        wrapper.write_text(f"""#!/bin/sh
+if [ "$1" = push ]; then
+    "{shutil.which('git')}" remote set-url --push origin "{other}"
+fi
+exec "{shutil.which('git')}" "$@"
+""")
+        wrapper.chmod(0o700)
+        message = self.step('A', PUSH, False, PATH=str(self.home) + os.pathsep + os.environ['PATH'])
+        self.assertIn('推送目的地', message)
+        self.assertEqual(self.head(other), self.base)
+        self.unchanged(self.head())
+        self.step('A', ['git', 'rev-parse', 'HEAD'])
+        self.step('A', ['git', 'status', '--short'])
+
+    def test_original_hooks_and_no_resend_after_target_rollback(self):
+        hooks = self.home / 'custom hooks'
+        hooks.mkdir()
+        self.git('config', 'core.hooksPath', str(hooks))
+        for name, command in [('post-commit', 'git rev-parse HEAD'), ('pre-push', 'cat')]:
+            hook = hooks / name
+            hook.write_text(f'#!/bin/sh\n{command} >> "{self.home / name}"\n')
+            hook.chmod(0o700)
+        self.step('A', change('a', '甲'))
+        self.step('A', PUSH)
+        self.assertEqual((self.home / 'post-commit').read_text().strip(), self.head())
+        self.assertEqual((self.home / 'pre-push').read_text().split()[1:],
+                         [self.head(), 'refs/heads/main', self.base])
+        # 模拟服务器切回旧快照。禁止重试补推。
+        self.remote.rename(self.home / 'old.git')
+        self.git('clone', '-q', '--bare', '--no-local', str(self.target), str(self.remote))
+        self.step('A', PUSH, False)
+        self.assertEqual(self.head(self.remote), self.base)
