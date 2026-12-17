@@ -92,6 +92,18 @@ advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查
 
 可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint" --sources "$sources"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
+### 自动检查跨过截止时间
+
+换列和登记唤醒是两次独立的写入。每次提交前取当前系统时间和按 [Python 单调时钟](https://docs.python.org/3/library/time.html#time.monotonic)推算时间的较大值，保留亚秒精度。到达截止秒即停止。客户端检查覆盖查询和回读耗时，无法保证请求在服务端落地的时间。
+
+按 [LangGraph 检查点的恢复原则](https://docs.langchain.com/oss/python/langgraph/persistence)保留已完成步骤。查回原卡、当前责任人、修订、Run 和唤醒清单，与检查点旁的私有 `.wait.json` 比对。
+
+- `expired_before_status` 表示本次未提交换列。
+- `expired_before_wakeup` 表示已核实 `in_review`，未创建唤醒。用 `binding` 查验已完成的换列，不重发换列或过期登记。
+- `prepared` 表示尚未取得完整回执。若含 `binding`，换列已确认。按 `marker` 查回原登记、事件和执行记录，不能凭超时认定失败。仅 `registered` 记录已核实的唯一唤醒 ID。
+
+过期仅诊断。查清原卡状态、在途和副作用后保留旧记录，按已授权的实际阶段生成新检查点。不得延长旧凭证或改用另一入口。
+
 ### Blocked 的唯一恢复入口
 
 - **原线程回复和一次定时等待沿用[平台操作包](../../../skills/collaboration/feipi-multica-operations/references/engineering-waits.md)。** 按原登记使用 `wait.py resume` 复查原帖、成员答复或唤醒回执。离线判断不能作为第二条消费路径。

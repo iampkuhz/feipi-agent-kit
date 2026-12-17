@@ -25,12 +25,15 @@
 ### 同机写入互斥与恢复
 
 - **在不同副本工作。** 独立仓库和各自的 data、cache、tmp 可以同时执行。把一个不可分割的操作放在同一次 `project-run` 中。入口按目录对象非阻塞加锁，遇到同一写域直接拒绝，不排队、续租或重派。先查原任务的实际写入，再决定是否仍有工作。多个命令之间的整卡互斥仍依赖平台。
-- **中断后核对进程组。** 入口在放行命令前把独立进程组号写入项目私有的 `.project-run.pgid`。每半秒检查本轮身份和目录，每 15 秒开始一次平台归属复核。失效或查询失败会停止当前命令组，已发生的写入不会自动回滚。监督进程异常退出后，下一次执行仍检查同组残留进程。组已消失才清除旧记录。损坏、权限异常或组号重用时先核对，禁止凭记录杀进程或删锁抢占。
+- **慢查询期间继续检查。** 入口以 0.25 秒为本地轮询间隔，核对当前任务和目录。每 15 秒发起一次平台归属复核。按 [Python 子进程的超时语义](https://docs.python.org/3/library/subprocess.html#subprocess.Popen.communicate)分段等待同一次 CLI 或 Git 查询，各次查询总期限仍为 30 秒。即使查询卡住，发现本地任务失效也会停止本轮命令组。轮询间隔不保证实时响应，也不能消除远端变更传到本机之前的时间差。
+- **中断后核对进程组。** 入口在放行命令前把独立进程组号写入项目私有的 `.project-run.pgid`。监督进程异常退出后，下一次执行仍检查同组残留进程。组已消失才清除旧记录。损坏、权限异常或组号重用时先核对，禁止凭记录杀进程或删锁抢占。
 - **保留单席。** [Codex 工作树](https://developers.openai.com/codex/app/worktrees/)支持分离工作副本，Git 元数据及外部数据仍可能共享。[Multica v0.15.0 的服务端领取](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/task.go#L3935-L4014)分别核对 Agent 和 Runtime。[本机目录锁](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/daemon/daemon.go#L6823-L6920)不覆盖其他 daemon、独立工作树和豁免的聊天。实际 Cloud 构建与历史限额要另查。共享维护员的声明缺省为 1，现场超出声明只报差异。项目核对分别显示执行机、权限、并发和操作包问题。只差版本时核实发布回执，不换绑。
 - **限定适用环境。** 仅限 macOS 或 Linux 的同机本地目录、遵守入口的前台命令。使用 [flock](https://docs.python.org/3/library/fcntl.html#fcntl.flock) 和独立进程组。绕开入口、主动脱离进程组、跨设备共享存储、目录被外部整体替换及两次检查间的写入不受完整保护。禁止以此提高在线限额。保留平台原生队列，独立仓库复用已有身份，不另建调度服务。
 - **安装及退回。** 对照前后候选运行 `python3 -m unittest discover -s components/multica/tests -p 'test_project*.py'`。独立复核后，确认无在途、残留进程或待触发写入，保留旧入口和摘要。按项目逐一用 `projects --prepare` 确认，复查入口内容与三方版本。若出现并写、错误放行或归属漂移，停批。仍为空闲且入口匹配本次摘要时，用上一已验 Kit 同一命令恢复并复核。保留冲突现场。
 
 ### 角色 Skill 配置
+
+参照 [OpenAI Agents SDK 的工具执行前后检查](https://openai.github.io/openai-agents-python/guardrails/)，发布前核对计划，写完版本标记后再从 Agent 列表核对本次发布的角色、执行机、并发约束及实际 Skill。绑定 ID、数量和启用状态须与计划完全相符。末次读回发现禁用或解绑时停止并核对已发生的写入，不补写、不自动回滚。结果检查无法阻止已发生的副作用。
 
 工程 Agent 配置 由四席各自显式读取独立入口，并共用 [Worker 规约](../../../skills/feitato/feitato-worker-contract/SKILL.md)。派工、换列和接力沿用原生 Workflow。工作区保留 [Feitato Mode](../../../skills/feitato/feitato-mode/SKILL.md) 供其他使用者及仓库维护专项。各席 `allowed` 只包含本席 Mode 和所需的通用工作 Skill，`forbidden` 禁用执行机可能继承的总 Mode 与其他三席的 Mode。参见 [能力迁移清单](feitato-mode-migration.md) 与 [Agent 与 Skill 关联图](feitato-agent-skill-map.html)。
 

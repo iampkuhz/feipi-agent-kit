@@ -162,6 +162,37 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, '读回'):
             apply_agents(read, roles, changes, (), {MAINTAINER: (read, [], None, None, [])}, {}, targets)
 
+    def test_agent_final_read_rejects_revocation_without_rewriting(self):
+        agent = self.client.agent
+        change = Change(MAINTAINER, '共享', 2, current=agent, selected=True, action='升级')
+        writes = []
+
+        def client(*cmd, **kwargs):
+            if cmd[:4] == ('agent', 'update', 'a', '--description'):
+                writes.append(cmd)
+                return
+            self.assertEqual(cmd, ('agent', 'list', '--include-archived'))
+            return [dict(agent, **fault)]
+
+        client.workspace = self.client.workspace
+        def apply():
+            return apply_agents(client, self.roles, {MAINTAINER: change}, (),
+                                {MAINTAINER: (client, [], None, None, [])}, {SKILL: 's'}, {MAINTAINER: 'r'})
+
+        fault = {}
+        with redirect_stdout(StringIO()):
+            self.assertEqual(apply(), {MAINTAINER: 'a'})
+        for fault in [dict(enabled=False), dict(status='disabled'), dict(runtime_bound=False),
+                      dict(skills=[]), dict(skills=None), dict(skills=agent['skills'] * 2),
+                      dict(skills=[dict(id='s')]), dict(skills=[dict(id='s', enabled=False)]),
+                      dict(skills=[dict(id='other', enabled=True)])]:
+            writes.clear()
+            with self.subTest(fault=fault), redirect_stdout(StringIO()) as output:
+                with self.assertRaisesRegex(CommandError, '读回'):
+                    apply()
+                self.assertEqual(len(writes), 1)
+                self.assertEqual(output.getvalue(), '')
+
     def test_general_reports_independent_failures(self):
         self.execute('alpha', prepare=True)
         agent = self.client.agent
@@ -228,7 +259,7 @@ class ProjectTests(unittest.TestCase):
             os.environ['MULTICA_CLI_PATH'] = sys.executable
             output.return_value = '{}'
             self.assertEqual(project_run.query('issue', 'get', 'W-1'), {})
-            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json')
+            output.assert_called_once_with(sys.executable, 'issue', 'get', 'W-1', '--output', 'json', watch=None)
             output.side_effect = ValueError('private')
             with self.assertRaisesRegex(ValueError, 'issue runs 查询失败'):
                 project_run.query('issue', 'runs', 'i')
@@ -255,7 +286,7 @@ class ProjectTests(unittest.TestCase):
         results = {('issue', 'get', 'W-1'): card, ('issue', 'runs', 'i', '--active'): [run],
                    ('project', 'get', 'alpha'): self.client.projects['alpha'],
                    ('project', 'resource', 'list', 'alpha'): self.client.resources['alpha']}
-        self.enterContext(patch('lib.project_run.query', side_effect=lambda *args: results[args]))
+        self.enterContext(patch('lib.project_run.query', side_effect=lambda *args, watch=None: results[args]))
         binding = json.loads(self.entry.read_text().splitlines()[0].split(' v1 ')[1])
         return lambda: project_run.context(binding, 'W-1', self.repo), card, run
 

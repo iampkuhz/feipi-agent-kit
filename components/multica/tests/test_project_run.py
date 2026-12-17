@@ -145,6 +145,41 @@ class ProjectRun(unittest.TestCase):
         (root / 'go').touch()
         self.finish(self.launch('fresh'))
 
+    def test_lease_loss_while_rechecking_slow_cli(self):
+        root = self.root / 'alpha'
+        entry = root / 'project-run'
+        entry.write_text(entry.read_text().replace('RECHECK_INTERVAL = 15', 'RECHECK_INTERVAL = 0.1'))
+        self.cli.write_text(CLI + """
+if cmd == ['issue', 'get'] and issue == 'old' and (root / 'running').exists():
+    import time
+    (root / 'waiting').touch()
+    time.sleep(3)
+""")
+        turn = self.home / 'turn'
+        turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='old', MULTICA_TOKEN='mat_test'))))
+        turn.chmod(0o600)
+        script = """
+from pathlib import Path
+import time
+root = Path.cwd().parent
+(root / 'running').touch()
+while not (root / 'waiting').exists():
+    time.sleep(0.02)
+time.sleep(1.2)
+(root / 'data/writes').touch()
+"""
+        child = self.launch('old', script, MULTICA_TASK_ENV_FILE=str(turn))
+        self.until((root / 'waiting').exists)
+        turn.write_text('{"active":false}')
+        self.assertIn('失效', self.finish(child, False))
+        self.assertFalse((root / 'data/writes').exists())
+        self.finish(self.launch('fresh', 'pass'))
+
+    def test_unverified_process_group_remains_protected(self):
+        with patch('os.killpg', side_effect=[PermissionError(), ProcessLookupError()]):
+            self.assertTrue(group_alive(123))
+            self.assertFalse(group_alive(123))
+
     def test_supervisor_lost_and_directory_reused(self):
         root = self.root / 'alpha'
         process = self.launch('original')

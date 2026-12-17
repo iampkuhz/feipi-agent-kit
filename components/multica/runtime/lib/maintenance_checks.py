@@ -93,8 +93,14 @@ def verify_sources(client, card, sources, workflow):
             + '、'.join(ref for ref in changed if ref in observed))
 
 
-def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=()):
-    started = time.monotonic()
+def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=(), started=None):
+    if started is None:
+        started = time.monotonic()
+
+    def unexpired(deadline):
+        # 系统时钟前跳立即生效，回拨不能延长本轮凭证。保留起点的亚秒精度。
+        return max(now + (time.monotonic() - started), time.time()) < deadline
+
     record = checkpoint['record']
     tied = record['binding']
     pid, key, run = tied['project_id'], tied['id'], checkpoint['current_run']
@@ -205,7 +211,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             require(other['status'] == 'done' and event['revision'] == other['revision']
                     and event['expires'] == record['check_expires'] and event.get('evidence')
                     and event['evidence'] in record['checks'], '前置尚未验收或已变化')
-    if register and journal:
+    if register:
+        require(journal, '须提供私有登记文件以查回换列和唤醒')
         verify_sources(client, card, sources, version)
         journal = Path(journal)
         if journal.exists():
@@ -215,8 +222,9 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             require(prior['state'] == 'registered' and prior['issue'] == key and prior['marker'] != marker
                     and any(w['id'] == prior['wakeup'] and w['enabled'] is False for w in wakes),
                     '已有等待意图，先核对登记和 Run，不重复写入')
-        save_intent(journal, dict(issue=key, owner=lead, source=source, stage='in_review',
-                                  expires=expires, marker=marker, state='prepared'))
+        intent = dict(issue=key, owner=lead, source=source, stage='in_review', run=run,
+                      expires=expires, marker=marker, state='prepared')
+        save_intent(journal, intent)
     require(scope(client, pid) == (lead, version) and sole_run() and wakeups() == wakes
             and read() == card, '写入前发生漂移')
     verify_sources(client, card, sources, version)
@@ -224,7 +232,10 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         require(client('issue', 'get', source) == other, '写入前检查来源变化')
     if consuming or resuming or register:
         deadline_epoch = wait['expires'] if resuming else record['check_expires']
-        require(now + time.monotonic() - started < deadline_epoch, '写入前凭证已过期')
+        if not unexpired(deadline_epoch):
+            if register:
+                save_intent(journal, dict(intent, state='expired_before_status'))
+            raise CommandError('写入前凭证已过期，未提交换列')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):
@@ -236,9 +247,14 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
     if (local or retain) and target == 'in_review':
         save_intent(path, dict(run=run, binding=result['binding'], artifact=review_key(record)))
     if register:
+        intent.update(binding=result['binding'])
+        save_intent(journal, intent)
         verify_sources(client, after, sources, version)
         require(sole_run() and wakeups() == wakes and scope(client, pid) == (lead, version)
                 and binding(read(), lead) == result['binding'], '登记前阶段或接手者变化')
+        if not unexpired(expires):
+            save_intent(journal, dict(intent, state='expired_before_wakeup'))
+            raise CommandError('已确认换列至 in_review，凭证过期未创建唤醒。查回原卡和登记记录，禁止重发')
         try:
             write(client, 'wakeup', 'create', key, '--agent-id', lead, '--mode', WAKE['checks']['mode'],
                   '--until-issue', source, '--until-issue-state', WAKE['checks']['until'], '--expires-at', deadline,
@@ -249,6 +265,5 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         require(len(matches) == 1 and matches[0]['agent_id'] == lead and matches[0]['mode'] == 'once',
                 '未核实唯一原生唤醒，查回原登记，禁止重复创建')
         result.update(wakeup=matches[0]['id'], binding=binding(read(), lead))
-        if journal:
-            save_intent(journal, dict(issue=key, marker=marker, state='registered', wakeup=result['wakeup']))
+        save_intent(journal, dict(intent, state='registered', wakeup=result['wakeup']))
     return result

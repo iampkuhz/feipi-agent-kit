@@ -149,6 +149,15 @@ def skill_bindings_match(attached, desired_ids):
             and all(skill.get('enabled') is not False for skill in attached))
 
 
+def published_skills_match(row, expected):
+    # 发布回执必须明确显示每个绑定已启用。缺证据时停止，不借此重写绑定。
+    attached = row.get('skills', [])
+    return (isinstance(attached, list) and len(attached) == len(expected) == len(set(expected))
+            and all(isinstance(s, dict) and isinstance(s.get('id'), str) and s.get('enabled') is True
+                    for s in attached)
+            and {s.get('id') for s in attached} == set(expected))
+
+
 def agent_targets(client, changes, rebind):
     overrides = {}
     for key in rebind:
@@ -196,6 +205,8 @@ def prepare_agents(client, roles, changes, rebind, targets):
 
 def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
     applied = {}
+    messages = []
+    expected_skills = {}
     for key, change in changes.items():
         desired, existing = roles[key], change.current
         agent_client, flags, mcp_ids, env, policy = prepared[key]
@@ -209,6 +220,7 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
 
         if change.selected:
             skill_ids = [skills[name] for name in desired['workspace_skills']]
+            expected_skills[key] = skill_ids
             attached = (existing or {}).get('skills')
             if attached is None:
                 attached = agent_client('agent', 'skills', 'list', agent_id)
@@ -235,14 +247,14 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             description = description_with_release(desired, existing, key, change.version)
             agent_client('agent', 'update', agent_id, '--description', description, output=False)
             detail = f'{change.name} · {change.version_label()}'
-            print(f'Agent  {action_line(change.action, detail)}')
+            messages.append(f'Agent  {action_line(change.action, detail)}')
         if key in rebind and existing.get('runtime_id') != targets[key]:
             before = client.runtime_name(existing.get('runtime_id'))
             after = client.runtime_name(targets[key])
             detail = f'{change.name} · Runtime {before} → {after}'
-            print(f'Agent  {action_line("覆盖", detail)}')
+            messages.append(f'Agent  {action_line("覆盖", detail)}')
         elif key in rebind:
-            print(f'本机技能策略已同步  {change.name} · 保留原 Runtime')
+            messages.append(f'本机技能策略已同步  {change.name} · 保留原 Runtime')
         applied[key] = agent_id
     if applied:
         saved = {row['id']: row for row in client('agent', 'list', '--include-archived')}
@@ -250,8 +262,13 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             row = saved.get(agent_id, {})
             change = changes[key]
             if (row.get('workspace_id') != client.workspace or row.get('runtime_id') != targets[key]
-                    or row.get('archived_at')
+                    or row.get('archived_at') or row.get('enabled', True) is not True
+                    or row.get('status') == 'disabled' or row.get('runtime_bound') is False
                     or (key == MAINTAINER and concurrency_problem(row, maintainer_limit(roles[key])))
                     or (change.selected and agent_identity(row) != (key, change.version))):
                 raise CommandError(f'Agent 发布读回与计划不符：{change.name}')
+            if change.selected and not published_skills_match(row, expected_skills[key]):
+                raise CommandError(f'Agent 发布读回的 Skill 绑定或启用状态不符：{change.name}')
+    for message in messages:
+        print(message)
     return applied

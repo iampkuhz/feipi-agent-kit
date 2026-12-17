@@ -13,6 +13,8 @@ import time
 
 
 BINDING = None  # 本机安装时写入无凭据的项目标识和来源摘要
+RECHECK_INTERVAL = 15
+POLL_INTERVAL = 0.25
 
 
 def require(ok, reason):
@@ -20,20 +22,39 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def output(*argv):
-    result = subprocess.run(argv, capture_output=True, text=True, timeout=30)
-    require(result.returncode == 0, f'{argv[0]} 查询失败，核对本轮任务身份和工作目录')
-    return result.stdout.strip()
+def output(*argv, watch=None):
+    # 远端复查和 Git 查询可能很慢。分段排空管道，期间持续核对本地任务与目录。
+    deadline = time.monotonic() + 30
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+        try:
+            while True:
+                if watch:
+                    watch()
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(argv, 30)
+                try:
+                    stdout, _ = proc.communicate(timeout=min(remaining, POLL_INTERVAL) if watch else remaining)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        except BaseException:
+            proc.kill()
+            raise
+    if watch:
+        watch()
+    require(proc.returncode == 0, f'{argv[0]} 查询失败，核对本轮任务身份和工作目录')
+    return stdout.strip()
 
 
-def origin_hash(repo):
-    origin = output('git', '-C', str(repo), 'remote', 'get-url', 'origin')
+def origin_hash(repo, watch=None):
+    origin = output('git', '-C', str(repo), 'remote', 'get-url', 'origin', watch=watch)
     require(origin.rstrip('/').removesuffix('.git').endswith('/' + repo.parent.name),
             'origin 与项目目录标识不符')
     return hashlib.sha256(origin.encode()).hexdigest()
 
 
-def environment(repo, origin):
+def environment(repo, origin, watch=None):
     root = repo.parent
     require(not any(os.environ.get(k) for k in ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE')),
             '请清除其他 Git 副本的环境覆盖')
@@ -45,9 +66,9 @@ def environment(repo, origin):
     for name in ('.git', 'AGENTS.md'):
         p = repo / name
         require(not p.is_symlink() and (p.is_dir() if name == '.git' else p.is_file()), f'无效的 {name}')
-    require(output('git', '-C', str(repo), 'rev-parse', '--show-toplevel') == str(repo)
-            and output('git', '-C', str(repo), 'branch', '--show-current') == 'main'
-            and origin_hash(repo) == origin, 'Git 副本、main 分支或来源有变化')
+    require(output('git', '-C', str(repo), 'rev-parse', '--show-toplevel', watch=watch) == str(repo)
+            and output('git', '-C', str(repo), 'branch', '--show-current', watch=watch) == 'main'
+            and origin_hash(repo, watch) == origin, 'Git 副本、main 分支或来源有变化')
     for path in ('cache', 'tmp', 'data'):
         folder = root / path
         require(folder.is_dir() and not folder.is_symlink() and folder.stat().st_uid == os.getuid()
@@ -77,17 +98,19 @@ def current_task():
     return env['MULTICA_TASK_ID']
 
 
-def query(*args):
+def query(*args, watch=None):
     cli = os.environ.get('MULTICA_CLI_PATH', '')
     require(os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK),
             '缺少任务注入的 Multica CLI，禁止回退到 PATH')
     try:
-        return json.loads(output(cli, *args, '--output', 'json'))
+        return json.loads(output(cli, *args, '--output', 'json', watch=watch))
     except (ValueError, OSError, subprocess.SubprocessError):
+        if watch:
+            watch()
         raise ValueError(f'Multica {args[0]} {args[1]} 查询失败，请核对任务身份和客户端') from None
 
 
-def context(binding, issue, repo):
+def context(binding, issue, repo, watch=None):
     task = current_task()
     agent = os.environ.get('MULTICA_AGENT_ID')
     ws, pid = binding['workspace'], binding['project']
@@ -95,24 +118,24 @@ def context(binding, issue, repo):
             and binding['server'] == os.environ.get('MULTICA_SERVER_URL', '').rstrip('/'),
             '执行身份、服务或工作区不符')
     require(re.fullmatch(r'[a-zA-Z0-9_-]+', issue) and not issue.startswith('-'), '工单号无效')
-    card = query('issue', 'get', issue)
+    card = query('issue', 'get', issue, watch=watch)
     require(card.get('status') in ('todo', 'in_progress', 'in_review', 'blocked'), '工单不在可执行阶段')
     require(card['workspace_id'] == ws and card['project_id'] == pid
             and card['assignee_type'] == 'agent' and card['assignee_id'] == agent,
             '工单归属或指派不符')
-    runs = query('issue', 'runs', card['id'], '--active')
+    runs = query('issue', 'runs', card['id'], '--active', watch=watch)
     require(len(runs) == 1 and runs[0]['id'] == task and runs[0]['issue_id'] == card['id']
             and runs[0]['workspace_id'] == ws and runs[0]['agent_id'] == agent and runs[0]['status'] == 'running',
             '当前执行不属于这张工单')
-    project = query('project', 'get', pid)
+    project = query('project', 'get', pid, watch=watch)
     require(project['workspace_id'] == ws and project['id'] == pid and not project.get('archived_at')
             and project['visibility'] == 'private' and project['lead_type'] == 'agent'
             and project['lead_id'] == agent and (project.get('description') or '').strip(),
             '请核对项目负责人、可见性和项目说明')
-    resources = query('project', 'resource', 'list', pid)
+    resources = query('project', 'resource', 'list', pid, watch=watch)
     require(len(resources) == 1 and resource_repo(resources[0], ws, pid, binding['daemon']) == repo,
             '执行目录与项目资源不符')
-    return project, environment(repo, binding['origin']), task
+    return project, environment(repo, binding['origin'], watch), task
 
 
 def resource_repo(resource, workspace, pid, daemon):
@@ -164,6 +187,9 @@ def group_alive(group):
         os.killpg(group, 0)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        # 包括进程组退出中的短暂拒绝。未确认消失前仍须保护原写域。
+        return True
     return True
 
 
@@ -179,6 +205,10 @@ os.execvp(sys.argv[2], sys.argv[2:])
 
 
 def supervise(marker, command, env, task, issue, check):
+    def verify_local():
+        check()
+        require(current_task() == task, '任务已失效')
+
     with ExitStack() as stack:
         read_fd, write_fd = os.pipe()
         reader = stack.enter_context(os.fdopen(read_fd, 'rb'))
@@ -193,20 +223,19 @@ def supervise(marker, command, env, task, issue, check):
             check()
             writer.write(b'1')
             writer.close()
-            check_at = time.monotonic() + 15
+            check_at = time.monotonic() + RECHECK_INTERVAL
             while True:
                 try:
-                    code = child.wait(timeout=0.5)
+                    code = child.wait(timeout=POLL_INTERVAL)
                     break
                 except subprocess.TimeoutExpired:
-                    check()
-                    require(current_task() == task, '任务已失效')
+                    verify_local()
                     if time.monotonic() >= check_at:
-                        require(context(BINDING, issue, Path.cwd())[2] == task, '运行归属已变化')
-                        check_at = time.monotonic() + 15
+                        require(context(BINDING, issue, Path.cwd(), verify_local)[2] == task, '运行归属已变化')
+                        check_at = time.monotonic() + RECHECK_INTERVAL
         except BaseException:
             # 只终止本次仍由我们持有的子进程组。绝不按磁盘旧记录发信号。
-            if child.poll() is None:
+            if child.returncode is None:
                 with suppress(ProcessLookupError):
                     os.killpg(child.pid, signal.SIGKILL)
                 child.wait()
