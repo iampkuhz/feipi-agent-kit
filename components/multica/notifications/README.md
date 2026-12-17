@@ -26,7 +26,7 @@
 
 ## 投递与恢复
 
-**已经看到更新的卡片时，旧修订不能重新产生动作。** 客户端按工作区和原卡 ID 持久保存最高修订。列表分页、普通等待、全局退避中取得的更新和投递前回读均参与核对。即使下一次只读到旧副本，或卡片短暂离开队列，也不能重发旧请求。更新的修订仍须重新核实资格和去重回执。预览只在本次临时目录内保留这一记录。
+**已经看到更新的卡片时，旧修订不能重新产生动作。** 客户端按工作区和原卡 ID 持久保存最高修订。每一页读到的修订都参与核对。后页失败时保留新修订，先前完整快照仍作为游标。原卡、前置卡、协调席摘要和本人原始决定分别按对象核对，普通等待、暂时离队、全局退避中也保留已确认的更新。即使下一次只读到旧副本，或卡片短暂离开队列，也不能重发旧请求。成功读取完整来源时已消失或明确撤回的请求按指纹与修订失效。来源读取失败时停止该次处理。新请求或更高修订仍须重新核实资格和去重回执。预览只在本次临时目录内保留这一记录。
 
 按 [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/human_in_the_loop/#keep-approval-state-on-the-server) 将可信身份与展示文本分开，按 [LangGraph](https://docs.langchain.com/oss/python/langgraph/interrupts#when-approval-lives-outside-the-graph) 在重试前重新核对当前请求。外部状态在核验与送达之间仍可能变化，实际审批始终由原系统控制。
 
@@ -47,10 +47,10 @@ python3 -IB components/multica/notifications/verify-deployment.py --view "$VIEW_
 ```
 
 1. **核对范围与主体。** 使用本次任务的官方 CLI 回读当前成员、私有视图归属、项目和原卡。按 Multica 0.15.0 的[身份绑定逻辑](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/github_user_identity.go#L374-L387)和[资料返回字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/auth.go#L131)，只从服务端生成的 `github_noreply_email` 提取数字 ID，连同 `github_login` 交叉核对 [GitHub 当前主体](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)。不采信同名登录、可编辑 Git 邮箱或工单中的账号声明。字段缺失时仍能核对仓库和运行，但无本人预览。
-2. **定位已有发行。** 使用项目绑定的仓库和原卡已有的 `git.release.authorization` 记录，核对 `release-tag-authorization.v1` 的工单 ID、仓库、标签、目标 SHA 和环境。无该记录时，手动晋升可使用原生关联的唯一已合入 PR。要求平台快照有效，回查 [GitHub PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) 确认合入目标仓库的 main，且合入 SHA 和运行标签都与原卡首屏一致。没有可靠关联就报告缺项。存在冲突时不切换来源。不读取置顶 JSON，不要求补写批准。标签、评论、外部等待和元数据中的 `approved` 均不能证明审核资格。
+2. **定位已有发行。** 使用项目绑定的仓库和原卡已有的 `git.release.authorization` 记录，核对 `release-tag-authorization.v1` 的工单 ID、仓库、标签、目标 SHA 和环境。无该记录时，手动晋升可使用原生关联的唯一已合入 PR。要求平台快照有效，回查 [GitHub PR](https://docs.github.com/en/rest/pulls/pulls#get-a-pull-request) 确认合入目标仓库的 main，且首屏只有一个完整候选 SHA 和一个正式版本标签，二者都与原系统一致。没有可靠关联就报告缺项。存在冲突时不切换来源。不读取置顶 JSON，不要求补写批准。标签、评论、外部等待和元数据中的 `approved` 均不能证明审核资格。
 3. **回查原系统。** 隔离环境仅向本进程注入专用 GitHub 只读用户身份 `FEIPI_GITHUB_PREVIEW_TOKEN`。标签和 Actions 核查分别使用 Contents、Actions 读取能力。仅在已有 Pull requests 读取能力时才能走关联 PR 路径。缺少权限时停止对应核查，不借用主机登录态，不向命令行、CLI 子进程或文件提供身份。回查[标签引用](https://docs.github.com/en/rest/git/refs#get-a-reference)及[附注标签](https://docs.github.com/en/rest/git/tags#get-a-tag)，按完整 SHA 和事件搜索[等待运行](https://docs.github.com/en/rest/actions/workflow-runs#list-workflow-runs-for-a-repository)。列表必须完整且唯一匹配。复查仓库、运行尝试及[待部署请求](https://docs.github.com/en/rest/actions/workflow-runs#get-pending-deployments-for-a-workflow-run)的环境、具名审核人和当前可操作性。
    - **标签推送。** 保留 `push` 与准确标签匹配的路径。普通 CI 或手动封存不能代替标签发行。
-   - **公开晋升。** [手动事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)可以指向分支或标签。当前仅识别 `release-public` 上的 `.github/workflows/release.yml`，要求 `workflow_dispatch`、一致的工作流 ID、`vX.Y.Z` 标签、运行名 `正式发行晋升 · vX.Y.Z` 和对应环境回执。主分支的私有构建及 `release-internal` 预检即使同提交也不进入预览。工作流约定改变后需重新核验。
+   - **公开晋升。** [手动事件](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch)可以指向分支或标签。当前仅在 `release-public` 额外识别 `.github/workflows/release.yml`，要求 `workflow_dispatch`、一致的工作流 ID、`vX.Y.Z` 标签、运行名 `正式发行晋升 · vX.Y.Z` 和对应环境回执。主分支的私有构建及 `release-internal` 预检即使同提交也不进入预览。已有发行定位时仍核对相同标签的推送，若两类事件都有匹配项则保持静默。工作流约定改变后需重新核验。
 4. **核实历史依赖。** [上游实现](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/issue_blocker.go#L111-L133)将隐藏的未结关系计入 `blocked_count`，而 `blocked_by` 可含已关闭记录。两端都要求计数为整数零。逐条回读前置卡，核对归属、编号、修订、成功状态以及指向本卡的反向关系。仅接受 `closed=true` 且前置卡状态和类别均为 `done`。跨项目时两项目须同属当前工作区、可见、未归档，且绑定同一工作流。预览核验还要求两者都在私有视图项目范围内。取消、重复卡及归属或结果不明时保持静默。检查不自动验收业务交付或恢复运行。
 5. **联调消费端。** 通过客户端原有要求核对卡片首屏 SHA 和当前负责席的最新顶层待决摘要。摘要只供展示。项目临时目录内以 `preview-only` 为假通道建立基线，接收前再次核对两端，重读一次验证去重。GitHub 待部署接口未提供固定失效时间，本地证据最多保留 120 秒，撤回或换版立即失效。退出时删除临时记录。每次调用独立，不写线上来源、订阅或持久回执。
 

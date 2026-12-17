@@ -79,10 +79,12 @@ def linked_promotion(read, get, card, repos):
     require(repos.count(repo) == 1, '项目仓库绑定不唯一')
     pr = get(f"/repos/{repo}/pulls/{link['number']}")
     sha = pr['merge_commit_sha']
+    first = (card.get('description') or '')[:2000]
+    candidates = set(re.findall(r'(?<![\w.+-])[a-fA-F0-9]{40}(?![\w.+-])', first, re.ASCII))
     require(pr['merged'] is True and number(pr['number']) and pr['number'] == link['number']
             and pr['base']['repo']['full_name'] == repo
             and pr['base']['ref'] == 'main' and re.fullmatch('[0-9a-f]{40}', sha)
-            and sha in (card.get('description') or '')[:2000], '关联 PR 合入结果与原卡候选不符')
+            and candidates == {sha}, '关联 PR 合入结果与原卡候选不符或候选不唯一')
     return dict(repository=repo, target_sha=sha, release_environment='release-public',
                 repository_id=pr['base']['repo']['id'], pull_request=link['number'])
 
@@ -150,17 +152,27 @@ def waiting_run(get, target):
     repo, tag, sha = target['repository'], target.get('tag'), target['target_sha']
     base = '/repos/' + repo
     require(target['release_environment'] != 'release-internal', '私有准备或预检不属于正式发布')
-    manual = target['release_environment'] == 'release-public'
-    event = 'workflow_dispatch' if manual else 'push'
+    events = []
     if tag:
         check_tag(get, base, tag, sha)
+        events.append('push')
+    if target['release_environment'] == 'release-public':
+        events.append('workflow_dispatch')
     path = base + '/actions/runs'
-    rows = get(path + '?event=' + event + '&status=waiting&head_sha=' + sha + '&per_page=100')
-    runs = rows['workflow_runs']
-    require(type(rows['total_count']) is int and rows['total_count'] == len(runs) <= 100,
-            '待部署运行列表不完整')
-    matches = [r for r in runs if r['event'] == event and r['head_sha'] == sha
-               and (not tag or r['head_branch'] == tag) and (not manual or promotion(r, r['head_branch']))]
+    matches = []
+    for event in events:
+        rows = get(path + '?event=' + event + '&status=waiting&head_sha=' + sha + '&per_page=100')
+        runs = rows['workflow_runs']
+        require(type(rows['total_count']) is int and rows['total_count'] == len(runs) <= 100,
+                '待部署运行列表不完整')
+        for row in runs:
+            if row['event'] != event or row['head_sha'] != sha or (tag and row['head_branch'] != tag):
+                continue
+            if event == 'workflow_dispatch' and not promotion(row, row['head_branch']):
+                continue
+            if event == 'push' and row.get('path') and row['path'] != '.github/workflows/release.yml':
+                continue
+            matches.append(row)
     require(len(matches) == 1, '发行没有唯一的当前等待运行')
     item, = matches
     if not tag:
@@ -171,11 +183,12 @@ def waiting_run(get, target):
             and item['conclusion'] is None, '运行未处在审批等待阶段')
     path += '/' + str(item['id'])
     run = get(path)
-    if manual:
+    if item['event'] == 'workflow_dispatch':
         require(promotion(run, run['head_branch']) and run['workflow_id'] == item['workflow_id'],
                 '正式晋升工作流已变化')
     require(all(run[k] == item[k] for k in ('id', 'run_attempt', 'head_sha', 'head_branch', 'event',
                                              'status', 'conclusion'))
+            and all(run.get(k) == item.get(k) for k in ('path', 'workflow_id'))
             and number(run['id']) and number(run['run_attempt'])
             and all(number(r[k]['id']) and r[k]['id'] == run['repository']['id'] and r[k]['full_name'] == repo
                     for r in (item, run) for k in ('repository', 'head_repository')),
@@ -229,7 +242,14 @@ def verify(read, get, workspace, view_id, issue, client, checks):
             '卡片不属于私有视图项目范围')
     checks['blocked'] = card['status'] == 'blocked'
     require(checks['blocked'], '原卡当前未处于 Blocked')
-    require(client.dependencies_satisfied(card, lambda dep: read('issue', 'get', dep),
+    dependencies = {}
+
+    def lookup(dep):
+        result = read('issue', 'get', dep)
+        dependencies[dep] = result.get('revision')
+        return result
+
+    require(client.dependencies_satisfied(card, lookup,
                                           lambda: [p for p in read('project', 'list') if p['id'] in projects]),
             '前置仍未解除或无法核实成功结果')
     checks['dependencies'] = True
@@ -238,9 +258,9 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     checked = datetime.now(timezone.utc)
     run = pending(get, target, profile, checks)
     if 'pull_request' in target:
-        tag = re.escape(run['tag'])
-        require(re.search(rf'(?<![\w.+-]){tag}(?![\w.+-])', (card.get('description') or '')[:2000], re.ASCII),
-                '关联 PR 缺少本次发行标签')
+        tags = re.findall(r'(?<![\w.+-])v[0-9]+\.[0-9]+\.[0-9]+(?![\w.+-])',
+                          (card.get('description') or '')[:2000], re.ASCII)
+        require(set(tags) == {run['tag']}, '关联 PR 缺少本次发行标签或标签不唯一')
     source = f"{run['repository']}:{run['id']}:{run['run_attempt']}:{run['environment_id']}"
     entry = f"https://github.com/{run['repository']}/actions/runs/{run['id']}/attempts/{run['run_attempt']}"
     record = {k: card[k] for k in ('workspace_id', 'project_id', 'revision', 'description_revision',
@@ -249,6 +269,7 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     expiry = checked + timedelta(seconds=client.MAX_EVIDENCE_AGE)
     require(time.time() < expiry.timestamp(), '本次核验证据已过期')
     record.update(issue_id=issue, request_id=source, source='live_protection_rule', source_ref=source,
+                  dependency_revisions=dependencies,
                   decider_id=profile['id'], action='github_deployment', current_candidate=run['head_sha'],
                   candidate=target['target_sha'], entry=entry, checked_at=checked.isoformat(),
                   expires_at=expiry.isoformat(), state='pending', can_act=True, run=run, chat_id='preview-only')

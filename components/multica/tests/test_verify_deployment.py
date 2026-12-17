@@ -103,7 +103,7 @@ class Deployment(unittest.TestCase):
         rows['workflow_runs'].extend([prepare, unrelated])
         rows.update(total_count=3)
         self.assertEqual(self.preview(), dict(preview=True, entry=ENTRY, candidate=SHA, count=1))
-        self.assertNotIn(LIST, self.queries)
+        self.assertEqual(self.queries.count(LIST), 2)
         for item in (prepare, unrelated, dict(self.run, event='push'), dict(self.run, head_branch='main'),
                      dict(self.run, display_title=prepare['display_title']), dict(self.run, head_branch='v1.2.4')):
             rows.update(total_count=1, workflow_runs=[item])
@@ -142,6 +142,8 @@ class Deployment(unittest.TestCase):
         self.assertEqual(self.preview()['count'], 1)
         for obj, change in (
                 (link, dict(snapshot_stale=True)), (link, dict(workspace_id='foreign')),
+                (self.card, dict(description='历史 v1.2.3 ' + SHA + ' 当前 v1.2.4 ' + 'ab' * 20)),
+                (self.card, dict(description='历史 v1.2.3 当前 v1.2.4 ' + SHA)),
                 (pr, dict(merged=False)), (pr, dict(merge_commit_sha='ab' * 20)),
                 (pr['base']['repo'], dict(id=90)), (self.card, dict(description='v1.2.30 ' + SHA)),
                 (self.responses, {PENDING: []}), (self.profile, dict(github_login=None))):
@@ -160,7 +162,7 @@ class Deployment(unittest.TestCase):
         self.assertEqual(self.preview()['count'], 1)
         for obj, change in (
                 (projects[1], dict(id='unknown')), (projects[1], dict(workspace_id='foreign')),
-                (projects[0], dict(workflow_id='another')), (projects[1], dict(archived_at='2026-10-01')),
+                (projects[0], dict(workflow_id='another')), (projects[1], dict(workflow_id='  ')), (projects[1], dict(archived_at='2026-10-01')),
                 (self.view['query'], dict(projectFilters=['project'])), (self.done, dict(status='cancelled')),
                 (self.done, dict(blocking=[])), (self.card, dict(blocked_count=1))):
             with self.subTest(change=change), patch.dict(obj, change), self.assertRaisesRegex(verify.Unverified, '前置'):
@@ -184,6 +186,39 @@ class Deployment(unittest.TestCase):
 
                 self.read = read
                 with self.subTest(event=event, status=status), self.assertRaises(verify.Unverified):
+                    self.preview()
+
+    def test_public_environment_also_accepts_unique_push_but_not_two_matching_runs(self):
+        rows = self.dispatch()
+        pushed = dict(self.run, event='push', id=48, display_title='发布标签')
+        self.responses[LIST] = dict(total_count=1, workflow_runs=[pushed])
+        with self.assertRaisesRegex(verify.Unverified, '唯一'):
+            self.preview()
+        rows.update(total_count=0, workflow_runs=[])
+        self.run.update(event='push', display_title='发布标签')
+        pushed.update(id=47)
+        self.assertEqual(self.preview()['count'], 1)
+
+    def test_reopened_dependency_and_retracted_summary_remain_invalid_on_rollback(self):
+        original = self.read
+        self.card.update(blocked_by=[self.history])
+        for event in ('push', 'workflow_dispatch'):
+            if event == 'workflow_dispatch':
+                self.dispatch()
+            for kind in ('dependency', 'summary'):
+                seen = []
+
+                def read(*args):
+                    row = original(*args)
+                    seen.append(args)
+                    if kind == 'dependency' and args == ('issue', 'get', 'dep') and seen.count(args) == 2:
+                        row.update(status='in_progress', status_category='started', revision=5)
+                    if kind == 'summary' and '--thread' in args and seen.count(args) == 1:
+                        row[0].update(revision=3, content='已撤回')
+                    return row
+
+                self.read = read
+                with self.subTest(event=event, kind=kind), self.assertRaises(verify.Unverified):
                     self.preview()
 
     def test_scope_and_release_must_match_before_any_external_lookup(self):

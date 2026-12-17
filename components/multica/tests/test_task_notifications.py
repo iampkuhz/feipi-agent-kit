@@ -256,6 +256,72 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_not_called()
 
+    def test_interrupted_pagination_keeps_revision_without_advancing_cursor(self):
+        stale = self.register()
+        newer = dict(self.live, revision=8, status='in_progress')
+        for failure in (notify.Unavailable('第二页超时'), (dict(issues=[], has_more=True), '')):
+            initial = json.loads(self.state.read_text())['snapshot']
+            with patch.object(notify, 'cli', side_effect=[(dict(issues=[newer], has_more=True), ''), failure]):
+                with self.assertRaises(notify.Unavailable):
+                    notify.tick(self.config, self.state, deliver=self.send)
+            state = json.loads(self.state.read_text())
+            self.assertEqual(state['snapshot'], initial)
+            self.assertEqual(state['revisions']['i1'], 8)
+            self.assertEqual(self.tick(stale)['delivered'], 0)
+
+    def test_newer_pending_source_remains_known_when_summary_does_not_match(self):
+        stale = self.register()
+        self.save_source(revision=8, comment_revision=3)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source()
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.comments[0]['revision'] = 3
+        self.live.update(revision=8)
+        self.save_source(revision=8, comment_revision=3)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+        self.send.assert_called_once()
+
+    def test_same_version_withdrawal_and_queue_gap_do_not_revive_action(self):
+        stale = self.register()
+        self.save_source(state='withdrawn', can_act=False)
+        self.tick(stale)
+        self.save_source()
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source(request_id='other', revision=8, state='withdrawn', can_act=False)
+        self.tick({'issues': {}})
+        self.save_source(request_id='another')
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.live.update(revision=9)
+        self.save_source(request_id='new', revision=9)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+
+    def test_removed_source_or_closed_member_record_fences_replay(self):
+        stale = self.register()
+        with patch.object(notify, 'decision_records', side_effect=[{'i1': self.record}, {}]):
+            self.tick(stale)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.save_source(request_id='other')
+        with patch.dict(self.origin, resolved_at=NEW):
+            self.tick(stale)
+        self.assertEqual(self.tick(stale)['delivered'], 0)
+        self.origin['revision'] = 2
+        self.save_source(request_id='other', source_revision=2)
+        self.assertEqual(self.tick(stale)['delivered'], 1)
+
+    def test_removed_request_while_backing_off_cannot_be_replayed(self):
+        current = self.register()
+        self.send.side_effect = notify.Rejected('明确拒收')
+        with self.assertRaises(notify.Rejected):
+            self.tick(current)
+        self.send.side_effect = None
+        notify.private_write(self.source, {})
+        self.tick({'issues': {}})
+        self.now.return_value += 61
+        self.save_source()
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_called_once()
+
     def test_newer_execution_blocks_old_reads_but_not_a_new_request(self):
         current = self.register()
         self.save_source(revision=7)
