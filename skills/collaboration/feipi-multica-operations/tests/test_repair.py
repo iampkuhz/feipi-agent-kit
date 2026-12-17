@@ -99,8 +99,13 @@ class Repair(unittest.TestCase):
             self.card['revision'] += 1
             return
         if args[:3] == ('issue', 'comment', 'list'):
+            # --thread 可由回复定位整条线程，不能把相邻回复当作直接答复。
+            def root(cid):
+                while self.comments.get(cid, {}).get('parent_id'):
+                    cid = self.comments[cid]['parent_id']
+                return cid
             key = args[args.index('--thread') + 1]
-            return [row for row in self.comments.values() if key in (row['id'], row.get('parent_id'))]
+            return [row for cid, row in self.comments.items() if root(cid) == root(key)]
         if args[:3] == ('issue', 'comment', 'add'):
             key = args[args.index('--idempotency-key') + 1]
             if key in self.keys:
@@ -178,28 +183,95 @@ class Repair(unittest.TestCase):
         self.assertEqual(self.history, [('in_progress', DEV), ('in_review', QA), ('in_progress', DEV),
                                         ('in_progress', COORD), ('in_progress', DEV), ('in_review', QA)])
 
-    def test_resubmit_after_silent_resume(self):
-        failure = self.invoke('reject', report('v1'))
+    def check_withdrawals(self, ids, operation):
+        for name, cid in ids.items():
+            self.card['revision'] += 1
+            before = deepcopy((self.card, self.history, self.queue, self.comments))
+            with self.subTest(withdrawn=name), patch.dict(self.comments[cid], revision=2, content='/note 撤回'):
+                with self.assertRaises(repair.CommandError):
+                    operation()
+            self.assertEqual((self.card, self.history, self.queue, self.comments), before)
+
+    def test_recheck_each_replan_source(self):
+        request = self.cycle()
+        ids = {k: request[k] for k in ('previous', 'failure')}
+        ids['request'] = self.invoke('request', request)
         self.receive()
-        source, reply = str(uuid4()), str(uuid4())
-        self.comments[source] = dict(id=source, issue_id=CARD, author_id=DEV, author_type='agent',
-                                     content='缺少凭证', revision=1)
-        self.card['revision'] += 1
-        with patch.object(sys, 'argv', ['wait.py', 'block', CARD, '--source', source, '--reason', '等待凭证']), \
-                redirect_stdout(StringIO()):
+        plan = dict(candidate='v2', scope='统一双向更新', retest='解除、改名')
+        self.check_withdrawals(ids, lambda: self.invoke('plan', plan))
+        ids['plan'] = self.invoke('plan', plan)
+        self.receive()
+        self.check_withdrawals(ids, lambda: self.submit(request['failure'], 'v3'))
+        self.submit(request['failure'], 'v3')
+        self.assertEqual(self.history[-2:], [('in_progress', DEV), ('in_review', QA)])
+
+    def wait_command(self, *args):
+        with patch.object(sys, 'argv', ['wait.py', args[0], CARD, *args[1:]]), redirect_stdout(StringIO()):
             wait.main()
+
+    def post_wait(self):
+        source = str(uuid4())
+        self.comments[source] = dict(id=source, issue_id=CARD, author_id=DEV, author_type='agent',
+                                     parent_id=self.run['trigger_comment_id'], source_task_id=self.run['id'],
+                                     content='/note 缺少凭证', revision=1)
+        self.card['revision'] += 1
+        return source
+
+    def block_and_answer(self, source):
+        self.wait_command('block', '--source', source, '--reason', '等待凭证')
         self.assertEqual(self.card['status'], 'blocked')
         self.assertFalse(self.queue)
+        reply = str(uuid4())
         self.comments[reply] = dict(id=reply, issue_id=CARD, author_id='member', author_type='member',
                                     parent_id=source, revision=1, content='可取回',
                                     created_at=(datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat())
         self.card['revision'] += 1
         self.queue.append(self.task(DEV, reply))
         self.receive()
-        with patch.object(sys, 'argv', ['wait.py', 'resume', CARD, '--evidence', source,
-                                        '--reply', reply, '--verified']), redirect_stdout(StringIO()):
-            wait.main()
+        return ('resume', '--evidence', source, '--reply', reply, '--verified')
+
+    def test_nested_wait_keeps_plan_and_both_failures(self):
+        request = self.cycle()
+        ids = {k: request[k] for k in ('previous', 'failure')}
+        ids['request'] = self.invoke('request', request)
+        self.receive()
+        ids['plan'] = self.invoke('plan', dict(candidate='v2', scope='统一双向更新', retest='解除、改名'))
+        self.receive()
+        source = self.post_wait()
+        for change in (dict(parent_id=None), dict(parent_id=ids['request']), dict(source_task_id='other')):
+            with self.subTest(change=change), patch.dict(self.comments[source], change):
+                with self.assertRaises(wait.CommandError):
+                    self.wait_command('block', '--source', source, '--reason', '等待凭证')
+                self.assertFalse(self.card['metadata'])
+                self.assertEqual(self.card['status'], 'in_progress')
+        resume = self.block_and_answer(source)
+        reply = self.run['trigger_comment_id']
+        before = deepcopy(self.card)
+        for row, change in [(self.comments[reply], dict(parent_id=ids['plan'])),
+                            (self.comments[source], dict(source_task_id='other')),
+                            (self.comments[ids['plan']], dict(revision=2)),
+                            (self.run, dict(trigger_comment_revision=2)),
+                            (self.run, dict(trigger_comment_id=None))]:
+            with self.subTest(change=change), patch.dict(row, change):
+                with self.assertRaises(wait.CommandError):
+                    self.wait_command(*resume)
+                self.assertEqual(self.card, before)
+        self.wait_command(*resume)
+        self.assertEqual(self.card['status'], 'in_progress')
         self.assertFalse(self.queue)
+        self.check_withdrawals(dict(ids, source=source, reply=reply), lambda: self.submit(request['failure'], 'v3'))
+        cid = self.submit(request['failure'], 'v3')
+        self.assertEqual(self.comments[cid]['parent_id'], reply)
+        self.assertEqual(self.history[-3:], [('in_progress', COORD), ('in_progress', DEV), ('in_review', QA)])
+
+    def test_resubmit_after_silent_resume(self):
+        failure = self.invoke('reject', report('v1'))
+        self.receive()
+        source = self.post_wait()
+        self.wait_command(*self.block_and_answer(source))
+        self.assertFalse(self.queue)
+        self.check_withdrawals(dict(source=source, reply=self.run['trigger_comment_id']),
+                               lambda: self.submit(failure, 'v2'))
         receipts = self.card['metadata']
         seal = next(key for key, value in receipts.items() if 'sealed' in json.loads(value))
         saved = receipts.pop(seal)

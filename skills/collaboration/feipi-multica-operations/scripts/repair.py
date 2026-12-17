@@ -50,6 +50,7 @@ def context(uid, action):
     require(not any(w.get('enabled') is not False for w in client('issue', 'wakeup', 'list', uid)),
             '仍有等待入口，核对原接手')
     path = transitions(uid)
+    handoff = run.get('trigger_comment_id')
     if action == 'resubmit' and path[-1].get('details', {}).get('from') == 'blocked':
         # 同一次返修中途等待外部结果。核实原席已完成的静默恢复，再取退修前的阶段。
         snapshot = wait.current(uid)
@@ -63,11 +64,16 @@ def context(uid, action):
                          '--tail', '4')
         require(len(history) == 4 and history[-3:] == wait.check_path(uid, receipt, True) == path,
                 '原席等待期间轨迹已变化')
-        path = history
+        # 本轮回复成员，返修依据仍须沿登记时的协调席方案查回。
+        handoff = receipt.get('reply_to')
+        if not receipt['at'] and 'legacy' not in receipt:
+            _, facts = wait.reply_evidence(uid, receipt, run, run.get('trigger_comment_id'))
+            require(fingerprint(facts) == receipt['proof'], '静默恢复后成员答复已更改')
+        path = history[:-2]
     binding = fingerprint([ws, uid, card['project_id'], card['description_revision'], flow['id'], keys,
                            owner, verifier, coordinator])
     keys = ('id', 'agent_id', 'kind', 'attempt', 'trigger_comment_id', 'coalesced_comment_ids', 'wakeup_id')
-    return card, {k: run.get(k) for k in keys}, path, binding, owner, verifier, coordinator
+    return card, {k: run.get(k) for k in keys}, path, binding, owner, verifier, coordinator, handoff
 
 
 def comment(uid, cid):
@@ -94,40 +100,44 @@ def original(uid, cid, author, action, binding, anchor=None):
     return record
 
 
+def check_request(uid, request, failure, verifier, binding):
+    old = original(uid, request['previous'], verifier, 'reject', binding)
+    require(request['candidate'] == failure['candidate'] and old['candidate'] != failure['candidate']
+            and old['condition'] == failure['condition'] and request['mode'] in ('adjacent', 'handoff'),
+            '候选不同或缺少同类复发依据，复查两份反例')
+
+
 def prepare(uid, action, data, snapshot):
-    card, run, path, binding, owner, verifier, coordinator = snapshot
+    card, run, path, binding, owner, verifier, coordinator, handoff = snapshot
     validate(action, data)
     target = None
     if action != 'reject':
-        resumed = len(path) == 4
-        if resumed:
-            path = path[:-2]
         event = path[-1]
         require(len(path) >= 2 and event['action'] == 'status_changed' and event['actor_type'] == 'agent'
                 and event['actor_id'] == verifier and event['details']['from'] == REVIEW
                 and event['details']['to'] == WORK, '未核实最近一次独立退修')
-        if action == 'plan':
-            require(run['kind'] == 'comment' and run['trigger_comment_id'], '协调席只接原请求')
-            request = original(uid, run['trigger_comment_id'], owner, 'request', binding, event['id'])
-            require(request['candidate'] == data['candidate'], '重规划候选不符')
-            data = dict(data, request=run['trigger_comment_id'], failure=request['failure'])
-            target = owner
-        failure = original(uid, data['failure'], verifier, 'reject', binding, path[-2]['id'])
-        if action == 'resubmit':
-            require(data['candidate'] != failure['candidate'], '须交修复后的新候选')
-            if run['trigger_comment_id'] and not resumed:
-                plan = original(uid, run['trigger_comment_id'], coordinator, 'plan', binding, event['id'])
-                require(plan['failure'] == data['failure'] and plan['candidate'] == failure['candidate'],
-                        '重规划回复不属于本次退修')
-        else:
-            require(data['candidate'] == failure['candidate'], '原反例候选不符')
+        request = None
         if action == 'request':
             require(run['kind'] == 'direct' and not run['trigger_comment_id'] and not run['wakeup_id']
                     and run['attempt'] == 1, '只在本次正常退修接手时请求重规划')
-            old = original(uid, data['previous'], verifier, 'reject', binding)
-            require(old['candidate'] != failure['candidate'] and old['condition'] == failure['condition']
-                    and data['mode'] in ('adjacent', 'handoff'), '不同问题或缺少同类复发依据，按普通退修')
+            request = data
             target = coordinator
+        elif action == 'plan':
+            require(run['kind'] == 'comment' and handoff, '协调席只接原请求')
+            request = original(uid, handoff, owner, 'request', binding, event['id'])
+            require(request['candidate'] == data['candidate'], '重规划候选不符')
+            data = dict(data, request=handoff, failure=request['failure'])
+            target = owner
+        elif handoff:
+            plan = original(uid, handoff, coordinator, 'plan', binding, event['id'])
+            request = original(uid, plan['request'], owner, 'request', binding, event['id'])
+            require(plan['failure'] == request['failure'] == data['failure']
+                    and plan['candidate'] == request['candidate'], '重规划回复不属于本次退修')
+        failure = original(uid, data['failure'], verifier, 'reject', binding, path[-2]['id'])
+        if request:
+            check_request(uid, request, failure, verifier, binding)
+        if action == 'resubmit':
+            require(data['candidate'] != failure['candidate'], '须交修复后的新候选')
     packet = dict(action=action, anchor=path[-1]['id'], binding=binding, record=data)
     resolve = resolver({'id': card['workspace_id']}, client)
     prefix = link(resolve, 'agent', target) if target else '/note'

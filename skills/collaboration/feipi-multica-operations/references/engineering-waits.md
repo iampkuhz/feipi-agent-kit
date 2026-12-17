@@ -70,7 +70,9 @@ python3 scripts/wait.py block "$issue" --source "$thread" --reason "$missing"
 python3 scripts/wait.py block "$issue" --source "$resource" --reason "$missing" --at "$time"
 ~~~
 
-从原卡等待评论的 Reply 收答复，普通成员评论已触发当前 Agent。定时检查仅绑定一次。重读原文、交接和实际证据，核实仍适用于同一版本、来源和授权，才允许传入已核实标记。来源或触发信息不符时先查实际效果，严禁重复注册或强推换列。核查时间到达本身不能证明完成。
+评论触发本轮时，等待帖必须用 `--parent` 直接回复触发评论，例如协调席的返修方案。上文 `thread` 填本轮等待帖自身的 UUID，登记会绑定发帖 Run 和触发评论。成员须在等待帖下直接答复，回复方案或线程根不能恢复。下文 `answer` 填触发恢复的成员答复 UUID，`thread` 沿用登记值。
+
+定时检查仅绑定一次。重读原文、交接和实际证据，核实仍适用于同一版本、来源和授权，才允许传入已核实标记。来源或触发信息不符时先查实际效果，严禁重复注册或强推换列。核查时间到达本身不能证明完成。
 
 ~~~sh
 python3 scripts/wait.py resume "$issue" --evidence "$thread" --reply "$answer" --verified

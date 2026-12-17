@@ -124,6 +124,8 @@ def wait_digest(digest, wait):
     payload = [digest, *(wait[k] for k in fields), wait.get('thread')]
     if 'until' in wait:
         payload.append(wait['until'])
+    if 'reply_to' in wait:
+        payload.append({'reply_to': wait['reply_to']})
     return fingerprint(payload)
 
 
@@ -282,29 +284,50 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False):
                 check_expiry(expires)
         return proof(rule, facts), expires
 
+    row, facts = reply_evidence(uid, wait, run, args.reply)
+    return proof(row, facts), None
+
+
+def reply_evidence(uid, wait, run, reply):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
-    root = thread_root(replies, uid, wait['source'], wait['owner'])
+    thread = thread_proof(replies, uid, wait)
     if 'legacy' in wait:
         require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
                     and r['created_at'] == wait['posted'] and r.get('updated_at') == wait['post_updated']
                     for r in replies), '旧原帖与时间线不符')
-    require(root == wait['thread'], '等待评论已更改')
-    answers = [r for r in replies if r['id'] == args.reply and r['issue_id'] == uid
+    require(thread == wait['thread'], '等待评论或原触发评论已更改')
+    answers = [r for r in replies if r['id'] == reply and r['issue_id'] == uid
                and r.get('parent_id') == wait['source'] and r['author_type'] == 'member'
                and not r.get('deleted_at') and instant(r['created_at']) > instant(wait['registered'])]
     require(len(answers) == 1, '未找到原线程有效成员答复')
     row = answers[0]
+    if wait.get('reply_to') and wait.get('consumed', run['id']) == run['id']:
+        require(run.get('kind') == 'comment' and run.get('trigger_comment_id') == reply
+                and not run.get('coalesced_comment_ids')
+                and run.get('trigger_comment_revision', row['revision']) == row['revision'],
+                '须由等待帖的同版直接答复触发')
     facts = [row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]
     if 'legacy' in wait:
         facts.append(row.get('updated_at'))
-    return proof(row, facts), None
+    return row, facts
 
 
-def thread_root(rows, uid, source, owner):
-    roots = [r for r in rows if r['id'] == source and r['issue_id'] == uid and not r.get('parent_id')
-             and r['author_type'] == 'agent' and r['author_id'] == owner and not r.get('deleted_at')]
-    require(len(roots) == 1, '须使用原卡本席的等待评论')
-    return fingerprint([roots[0]['revision'], roots[0]['content']])
+def thread_proof(rows, uid, wait):
+    parent = wait.get('reply_to')
+    posts = [r for r in rows if r['id'] == wait['source'] and r['issue_id'] == uid
+             and r.get('parent_id') == parent and r['author_type'] == 'agent'
+             and r['author_id'] == wait['owner'] and not r.get('deleted_at')]
+    require(len(posts) == 1, '须使用原卡本席的等待评论')
+    post = posts[0]
+    facts = [post['revision'], post['content']]
+    if parent:
+        triggers = [r for r in rows if r['id'] == parent and r['issue_id'] == uid and not r.get('deleted_at')]
+        require(len(triggers) == 1 and post.get('source_task_id') == wait['run'] and post['revision'] == 1,
+                '须由登记运行直接回复原触发评论')
+        original = triggers[0]
+        facts.extend([parent, original['author_type'], original['author_id'], original['revision'],
+                      original['content'], original.get('parent_id'), original.get('source_task_id')])
+    return fingerprint(facts)
 
 
 def check_expiry(expires):
@@ -445,6 +468,10 @@ def handle_locked(args):
         intent = dict(registered=datetime.now(timezone.utc).isoformat(), stage=stage, owner=run['agent_id'],
                       run=run['id'], source=args.source, reason=args.reason, revision=card['revision'],
                       anchor=history[-1]['id'], at=args.at.isoformat() if args.at else None)
+        if run.get('trigger_comment_id') or run.get('kind') == 'comment':
+            require(run.get('kind') == 'comment' and run.get('trigger_comment_id') and not run.get('coalesced_comment_ids'),
+                    '须核实唯一的原触发评论')
+            intent['reply_to'] = run['trigger_comment_id']
         if args.source.startswith('actions:'):
             archive.source(args.source)
             require(args.at and args.until and args.until.tzinfo and args.until > args.at,
@@ -452,7 +479,7 @@ def handle_locked(args):
             intent['until'] = args.until.isoformat()
         if not args.at:
             thread = client('issue', 'comment', 'list', uid, '--thread', args.source, '--full')
-            intent['thread'] = thread_root(thread, uid, args.source, run['agent_id'])
+            intent['thread'] = thread_proof(thread, uid, intent)
         intent['digest'] = wait_digest(digest, intent)
         require(not prior or (prior['run'] != run['id'] and prior.get('anchor') != intent['anchor']),
                 '本次运行或原阶段已登记等待，先核对原记录')
