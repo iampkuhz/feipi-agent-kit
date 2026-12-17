@@ -174,6 +174,12 @@ class LocalDelivery(unittest.TestCase):
             local.verify(self.repo, self.card)
 
     def test_task_cli_only_closes_after_delivery_and_comment(self):
+        self.task_delivery(isolated=False)
+
+    def test_finish_rechecks_isolated_run_after_reading_comment(self):
+        self.task_delivery(isolated=True)
+
+    def task_delivery(self, *, isolated):
         cli = self.root / 'multica'
         state = self.root / 'card'
         state.write_text(json.dumps(dict(self.card, status='in_review', assignee_type='agent',
@@ -184,12 +190,22 @@ import json, sys
 state = Path(__file__).parent / 'card'
 card = json.loads(state.read_text())
 action = sys.argv[2]
-if action == 'get':
+work = state.parent / 'project/run'
+if sys.argv[1:4] == ['project', 'resource', 'list']:
+    result = [dict(id='isolated', workspace_id='w', project_id='p', resource_type='local_directory',
+                   resource_ref=dict(daemon_id='local', execution_mode='in_place', local_path=str(work)))]
+elif action == 'get':
     result = card
 elif action == 'runs':
-    result = [dict(id='run', agent_id='lead', issue_id='card', status='running')]
+    result = [dict(id='run', agent_id='lead', issue_id='card', status='running', workspace_id='w')]
+    current = state.parent / 'work'
+    if current.exists() and current.read_text():
+        result[0]['work_dir'] = current.read_text()
 elif action == 'comment':
     post = state.parent / 'post'
+    drift = state.parent / 'drift'
+    if drift.exists():
+        (state.parent / 'work').write_text(drift.read_text())
     result = [dict(issue_id='card', source_task_id='run', author_id='lead',
                    author_type='agent', revision=1, content=post.read_text())] if post.exists() else []
 elif action == 'status':
@@ -199,6 +215,18 @@ elif action == 'status':
 print(json.dumps(result))
 ''')
         cli.chmod(0o700)
+        if isolated:
+            work = self.repo.with_name('run')
+            work.mkdir(mode=0o700)
+            (self.root / 'work').write_text(str(work))
+            identity = local.project_identity(self.repo)
+            ids = [(p.stat().st_dev, p.stat().st_ino) for p in (work, self.repo, self.repo / '.git')]
+            identity['launch'] = local.sha(json.dumps(['isolated', *ids[0], ids[1:]]).encode())
+            entry = self.repo.with_name('project-run')
+            entry.write_text('# FeiPi project-run v1 ' + json.dumps(identity))
+            with self.assertRaisesRegex(ValueError, '入口版本'):
+                local.project_identity(self.repo)
+            entry.write_text('# FeiPi project-run v2 ' + json.dumps(identity))
         turn = self.root / 'turn'
         turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='run'))))
         turn.chmod(0o600)
@@ -217,6 +245,17 @@ print(json.dumps(result))
         received = json.loads(result.stdout)
         state.write_text(json.dumps(dict(json.loads(state.read_text()), revision=2)))
         (self.root / 'post').write_text(self.head + ' ' + received['receipt'])
+        if isolated:
+            drift = self.root / 'drift'
+            for old in ('', str(self.repo)):
+                (self.root / 'work').write_text(str(work))
+                drift.write_text(old)
+                failed = run('finish', 'card')
+                self.assertNotEqual(failed.returncode, 0)
+                self.assertIn('实际目录', failed.stderr)
+                self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
+            drift.unlink()
+            (self.root / 'work').write_text(str(work))
         result = run('finish', 'card')
         self.assertEqual(result.returncode, 0, result.stderr)
         after = json.loads(state.read_text())

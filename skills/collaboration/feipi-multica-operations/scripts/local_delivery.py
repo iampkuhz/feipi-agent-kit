@@ -84,10 +84,38 @@ def project_identity(repo):
     require(not (root / 'project-run').is_symlink() and root.stat().st_uid == os.getuid()
             and not root.stat().st_mode & 0o022, '项目目录权限异常')
     with (root / 'project-run').open() as script:
-        prefix = '# FeiPi project-run v1 '
         line = script.readline()
+        prefix = '# FeiPi project-run '
         require(line.startswith(prefix), '缺少项目入口')
-        return json.loads(line[len(prefix):])
+        version, _, data = line[len(prefix):].partition(' ')
+        identity = json.loads(data)
+        require((version == 'v1' and 'launch' not in identity)
+                or (version == 'v2' and re.fullmatch('[a-f0-9]{64}', identity.get('launch', ''))),
+                '项目入口版本与隔离绑定不符')
+        return identity
+
+
+def check_launch(repo, installed, active, query):
+    """隔离入口的交付与结卡都要重查实际目录，不能沿用启动时的 Run。"""
+    if 'launch' not in installed:
+        return
+    work = repo.with_name('run')
+    require(active.get('work_dir') == str(work) and active.get('workspace_id') == installed['workspace']
+            and work.resolve(strict=True) == work and work.is_dir()
+            and work.stat().st_uid == os.getuid() and work.stat().st_mode & 0o7777 == 0o700,
+            '交付运行的实际目录不符')
+    resources = query('project', 'resource', 'list', installed['project'])
+    require(len(resources) == 1 and resources[0].get('id'), '须核对唯一隔离资源')
+    resource = resources[0]
+    ref = resource['resource_ref']
+    # 与独立安装的 project-run v2 的 launch_id 使用同一摘要格式。
+    ids = [(info.st_dev, info.st_ino) for info in (work.stat(), repo.stat(), (repo / '.git').lstat())]
+    expected = sha(json.dumps([resource['id'], *ids[0], ids[1:]]).encode())
+    require(resource['workspace_id'] == installed['workspace'] and resource['project_id'] == installed['project']
+            and resource['resource_type'] == 'local_directory' and ref['execution_mode'] == 'in_place'
+            and ref['daemon_id'] == installed['daemon'] and ref['local_path'] == str(work)
+            and installed['launch'] == expected and project_identity(repo) == installed,
+            '交付运行目录、资源或固定副本已变化')
 
 
 def binding(repo, policy=None):
@@ -350,6 +378,7 @@ def main():
         return deliver(repo, project(), args.base, args.head, args.files or None, project)
 
     require(re.fullmatch('[a-zA-Z0-9_][a-zA-Z0-9_-]*', args.issue), '工单标识不符')
+    installed = project_identity(repo)
 
     def read():
         card = query('issue', 'get', args.issue)
@@ -363,6 +392,7 @@ def main():
                     and card['assignee_id'] == agent and len(runs) == 1 and runs[0]['id'] == task
                     and runs[0]['agent_id'] == agent and runs[0]['issue_id'] == card['id']
                     and runs[0]['status'] == 'running', '须在原卡验收阶段由当前唯一运行交付')
+            check_launch(repo, installed, runs[0], query)
         else:
             require(args.action in ('recover', 'verify') and card['status'] == 'done' and runs == [],
                     '仅允许在受权终端补交或核对无在途运行的历史完成卡')
@@ -373,7 +403,7 @@ def main():
         return verify(repo, card)
     if args.action == 'finish':
         proof = gate(repo, card, task, query)
-        require(read() == card and verify(repo, card, posted=True) == proof, '结卡前原卡或交付状态已变化')
+        require(verify(repo, card, posted=True) == proof and read() == card, '结卡前原卡或交付状态已变化')
         query('issue', 'status', card['id'], 'done', '--no-start')
         after = query('issue', 'get', card['id'])
         require(after['status'] == 'done' and after['revision'] == card['revision'] + 1

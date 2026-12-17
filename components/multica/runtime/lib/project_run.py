@@ -138,6 +138,10 @@ def context(binding, issue, repo, watch=None):
     resources = query('project', 'resource', 'list', pid, watch=watch)
     require(len(resources) == 1 and resource_repo(resources[0], ws, pid, binding['daemon']) == repo,
             '执行目录与项目资源不符')
+    launch = launch_id(repo, resources[0])
+    require(launch == binding.get('launch'), '运行目录、资源或副本已变化，请核对安装版本')
+    if launch:
+        require(runs[0].get('work_dir') == str(repo.with_name('run')), '本轮执行目录与隔离目录不符')
     require(isinstance(card['id'], str) and re.fullmatch(r'[a-zA-Z0-9_-]+', card['id']), '原卡标识无效')
     # 工单号和 UUID 可指向同一张卡。Run 每次重新核对，不用作跨轮归属。
     revision = card.get('description_revision', card.get('revision'))
@@ -146,18 +150,55 @@ def context(binding, issue, repo, watch=None):
     return project, environment(repo, binding['origin'], watch), task, owner
 
 
+def checkout_path(resource):
+    raw = resource['resource_ref']['local_path']
+    path = Path(raw)
+    require(path.is_absolute() and '..' not in path.parts and path.name in ('repo', 'run'),
+            '项目目录必须是固定副本或同级运行目录')
+    if path.name == 'run':
+        require(str(path) == raw and resource.get('id')
+                and path.parent.parent.parts[-4:] == ('.local', 'share', 'multica', 'projects')
+                and re.fullmatch(r'[a-zA-Z0-9_-]+', path.parent.name), '无法定位隔离目录所属项目')
+    return path.with_name('repo')
+
+
 def resource_repo(resource, workspace, pid, daemon):
     ref = resource['resource_ref']
     require(resource['workspace_id'] == workspace and resource['project_id'] == pid
             and resource['resource_type'] == 'local_directory' and ref['execution_mode'] == 'in_place'
             and daemon and ref['daemon_id'] == daemon, '请核对本机项目资源和执行方式')
-    return Path(ref['local_path'])
+    return checkout_path(resource)
+
+
+def launch_id(repo, resource):
+    """只信安装时固定的目录对象。运行目录中的文件不参与授权、Git 检查或交付。"""
+    if Path(resource['resource_ref']['local_path']) == repo:
+        return None
+    work = repo.with_name('run')
+    info = work.lstat()
+    require(resource.get('id') and resource['resource_ref']['local_path'] == str(work)
+            and stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid()
+            and stat.S_IMODE(info.st_mode) == 0o700 and work.resolve(strict=True) == work
+            and not work.samefile(repo), '隔离运行目录或资源不符')
+    return digest([resource['id'], info.st_dev, info.st_ino, checkout_id(repo)])
+
+
+def check_separation(repo):
+    # 被忽略的同名文件也不能混入副本。先查每一级链接，避免沿目录链接访问外部文件。
+    meta = repo / '.multica'
+    instructions = (repo / 'AGENTS.md').lstat()
+    require(stat.S_ISREG(instructions.st_mode) and instructions.st_nlink == 1
+            and not meta.is_symlink() and not (meta / 'project').is_symlink()
+            and not os.path.lexists(meta / 'project/resources.json'),
+            '副本含链接或同名运行文件，保留现场核实')
 
 
 @contextmanager
-def write_domain(repo):
+def write_domain(repo, *, isolated=False):
     # 锁住目录对象，入口脚本原子替换或路径别名不会产生第二把锁。
     paths = [repo.parent, repo, *(repo.parent / name for name in ('data', 'cache', 'tmp'))]
+    if isolated:
+        paths.extend([repo.with_name('run'), repo / '.git'])
     with ExitStack() as stack:
         opened = {}
         for path in paths:
@@ -171,6 +212,9 @@ def write_domain(repo):
 
         def check():
             require(all(os.path.samestat(stat, path.lstat()) for path, stat in opened.items()), '项目目录已切换')
+            if isolated:
+                require(stat.S_IMODE(repo.with_name('run').lstat().st_mode) == 0o700, '运行目录权限变化')
+                check_separation(repo)
 
         check()
         yield check
@@ -419,13 +463,21 @@ def main():
     require(script.resolve() == repo.parent / 'project-run' and not script.is_symlink()
             and script.stat().st_uid == os.getuid() and not script.stat().st_mode & 0o077,
             '请在已配置的项目根目录执行')
+    if BINDING.get('launch') and repo.name == 'run':
+        # 原生任务从 run 启动。保持同一入口，所有检查和子命令都在固定 Git 根内执行。
+        repo = repo.with_name('repo')
+        require(repo.resolve(strict=True) == repo, '项目副本不能经过链接')
+        os.chdir(repo)
+        os.environ['PWD'] = str(repo)
     if len(sys.argv) == 2:
         project, values, _, _ = context(BINDING, sys.argv[1], repo)
         print(project['title'], values['FEIPI_PROJECT_KEY'], 'main · 当前工单和目录已核对')
         print(project['description'])
         return
     task = current_task()
-    with write_domain(repo) as check:
+    with write_domain(repo, isolated=bool(BINDING.get('launch'))) as check:
+        if BINDING.get('launch'):
+            require(repo.samefile('.'), '执行目录已切换')
         check_at = time.monotonic() + RECHECK_INTERVAL
         _, values, verified, owner = context(BINDING, sys.argv[1], repo)
         require(task == verified, '任务已切换')
