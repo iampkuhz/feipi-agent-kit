@@ -199,9 +199,13 @@ elif action == 'status':
 print(json.dumps(result))
 ''')
         cli.chmod(0o700)
+        turn = self.root / 'turn'
+        turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='run'))))
+        turn.chmod(0o600)
         def run(*args):
             return subprocess.run([sys.executable, '-I', local.__file__, *args], cwd=self.repo,
-                                  env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli), MULTICA_TASK_ID='run',
+                                  env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli),
+                                           MULTICA_TASK_ENV_FILE=str(turn),
                                            MULTICA_AGENT_ID='lead', MULTICA_WORKSPACE_ID='w',
                                            FEIPI_PROJECT_REPO=str(self.repo)), capture_output=True, text=True)
         self.assertNotEqual(run('finish', 'card').returncode, 0)

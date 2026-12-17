@@ -50,7 +50,7 @@ def property_matches(current, key, fields):
 
 
 def registration_revision(card, before):
-    # 普通字段更新只推进一次。0.15.0 先记录换列，再记录同一更新的描述。
+    # 普通字段更新只推进一次。存量记录先记录换列，再记录同一更新的描述。
     # 没有事务 ID，不能从两行时间相近或相远猜测是否独立提交。
     statuses = set()
     count = descriptions = 0
@@ -118,7 +118,7 @@ def path_signature(rows):
 
 
 def bind(card, wait, history, fingerprint, observed_path, now):
-    # 0.15.0 每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
+    # 存量记录每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
     check_history(card, history, now)
     registered = instant(wait['registered'])
@@ -147,7 +147,7 @@ def bind(card, wait, history, fingerprint, observed_path, now):
                                          'description_updated') and instant(e['created_at']) >= start
                     for e in history), '旧等待后归属或原文有变化')
     # 登记写入与转入 Blocked 是两次请求，期间的评论不能充作登记前证据。
-    # 0.15.0 时间线只到秒，同秒不能确定写入先后。也不能用登记值反证先后。
+    # 存量时间线只到秒，同秒不能确定写入先后。也不能用登记值反证先后。
     require(all(instant(e['created_at']) < start for e in before
                 if e['type'] == 'comment' or e.get('action') in
                 ('created', 'status_changed', 'description_updated', 'property_changed')),

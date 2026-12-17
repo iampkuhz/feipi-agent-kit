@@ -2,7 +2,7 @@
 
 ## 2026-12-17
 
-- feipi-multica-operations v15：图标、等待、差异交付、返修封存与原生认证
+- feipi-multica-operations v15：图标、等待、差异交付、返修封存与最新版 CLI 认证分工
 - workbench multica 增加 device 命令，允许另一台设备独立接单，隔离原角色、项目与巡检
 
 ## 2026-12-16

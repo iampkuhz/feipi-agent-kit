@@ -437,7 +437,7 @@ class Deployment(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as root:
             env = dict(FEIPI_TMP_ROOT=root, MULTICA_WORKSPACE_ID='ws', MULTICA_AGENT_ID='agent',
-                       MULTICA_CLI_PATH='/isolated/client', MULTICA_TASK_ID='test',
+                       MULTICA_CLI_PATH='/isolated/client',
                        FEIPI_GITHUB_PREVIEW_TOKEN='fixture')
             with (patch.dict(verify.os.environ, env, clear=True),
                   patch.object(sys, 'argv', ['preview', '--view', view, '--issue', issue]),

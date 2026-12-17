@@ -22,10 +22,10 @@ def require(ok, reason):
         raise ValueError(reason)
 
 
-def output(*argv, watch=None, env=None):
+def output(*argv, watch=None):
     # 远端复查和 Git 查询可能很慢。分段排空管道，期间持续核对本地任务与目录。
     deadline = time.monotonic() + 30
-    with subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
+    with subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as proc:
         try:
             while True:
                 if watch:
@@ -100,15 +100,11 @@ def current_task():
 
 
 def query(*args, watch=None):
+    # 本脚本在可写的项目目录下执行；命令来源不能由该目录的 PATH 决定。
     cli = os.environ.get('MULTICA_CLI_PATH', '')
-    require(os.path.isabs(cli) and os.path.isfile(cli) and os.access(cli, os.X_OK),
-            '缺少任务注入的 Multica CLI，禁止回退到 PATH')
+    require(os.path.isabs(cli), '项目写入只接受执行机指定的绝对路径，禁止回退到 PATH')
     try:
-        env = None
-        if os.environ.get('MULTICA_TASK_ENV_FILE'):
-            env = os.environ.copy()
-            env.pop('MULTICA_TOKEN', None)
-        return json.loads(output(cli, *args, '--output', 'json', watch=watch, env=env))
+        return json.loads(output(cli, *args, '--output', 'json', watch=watch))
     except (ValueError, OSError, subprocess.SubprocessError):
         if watch:
             watch()
@@ -281,10 +277,9 @@ def main():
 def child_environment(values, task):
     clean = {k: v for k, v in os.environ.items() if not k.startswith('FEIPI_')}
     require(current_task() == task, '任务已切换')
+    # 任意项目子进程只继承本轮执行编号。移除可能残留在复用进程中的明文凭据。
     if clean.get('MULTICA_TASK_ENV_FILE'):
-        for name in ('MULTICA_TOKEN', 'MULTICA_TASK_CONFIG_ROOT', 'MULTICA_TASK_SLOT',
-                     'MULTICA_AUTOPILOT_RUN_ID', 'MULTICA_AUTOPILOT_ID'):
-            clean.pop(name, None)
+        clean.pop('MULTICA_TOKEN', None)
     clean['MULTICA_TASK_ID'] = task
     return {**clean, **values}
 
