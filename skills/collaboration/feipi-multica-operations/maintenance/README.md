@@ -24,3 +24,12 @@ v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://op
 - [普通字段更新](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue.sql#L280-L300) 一次只推进一个工单修订，描述变化另推一个描述修订。[活动监听器](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/server/activity_listeners.go#L66-L283) 同次先记换列后记描述，可能产生多行。没有事务号时，脚本仅接收能排除同人先换列再记描述的轨迹。[协作编辑](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/server/activity_listeners.go#L476-L508)会按编辑者分记或合并记录，不能按行推算。
 - [属性写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue_property.sql#L46-L74) 只在值实际变化时推进修订。[批量属性操作](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/issue_batch.go#L374-L438) 也逐键写入、按实际变化记录。[活动摘要](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/activity.go#L503-L578) 可能截断值或只展示选项名称，需要与可无损核对的原值一致。[PR 自动结卡开关](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/pr_automation.sql#L11-L21) 写独立表，计零次。
 - 合成 r7 为创建、独立描述、四次换列和原帖。登记和阻塞后 r9，无关评论后 r10，新成员答复后 r11。合成 r82 在原可核实的 63 次上增加 17 次独立描述与两个有当前值可查的属性写入。这里只证明该结构可恢复，不能代替对存量卡的取证。
+
+## 工程返修与封存
+
+从本包根运行 `python3 -m unittest discover -s tests -p 'test_*.py'`。工程 Workflow v5 与四席 v8 使用同日修订的操作包 v15。返修入口和事件边界分别见 `references/engineering-repair.md`、`references/engineering-waits.md`。
+
+- **身份与恢复。** `test_task.py` 以隔离 CLI 对照任务文件和直接注入。旧入口要求明文环境变量，定时入口又忽略了直接注入的冲突。现在按 `scripts/project.py` 同一校验读取。保留 `test_wait_upgrade.py` 的单键原件和 `test_wait.py` 的竞争、崩溃与过期测试。
+- **原卡接回。** `test_archive.py` 用脱敏的 `issue wakeup runs` 结构和合成 Actions 响应重放。一次 `time.due` 只安排原席核查。前两次无包不动，第 3 次同版成功才静默恢复，重复只查回。模拟 GitHub、Multica 服务端，未验证线上触发或实际发包。
+- **退修。** `test_repair.py` 从四席与 Workflow 声明取接手人，运行返修命令，模拟平台按提及或换列派发，按状态、接手人、次数与原评论核对。评论幂等键只覆盖同卡同阶段同动作。官方 CLI 不能原子核实在途与写入，发出前仍须独占。末次读取后如有竞争，保留回执并查原请求。
+- **升级与回退。** 运维按受管流程预览同版包文件差异、四席与工程 Workflow，保持原列和项目绑定。工作流指令也参与等待指纹，先核未消费的等待、已发请求及在途 Run，排空或按旧版接管后再切换。回退先停写，保留原卡凭证与已发请求，按发布前快照恢复同批包、四席与 Workflow 并核对绑定。禁止旧脚本消费新封存或重派已发交接。

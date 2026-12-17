@@ -1,5 +1,6 @@
 """原卡外部等待。先登记脱敏意图，身份和阶段变化时停止写入。"""
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 from hashlib import sha256
@@ -408,7 +409,8 @@ def resume(args, before, wait):
     return confirmed_result(args, after, sending, False)
 
 
-def handle(args):
+@contextmanager
+def task_lock():
     # 同一 Run 的多个进程共用注入的任务目录。崩溃退出自动释放，不创建锁文件。
     directory = Path(os.environ.get('MULTICA_TASK_ENV_FILE') or __file__).resolve().parent
     lock = os.open(directory, os.O_RDONLY)
@@ -416,10 +418,15 @@ def handle(args):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise CommandError('已有等待操作在执行，禁止并发写入') from exc
-        return handle_locked(args)
+            raise CommandError('已有交接操作在执行，禁止并发写入') from exc
+        yield
     finally:
         os.close(lock)
+
+
+def handle(args):
+    with task_lock():
+        return handle_locked(args)
 
 
 def handle_locked(args):
