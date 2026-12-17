@@ -222,7 +222,8 @@ def evidence(uid, wait, run, args):
             if not wait['at']:
                 require(wait['answers'].get(source['id']) == fingerprint(facts), '原帖答复与换列后时间线不符')
             try:
-                facts.append(wait_legacy.event(wait, run, client('issue', 'runs', uid), source, trigger))
+                runs = client('issue', 'runs', uid)
+                facts.append(wait_legacy.event(wait, run, runs, source, trigger, datetime.now(timezone.utc)))
             except (KeyError, TypeError, AttributeError) as error:
                 raise CommandError('旧等待缺少原生运行或事件字段，保留原卡查证') from error
         return fingerprint(facts)

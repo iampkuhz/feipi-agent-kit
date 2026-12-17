@@ -83,10 +83,11 @@ def bind(card, wait, history, fingerprint):
         require(created['actor_type'] == 'agent' and rule['kind'] == 'at' and rule['mode'] == 'once'
                 and rule['agent_id'] == wait['owner'] and triggered['actor_type'] == 'system'
                 and instant(rule['next_fire_at']) == instant(wait['at']).replace(microsecond=0)
-                and event['events'] == ['time.due'] and event['count'] == 1
+                and event['wakeup'] == rule and event['events'] == ['time.due'] and event['count'] == 1
                 and instant(triggered['created_at']) >= instant(rule['next_fire_at']),
                 '旧定时事件已变化、未到期或非计划触发')
-        wait.update(wake=rule['id'], fired=event['task_id'], scheduled=created['created_at'])
+        wait.update(wake=rule['id'], fired=event['task_id'], scheduled=created['created_at'],
+                    fired_at=triggered['created_at'])
     else:
         root = one((e for e in before if e['id'] == wait['source']), '旧等待缺少登记前的原帖')
         require(root['type'] == 'comment' and root['actor_type'] == 'agent' and root['actor_id'] == wait['owner']
@@ -110,7 +111,7 @@ def provenance(run):
             [(attr.get(k) or {}).get('id') for k in ('initiator', 'originator')]]
 
 
-def event(wait, run, runs, source, trigger):
+def event(wait, run, runs, source, trigger, now):
     def lookup(key):
         match = one((r for r in runs if r['id'] == key), '旧等待缺少唯一原运行')
         require(all(match[k] == run[k] for k in ('workspace_id', 'issue_id', 'agent_id')), '原运行已易主')
@@ -118,7 +119,7 @@ def event(wait, run, runs, source, trigger):
 
     old = lookup(wait['run'])
     start, end = instant(old['started_at']), instant(old['completed_at'])
-    require(old['status'] == 'completed' and start <= instant(wait['registered'])
+    require(old['status'] == 'completed' and instant(old['created_at']) <= start <= instant(wait['registered'])
             and start <= instant(wait['blocked_at']) <= end
             and (start <= instant(wait['posted']) if not wait['at']
                  else instant(wait['blocked_at']) <= instant(wait['scheduled']) <= end),
@@ -134,13 +135,16 @@ def event(wait, run, runs, source, trigger):
                 and not run.get('wakeup_id') and not run.get('trigger_comment_id'), '仅允许原席查回已消费事件')
     for item in (original, run):
         attr = item.get('attribution') or {}
-        require(item.get('attempt') == 1 and not any(item.get(k) for k in
+        created = instant(item['created_at'])
+        require(created <= instant(item.get('started_at', item['created_at'])) <= now
+                and item.get('attempt') == 1 and not any(item.get(k) for k in
                 ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids'))
                 and not any(row.get(k) for row in (item, attr) for k in ('retry_of_task_id', 'rerun_of_task_id')),
                 '旧等待不接受重试、重跑或合并触发')
     attr = original['attribution']
     when = instant(original['created_at'])
-    require(attr['precise'] is True and not attr.get('rule_version_id') and end <= when,
+    require(attr['precise'] is True and not attr.get('rule_version_id')
+            and end <= when <= instant(run['created_at']) <= now,
             '未核实事件来源或触发时间')
     if wait['at']:
         actor, kind = source['created_by'], 'issue_wakeup'
@@ -151,7 +155,8 @@ def event(wait, run, runs, source, trigger):
                 and source['workspace_id'] == run['workspace_id'] and source['fire_count'] == 1
                 and not source.get('disabled_at') and not source.get('last_error')
                 and not source.get('paused_reason') and not source.get('parent_comment_id')
-                and when >= instant(wait['at']).replace(microsecond=0), '旧定时规则已变化或来源不符')
+                and instant(wait['scheduled']) <= instant(wait['at']) <= when
+                and instant(wait['fired_at']) <= when, '旧定时规则已变化或来源不符')
     else:
         actor, kind = source['author_id'], 'comment'
         require(original['kind'] == 'comment' and not original.get('wakeup_id')
@@ -164,5 +169,6 @@ def event(wait, run, runs, source, trigger):
                 and end <= instant(source['created_at']) <= when, '旧等待答复非本次原生触发或已修改')
     require(actor and attr['initiator']['id'] == attr['originator']['id'] == actor
             and attr['evidence'] == dict(kind=kind, ref_id=source['id']), '旧等待实际触发者或来源不符')
-    return [wait['legacy'], wait['block'], wait['digest'], old['id'], old['started_at'], old['completed_at'],
-            trigger(original)]
+    return [wait['legacy'], wait['block'], wait['blocked_at'], wait['digest'], old['id'],
+            old['started_at'], old['completed_at'], wait.get('posted'), wait.get('scheduled'),
+            wait.get('fired_at'), trigger(original)]

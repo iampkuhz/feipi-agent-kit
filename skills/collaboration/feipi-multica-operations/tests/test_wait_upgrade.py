@@ -128,7 +128,7 @@ class Upgrade(unittest.TestCase):
         elif command == 'status':
             self.assertEqual(args, (UID, 'in_review', '--no-start'))
             self.writes.append('status')
-            self.events.append(activity('status_changed', 8000, **{'from': 'blocked', 'to': args[1]}))
+            self.events.append(activity('status_changed', 6000, **{'from': 'blocked', 'to': args[1]}))
             self.card['status'] = args[1]
         else:
             raise AssertionError(command)
@@ -236,8 +236,8 @@ class Upgrade(unittest.TestCase):
         self.fault = 'status'
         with self.assertRaises(Crash):
             self.resume()
-        self.events.extend([activity('status_changed', 8010, **{'from': 'in_review', 'to': 'blocked'}),
-                            activity('status_changed', 8020, **{'from': 'blocked', 'to': 'in_review'})])
+        self.events.extend([activity('status_changed', 6010, **{'from': 'in_review', 'to': 'blocked'}),
+                            activity('status_changed', 6020, **{'from': 'blocked', 'to': 'in_review'})])
         self.card['revision'] += 2
         self.reject()
 
@@ -262,6 +262,25 @@ class Upgrade(unittest.TestCase):
         self.events.pop()
         self.reject()
 
+    def test_conflicting_clock_or_rule(self):
+        for timer in (False, True):
+            self.start(timer)
+            self.run['created_at'] = stamp(7801)
+            if timer:
+                self.events[-1]['created_at'] = stamp(7801)
+            else:
+                self.reply['created_at'] = stamp(7800)
+                self.events[-1] = as_comment(self.reply)
+            self.reject()
+        self.start(True)
+        with patch.dict(self.events[-1], created_at=stamp(3650)):
+            self.reject()
+        with patch.dict(self.events[-1]['details'], wakeup=dict(self.events[-1]['details']['wakeup'],
+                                                               agent_id=THIRD, kind='event')):
+            self.reject()
+        with patch.dict(self.events[-1], created_at=stamp(3610)), patch.dict(self.run, created_at=stamp(3610.01)):
+            self.reject()
+
     def test_interruption(self):
         for timer in (False, True):
             for step in ('consumed', 'dispatch', 'sealed', 'status'):
@@ -269,9 +288,9 @@ class Upgrade(unittest.TestCase):
                 self.fault = step
                 with self.assertRaises(Crash):
                     self.resume()
-                self.run.update(status='failed', completed_at=stamp(8100))
-                self.run = dict(self.first, status='running', id=THIRD, created_at=stamp(8200),
-                                kind='direct', attempt=1, completed_at=None)
+                self.run.update(status='failed', completed_at=stamp(6100))
+                self.run = dict(self.first, status='running', id=THIRD, created_at=stamp(6200),
+                                kind='direct', attempt=1, started_at=stamp(6201), completed_at=None)
                 self.runs.insert(0, self.run)
                 if step in ('dispatch', 'sealed'):
                     self.reject()
