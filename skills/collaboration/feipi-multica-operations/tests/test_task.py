@@ -27,7 +27,11 @@ class Task(unittest.TestCase):
                         MULTICA_WORKSPACE_ID=WS, MULTICA_AGENT_ID=OWNER,
                         MULTICA_SERVER_URL='https://example.invalid')
         cli.write_text("""#!/usr/bin/env python3
-import json, sys
+import json, os, sys
+if os.environ.get('MULTICA_TASK_ENV_FILE'):
+    assert 'MULTICA_TOKEN' not in os.environ
+if os.environ.get('SIMULATE_CLI_REJECTION'):
+    sys.exit('agent execution context requires MULTICA_TOKEN (mat_secret)')
 args = sys.argv[1:-2]
 assert '--profile' not in args
 while args[0].startswith('--'):
@@ -51,7 +55,7 @@ print(json.dumps(""" + repr({
         self.file.write_text(json.dumps(data))
         self.file.chmod(0o600)
 
-    def check(self, env, valid):
+    def check(self, env, valid, *, wait_valid=None):
         for command in [('project.py', 'handoff', CARD, '--project-id', PROJECT),
                         ('mentions.py', 'link', 'issue', 'DEMO-7'),
                         ('wait.py', 'resume', CARD, '--evidence', 'source', '--verified')]:
@@ -60,7 +64,8 @@ print(json.dumps(""" + repr({
                 p = subprocess.run([sys.executable, SCRIPTS / command[0], *command[1:]],
                                    env=env, cwd=self.root, capture_output=True, text=True)
                 self.assertNotIn('mat_', p.stderr + p.stdout)
-                if not valid:
+                allowed = wait_valid if command[0] == 'wait.py' and wait_valid is not None else valid
+                if not allowed:
                     self.assertNotEqual(p.returncode, 0)
                     self.assertFalse(self.log.exists())
                 elif command[0] == 'wait.py':
@@ -78,18 +83,41 @@ print(json.dumps(""" + repr({
     def test_direct(self):
         self.check(dict(self.env, **self.credentials), True)
 
-    def test_invalid(self):
+    def test_queries_need_neither_token_nor_run(self):
+        env = self.env.copy()
+        env.pop('MULTICA_SERVER_URL')
+        self.check(env, True, wait_valid=False)
+        self.check(dict(env, MULTICA_TASK_ID=RUN), True)
+        # 任务凭据形式由 CLI 决定，脚本不应假定格式。
+        self.check(dict(env, MULTICA_TOKEN='opaque', MULTICA_TASK_ID=RUN), True)
+
+    def test_use_native_path_when_cli_path_is_not_exported(self):
+        env = dict(self.env, MULTICA_TASK_ID=RUN)
+        (self.root / 'multica').symlink_to(env.pop('MULTICA_CLI_PATH'))
+        env['PATH'] = str(self.root) + os.pathsep + env['PATH']
+        self.check(env, True)
+
+    def test_cli_rejection_does_not_fall_back_or_print_secrets(self):
+        self.check(dict(self.env, MULTICA_TASK_ID=RUN, SIMULATE_CLI_REJECTION='1'), False)
+
+    def test_reject_unanchored_overlay(self):
+        env = dict(self.env, MULTICA_TASK_ENV_FILE=str(self.file), MULTICA_TASK_ID=RUN)
+        env.pop('MULTICA_AGENT_ID')
+        self.check(env, False)
+
+    def test_only_run_bound_actions_read_run_id(self):
+        # 查询替身不读任务文件。正式 CLI 另行验证文件失效和登录隔离。
         env = dict(self.env, MULTICA_TASK_ENV_FILE=str(self.file), **self.credentials)
-        for key in (*self.credentials, 'MULTICA_AGENT_ID', 'MULTICA_WORKSPACE_ID', 'MULTICA_SERVER_URL'):
-            self.write(active=True, env=dict(self.credentials, **{key: 'mat_foreign'}))
-            self.check(env, False)
+        self.write(active=True, env=dict(MULTICA_TASK_ID=RUN))
+        self.check(env, True)
+        self.write(active=True, env=dict(self.credentials, MULTICA_TASK_ID='different'))
+        self.check(env, True, wait_valid=False)
         self.write(active=False, env=self.credentials)
-        self.check(env, False)
+        self.check(env, True, wait_valid=False)
         self.write(active=True, env={})
-        self.check(env, False)
+        self.check(env, True, wait_valid=False)
         self.write(active=True, env=self.credentials)
         self.file.chmod(0o644)
-        self.check(env, False)
+        self.check(env, True, wait_valid=False)
         self.file.unlink()
-        self.check(env, False)
-        self.check(dict(self.env, MULTICA_TOKEN='wrong', MULTICA_TASK_ID=RUN), False)
+        self.check(env, True, wait_valid=False)
