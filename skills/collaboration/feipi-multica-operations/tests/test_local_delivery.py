@@ -46,7 +46,7 @@ class LocalDelivery(unittest.TestCase):
         (repo / 'src/模块.py').write_text('assert not __import__("os").path.exists("archive")')
         self.head = self.commit(repo)
         self.card = dict(id='card', status='in_review', revision=1, workspace_id='w', project_id='p', assignee_id='lead')
-        identity = dict(workspace='w', project='p', origin=local.sha(origin.encode()))
+        identity = dict(workspace='w', project='p', daemon='local', origin=local.sha(origin.encode()))
         (root / 'project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
         self.config = dict(workspace='w', project='p', source=str(repo), target=str(target),
                            branch='main', paths=['src'], check=[sys.executable, 'src/run.py'])
@@ -206,7 +206,7 @@ print(json.dumps(result))
                                            FEIPI_PROJECT_REPO=str(self.repo)), capture_output=True, text=True)
         self.assertNotEqual(run('finish', 'card').returncode, 0)
         self.assertNotEqual(run('recover', 'card', self.base, self.head, *self.files).returncode, 0)
-        result = run('apply', 'card', self.base, self.head, *self.files)
+        result = run('apply', 'card', self.base, self.head)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(run('finish', 'card').returncode, 0)
         self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
@@ -218,3 +218,91 @@ print(json.dumps(result))
         after = json.loads(state.read_text())
         self.assertEqual(after['status'], 'done')
         self.assertEqual(local.verify(self.repo, after)['head'], self.head)
+
+    def test_reuse_binding_with_new_paths_and_renames(self):
+        self.config.update(patterns=['modules/**/src/**'], exclude=['**/archive/**', '**/records/**'])
+        self.config['check'] = [sys.executable, '-c', '''
+import json, os
+from pathlib import Path
+names = json.loads(Path(os.environ["DELIVERY_FILES"]).read_text())
+assert "src/run.py" in names
+assert not Path("src/records").exists()
+assert all(Path(n).exists() for n in names if n not in ("src/old", "src/run.py"))
+''']
+        self.bind()
+        self.files = None
+        first = self.send()
+        self.assertEqual(first['files'], sorted(['src/old', 'src/run.py', 'src/模块.py']))
+        self.base = self.head
+        self.card.update(id='another')
+        folder = self.repo / 'modules/another/src'
+        folder.mkdir(parents=True)
+        (self.repo / 'src/run.py').rename(folder / 'new name.py')
+        (folder / 'more.py').write_text('pass')
+        self.head = self.commit(self.repo)
+        again = self.send()
+        self.assertEqual(again['binding'], first['binding'])
+        self.assertEqual(again['files'], ['modules/another/src/more.py', 'modules/another/src/new name.py',
+                                          'src/run.py'])
+        self.assertFalse((self.target / 'src/run.py').exists())
+        self.assertTrue((self.target / 'modules/another/src/new name.py').exists())
+
+    def test_protection_precedes_broad_rules_and_test_inputs(self):
+        self.config.update(patterns=['**/*.py'], inputs=['src'], exclude=['**/records/**', '**/archive/**'])
+        self.bind()
+        self.assertFalse(local.allowed(self.config, 'src/records/copy.py', inputs=True))
+        self.assertFalse(local.allowed(self.config, 'Archive/copy.py'))
+        self.assertTrue(local.allowed(self.config, 'code.py'))
+        self.assertFalse(local.allowed(self.config, 'other/code.txt'))
+        self.assertFalse(local.allowed(dict(patterns=['*.py']), 'other/code.py'))
+        self.files = None
+        path = self.repo / 'src/Records'
+        path.mkdir()
+        (path / 'copy.py').write_text('never transfer')
+        self.head = self.commit(self.repo)
+        self.blocked('保护规则')
+        self.assertFalse((self.target / 'src/Records').exists())
+
+    def test_uncommitted_new_module_under_pattern(self):
+        self.config.update(patterns=['**/lib/**'])
+        self.bind()
+        path = self.repo / 'next/lib'
+        path.mkdir(parents=True)
+        (path / 'missed').write_text('pass')
+        self.files = None
+        self.blocked('未提交')
+
+    def test_project_sync_pins_range_and_has_no_issue_operations(self):
+        (self.repo / 'src/run.py').write_text('import 模块\n')
+        self.head = self.commit(self.repo)
+        cli = self.root / 'multica'
+        cli.write_text('''#!/usr/bin/env python3
+import json, os, sys
+assert sys.argv[1] == 'project'
+item = dict(id='p', workspace_id='w')
+if sys.argv[2] == 'resource':
+    item = [dict(item, id='resource', project_id='p', resource_type='local_directory',
+                 resource_ref=dict(local_path=os.environ.get('WRONG', os.getcwd()),
+                                   daemon_id=os.environ.get('DEVICE', 'local'),
+                                   execution_mode=os.environ.get('MODE', 'in_place')))]
+print(json.dumps(item))
+''')
+        cli.chmod(0o700)
+        def invoke(action, **env):
+            return subprocess.run([sys.executable, '-I', local.__file__, action, self.base, self.head],
+                                  cwd=self.repo, env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli), **env),
+                                  capture_output=True, text=True)
+        plan = json.loads(invoke('plan').stdout)
+        self.assertEqual(plan['paths'], sorted(self.files))
+        self.assertNotEqual(invoke('sync', MULTICA_TASK_ID='run').returncode, 0)
+        self.assertNotEqual(invoke('sync', WRONG=str(self.root)).returncode, 0)
+        self.assertNotEqual(invoke('sync', DEVICE='other').returncode, 0)
+        self.assertNotEqual(invoke('sync', MODE='worktree').returncode, 0)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        result = invoke('sync')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        proof = json.loads(result.stdout)
+        self.assertEqual(proof['stage'], 'sync')
+        self.assertEqual(json.loads(invoke('sync').stdout), proof)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+        self.assertFalse(local.receipt(self.repo, self.card).exists())
