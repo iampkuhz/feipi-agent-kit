@@ -165,6 +165,7 @@ def maintenance_row(client, p, flow, agents, checks, templates, definition, pack
 
 def check_operators(items, agents, flows, saved):
     """全工作区查保护约束，按受影响的项目阻止后续探查。"""
+    require(isinstance(saved, dict), '项目登记须按项目标识保存，无法核实保护范围')
     problems = {}
 
     def reject(pids, reason):
@@ -187,10 +188,20 @@ def check_operators(items, agents, flows, saved):
                     or (flow.get('is_default') and not p.get('workflow_id'))}, '工作流接手信息无法核实')
 
     for pid, item in saved.items():
-        if item['role'] == OPERATOR:
-            agent = agents.get(item['agent'])
-            if not agent or agent_identity(agent)[0] != f'{OPERATOR}-{pid}':
-                reject({pid} | led_by(item['agent']), '已登记的运维维护员身份异常')
+        # 只用可信的项目键定位损坏记录。缺失的 agent 不能与所有未设负责人的项目匹配。
+        role = item.get('role') if isinstance(item, dict) else None
+        if not isinstance(role, str) or not role.strip():
+            reject({pid}, '项目登记缺少有效角色（role）')
+            continue
+        if role != OPERATOR:
+            continue
+        aid = item.get('agent')
+        if not isinstance(aid, str) or not aid.strip():
+            reject({pid}, '运维登记缺少有效维护员（agent）')
+            continue
+        agent = agents.get(aid)
+        if not agent or agent_identity(agent)[0] != f'{OPERATOR}-{pid}':
+            reject({pid} | led_by(aid), '已登记的运维维护员身份异常')
     for aid, agent in agents.items():
         key, _ = agent_identity(agent)
         if not (key or '').startswith(OPERATOR + '-'):
@@ -229,7 +240,7 @@ def projects(client, args, roles, engineering, versions):
     templates, definition = declarations()
     agents = scoped(client, client('agent', 'list'))
     flows = scoped(client, client('workflow', 'list'))
-    unsafe = check_operators(items, agents, flows, load_state(client)['projects'])
+    unsafe = check_operators(items, agents, flows, load_state(client).get('projects'))
     default = next((w for w in flows.values() if w['is_default']), None)
     package = None
     checks = EngineeringCheck(client, roles, engineering, versions)

@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
 from io import StringIO
+import json
 import os
 import stat
 import subprocess
@@ -13,7 +14,7 @@ from unittest.mock import patch
 import test_projects as fixture
 import main
 from lib import local_project
-from lib.bindings import SKILL
+from lib.bindings import OPERATOR, SKILL, declarations, identity, render, state_file
 from lib.cli import CommandError
 from lib.projects import projects
 from lib.skills import skill_versions, workspace_skill_sources
@@ -276,6 +277,109 @@ class EntryTests(unittest.TestCase):
                             if not names:
                                 self.assertIn('本机入口 v1 缺失', text)
                                 self.assertIn('本机入口跳过', text)
+
+    def registered_operator(self):
+        client = self.fx.client
+        del client.projects['other']
+        general = fixture.pinned(fixture.definition(), 'f' * 64)
+        client.flow.update(general)
+        client.flow['description'] = (general['description'] + '\n\n[workbench workflow version: 1]\n'
+                                      + fixture.workflow_marker(general))
+        agent = dict(client.agent, id='o', name='独立运维', custom_env_key_count=1, instructions='独立复核')
+        client.extra = [agent]
+        ops = dict(client.projects['alpha'], id='ops', title='ops', lead_id='o')
+        client.projects['ops'] = ops
+        resources = [dict(project_id='ops', workspace_id='ws', resource_type='github_repo',
+                          resource_ref=dict(ref='main', url='https://github.com/iampkuhz/feipi-agent-kit'))]
+        client.resources['ops'] = resources
+        role = declarations()[0][OPERATOR]
+        item = dict(identity(ops, agent, resources, role), role=OPERATOR, policy='ops 独立复核', original={})
+        installed = item['installed'] = render('ops', item, role, 's')
+        agent.update(instructions=installed['instructions'], description=installed['description'])
+        return item
+
+    def save_registration(self, records, **changes):
+        client = self.fx.client
+        state = dict(server=client.server, workspace=client.workspace, projects=records)
+        state.update(changes)
+        path = state_file(client)
+        path.write_text(json.dumps(state))
+        path.chmod(0o600)
+        return path
+
+    def check_damaged_registration(self, record, names, layout, cloud):
+        path = self.save_registration({'ops': record})
+        self.cloud(cloud)
+        original = fixture.Workspace.__call__
+        resources = []
+
+        def track(workspace, *cmd):
+            if cmd[:3] == ('project', 'resource', 'list'):
+                resources.append(cmd[3])
+            return original(workspace, *cmd)
+
+        before = self.snapshot(), path.read_bytes()
+        with patch.object(fixture.Workspace, '__call__', track), \
+                patch.object(main, 'Multica', return_value=self.fx.client), \
+                patch.object(sys, 'argv', ['main.py', 'projects', *names]), \
+                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err, \
+                patch('lib.local_project.project_run.write_domain', side_effect=AssertionError('只读不能申请写入')), \
+                patch('lib.local_project.origin_hash', wraps=local_project.origin_hash) as git, \
+                patch('lib.local_project.read_entry', wraps=local_project.read_entry) as read:
+            self.assertEqual(main.main(), 1)
+        text = out.getvalue()
+        self.assertEqual(resources, ['alpha'], text + err.getvalue())
+        git.assert_called_once_with(self.repo)
+        read.assert_called_once()
+        self.assertEqual(read.call_args.args[0], self.entry)
+        self.assertIn('共享操作包一致' if cloud == self.versions[SKILL] else '版本不同', text)
+        self.assertIn('项目路由一致', text)
+        self.assertIn(f'本机入口 {layout} 一致', text)
+        self.assertIn('登记', err.getvalue())
+        if not names:
+            self.assertIn('本机入口跳过', text)
+        self.assertEqual(before, (self.snapshot(), path.read_bytes()))
+
+    def test_missing_operator_fields_preserve_independent_checks(self):
+        item = self.registered_operator()
+        version = self.versions[SKILL]
+        for layout in ('v1', 'v2'):
+            if layout == 'v2':
+                self.isolate()
+            self.install()
+            self.save_registration({'ops': item})
+            self.cloud(version)
+            self.check(0, '2 个一致', f'本机入口 {layout} 一致', names=())
+            for field in ('agent', 'role', 'agent=null'):
+                damaged = item.copy()
+                if field == 'agent=null':
+                    damaged['agent'] = None
+                else:
+                    del damaged[field]
+                for cloud in (version - 1, version):
+                    for names in (['alpha'], []):
+                        with self.subTest(layout=layout, field=field, cloud=cloud, names=names):
+                            self.check_damaged_registration(damaged, names, layout, cloud)
+
+    def test_malformed_registration_is_scoped_to_its_project(self):
+        item = self.registered_operator()
+        self.install()
+        for record in (None, [], {}, dict(item, role=None), dict(item, role=[]), dict(item, role=' '),
+                       dict(item, agent=[]), dict(item, agent={}), dict(item, agent='')):
+            with self.subTest(record=type(record), role=record.get('role') if record else None,
+                              agent=record.get('agent') if record else None):
+                self.check_damaged_registration(record, [], 'v1', self.versions[SKILL])
+
+    def test_untrusted_registration_file_still_stops_all_probes(self):
+        with patch('lib.projects.local_plan') as plan:
+            for changes in (dict(server='other'), dict(workspace='other'), dict(projects=[])):
+                self.save_registration({}, **changes)
+                with self.assertRaises(CommandError):
+                    self.fx.execute('alpha')
+            self.save_registration({}).chmod(0o644)
+            with self.assertRaises(CommandError):
+                self.fx.execute('alpha')
+            plan.assert_not_called()
 
     def test_unscoped_general_does_not_ignore_extra_routing(self):
         for field in ('route_by_instructions', 'new_status'):
