@@ -34,8 +34,7 @@ def check_delivery_route(current, steps, actual):
         raise CommandError('原工程 Workflow 的步骤、路由或接手人不符')
 
 
-def check_status_references(client, current, actual):
-    flows = client('workflow', 'list')
+def check_status_references(flows, current, actual):
     if [f['steps'] for f in flows if f['id'] == current['id']] != [current['steps']]:
         raise CommandError('无法核实原工程 Workflow，请重新运行 apply')
     for flow in flows:
@@ -52,24 +51,44 @@ def check_status_references(client, current, actual):
                 raise CommandError('其他 Workflow 正在使用待合入状态，不能自动改名')
 
 
+def visible_projects(flow):
+    ids = flow.get('project_ids')
+    if (not isinstance(ids, list) or not all(isinstance(key, str) and key.strip() for key in ids)
+            or len(set(ids)) != len(ids)):
+        raise CommandError('工程 Workflow 项目关联回读不完整，请先核对可见项目，勿重绑')
+    return sorted(ids)
+
+
+def check_projects(current, flows, saved=None):
+    # v0.15.0 的详情查询在可见性查询失败时可能少报项目，用列表独立查回。
+    listed = [flow for flow in flows if flow['id'] == current['id']]
+    before = visible_projects(current)
+    if (len(listed) != 1 or visible_projects(listed[0]) != before
+            or (saved is not None and visible_projects(saved) != before)):
+        raise CommandError('无法确认工程 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
+
+
 def check_delivery_status(client, current, steps, catalog, row):
-    occupied = {s['status_key'] for s in (current or {}).get('steps', [])} & DELIVERY_KEYS
+    flows = client('workflow', 'list') if current else []
+    if current:
+        check_projects(current, flows)
+    existing = (current or {}).get('steps', [])
     if row is None:
-        if occupied:
+        if existing:
             raise CommandError('状态目录缺少原工程 Workflow 的交付列')
         return
     actual = row['key']
-    if (actual not in DELIVERY_KEYS or occupied - {actual} or row.get('is_system')
+    if (actual not in DELIVERY_KEYS or row.get('is_system')
             or sum(item['key'] == actual for item in catalog) != 1):
         raise CommandError('状态目录与原工程 Workflow 的交付键冲突')
-    if actual in LEGACY_DELIVERY_KEYS and occupied:
+    if existing:
         check_delivery_route(current, steps, actual)
     if row['name'] == 'Delivery':
         return
-    if (row['name'] != '待合入' or actual not in LEGACY_DELIVERY_KEYS or not occupied
+    if (row['name'] != '待合入' or actual not in LEGACY_DELIVERY_KEYS or not existing
             or any(item['name'].casefold() == actual for item in catalog)):
         raise CommandError('状态标识已被其他阶段占用')
-    check_status_references(client, current, actual)
+    check_status_references(flows, current, actual)
 
 
 def plan_statuses(client, steps, current, expected=None):
@@ -173,6 +192,10 @@ def resolve_workflow(client, definition):
     if (saved.get('id') != workflow_id or saved.get('workspace_id') != client.workspace
             or saved.get('is_default')):
         raise CommandError(f'无法核实此工作区的工程 Workflow：{definition["name"]}')
+    projects = saved.get('project_ids')
+    if (definition['key'] == 'kit-engineering' and isinstance(projects, list)
+            and all(isinstance(i, str) for i in projects)):
+        saved = dict(saved, project_ids=sorted(projects))
     return saved
 
 
@@ -209,6 +232,8 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None):
                              '--steps-file', str(path))
             workflow_id = str(UUID(created['id']))
     saved = client('workflow', 'get', workflow_id)
+    if current and definition['key'] == 'kit-engineering':
+        check_projects(current, client('workflow', 'list'), saved)
     if (saved.get('id') != workflow_id or saved['workspace_id'] != client.workspace
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):

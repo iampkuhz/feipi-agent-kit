@@ -232,4 +232,7 @@ elif command in (('workflow', 'create'), ('workflow', 'update')):
 else:
     sys.exit(f'Fixture 不支持命令：{args[:3]}')
 path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+if (command == ('workflow', 'get') and 'projects_after_update' in state
+        and ['update-workflow', args[2]] in state['writes']):
+    response = dict(response, project_ids=state['projects_after_update'])
 print(json.dumps(response, ensure_ascii=False))

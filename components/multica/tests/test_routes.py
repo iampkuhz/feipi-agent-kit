@@ -8,14 +8,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.routes import ROUTES, automation, route
 from lib.config import CONFIG, agent_configs, load_json, workflow_config
-from lib.workflow import plan_statuses, resolve_statuses
+from lib.workflow import check_projects, plan_statuses, resolve_statuses
 
 
 def legacy_flow(steps, key):
     old = deepcopy(steps)
     old[4].pop('new_status')
     old[3]['next_status_key'] = old[4]['status_key'] = key
-    return dict(id='engineering', steps=old)
+    return dict(id='engineering', steps=old, project_ids=[])
 
 
 class StatusClient:
@@ -85,6 +85,35 @@ class Routes(unittest.TestCase):
                 with self.assertRaises(CommandError):
                     resolve_statuses(client, deepcopy(steps), current)
                 self.assertEqual(client.writes, [])
+
+    def test_project_membership_checks_list_and_detail_in_any_order(self):
+        before = dict(id='engineering', project_ids=['a', 'b'])
+        reordered = dict(before, project_ids=['b', 'a'])
+        check_projects(before, [reordered], reordered)
+        empty = dict(before, project_ids=[])
+        check_projects(empty, [empty], empty)
+        for projects in (None, [], ['a'], ['a', 'c'], ['a', 'b', 'c'], ['a', 'a'], ['a', None], 'ab'):
+            changed = dict(before, project_ids=projects)
+            for rows, saved in (([changed], before), ([before], changed)):
+                with self.subTest(projects=projects), self.assertRaisesRegex(CommandError, '项目关联'):
+                    check_projects(before, rows, saved)
+        missing = dict(id='engineering')
+        for first, rows, saved in ((missing, [empty], empty), (empty, [], empty), (empty, [empty], missing)):
+            with self.assertRaisesRegex(CommandError, '项目关联'):
+                check_projects(first, rows, saved)
+
+    def test_existing_delivery_never_replaces_an_unrelated_column(self):
+        steps = workflow_config(agent_configs('codex'))['steps']
+        current = legacy_flow(steps, 'different')
+        other = dict(key='different', name='其他', category='started')
+        for key in ('started_2', 'engineering_merge_ready', 'delivery', None):
+            catalog = [other]
+            if key:
+                catalog.append(dict(key=key, name='Delivery', category='started'))
+            client = StatusClient(catalog, [current])
+            with self.subTest(key=key), self.assertRaises(CommandError):
+                resolve_statuses(client, deepcopy(steps), current)
+            self.assertEqual(client.writes, [])
 
     def test_unverified_or_shared_legacy_route_stops_before_writes(self):
         steps = workflow_config(agent_configs('codex'))['steps']

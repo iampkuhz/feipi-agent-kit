@@ -327,6 +327,14 @@ class MulticaCase(unittest.TestCase):
                 self.apply('apply', stdin='\n')
                 self.assertEqual(self.state(), saved)
 
+        self.save(dict(initial, projects_after_update=[]))
+        result = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('项目关联', result.stderr)
+        self.assertEqual(self.state()['writes'], [['rename', key], ['update-workflow', flow_id]])
+        self.assertEqual(set(self.state()['workflows']), {flow_id})
+        self.assertEqual(self.state()['workflows'][flow_id]['project_ids'], [PROJECT])
+        self.assertEqual(self.state()['agents'], initial['agents'])
+
         initial['fail_workflow'] = True
         self.save(initial)
         self.apply('apply', stdin='\ny\n', status=1)
@@ -413,7 +421,7 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         initial['workflows'][legacy_id] = {
             'id': legacy_id, 'workspace_id': WORKSPACE,
-            'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [],
+            'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [], 'project_ids': [],
         }
         self.save(initial)
         self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\n1\n\ny\n')
@@ -818,7 +826,7 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         flow_id = '00000000-0000-4000-8001-000000000009'
         initial['workflows'][flow_id] = {
-            'id': flow_id, 'workspace_id': WORKSPACE, 'name': '工程审查与交付', 'steps': [],
+            'id': flow_id, 'workspace_id': WORKSPACE, 'name': '工程审查与交付', 'steps': [], 'project_ids': [],
             'description': '[workbench workflow key: kit-engineering]',
         }
         for number, role in enumerate(('Analyst', 'Coordinator', 'Implementer', 'Verifier'), 10):
