@@ -42,7 +42,8 @@ def bind(card, wait, history, fingerprint):
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
     require(history and history[0].get('action') == 'created'
             and len({e['id'] for e in history}) == len(history)
-            and sum(e['type'] == 'comment' for e in history) < 2000,
+            and sum(e['type'] == 'comment' for e in history) < 2000
+            and all(instant(a['created_at']) <= instant(b['created_at']) for a, b in zip(history, history[1:])),
             '旧等待轨迹缺失、重复或可能截断，请查原卡')
     registered = instant(wait['registered'])
     changes = [e for e in history if e.get('action') in ('created', 'status_changed', 'assignee_changed')]
@@ -54,7 +55,8 @@ def bind(card, wait, history, fingerprint):
     # CLI 时间线精确到秒，登记含微秒。只容许同秒取整，不向前放宽一整秒。
     start = registered.replace(microsecond=0)
     blocked = instant(block['created_at'])
-    require(instant(anchor['created_at']) <= registered and blocked >= start
+    require(instant(anchor['created_at']) <= registered
+            and (blocked >= registered or blocked == start)
             and (anchor['action'] != 'status_changed' or anchor['details']['to'] == wait['stage'])
             and not any(e.get('action') == 'status_changed' and e['details']['to'] == 'blocked'
                         and instant(e['created_at']) >= start for e in changes[:pos])
@@ -84,7 +86,7 @@ def bind(card, wait, history, fingerprint):
                 and rule['agent_id'] == wait['owner'] and triggered['actor_type'] == 'system'
                 and instant(rule['next_fire_at']) == instant(wait['at']).replace(microsecond=0)
                 and event['wakeup'] == rule and event['events'] == ['time.due'] and event['count'] == 1
-                and instant(triggered['created_at']) >= instant(rule['next_fire_at']),
+                and instant(triggered['created_at']) >= instant(wait['at']),
                 '旧定时事件已变化、未到期或非计划触发')
         wait.update(wake=rule['id'], fired=event['task_id'], scheduled=created['created_at'],
                     fired_at=triggered['created_at'])
@@ -105,7 +107,7 @@ def provenance(run):
     attr = run.get('attribution') or {}
     return [{k: run[k] for k in ('kind', 'created_at', 'attempt', 'trigger', 'trigger_thread_id',
              'trigger_author_type', 'trigger_comment_revision', 'coalesced_comment_ids',
-             'retry_of_task_id', 'rerun_of_task_id') if k in run},
+             'started_at', 'retry_of_task_id', 'rerun_of_task_id') if k in run},
             {k: attr.get(k) for k in ('source', 'precise', 'evidence', 'retry_of_task_id',
              'rerun_of_task_id', 'delegated_from_task_id', 'rule_version_id')},
             [(attr.get(k) or {}).get('id') for k in ('initiator', 'originator')]]
@@ -119,7 +121,8 @@ def event(wait, run, runs, source, trigger, now):
 
     old = lookup(wait['run'])
     start, end = instant(old['started_at']), instant(old['completed_at'])
-    require(old['status'] == 'completed' and instant(old['created_at']) <= start <= instant(wait['registered'])
+    require(old['status'] == 'completed'
+            and instant(old['created_at']) <= start <= instant(wait['registered']) <= end
             and start <= instant(wait['blocked_at']) <= end
             and (start <= instant(wait['posted']) if not wait['at']
                  else instant(wait['blocked_at']) <= instant(wait['scheduled']) <= end),
@@ -130,13 +133,16 @@ def event(wait, run, runs, source, trigger, now):
     if original['id'] == run['id']:
         require(trigger(original) == trigger(run) and original['status'] == 'running', '当前触发已变化')
     else:
+        completed = instant(original['completed_at'])
         require(original['status'] in ('completed', 'failed') and run.get('kind') == 'direct'
-                and instant(original['completed_at']) <= instant(run['created_at'])
-                and not run.get('wakeup_id') and not run.get('trigger_comment_id'), '仅允许原席查回已消费事件')
+                and instant(original.get('started_at', original['created_at'])) <= completed <= instant(run['created_at'])
+                and run.get('trigger', 'direct') == 'direct' and not run.get('wakeup_id')
+                and not run.get('trigger_comment_id'), '仅允许原席查回已消费事件')
     for item in (original, run):
         attr = item.get('attribution') or {}
         created = instant(item['created_at'])
-        require(created <= instant(item.get('started_at', item['created_at'])) <= now
+        require((item['status'] != 'running' or not item.get('completed_at'))
+                and created <= instant(item.get('started_at', item['created_at'])) <= now
                 and item.get('attempt') == 1 and not any(item.get(k) for k in
                 ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids'))
                 and not any(row.get(k) for row in (item, attr) for k in ('retry_of_task_id', 'rerun_of_task_id')),
@@ -148,7 +154,12 @@ def event(wait, run, runs, source, trigger, now):
             '未核实事件来源或触发时间')
     if wait['at']:
         actor, kind = source['created_by'], 'issue_wakeup'
-        require(original['kind'] == 'direct' and not original.get('trigger_comment_id')
+        instruction = ('Kit wait ' + wait['run'] +
+                       '。按平台操作包 references/engineering-waits.md 重读原等待记录和实物。只恢复原阶段。')
+        require(original['kind'] == 'direct' and original.get('trigger', 'wakeup') == 'wakeup'
+                and not any(original.get(k) for k in ('trigger_comment_id', 'trigger_thread_id',
+                            'trigger_author_type', 'trigger_comment_revision'))
+                and source['instruction'] == instruction and not source.get('next_fire_at')
                 and original.get('wakeup_id') == wait['wake'] == source['id']
                 and original['id'] == wait['fired'] and attr['source'] == 'trigger_owner'
                 and attr.get('delegated_from_task_id') == wait['run'] and source['revision'] == 1
@@ -156,7 +167,7 @@ def event(wait, run, runs, source, trigger, now):
                 and not source.get('disabled_at') and not source.get('last_error')
                 and not source.get('paused_reason') and not source.get('parent_comment_id')
                 and instant(wait['scheduled']) <= instant(wait['at']) <= when
-                and instant(wait['fired_at']) <= when, '旧定时规则已变化或来源不符')
+                and end <= instant(wait['fired_at']) <= when, '旧定时规则已变化或来源不符')
     else:
         actor, kind = source['author_id'], 'comment'
         require(original['kind'] == 'comment' and not original.get('wakeup_id')

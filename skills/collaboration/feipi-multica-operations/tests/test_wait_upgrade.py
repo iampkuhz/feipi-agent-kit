@@ -281,6 +281,41 @@ class Upgrade(unittest.TestCase):
         with patch.dict(self.events[-1], created_at=stamp(3610)), patch.dict(self.run, created_at=stamp(3610.01)):
             self.reject()
 
+    def test_event_must_follow_registration_run(self):
+        self.start(True)
+        self.first.update(completed_at=stamp(3613))
+        self.run.update(created_at=stamp(3614))
+        self.events[-2]['created_at'] = stamp(3613)
+        self.events[-2:] = self.events[-2:][::-1]
+        self.reject()
+        self.start(True)
+        for change in (dict(trigger='comment'), dict(trigger_thread_id=ROOT),
+                       dict(trigger_author_type='member'), dict(trigger_comment_revision=1)):
+            with patch.dict(self.run, change):
+                self.reject()
+        for change in (dict(next_fire_at=stamp(5000)), dict(last_error='invalid'),
+                       dict(fire_count=2), dict(instruction=self.rules[0]['instruction'] + '改写')):
+            with patch.dict(self.rules[0], change):
+                self.reject()
+
+    def test_run_must_cover_its_writes(self):
+        for timer in (False, True):
+            self.start(timer)
+            self.block['created_at'] = stamp(10)
+            if timer:
+                self.events[5]['created_at'] = stamp(10)
+            self.first['completed_at'] = stamp(10.05)
+            self.reject()
+            self.start(timer)
+            self.fault = 'consumed'
+            with self.assertRaises(Crash):
+                self.resume()
+            self.run.update(status='failed', completed_at=stamp(15))
+            self.run = dict(self.first, id=THIRD, status='running', created_at=stamp(6200), started_at=stamp(6201),
+                            kind='direct', attempt=1, completed_at=None)
+            self.runs.insert(0, self.run)
+            self.reject()
+
     def test_interruption(self):
         for timer in (False, True):
             for step in ('consumed', 'dispatch', 'sealed', 'status'):
