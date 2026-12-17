@@ -45,7 +45,13 @@ def matches(item, original, decision, kind):
     if (item.get('ref') != original['ref'] or type(item.get('revision')) is not int
             or item['revision'] != original['revision']
             or any(item.get(k) != decision[k] for k in ('action', 'scope', 'version'))
+            or ('question' in item and item['question'] != decision.get('question'))
             or any(item.get(k, True) is not True for k in ('direct', 'verified', 'current'))):
+        return False
+    if (decision['action'] == 'review' and 'question' not in item and 'question' in decision
+            and any(d.get('question') != decision['question']
+                    and all(d[k] == decision[k] for k in ('action', 'scope', 'version'))
+                    for d in original['decisions'])):
         return False
     if 'quote' in item:
         return (original.get('mode') == 'quote' and 'summary' not in item and text(item['quote'])
@@ -79,10 +85,10 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
                     not text(record.get('artifact')) or decision.get('artifact') != record['artifact']):
                 continue
             # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
-            if action in ('deny', 'review', 'prerequisite') or boundary or any(
-                    matches(item, original, decision, kind) for item in record.get('origins') or []):
+            linked = any(matches(item, original, decision, kind) for item in record.get('origins') or [])
+            if action in ('deny', 'review', 'prerequisite') or boundary or linked:
                 yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
-                           revision=original['revision'])
+                           revision=original['revision'], linked=linked or kind == 'rule')
 
 
 def source(record, action, scope=None, kinds=('user',), **options):
@@ -95,7 +101,8 @@ def reviews(record, sources):
 
 def authority(record, sources=()):
     permit = source(record, 'authorize', sources=sources, ref=record.get('authority'))
-    review = pending_reviews(record, sources)
+    pending = pending_reviews(record, sources)
+    review = [r for r in pending if r['linked']]
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
     revise = source(record, 'revise', sources=sources, boundary=True)
@@ -111,6 +118,7 @@ def authority(record, sources=()):
                 authority=permit['ref'] if permit else None,
                 human_stop=bool(review), review_source=review[0]['ref'] if review else None,
                 review_sources=sorted({r['ref'] for r in review}),
+                recheck_sources=sorted({r['ref'] for r in pending if not r['linked']}),
                 restriction=denied['ref'] if denied else None,
                 revision_source=revise['ref'] if revise else None,
                 prerequisite=wait['ref'] if wait else None)
@@ -128,6 +136,20 @@ def bound_decisions(record, action, sources):
     return list(matches_for(record, action, scope, sources=sources, ref=decision['comment_id']))
 
 
+def covers(answer, request):
+    # 问题名可重复。定位和修订区分同一问题的不同轮次，不按清单顺序推断先后。
+    if 'review_ref' in answer or 'review_revision' in answer or 'question' in request:
+        if (answer.get('review_ref') != request['ref']
+                or type(answer.get('review_revision')) is not int
+                or answer['review_revision'] != request['revision']):
+            return False
+    if 'question' not in request:
+        return 'questions' not in answer
+    questions = answer.get('questions')
+    return (text(request['question']) and isinstance(questions, list)
+            and request['question'] in questions)
+
+
 def pending_reviews(record, sources):
     requests = reviews(record, sources)
     if not requests:
@@ -136,14 +158,7 @@ def pending_reviews(record, sources):
     if not (bound_decisions(record, 'accept', sources) or bound_decisions(record, 'implement', sources)):
         return requests
     answers = list(matches_for(record, 'accept', sources=sources))
-    if not answers:
-        return requests
-    # 同版多项确认只扣除已明确覆盖的事项。
-    if len({r.get('question') for r in requests}) <= 1 and all('questions' not in a for a in answers):
-        return []
-    covered = {q for row in answers if isinstance(row.get('questions'), list)
-               for q in row['questions'] if text(q)}
-    return [r for r in requests if r.get('question') not in covered]
+    return [r for r in requests if not r['linked'] or not any(covers(a, r) for a in answers)]
 
 
 def decided(record, action, sources=()):
@@ -197,6 +212,8 @@ def report(record, sources=()):
     if len(record.get('progress') or []) > 1:
         raise ValueError('首屏最多一项新增进展')
     auth = authority(record, sources)
+    if auth['recheck_sources'] and result in ('decision', 'delivered', 'recovered'):
+        raise ValueError('运行方须重核原件与决定的对应关系，不索取审批或放行')
     if result == 'delivered':
         if auth['implementation_source']:
             raise ValueError('仍有已授权的实施阶段，不能按方案结案')
@@ -215,7 +232,7 @@ def report(record, sources=()):
         reasons = pending_reviews(record, sources)
         if not reasons or auth['revision_source'] or actual not in ('in_review', 'blocked'):
             raise ValueError('缺少本版本、本动作的原始审批依据')
-        prompts = {(label(r.get('question')), label(r['ref'])) for r in reasons}
+        prompts = {(label(r.get('question', '验收当前版本')), label(r['ref'])) for r in reasons}
         ask = '。'.join(f'需用户决定是否{q}，依据 {ref}' for q, ref in sorted(prompts))
     elif record.get('request') or record.get('question'):
         raise ValueError('不能附加审批要求')
@@ -260,6 +277,12 @@ def verify_intake(record, sources, body):
                 and any(d['version'] == record.get('version') for d in row['decisions'])}
     if required - blocks.keys():
         raise ValueError('用户来源段漏交了本版原件')
+    for ref in required:
+        row = indexed[ref]
+        for decision in row['decisions']:
+            if (decision['version'] == record['version'] and decision['action'] == 'review'
+                    and not any(matches(item, row, decision, 'user') for item in record['origins'])):
+                raise ValueError('人工停点缺对应的原始决定条目，运行方须重新核实')
     expected = '## 用户来源\n\n' + '\n\n'.join(blocks.values())
     sections = re.split(r'(?m)(?=^## )', body)
     actual = [part.rstrip('\n') for part in sections if part.startswith('## 用户来源\n')]

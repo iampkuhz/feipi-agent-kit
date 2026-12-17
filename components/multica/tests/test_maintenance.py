@@ -97,6 +97,8 @@ class Recovery(unittest.TestCase):
             self.sources = [self.original('authorize', 'proposal')]
             if hold:
                 self.sources.append(self.original('review', 'proposal', ref='owner-reply'))
+                self.assertEqual(self.evaluate(), outcome('check_sources'))
+                self.record['origins'].append(self.origin('review', ref='owner-reply'))
             self.record['origins'].append(self.origin('review', ref='agent-reply'))
             self.sources.append(dict(self.original('review', 'proposal', ref='agent-reply'), author_type='agent'))
             first = self.evaluate()
@@ -169,7 +171,7 @@ class Recovery(unittest.TestCase):
                  version='v3', current=True, action='accept', scope='implement')
         self.record.update(decision=d, decider=d['member'], scope='proposal',
                            review_for='acceptance', returns=0)
-        self.record['origins'] = [self.origin('authorize'), self.origin('review'),
+        self.record['origins'] = [self.origin('authorize'), self.origin('review', ref='hold'),
                                   self.origin('accept', ref=d['comment_id'])]
         self.sources = [self.original('authorize', 'proposal'), self.original('review', 'proposal', ref='hold'),
                         self.original('accept', 'proposal', ref=d['comment_id'])]
@@ -185,8 +187,10 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(self.evaluate()['target'])
         self.sources[1]['decisions'][0]['question'] = '确认方案'
         self.sources[1]['decisions'].append(dict(self.sources[1]['decisions'][0], question='确认范围'))
+        self.record['origins'][1].update(question='确认方案')
+        self.record['origins'].insert(1, self.origin('review', ref='hold', question='确认范围'))
         grant = self.original('accept', 'proposal', ref='approved')
-        grant['decisions'][0]['questions'] = ['确认方案']
+        grant['decisions'][0].update(questions=['确认方案'], review_ref='hold', review_revision=1)
         self.sources.append(grant)
         self.record['origins'].insert(1, self.origin('accept', ref='approved'))
         self.assertIsNone(self.evaluate()['target'])

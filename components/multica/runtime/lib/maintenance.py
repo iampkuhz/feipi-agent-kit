@@ -22,9 +22,11 @@ def add_commands(actions):
     cmd = actions.add_parser('maintenance', help='预览General、对账或逐项目发布')
     tasks = cmd.add_subparsers(dest='operation', required=True)
     tasks.add_parser('preview', help='离线校验并显示完整流程与角色')
-    tasks.add_parser('evaluate', help='离线核对一个原卡检查点').add_argument('checkpoint', type=Path)
-    tasks.add_parser('advance', help='原席提交当前 General 验收并核实换列或一次检查').add_argument(
-        'checkpoint', type=Path)
+    for name, help_text in [('evaluate', '离线核对一个原卡检查点'),
+                            ('advance', '原席提交当前 General 验收并核实换列或一次检查')]:
+        task = tasks.add_parser(name, help=help_text)
+        task.add_argument('checkpoint', type=Path)
+        task.add_argument('--sources', type=Path, help='由当前运行独立回查的私有来源清单')
     routes = tasks.add_parser('routes', help='运维、日常和资讯的单项目配置')
     routes.add_argument('mode', choices=['plan', 'apply', 'verify', 'rollback'])
     routes.add_argument('request', type=Path)
@@ -116,6 +118,18 @@ def maintenance(args):
     return 0
 
 
+def checked_sources(args):
+    path = args.sources
+    if not path:
+        return []
+    require(path.is_file() and not path.is_symlink() and not path.samefile(args.checkpoint)
+            and path.stat().st_uid == os.getuid() and not path.stat().st_mode & 0o077,
+            '须单独提供当前运行方的私有来源清单')
+    rows = load_json(path)
+    require(isinstance(rows, list), '来源清单须为数组')
+    return rows
+
+
 def _run(args):
     task = args.operation
     now = int(time.time())
@@ -124,12 +138,12 @@ def _run(args):
     elif task == 'evaluate':
         data = load_json(args.checkpoint)
         result = evaluate(data['card'], data['lead'], data['runs'], data['wakes'], data['record'],
-                          now, data.get('current_run'), sources=data.get('sources', []))
+                          now, data.get('current_run'), sources=checked_sources(args))
     elif task == 'advance':
         require(in_task_context() and args.checkpoint.is_file() and not args.checkpoint.is_symlink()
                 and not args.checkpoint.stat().st_mode & 0o077, '须由原任务提供私有检查点')
         result = advance(Reader(), load_json(args.checkpoint), now, scope,
-                         journal=args.checkpoint.with_suffix('.wait.json'))
+                         journal=args.checkpoint.with_suffix('.wait.json'), sources=checked_sources(args))
     elif task == 'deliver':
         require(in_task_context() and not args.request.is_symlink() and args.request.is_file()
                 and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,

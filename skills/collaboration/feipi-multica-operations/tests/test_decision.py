@@ -92,7 +92,8 @@ class Decisions(unittest.TestCase):
         self.sources.extend([evidence('authorize', ref='another'), evidence('review', ref='hold'),
                              evidence('accept', ref='choice', artifact='v3-example'),
                              evidence('accept', ref='again', artifact='v3-example')])
-        self.row['origins'].extend([origin('authorize', ref='another'), origin('accept', ref='choice'),
+        self.row['origins'].extend([origin('review', ref='hold'), origin('authorize', ref='another'),
+                                    origin('accept', ref='choice'),
                                     origin('accept', ref='again')])
         for _ in range(2):
             self.assertEqual(authority(self.row, self.sources)['authority'], '原始请求')
@@ -134,6 +135,7 @@ class Decisions(unittest.TestCase):
         hold = evidence('review', question='确认方案', ref='原始要求')
         hold['decisions'].append(dict(hold['decisions'][0], question='确认预算'))
         self.sources.append(hold)
+        self.row['origins'].extend(origin('review', ref='原始要求', question=q) for q in ('确认预算', '确认方案'))
         body = report(self.row, self.sources)
         self.assertIn('确认方案', body)
         self.assertIn('确认预算', body)
@@ -144,7 +146,8 @@ class Decisions(unittest.TestCase):
                                       comment_id='choice', current=True, artifact='current'))
         self.row['observed'].update(stage='delivered', status='done', accepted=True)
         self.row['origins'].append(origin('accept', ref='choice'))
-        answer = evidence('accept', ref='choice', artifact='current', questions=['确认方案'])
+        answer = evidence('accept', ref='choice', artifact='current', questions=['确认方案'],
+                          review_ref='原始要求', review_revision=1)
         self.sources.append(answer)
         with self.assertRaises(ValueError):
             report(self.row, self.sources)
@@ -152,7 +155,8 @@ class Decisions(unittest.TestCase):
                        observed=dict(self.row['observed'], status='in_review', stage='decision'))
         self.assertNotIn('确认方案', report(pending, self.sources))
         self.assertIn('确认预算', report(pending, self.sources))
-        second = evidence('accept', ref='other', artifact='current', questions=['确认预算'])
+        second = evidence('accept', ref='other', artifact='current', questions=['确认预算'],
+                          review_ref='原始要求', review_revision=1)
         self.sources.append(second)
         self.row['origins'].append(origin('accept', ref='other'))
         for ref in ('choice', 'other'):
@@ -179,9 +183,11 @@ class Decisions(unittest.TestCase):
         self.sources.extend([permit, evidence('review', ref='one', question='确认方案'),
                              evidence('review', ref='two', question='确认预算')])
         self.row['origins'].append(origin('implement', ref='go', scope='implement'))
+        self.row['origins'].extend(origin('review', ref=ref) for ref in ('one', 'two'))
         self.assertIn('确认方案', report(self.row, self.sources))
         for ref, question in [('yes', '确认方案'), ('ok', '确认预算')]:
-            self.sources.append(evidence('accept', ref=ref, artifact='current', questions=[question]))
+            self.sources.append(evidence('accept', ref=ref, artifact='current', questions=[question],
+                                         review_ref='one' if ref == 'yes' else 'two', review_revision=1))
             self.row['origins'].append(origin('accept', ref=ref))
             if ref == 'yes':
                 partial = report(self.row, self.sources)

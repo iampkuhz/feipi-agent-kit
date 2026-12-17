@@ -231,6 +231,8 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None, *, sources=
         return outcome('waiting')
     version = record.get('version')
     auth = DECISIONS['authority'](record, sources)
+    if auth['recheck_sources']:
+        return outcome('check_sources')
     trusted = (record.get('authorized') is True and auth['authorized']
                and record.get('scope') in ('proposal', 'implement')
                and record.get('authority') == auth['authority'] and record.get('retry_pending') is False)

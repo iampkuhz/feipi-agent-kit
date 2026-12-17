@@ -48,6 +48,8 @@ class Handoff(unittest.TestCase):
                 title, lines = ('受限来源摘要', summary) if restricted else ('逐字原文', '> ' + content)
                 draft = f'## 用户来源\n\n**{title}** 入口 · r1 · v2\n\n{lines}\n\n## Agent 派生内容\n'
                 relayed = dict(self.record, origins=[item])
+                if hold:
+                    relayed['origins'].append(claim('review', quote=content))
                 for handoff in ('建议先等审批', '上席认为可以直接实施'):
                     sources.write_text(json.dumps([source]), encoding='utf-8')
                     relayed['origins'].append(dict(claim('review', quote=handoff), kind='handoff'))
@@ -89,9 +91,11 @@ class Handoff(unittest.TestCase):
         latest = dict(original('仅展示新方案', 'authorize'), revision=3)
         for rows in ([hold, self.source], [self.source, hold]):
             result = decision.authority(self.record, rows)
-            self.assertTrue(result['human_stop'])
+            self.assertFalse(result['human_stop'])
+            self.assertEqual(result['recheck_sources'], ['入口'])
             self.assertFalse(result['authorized'])
-            self.assertEqual(result['review_source'], '入口')
+            fixed = dict(self.record, origins=[dict(claim('review', quote='先等我确认'), revision=2)])
+            self.assertEqual(decision.authority(fixed, rows)['review_source'], '入口')
         result = decision.authority(self.record, [latest, hold, self.source])
         self.assertFalse(result['human_stop'] or result['authorized'])
         self.record['origins'] = [dict(claim(quote='仅展示新方案'), revision=3)]

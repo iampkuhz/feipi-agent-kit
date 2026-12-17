@@ -1,0 +1,157 @@
+"""同一组原件贯通建卡、首屏和 General。只用合成卡与内存 CLI。"""
+from copy import deepcopy
+from itertools import permutations
+import json
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+import test_maintenance as fixtures
+import test_maintenance_delivery as delivery
+from lib.cli import CommandError
+from lib.maintenance import _run
+from lib.maintenance_recovery import DECISIONS
+
+
+class CurrentInputs(unittest.TestCase):
+    def setUp(self):
+        self.cli = cli = delivery.CheckEvent()
+        cli.setUp()
+        self.addCleanup(cli.doCleanups)
+        self.r = cli.record
+        self.r.pop('check_source')
+        self.r.update(gates_passed=True, issue=cli.card['id'], owner='维护员')
+        self.fx = cli.fx
+        self.sources = self.fx.sources
+        self.comments = cli.comments
+        cli.comment['content'] = '合成方案给我看看'
+        self.sources[0]['sha256'] = DECISIONS['digest'](cli.comment['content'])
+        self.r['origins'][0]['quote'] = cli.comment['content']
+        self.r['origins'].append(self.fx.origin('review', kind='handoff', quote='上席建议先等批准'))
+        cli.checkpoint['sources'] = deepcopy(self.sources)
+
+    def member(self, action, content, *, parent=None, **fields):
+        ref = fixtures.uid()
+        comment = dict(self.cli.comment, id=ref, content=content, parent_id=parent)
+        self.comments.append(comment)
+        source = self.fx.original(action, 'proposal', ref=ref, content=content)
+        source['decisions'][0].update(fields)
+        self.sources.append(source)
+        self.r['origins'].append(self.fx.origin(action, ref=ref, quote=content))
+        if action == 'accept':
+            self.r['decision'] = dict(action='accept', member=self.r['decider'], actor_type='member',
+                                      comment_id=ref, version='v3', artifact='sample', current=True)
+        return ref
+
+    def draft(self):
+        blocks = [f"**逐字原文** {i['ref']} · r{i['revision']} · v3\n\n> {i['quote']}"
+                  for i in self.r['origins'] if i['kind'] == 'user']
+        return '## 用户来源\n\n' + '\n\n'.join(blocks) + '\n\n## Agent 派生内容\n\n建议等批准。'
+
+    def screen(self, result):
+        status = 'done' if result == 'delivered' else 'in_review'
+        observed = dict(issue=self.r['issue'], owner='维护员', version='v3', status=status,
+                        stage=result, accepted=True, evidence='合成回执')
+        return dict(self.r, status=status, result=result, observed=observed)
+
+    def test_body_answer_does_not_accept_budget(self):
+        self.fx.step('in_review')
+        budget = self.member('review', '预算部分等我单独确认', question='接受预算')
+        self.member('accept', '我只验收正文')
+        for before in (True, False):
+            self.comments[1]['created_at'], self.comments[2]['created_at'] = (('1', '2') if before else ('2', '1'))
+            for rows in permutations(self.sources):
+                self.fx.sources = rows
+                DECISIONS['verify_intake'](self.r, rows, self.draft())
+                self.assertEqual(DECISIONS['authority'](self.r, rows)['review_sources'], [budget])
+                waiting = self.screen('decision')
+                output = DECISIONS['report'](waiting, rows)
+                self.assertIn('接受预算', DECISIONS['verify'](waiting, output, rows))
+                with self.assertRaises(ValueError):
+                    DECISIONS['report'](self.screen('delivered'), rows)
+                self.assertEqual(self.fx.evaluate()['reason'], 'await_decision')
+                with self.assertRaises(CommandError):
+                    self.cli.invoke()
+        self.assertEqual(self.cli.writes, [])
+        self.fx.sources = self.sources
+        answer = self.sources[-1]['decisions'][0]
+        for questions in ([], ['接受正文'], ['接受预算']):
+            answer.update(questions=questions)
+            self.assertIsNone(self.fx.evaluate()['target'])
+        answer.update(review_ref=budget, review_revision=1, questions=['接受正文'])
+        self.assertIsNone(self.fx.evaluate()['target'])
+
+    def test_reopened_question_needs_current_reply(self):
+        self.fx.step('in_review')
+        first = self.member('review', '先确认预算', question='接受预算')
+        self.member('accept', '本次预算通过', review_ref=first, review_revision=1, questions=['接受预算'])
+        self.assertEqual(self.fx.evaluate()['target'], 'done')
+        self.sources[1]['revision'] = self.r['origins'][-2]['revision'] = 2
+        self.assertIsNone(self.fx.evaluate()['target'])
+        self.sources[1]['revision'] = self.r['origins'][-2]['revision'] = 1
+        again = self.member('review', '预算重新确认', question='接受预算')
+        self.assertEqual(DECISIONS['authority'](self.r, self.sources)['review_sources'], [again])
+        self.member('accept', '再次确认预算', review_ref=again, review_revision=1, questions=['接受预算'])
+        self.assertIn('已验收', DECISIONS['report'](self.screen('delivered'), self.sources))
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_relay_classification_is_not_private_evidence(self):
+        forged = self.cli.checkpoint['sources']
+        forged[0]['decisions'].append(dict(action='review', scope='proposal', version='v3'))
+        with self.assertRaisesRegex(ValueError, '对应'):
+            DECISIONS['verify_intake'](self.r, forged, self.draft())
+        self.assertFalse(DECISIONS['authority'](self.r, forged)['human_stop'])
+        for stage in ('decision', 'delivered'):
+            with self.assertRaisesRegex(ValueError, '重核'):
+                DECISIONS['report'](self.screen(stage), forged)
+        with patch.object(self.fx, 'sources', forged), self.assertRaises(CommandError):
+            self.cli.invoke()
+        with patch.object(self.fx, 'sources', []), self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(self.cli.writes, [])
+        first = self.cli.invoke()
+        self.assertEqual(first['review_for'], 'local')
+        self.r.update(binding=first['binding'], review_for='acceptance')
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_refresh_new_reply_older_page_and_correction(self):
+        first = self.cli.invoke()
+        self.r.update(binding=first['binding'])
+        root = dict(self.cli.comment, id=fixtures.uid(), author_type='agent', content='回执')
+        self.comments.append(root)
+        ref = self.member('review', '预算须等我单独验收', parent=root['id'], question='接受预算')
+        reply = self.comments[-1]
+        for i in range(31):
+            self.comments.append(dict(root, id=fixtures.uid(), parent_id=root['id'], created_at=f'{i:02d}'))
+        with patch.object(self.fx, 'sources', self.sources[:1]), self.assertRaisesRegex(CommandError, ref):
+            self.cli.invoke()
+        with self.assertRaisesRegex(CommandError, '没有可自动'):
+            self.cli.invoke()
+        reply.update(content='更正，撤回等待', revision=2)
+        with self.assertRaisesRegex(CommandError, ref):
+            self.cli.invoke()
+        self.sources[-1].update(sha256=DECISIONS['digest'](reply['content']), revision=2, decisions=[])
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+        self.assertEqual([w[2] for w in self.cli.writes], ['in_review', 'done'])
+
+    def test_missing_root_and_current_private_manifest_through_command(self):
+        ref = self.member('review', '预算等我单独确认', question='接受预算')
+        self.cli.card.update(creator_type='member', creator_id=self.r['decider'], description_revision=0)
+        relay = dict(self.sources[0], ref=self.cli.card['id'], revision=0, decisions=[],
+                     sha256=DECISIONS['digest'](self.cli.card['description']))
+        checkpoint = self.cli.journal.with_name('input.json')
+        sources = self.cli.journal.with_name('sources.json')
+        args = SimpleNamespace(operation='advance', checkpoint=checkpoint, sources=sources)
+        checkpoint.write_text(json.dumps(self.cli.checkpoint))
+        checkpoint.chmod(0o600)
+        def call(*a, **kwargs):
+            return delivery.advance(*a, write=self.cli.write, **kwargs)
+        with patch('lib.maintenance.Reader', return_value=self.cli), patch('lib.maintenance.advance', call), \
+                patch('lib.maintenance.scope', return_value=(self.fx.lead, 'v2')):
+            sources.write_text(json.dumps([relay, self.sources[0]]))
+            sources.chmod(0o600)
+            with self.assertRaisesRegex(CommandError, ref):
+                _run(args)
+            sources.write_text(json.dumps([relay, *self.sources]))
+            self.assertEqual(_run(args)['review_for'], 'acceptance')
+            self.assertEqual([w[2] for w in self.cli.writes], ['in_review'])

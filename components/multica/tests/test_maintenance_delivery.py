@@ -129,7 +129,8 @@ class CheckEvent(unittest.TestCase):
         self.wakes, self.writes = [], []
         self.comment = dict(id=self.fx.request, issue_id=self.card['id'], revision=1, content='合成请求',
                             author_type='member', author_id=self.record['decider'])
-        self.checkpoint = dict(current_run=self.fx.run['id'], record=self.record, sources=self.fx.sources)
+        self.checkpoint = dict(current_run=self.fx.run['id'], record=self.record)
+        self.comments = [self.comment]
         env = patch.dict(os.environ, MULTICA_AGENT_ID=self.fx.lead, MULTICA_TASK_ID=self.fx.run['id'])
         env.start()
         self.addCleanup(env.stop)
@@ -143,8 +144,19 @@ class CheckEvent(unittest.TestCase):
         if args[1] == 'get':
             return deepcopy(self.card if args[2] == self.card['id'] else self.other)
         if args[1:3] == ('comment', 'list'):
-            self.assertEqual(args[3:], (self.card['id'], '--thread', self.fx.request, '--tail', '30'))
-            return [deepcopy(self.comment)]
+            if args[4] == '--roots-only':
+                self.assertEqual(args[3:], (self.card['id'], '--roots-only', '--summary'))
+                return [dict(c, reply_count=sum(r.get('parent_id') == c['id'] for r in self.comments))
+                        for c in self.comments if not c.get('parent_id')]
+            self.assertEqual(args[4], '--thread')
+            self.assertEqual(args[6:8], ('--tail', '30'))
+            root = next(c for c in self.comments if c['id'] == args[5])
+            replies = [c for c in self.comments if c.get('parent_id') == args[5]]
+            if len(args) > 8:
+                first = next(c for c in replies if c['id'] == args[-1])
+                self.assertEqual(args[8:], ('--before', first['created_at'], '--before-id', first['id']))
+                replies = replies[:replies.index(first)]
+            return deepcopy([root] + replies[-30:])
         if args[1] == 'runs':
             return [self.fx.run]
         if args[1:3] == ('wakeup', 'runs'):
@@ -167,14 +179,15 @@ class CheckEvent(unittest.TestCase):
         raise TimeoutError('写入后丢回执')
 
     def invoke(self):
-        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
+        return advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal,
+                       sources=self.fx.sources)
 
     def test_source_drift_and_agent_impersonation_stop_before_write(self):
         for change in (dict(author_type='agent'), dict(author_id=fixtures.uid()), dict(revision=2),
                        dict(content='修订'), dict(issue_id=fixtures.uid()), dict(content_truncated=True)):
             with self.subTest(change=change), patch.dict(self.comment, change), self.assertRaises(CommandError):
                 self.invoke()
-        with patch.dict(self.checkpoint, sources=[]), self.assertRaises(CommandError):
+        with patch.object(self.fx, 'sources', []), self.assertRaises(CommandError):
             self.invoke()
         def drift(*args):
             result = self(*args)
@@ -183,7 +196,8 @@ class CheckEvent(unittest.TestCase):
             return result
         drift.workspace = self.workspace
         with self.assertRaises(CommandError):
-            advance(drift, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal)
+            advance(drift, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'), self.write, self.journal,
+                    sources=self.fx.sources)
         self.assertEqual(self.writes, [])
 
     def test_actual_commands_rebound_gate(self):
@@ -248,7 +262,7 @@ class CheckEvent(unittest.TestCase):
                 self.write(client, *args)
             with self.assertRaises(CommandError):
                 advance(self, self.checkpoint, 60, lambda c, p: (self.fx.lead, 'v2'),
-                        fail_registration, journal)
+                        fail_registration, journal, sources=self.fx.sources)
             self.assertEqual(json.loads(journal.read_text())['state'], 'prepared')
             self.assertEqual(self.card['status'], 'in_review')
             self.assertEqual(len(self.wakes), 0)

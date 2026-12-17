@@ -26,34 +26,68 @@ def save_intent(path, data):
     os.replace(out.name, path)
 
 
+def thread(client, key, root):
+    """按根评论的回复数读齐所有页，包括已解决讨论及较早的回复。"""
+    ref, count = root['id'], root.get('reply_count')
+    require(type(count) is int and count >= 0, '无法确认回复数量')
+    if not count and not root.get('content_truncated'):
+        return [root]
+    rows, cursor = {}, ()
+    while True:
+        page = client('issue', 'comment', 'list', key, '--thread', ref, '--tail', '30', *cursor)
+        roots = [row for row in page if row['id'] == ref]
+        require(len(roots) == 1 and all(roots[0].get(k) == root.get(k) for k in
+                ('issue_id', 'author_type', 'author_id', 'revision')), '原帖在回查期间变化')
+        replies = [row for row in page if row['id'] != ref]
+        for row in replies:
+            require(row['id'] not in rows, '回复分页重复，须重新回查')
+            rows[row['id']] = row
+        if len(rows) == count:
+            return [roots[0], *rows.values()]
+        require(replies and len(rows) < count, '回复清单变化或不完整')
+        oldest = min(replies, key=lambda row: (row['created_at'], row['id']))
+        cursor = ('--before', oldest['created_at'], '--before-id', oldest['id'])
+
+
+def member_inputs(client, card):
+    key = card['id']
+    observed = {}
+    if card.get('creator_type') == 'member':
+        observed[key] = (card['creator_id'], card['description_revision'], DECISIONS['digest'](card['description']))
+    roots = client('issue', 'comment', 'list', key, '--roots-only', '--summary')
+    require(isinstance(roots, list), '未取得原卡评论清单')
+    for root in roots:
+        require(root.get('issue_id') == key, '评论不属于原卡')
+        if root.get('author_type') != 'member' and root.get('reply_count') == 0:
+            continue
+        for item in thread(client, key, root):
+            ref = item['id']
+            require(item.get('issue_id') == key and str(UUID(ref)) == ref, '原卡评论定位不符')
+            if item['author_type'] == 'member':
+                require(ref not in observed and not item.get('content_truncated')
+                        and type(item.get('revision')) is int, '成员输入不完整或重复')
+                observed[ref] = (item['author_id'], item['revision'], DECISIONS['digest'](item['content']))
+    return observed
+
+
 def verify_sources(client, card, sources, workflow):
-    """只读原卡。对代录语义的复核仍由运行方对照原决定完成。"""
+    """原生 CLI 刷新完整输入，语义只取运行方独立核实的私有清单。"""
+    observed = member_inputs(client, card)
+    expected = {}
     for row in sources:
         if row.get('author_type') == 'policy':
             require(row.get('sha256') == workflow, '须重新核对当前强制规则')
-            continue
-        if row.get('author_type') != 'member':
-            continue
-        key, ref = card['id'], row['ref']
-        if ref == key:
-            # 编辑后的 Description 不能从建卡人反推本次编辑人。
-            require(card.get('description_revision') == 0 and row['revision'] == 0
-                    and card.get('creator_type') == 'member' and card.get('creator_id') == row.get('author_id')
-                    and DECISIONS['digest'](card['description']) == row.get('sha256'),
-                    '建卡原件已变或作者不符，须重新查证')
-            continue
-        require(str(UUID(ref)) == ref, '须提供原卡评论定位')
-        comments = client('issue', 'comment', 'list', key, '--thread', ref, '--tail', '30')
-        matches = [c for c in comments if c.get('id') == ref and c.get('issue_id') == key]
-        require(len(matches) == 1, '未读到唯一原始评论，须重新查证')
-        comment = matches[0]
-        require(comment.get('author_type') == 'member' and comment.get('author_id') == row.get('author_id')
-                and comment.get('revision') == row['revision'] and not comment.get('content_truncated')
-                and DECISIONS['digest'](comment['content']) == row.get('sha256'),
-                '原始评论的身份、修订或正文已变')
+        if row.get('author_type') == 'member':
+            ref = row['ref']
+            if ref == card['id'] and row['decisions']:
+                require(row['revision'] == 0, '编辑人身份未核实，不能沿用建卡人决定')
+            expected[ref] = (row['author_id'], row['revision'], row['sha256'])
+    changed = sorted(ref for ref in observed.keys() | expected.keys() if observed.get(ref) != expected.get(ref))
+    require(not changed, '已刷新原卡，运行方须重核新增、更正或缺失的成员输入，不索取审批。'
+            + '、'.join(ref for ref in changed if ref in observed))
 
 
-def advance(client, checkpoint, now, scope, write=update, journal=None):
+def advance(client, checkpoint, now, scope, write=update, journal=None, *, sources=()):
     record = checkpoint['record']
     tied = record['binding']
     pid, key, run = tied['project_id'], tied['id'], checkpoint['current_run']
@@ -79,13 +113,15 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
         return client('issue', 'wakeup', 'list', key)
 
     card = read()
-    require(card['status'] in ('todo', 'in_progress', 'in_review', 'blocked') and binding(card, lead) == tied
-            and fingerprint(card['description']) == record['description'], '旧阶段、旧正文或旧版本')
+    require(card['status'] in ('todo', 'in_progress', 'in_review', 'blocked'), '原卡阶段不允许推进')
     active = sole_run()
     wakes = wakeups()
-    sources = DECISIONS['current_sources'](checkpoint.get('sources', []))
+    sources = DECISIONS['current_sources'](sources)
     verify_sources(client, card, sources, version)
+    require(binding(card, lead) == tied and fingerprint(card['description']) == record['description'],
+            '旧阶段、旧正文或旧版本')
     decision = evaluate(card, lead, active, wakes, record, now, run, sources=sources)
+    require(decision['reason'] != 'check_sources', '运行方须重核当前原件与决定条目，不索取审批或放行')
     target = decision.get('target')
     source = record.get('check_source')
     # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
@@ -145,8 +181,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
             require(other['status'] == 'done' and event['revision'] == other['revision']
                     and event['expires'] == record['check_expires'] and event.get('evidence')
                     and event['evidence'] in record['checks'], '前置尚未验收或已变化')
-    verify_sources(client, card, sources, version)
     if register and journal:
+        verify_sources(client, card, sources, version)
         journal = Path(journal)
         if journal.exists():
             require(journal.is_file() and not journal.is_symlink() and not journal.stat().st_mode & 0o077,
@@ -161,6 +197,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
             and read() == card, '写入前发生漂移')
     if consuming:
         require(client('issue', 'get', source) == other, '写入前检查来源变化')
+    verify_sources(client, card, sources, version)
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):

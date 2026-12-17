@@ -2,7 +2,7 @@
 
 ## 2026-12-17
 
-- feipi-multica-operations v15：按用途补缺图标、恢复等待、交接核原件与授权
+- feipi-multica-operations v15：补缺图标、恢复等待、全卡核原件与逐项验收
 - workbench multica 增加 device 命令，允许另一台设备独立接单，隔离原角色、项目与巡检
 
 ## 2026-12-16
