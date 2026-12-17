@@ -3,6 +3,7 @@ from datetime import datetime
 from uuid import uuid4
 
 from lib.bindings import require
+from lib.cli import CommandError
 from lib.maintenance_recovery import DECISIONS, fingerprint, review_key
 
 
@@ -13,7 +14,7 @@ def check_ids(record):
     return [fingerprint(item.strip()) for item in checks]
 
 
-def review_receipt(record, run, binding, sources, retain, submitted):
+def review_receipt(record, run, binding, sources, retain, submitted, comments):
     receipt = dict(run=run, binding=binding, artifact=review_key(record))
     if (not retain or not isinstance(record['checks'], list)
             or not all(DECISIONS['text'](item) for item in record['checks'])):
@@ -23,7 +24,8 @@ def review_receipt(record, run, binding, sources, retain, submitted):
         return receipt
     root = requests[0]['ref']
     original = next(s for s in sources if s['ref'] == root)
-    if len(original['decisions']) != 1:
+    if (len(original['decisions']) != 1 or root not in comments
+            or comments[root].get('parent_id') or comments[root].get('deleted_at')):
         return receipt
     # 仅允许原等待移入历史。权限、其他决定和原帖内容必须保持不变。
     historical = dict(original, decisions=[], history=original.get('history', []) + original['decisions'])
@@ -35,30 +37,46 @@ def review_receipt(record, run, binding, sources, retain, submitted):
     return receipt
 
 
+def instant(value):
+    try:
+        timestamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise CommandError('无法确认原卡事件时间') from exc
+    require(timestamp.tzinfo, '缺少原卡事件时区')
+    return timestamp
+
+
 def check_trigger(run, reply, hold):
     root, member = hold['root'], hold['member']
     ref = reply['id']
-    require(run.get('trigger_comment_id') == ref and run.get('kind', run.get('trigger')) == 'comment'
+    require(run.get('trigger_comment_id') == ref and run.get('kind') == 'comment'
             and run.get('trigger', 'comment') == 'comment' and run.get('trigger_thread_id', root) == root
-            and run.get('trigger_author_type', 'member') == 'member'
+            and run.get('trigger_author_type', 'member') == 'member' and run.get('attempt', 1) == 1
             and run.get('trigger_comment_revision', 1) == reply['revision'] == 1
             and not any(run.get(k) for k in ('wakeup_id', 'wakeup_system_rule', 'wakeup_joined',
                                              'autopilot_id', 'autopilot_run_id', 'rerun_of_task_id',
                                              'retry_of_task_id', 'coalesced_comment_ids')),
             '须由原帖的新答复单独触发，禁止跨入口续接')
-    if hold['submitted']:
-        def instant(value):
-            timestamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
-            require(timestamp.tzinfo, '缺少原卡事件时区')
-            return timestamp
-        require(instant(hold['submitted']) < instant(reply['created_at']) <= instant(run['created_at']),
-                '撤回答复不在本次验收和触发时间内')
-    if 'attribution' in run:
-        attr = run['attribution'] or {}
-        evidence = attr.get('evidence') or {}
-        require(attr.get('precise') is True and attr.get('source') == 'direct_human'
-                and evidence.get('kind') == 'comment' and evidence.get('ref_id') == ref
-                and (attr.get('initiator') or {}).get('id', member) == member, '原运行触发归属不符')
+    require(instant(hold['submitted']) < instant(reply.get('created_at')) <= instant(run.get('created_at')),
+            '撤回答复不在本次验收和触发时间内')
+    attr = run.get('attribution') or {}
+    evidence = attr.get('evidence') or {}
+    require(attr.get('precise') is True and attr.get('source') == 'direct_human'
+            and evidence.get('kind') == 'comment' and evidence.get('ref_id') == ref
+            and (attr.get('initiator') or {}).get('id', member) == member, '原运行触发归属不符')
+
+
+def withdraws(decision, original, record):
+    # 单事项原帖允许直接撤回。显式给出事项、原帖或修订时，必须全部相符。
+    question = original['history'][-1].get('question')
+    revision = decision.get('review_revision', original['revision'])
+    return (decision['action'] == 'withdraw' and decision['scope'] == record['scope']
+            and decision['version'] == record['version']
+            and decision.get('artifact', record['artifact']) == record['artifact']
+            and decision.get('review_ref', original['ref']) == original['ref']
+            and type(revision) is int and revision == original['revision']
+            and decision.get('question', question) == question
+            and ('questions' not in decision or (question and decision['questions'] == [question])))
 
 
 def recheck(record, receipt, run, sources, comments):
@@ -89,9 +107,7 @@ def recheck(record, receipt, run, sources, comments):
                if row.get('author_id') == member and not row['decisions']
                and comments.get(row['ref'], {}).get('parent_id') == root
                for decision in row.get('history', [])
-               if decision['action'] == 'withdraw' and decision['scope'] == record['scope']
-               and decision['version'] == record['version']
-               and decision.get('artifact', record['artifact']) == record['artifact']]
+               if withdraws(decision, rows[root], record)]
     require(len(replies) == 1, '须核实唯一的原帖撤回答复')
     row, withdrawal = replies[0]
     reply = comments[row['ref']]
@@ -103,7 +119,8 @@ def recheck(record, receipt, run, sources, comments):
         return dict(receipt, sending=True), None
 
     check_trigger(run, reply, hold)
-    event = fingerprint([run['id'], tied, reply['id'], reply['revision'], row['sha256']])
+    event = fingerprint([run['id'], run['created_at'], tied, reply['created_at'],
+                         {k: v for k, v in row.items() if k != 'recheck'}])
     pending = receipt.get('pending')
     if not pending:
         require('recheck' not in row, '先复查撤回来源，禁止预填验收')

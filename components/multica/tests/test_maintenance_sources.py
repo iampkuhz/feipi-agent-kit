@@ -198,14 +198,17 @@ class CurrentInputs(unittest.TestCase):
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
     def withdrawal(self, *, revision_delta=1, new_run=True):
+        self.cli.card['updated_at'] = '2026-12-17T00:00:00Z'
         root = self.member('review', '等我单独确认', question='接受预算')
         first = self.cli.invoke()
         self.assertEqual(first['review_for'], 'acceptance')
         reply = self.member('withdraw', '撤回预算等待，按原授权交付', parent=root)
         for row in self.sources[-2:]:
             row['history'], row['decisions'] = row['decisions'], []
+        self.comments[-1]['created_at'] = '2026-12-17T00:00:30Z'
         if new_run:
             self.fx.run.update(id=fixtures.uid(), kind='comment', trigger_comment_id=reply,
+                               created_at='2026-12-17T00:01:00Z', attempt=1,
                                attribution=dict(source='direct_human', precise=True,
                                                 evidence=dict(kind='comment', ref_id=reply)))
         self.cli.checkpoint['current_run'] = self.fx.run['id']
@@ -244,7 +247,7 @@ class CurrentInputs(unittest.TestCase):
     def test_reply_needs_fresh_event_and_original_authority(self):
         root, reply = self.withdrawal()
         hold, withdrawal = self.sources[-2:]
-        for fields in (dict(kind='direct'), dict(trigger_comment_id=root), dict(wakeup_id=fixtures.uid()),
+        for fields in (dict(kind='direct'), dict(attempt=2), dict(trigger_comment_id=root), dict(wakeup_id=fixtures.uid()),
                        dict(trigger_thread_id=fixtures.uid()), dict(trigger_comment_revision=2),
                        dict(autopilot_run_id=fixtures.uid()), dict(retry_of_task_id=fixtures.uid()),
                        dict(attribution={}), dict(attribution=dict(precise=True, source='direct_human',
@@ -338,6 +341,44 @@ class CurrentInputs(unittest.TestCase):
         self.assertEqual(len(self.cli.writes), 1)
         self.assertEqual(self.cli.invoke()['target'], 'done')
 
+    def test_reply_cannot_withdraw_another_question_or_revision(self):
+        root, _ = self.withdrawal()
+        item = self.sources[-1]['history'][0]
+        for attrs in (dict(question='接受正文'), dict(questions=['接受正文']), dict(review_ref=self.fx.request),
+                      dict(review_revision=2), dict(review_revision=True)):
+            with self.subTest(attrs=attrs), patch.dict(item, attrs), self.assertRaises(CommandError):
+                self.cli.invoke()
+        item.update(question='接受预算', review_ref=root, review_revision=1)
+        self.recheck()
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
+    def test_reply_requires_complete_event_times(self):
+        self.withdrawal()
+        for row in (self.comments[-1], self.fx.run):
+            for value in (None, '未知', '2026-12-17T00:00:01'):
+                with patch.dict(row, created_at=value), self.assertRaises(CommandError):
+                    self.cli.invoke()
+        path = self.cli.journal.with_name('intent.review')
+        receipt = json.loads(path.read_text())
+        receipt['hold']['submitted'] = None
+        path.write_text(json.dumps(receipt))
+        with self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(len(self.cli.writes), 1)
+
+    def test_nested_review_preserves_legacy_same_run_only(self):
+        self.member('review', '等待确认', parent=self.fx.request, question='接受预算')
+        first = self.cli.invoke()
+        self.r.update(binding=first['binding'])
+        msg = '撤回等待'
+        self.comments[-1].update(revision=2, content=msg)
+        self.sources[-1].update(revision=2, sha256=DECISIONS['digest'](msg), decisions=[])
+        other = fixtures.uid()
+        with patch.dict(self.fx.run, id=other), patch.dict(self.cli.checkpoint, current_run=other), \
+                self.assertRaises(CommandError):
+            self.cli.invoke()
+        self.assertEqual(self.cli.invoke()['target'], 'done')
+
     def test_extra_card_change_blocks_rebinding(self):
         self.withdrawal(revision_delta=2)
         with self.assertRaises(CommandError):
@@ -345,13 +386,10 @@ class CurrentInputs(unittest.TestCase):
         self.assertEqual(len(self.cli.writes), 1)
 
     def test_recheck_rejects_replayed_event_and_old_snapshot(self):
-        self.cli.card['updated_at'] = '2026-12-17T00:00:00Z'
         self.withdrawal()
-        self.fx.run['created_at'] = '2026-12-17T00:01:00Z'
         for instant in ('2026-12-16T23:59:00Z', '2026-12-17T00:02:00Z'):
             with patch.dict(self.comments[-1], created_at=instant), self.assertRaises(CommandError):
                 self.cli.invoke()
-        self.comments[-1]['created_at'] = '2026-12-17T00:00:30Z'
         path = self.cli.journal.with_name('intent.review')
         original = json.loads(path.read_text())
         path.write_text(json.dumps({k: original[k] for k in ('run', 'binding', 'artifact')}))

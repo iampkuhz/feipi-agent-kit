@@ -257,7 +257,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             and after['description'] == card['description'], '状态回执不符，不重发')
     result = dict(decision, binding=binding(after, lead))
     if (local or retain) and target == 'in_review':
-        save_intent(path, review_receipt(record, run, result['binding'], sources, retain, after.get('updated_at')))
+        receipt = review_receipt(record, run, result['binding'], sources, retain, after.get('updated_at'), comments)
+        save_intent(path, receipt)
     if updated:
         save_intent(path, dict(updated, confirmed=result['binding']))
     if register:
