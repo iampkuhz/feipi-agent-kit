@@ -24,6 +24,7 @@ class Wait(unittest.TestCase):
         self.events = [dict(id='start', action='created')]
         self.writes, self.faults = [], {}
         self.general = False
+        self.trigger = {}
         self.reply = dict(id='reply', issue_id='issue', author_type='member', author_id='member',
                           parent_id='thread', content='证据可取回', revision=1)
         self.root = dict(id='thread', issue_id='issue', author_type='agent', author_id='owner',
@@ -43,9 +44,10 @@ class Wait(unittest.TestCase):
                         revision=self.revision, title=self.title, description=self.description,
                         assignee_type='agent', assignee_id=self.owner, blocked_count=self.blockers)
         if args[:2] == ('issue', 'runs'):
-            return [dict(id=self.run, status='running', issue_id='issue', workspace_id='ws',
-                         agent_id='owner', wakeup_id='wake' if self.rules and self.run == 'second' else None)
-                    ] + self.active
+            run = dict(id=self.run, status='running', issue_id='issue', workspace_id='ws', agent_id='owner',
+                       wakeup_id='wake' if self.rules and self.run == 'second' else None)
+            run.update(self.trigger)
+            return [run] + self.active
         if args[:2] == ('issue', 'timeline'):
             self.assertEqual(args[3:], ('--action', 'created,status_changed,assignee_changed', '--tail', '3'))
             return deepcopy(self.events[-3:])
@@ -223,19 +225,61 @@ class Wait(unittest.TestCase):
         self.value[wait.KEY] = json.dumps(old)
         self.reject()
 
-    def test_competing_request_wins_before_dispatch(self):
+    def test_unrelated_trigger_after_consume(self):
+        self.start()
+        self.interrupt('after_consume')
+        for field in ('trigger_comment_id', 'wakeup_id', 'wakeup_system_rule', 'autopilot_run_id'):
+            with patch.dict(self.trigger, {field: 'other'}):
+                self.reject()
+        self.trigger['trigger_comment_id'] = 'reply'
+        self.recovered()
+
+    def test_concurrent_entry_during_consume(self):
+        self.start()
+        attempts = []
+
+        def overlap(*args, **kwargs):
+            if args[:3] == ('issue', 'metadata', 'set'):
+                attempts.append('compete')
+                with self.assertRaisesRegex(wait.CommandError, '禁止并发'):
+                    wait.handle(self.args)
+            return self.call(*args, **kwargs)
+
+        with patch.object(wait, 'client', side_effect=overlap):
+            self.recovered()
+        self.assertEqual(len(attempts), 2)
+        self.assertTrue(wait.record('issue')['dispatch'])
+
+    def test_cancel_after_metadata_read(self):
+        self.start()
+        check = wait.checked
+
+        def cancel(*args):
+            result = check(*args)
+            if self.writes == ['consume', 'dispatch']:
+                self.stage = 'cancelled'
+                self.revision += 1
+            return result
+
+        with patch.object(wait, 'checked', side_effect=cancel), self.assertRaises(wait.CommandError):
+            wait.handle(self.args)
+        self.assertEqual(self.stage, 'cancelled')
+        self.assertEqual(self.writes, ['consume', 'dispatch'])
+        self.reject()
+
+    def test_competing_record_after_consume(self):
         self.start()
         self.interrupt('after_consume')
         move = wait.move
 
         def compete(*args):
-            with patch.object(wait, 'move', move):
-                wait.handle(self.args)
+            self.value[wait.KEY] = json.dumps(dict(wait.record('issue'), dispatch='another'))
+            self.revision += 1
             return move(*args)
 
-        with patch.object(wait, 'move', compete), self.assertRaises(wait.CommandError):
-            wait.handle(self.args)
-        self.recovered()
+        with patch.object(wait, 'move', compete):
+            self.reject()
+        self.assertEqual(wait.record('issue')['dispatch'], 'another')
 
     def test_unknown_metadata_does_not_move(self):
         self.start()
@@ -263,6 +307,8 @@ class Wait(unittest.TestCase):
                 with patch.dict(self.rules[0], {field: wrong}):
                     self.reject()
             self.interrupt('after_consume')
+            with patch.dict(self.trigger, trigger_comment_id='other'):
+                self.reject()
             with patch.dict(self.rules[0], revision=2):
                 self.reject()
             self.recovered()

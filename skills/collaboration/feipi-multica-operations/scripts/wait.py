@@ -1,6 +1,7 @@
 """原卡外部等待。先登记脱敏意图，身份和阶段变化时停止写入。"""
 import argparse
 from datetime import datetime, timezone
+import fcntl
 from hashlib import sha256
 import json
 import os
@@ -97,11 +98,18 @@ def check_path(uid, wait, restored):
     return rows[-1]['id']
 
 
+OTHER_TRIGGERS = ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopilot_run_id')
+
+
+def trigger(run):
+    return tuple(run.get(k) for k in ('id', 'trigger_comment_id', 'wakeup_id', *OTHER_TRIGGERS))
+
+
 def checked(uid, snapshot, expected, delta=0):
     latest = current(uid)
     require(latest[0]['revision'] == snapshot[0]['revision'] + delta
             and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3]
-            and latest[3]['id'] == snapshot[3]['id'] and record(uid) == expected,
+            and trigger(latest[3]) == trigger(snapshot[3]) and record(uid) == expected,
             '原卡、运行或等待记录已变化，停止写入')
     return latest
 
@@ -123,6 +131,10 @@ def instant(value):
 
 def evidence(uid, wait, run, args):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
+    require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
+    comment = run.get('trigger_comment_id')
+    require((not comment or comment == args.reply) and (wait['at'] or not run.get('wakeup_id')),
+            '当前运行与原凭证来源不符')
     rules = wakeups(uid)
     require(not any(w.get('enabled') is not False for w in rules), '存在其他未完成等待')
     if wait['at']:
@@ -167,6 +179,11 @@ def move(uid, snapshot, dest, wait, args):
         check_path(uid, wait, False)
         require(evidence(uid, wait, snapshot[3], args) == wait['proof'], '消费后证据已变化')
     checked(uid, snapshot, wait)
+    # 最后一次读取贴近状态请求。0.15 的 status 没有条件写参数，不能替代服务端冲突保护。
+    card = client('issue', 'get', uid)
+    fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
+              'revision', 'blocked_count')
+    require(all(card[k] == snapshot[0][k] for k in fields), '发送前原卡已变化，禁止换列')
     try:
         client('issue', 'status', uid, dest, '--no-start', output=False)
     except (ValueError, OSError, subprocess.SubprocessError):
@@ -213,6 +230,20 @@ def resume(args, before, wait):
 
 
 def handle(args):
+    # 同一 Run 的多个进程共用注入的任务目录。崩溃退出自动释放，不创建锁文件。
+    directory = Path(os.environ.get('MULTICA_TASK_ENV_FILE') or __file__).resolve().parent
+    lock = os.open(directory, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise CommandError('已有等待操作在执行，禁止并发写入') from exc
+        return handle_locked(args)
+    finally:
+        os.close(lock)
+
+
+def handle_locked(args):
     before = current(args.issue)
     card, owned, digest, run = before
     uid, stage = card['id'], card['status']
