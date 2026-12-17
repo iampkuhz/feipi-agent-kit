@@ -1,0 +1,168 @@
+"""仅从官方 CLI 回读 v14 缺失的登记证据。旧共享键保持只读。"""
+from datetime import datetime
+import json
+
+from delivery import CommandError
+
+
+def require(ok, message):
+    if not ok:
+        raise CommandError(message)
+
+
+def instant(value):
+    try:
+        stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+        require(stamp.tzinfo, '旧等待时间缺少时区')
+        return stamp
+    except (ValueError, TypeError, AttributeError) as error:
+        raise CommandError('缺少旧等待的有效时间') from error
+
+
+def one(rows, message):
+    matches = list(rows)
+    require(len(matches) == 1, message)
+    return matches[0]
+
+
+def parse(raw):
+    require(isinstance(raw, str), '旧等待缺少原登记字符串')
+    row = json.loads(raw)
+    fields = {'registered', 'stage', 'owner', 'run', 'source', 'reason', 'digest', 'revision', 'at'}
+    require(isinstance(row, dict) and set(row) == fields and type(row['revision']) is int
+            and all(isinstance(row[k], str) and row[k].strip() for k in fields - {'at', 'revision'})
+            and (row['at'] is None or instant(row['at']) > instant(row['registered']))
+            and len(row['reason']) <= 100 and json.dumps(row, ensure_ascii=False) == raw,
+            '旧等待已消费、被改写或格式不符，禁止重放')
+    return row
+
+
+def bind(card, wait, history, fingerprint):
+    # 0.15.0 每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
+    # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
+    require(history and history[0].get('action') == 'created'
+            and len({e['id'] for e in history}) == len(history)
+            and sum(e['type'] == 'comment' for e in history) < 2000,
+            '旧等待轨迹缺失、重复或可能截断，请查原卡')
+    registered = instant(wait['registered'])
+    changes = [e for e in history if e.get('action') in ('created', 'status_changed', 'assignee_changed')]
+    restored = card['status'] == wait['stage']
+    require(card['status'] == 'blocked' or restored, '旧等待已离开原阶段')
+    pos = len(changes) - (2 if restored else 1)
+    require(pos >= 1, '旧等待缺少原阶段和阻塞记录')
+    anchor, block = changes[pos-1:pos+1]
+    # CLI 时间线精确到秒，登记含微秒。只容许同秒取整，不向前放宽一整秒。
+    start = registered.replace(microsecond=0)
+    blocked = instant(block['created_at'])
+    require(instant(anchor['created_at']) <= registered and blocked >= start
+            and (anchor['action'] != 'status_changed' or anchor['details']['to'] == wait['stage'])
+            and not any(e.get('action') == 'status_changed' and e['details']['to'] == 'blocked'
+                        and instant(e['created_at']) >= start for e in changes[:pos])
+            and block['action'] == 'status_changed' and block['actor_type'] == 'agent'
+            and block['actor_id'] == wait['owner'] and block['details']['from'] == wait['stage']
+            and block['details']['to'] == 'blocked', '原席阻塞轨迹不符')
+    idx = history.index(block)
+    before, after = history[:idx], history[idx+1:]
+    require(not any(e.get('action') in ('assignee_changed', 'project_changed', 'title_changed',
+                                         'description_updated') and instant(e['created_at']) >= start
+                    for e in history), '旧等待后归属或原文有变化')
+    # 创建、逐次换列和新增评论各推进一次。其他无法证明的修订留给原卡查证。
+    count = sum(e['type'] == 'comment' or e.get('action') in ('created', 'status_changed') for e in before)
+    receipts = sum(k in wait for k in ('consumed', 'dispatch', 'sealed'))
+    comments = sum(e['type'] == 'comment' for e in after)
+    require(count == wait['revision'] and card['revision'] == count + 2 + comments + receipts + int(restored),
+            '旧等待修订无法逐项核清，保留原卡查证')
+    wait.update(anchor=anchor['id'], block=block['id'], blocked_at=block['created_at'])
+    if wait['at']:
+        created = one((e for e in after if e.get('action') == 'wakeup_created'
+                       and e['actor_id'] == wait['owner']), '旧定时登记不唯一')
+        rule = created['details']['wakeup']
+        triggered = one((e for e in after if e.get('action') == 'wakeup_triggered'
+                         and e['details']['wakeup']['id'] == rule['id']), '缺少唯一原生定时触发')
+        event = triggered['details']
+        require(created['actor_type'] == 'agent' and rule['kind'] == 'at' and rule['mode'] == 'once'
+                and rule['agent_id'] == wait['owner'] and triggered['actor_type'] == 'system'
+                and instant(rule['next_fire_at']) == instant(wait['at']).replace(microsecond=0)
+                and event['events'] == ['time.due'] and event['count'] == 1
+                and instant(triggered['created_at']) >= instant(rule['next_fire_at']),
+                '旧定时事件已变化、未到期或非计划触发')
+        wait.update(wake=rule['id'], fired=event['task_id'], scheduled=created['created_at'])
+    else:
+        root = one((e for e in before if e['id'] == wait['source']), '旧等待缺少登记前的原帖')
+        require(root['type'] == 'comment' and root['actor_type'] == 'agent' and root['actor_id'] == wait['owner']
+                and root.get('source_task_id') == wait['run'] and not root.get('parent_id')
+                and root['revision'] == 1 and not root.get('deleted_at')
+                and instant(root['created_at']) <= registered, '旧等待原帖已失效或不属登记运行')
+        answers = {e['id']: fingerprint([e['id'], e['actor_id'], e['revision'], e['created_at'], e['content']])
+                   for e in after if e['type'] == 'comment' and e.get('parent_id') == root['id']
+                   and e.get('actor_type') == 'member' and not e.get('deleted_at')}
+        wait.update(thread=fingerprint([root['revision'], root['content']]), posted=root['created_at'],
+                    answers=answers)
+
+
+def provenance(run):
+    attr = run.get('attribution') or {}
+    return [{k: run[k] for k in ('kind', 'created_at', 'attempt', 'trigger', 'trigger_thread_id',
+             'trigger_author_type', 'trigger_comment_revision', 'coalesced_comment_ids',
+             'retry_of_task_id', 'rerun_of_task_id') if k in run},
+            {k: attr.get(k) for k in ('source', 'precise', 'evidence', 'retry_of_task_id',
+             'rerun_of_task_id', 'delegated_from_task_id', 'rule_version_id')},
+            [(attr.get(k) or {}).get('id') for k in ('initiator', 'originator')]]
+
+
+def event(wait, run, runs, source, trigger):
+    def lookup(key):
+        match = one((r for r in runs if r['id'] == key), '旧等待缺少唯一原运行')
+        require(all(match[k] == run[k] for k in ('workspace_id', 'issue_id', 'agent_id')), '原运行已易主')
+        return match
+
+    old = lookup(wait['run'])
+    start, end = instant(old['started_at']), instant(old['completed_at'])
+    require(old['status'] == 'completed' and start <= instant(wait['registered'])
+            and start <= instant(wait['blocked_at']) <= end
+            and (start <= instant(wait['posted']) if not wait['at']
+                 else instant(wait['blocked_at']) <= instant(wait['scheduled']) <= end),
+            '未证实旧登记运行已完成及阻塞归属')
+    require([r['id'] for r in runs if r['status'] in ('queued', 'dispatched', 'running',
+            'waiting_local_directory')] == [run['id']], '查回时存在其他在途运行')
+    original = lookup(wait.get('consumed', run['id']))
+    if original['id'] == run['id']:
+        require(trigger(original) == trigger(run) and original['status'] == 'running', '当前触发已变化')
+    else:
+        require(original['status'] in ('completed', 'failed') and run.get('kind') == 'direct'
+                and instant(original['completed_at']) <= instant(run['created_at'])
+                and not run.get('wakeup_id') and not run.get('trigger_comment_id'), '仅允许原席查回已消费事件')
+    for item in (original, run):
+        attr = item.get('attribution') or {}
+        require(item.get('attempt') == 1 and not any(item.get(k) for k in
+                ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids'))
+                and not any(row.get(k) for row in (item, attr) for k in ('retry_of_task_id', 'rerun_of_task_id')),
+                '旧等待不接受重试、重跑或合并触发')
+    attr = original['attribution']
+    when = instant(original['created_at'])
+    require(attr['precise'] is True and not attr.get('rule_version_id') and end <= when,
+            '未核实事件来源或触发时间')
+    if wait['at']:
+        actor, kind = source['created_by'], 'issue_wakeup'
+        require(original['kind'] == 'direct' and not original.get('trigger_comment_id')
+                and original.get('wakeup_id') == wait['wake'] == source['id']
+                and original['id'] == wait['fired'] and attr['source'] == 'trigger_owner'
+                and attr.get('delegated_from_task_id') == wait['run'] and source['revision'] == 1
+                and source['workspace_id'] == run['workspace_id'] and source['fire_count'] == 1
+                and not source.get('disabled_at') and not source.get('last_error')
+                and not source.get('paused_reason') and not source.get('parent_comment_id')
+                and when >= instant(wait['at']).replace(microsecond=0), '旧定时规则已变化或来源不符')
+    else:
+        actor, kind = source['author_id'], 'comment'
+        require(original['kind'] == 'comment' and not original.get('wakeup_id')
+                and original.get('trigger_comment_id') == source['id'] and source['revision'] == 1
+                and original.get('trigger_thread_id', wait['source']) == wait['source']
+                and original.get('trigger_comment_revision', 1) == 1
+                and original.get('trigger_author_type', 'member') == 'member'
+                and original.get('trigger', 'comment') == 'comment'
+                and attr['source'] == 'direct_human' and not attr.get('delegated_from_task_id')
+                and end <= instant(source['created_at']) <= when, '旧等待答复非本次原生触发或已修改')
+    require(actor and attr['initiator']['id'] == attr['originator']['id'] == actor
+            and attr['evidence'] == dict(kind=kind, ref_id=source['id']), '旧等待实际触发者或来源不符')
+    return [wait['legacy'], wait['block'], wait['digest'], old['id'], old['started_at'], old['completed_at'],
+            trigger(original)]

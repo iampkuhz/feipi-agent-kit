@@ -8,3 +8,11 @@
 - 工程等待按 `references/engineering-waits.md` 执行。单卡接手诊断用 `scripts/project.py handoff`，依赖防环、阶段解阻及失败唤醒沿用原生平台。
 - 工程 Workflow 按 `references/engineering-delivery.md` 显式选用 `scripts/delivery.py` 的工程复合动作。项目管理与仓库接入沿各自参考，常用工单入口只引入已选操作。
 - `tests/run.sh` 运行项目和组件确定性回归。Cloud 端到端验收使用已授权的测试项目，验证实际评论、Run 和附件。
+
+## 外部等待兼容性
+
+v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://openai.github.io/openai-agents-python/human_in_the_loop/#versioning-pending-tasks) 区分存量格式，按 [LangGraph 中断与重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 在恢复前查证副作用。只借用版本和重放原则，两个框架都不能验证 Multica 原卡授权。
+
+以 CLI [0.15.0 元数据写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/issue.sql#L708-L721)、[评论写入](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/queries/comment.sql#L501-L531) 和 [定时事件](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L1402-L1426) 为适配边界。共享键可重写且没有独立写入历史，不能从旧修订号推算所有更新合法。只自动处理可逐项解释的轨迹。独立编辑、删帖、截断或早期记录缺字段可能需要同卡核查。服务端行为变化时复核上述契约。
+
+从包根运行 `python3 -m unittest discover -s tests -p 'test_wait*.py'`。合成夹具 `tests/wait_v14.json` 由 Kit `f6ccab428c789b11b09a02091946d9c1c5993d57` 的 `scripts/wait.py block` 配合模拟 CLI 生成，分别使用原帖和一次性定时。保持原摘要以检出格式漂移。回放覆盖长历史、非原生触发、同轮竞争、发送中断和重写修订。实际发布和存量接手须另核目标版本及原卡，离线结果不替代上线回读。

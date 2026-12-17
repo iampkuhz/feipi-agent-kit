@@ -11,6 +11,7 @@ import sys
 from uuid import UUID, uuid4
 
 from delivery import client, CommandError
+import wait_legacy
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
 KEY = 'kit_external_wait'
@@ -62,7 +63,8 @@ def current(key):
         owned = ['todo'] + [s for s in ('in_progress', 'in_review') if steps.get(s) == {'type': 'none'}]
     digest = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('title'),
                           issue.get('description_revision'), issue.get('description')])
-    return issue, owned, digest, active
+    previous = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('description')])
+    return issue, owned, digest, active, previous
 
 
 def wakeups(uid):
@@ -70,19 +72,24 @@ def wakeups(uid):
 
 
 def receipt_prefix(wait):
-    return 'kit_wait.' + wait['digest'][:20] + '.'
+    return 'kit_wait.' + wait.get('legacy', wait['digest'])[:20] + '.'
 
 
-def record(uid):
+def record(uid, *, previous=False):
     metadata = client('issue', 'metadata', 'list', uid)
-    # 旧登记没有独立操作依据，不能从被覆盖的共享键推断可重试。
     registrations = [json.loads(v) for k, v in metadata.items() if k.startswith(KEY + '.')]
-    if not registrations:
-        raw = metadata.get(KEY)
-        return json.loads(raw) if isinstance(raw, str) else raw
-    wait = max(registrations, key=lambda row: row['revision'])
-    require(sum(r['anchor'] == wait['anchor'] or r['revision'] == wait['revision']
+    if registrations:
+        wait = max(registrations, key=lambda row: row['revision'])
+        require('legacy' not in wait and sum(r['anchor'] == wait['anchor'] or r['revision'] == wait['revision']
                 for r in registrations) == 1, '同一阶段存在竞争登记，保留全部记录，停止恢复')
+    elif KEY in metadata:
+        raw = metadata[KEY]
+        if previous:
+            # 新的 block 不接管旧事件。即使旧等待早已完成，也保留后续阶段原有的登记路径。
+            return json.loads(raw) if isinstance(raw, str) else raw
+        wait = dict(wait_legacy.parse(raw), legacy=fingerprint(raw))
+    else:
+        return None
     prefix = receipt_prefix(wait)
     # 每个候选独立留证。迟到的写入不能替换已核实的发送者。
     rows = {key[len(prefix):]: json.loads(value) for key, value in metadata.items() if key.startswith(prefix)}
@@ -118,6 +125,22 @@ def wait_digest(digest, wait):
     return fingerprint([digest, *(wait[k] for k in fields), wait.get('thread')])
 
 
+def read_wait(snapshot):
+    card, _, digest, _, previous = snapshot
+    uid = card['id']
+    wait = record(uid)
+    if wait and 'legacy' in wait:
+        require(wait['digest'] == previous and fingerprint(card['metadata'].get(KEY)) == wait['legacy'],
+                '旧等待的原卡、授权、负责人、工作流或登记已变化')
+        # 只在内存中补齐原生锚点。每轮写前重新核实，绝不覆写旧记录。
+        try:
+            wait_legacy.bind(card, wait, client('issue', 'timeline', uid, '--tail', '4000'), fingerprint)
+        except (KeyError, TypeError, AttributeError) as error:
+            raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
+        wait['digest'] = wait_digest(digest, wait)
+    return wait
+
+
 def transitions(uid):
     return client('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed',
                   '--tail', '3')
@@ -142,14 +165,16 @@ OTHER_TRIGGERS = ('wakeup_system_rule', 'wakeup_joined', 'autopilot_id', 'autopi
 
 
 def trigger(run):
-    return tuple(run.get(k) for k in ('id', 'trigger_comment_id', 'wakeup_id', *OTHER_TRIGGERS))
+    return tuple(run.get(k) for k in ('id', 'trigger_comment_id', 'wakeup_id', *OTHER_TRIGGERS)) + (
+        fingerprint(wait_legacy.provenance(run)),)
 
 
 def checked(uid, snapshot, expected, delta=0):
     latest = current(uid)
+    observed = record(uid, previous=True) if expected and 'anchor' not in expected else read_wait(latest)
     require(latest[0]['revision'] == snapshot[0]['revision'] + delta
             and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3]
-            and trigger(latest[3]) == trigger(snapshot[3]) and record(uid) == expected,
+            and trigger(latest[3]) == trigger(snapshot[3]) and observed == expected,
             '原卡、运行或等待记录已变化，停止写入')
     return latest
 
@@ -191,6 +216,17 @@ def evidence(uid, wait, run, args):
             '当前运行与原凭证来源不符')
     rules = wakeups(uid)
     require(not any(w.get('enabled') is not False for w in rules), '存在其他未完成等待')
+
+    def proof(source, facts):
+        if 'legacy' in wait:
+            if not wait['at']:
+                require(wait['answers'].get(source['id']) == fingerprint(facts), '原帖答复与换列后时间线不符')
+            try:
+                facts.append(wait_legacy.event(wait, run, client('issue', 'runs', uid), source, trigger))
+            except (KeyError, TypeError, AttributeError) as error:
+                raise CommandError('旧等待缺少原生运行或事件字段，保留原卡查证') from error
+        return fingerprint(facts)
+
     if wait['at']:
         matches = [w for w in rules if w.get('source_task_id') == wait['run']
                    and (w.get('instruction') or '').startswith('Kit wait ' + wait['run'] + '。')]
@@ -206,17 +242,20 @@ def evidence(uid, wait, run, args):
                 and (not rule.get('expires_at') or now < instant(rule['expires_at'])),
                 '唤醒未到期、已失效或不属于本次等待')
         expires = rule.get('expires_at')
-        return fingerprint([rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]), expires
+        return proof(rule, [rule['id'], rule['revision'], rule['last_task_id'], rule['instruction'], expires]), expires
 
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     root = thread_root(replies, uid, wait['source'], wait['owner'])
+    if 'legacy' in wait:
+        require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
+                    and r['created_at'] == wait['posted'] for r in replies), '旧原帖与时间线不符')
     require(root == wait['thread'], '等待评论已更改')
     answers = [r for r in replies if r['id'] == args.reply and r['issue_id'] == uid
                and r.get('parent_id') == wait['source'] and r['author_type'] == 'member'
                and not r.get('deleted_at') and instant(r['created_at']) > instant(wait['registered'])]
     require(len(answers) == 1, '未找到原线程有效成员答复')
     row = answers[0]
-    return fingerprint([row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]), None
+    return proof(row, [row['id'], row['author_id'], row['revision'], row['created_at'], row['content']]), None
 
 
 def thread_root(rows, uid, source, owner):
@@ -267,7 +306,7 @@ def move(uid, snapshot, dest, wait, args):
     after = current(uid)
     require(after[0]['status'] == dest and after[0]['revision'] == snapshot[0]['revision'] + 1
             and after[1:3] == snapshot[1:3] and trigger(after[3]) == trigger(snapshot[3])
-            and record(uid) == wait,
+            and read_wait(after) == wait,
             '未核实换列，核对回执，禁止重发')
     return after, wait
 
@@ -287,7 +326,7 @@ def confirmed_result(args, snapshot, wait, read_only):
 
 
 def resume(args, before, wait):
-    card, owned, digest, run = before
+    card, owned, digest, run, _ = before
     uid, stage = card['id'], card['status']
     require(wait and wait.get('anchor') and wait['stage'] in owned and wait['stage'] not in
             ('done', 'cancelled', 'backlog', 'blocked') and wait['owner'] == run['agent_id']
@@ -332,10 +371,10 @@ def handle(args):
 
 def handle_locked(args):
     before = current(args.issue)
-    card, owned, digest, run = before
+    card, owned, digest, run, _ = before
     uid, stage = card['id'], card['status']
-    prior = record(uid)
     if args.action == 'block':
+        prior = record(uid, previous=True)
         require(stage in owned and stage not in ('done', 'cancelled', 'backlog', 'blocked'), '不属于本阶段')
         require(not any(w.get('enabled') is not False for w in wakeups(uid)), '已有其他唤醒')
         if args.at:
@@ -370,7 +409,7 @@ def handle_locked(args):
                     and matches[0]['enabled'], '唤醒登记结果未知，请查原操作，保留等待记录')
         confirm_card(after)
         return dict(status=after[0]['status'], resume=stage, via='at' if args.at else POLICY['reply'])
-    return resume(args, before, prior)
+    return resume(args, before, read_wait(before))
 
 
 def main():

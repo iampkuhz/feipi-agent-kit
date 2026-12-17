@@ -221,6 +221,12 @@ class Wait(unittest.TestCase):
         self.interrupt('after_consume')
         self.recovered()
 
+    def test_new_block_after_finished_legacy_wait(self):
+        self.value[wait.KEY] = json.dumps(dict(run='previous', consumed='finished'))
+        self.start()
+        self.assertIn(wait.KEY, self.value)
+        self.recovered()
+
     def test_no_legacy_replay(self):
         self.start()
         old = wait.record('issue')
