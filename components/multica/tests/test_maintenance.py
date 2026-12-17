@@ -103,9 +103,19 @@ class Recovery(unittest.TestCase):
             self.assertEqual(first['review_for'], 'acceptance' if hold else 'local')
             self.step(first['target'])
             self.record = json.loads(json.dumps(self.record))
-            self.record.update(review_for=first['review_for'], human_stop=False)
+            self.record.update(review_for='acceptance', human_stop=False)
             self.record['origins'].append(self.origin('accept', ref='agent-reply'))
             self.assertEqual(self.evaluate()['target'], None if hold else 'done')
+
+    def test_wrong_relay_keeps_local_and_independent_gates(self):
+        self.step('in_review')
+        for route in ('acceptance', 'implementation', 'changes'):
+            self.record.update(review_for=route)
+            self.assertEqual(self.evaluate()['review_for'], 'local')
+            for change in (dict(automatic=False), dict(independent=True), dict(risk='high'),
+                           dict(gates_passed=False), dict(check_source='missing')):
+                with self.subTest(route=route, change=change), patch.dict(self.record, change):
+                    self.assertIsNone(self.evaluate()['target'])
 
     def test_no_next_stage_if_restricted(self):
         self.step('in_review')

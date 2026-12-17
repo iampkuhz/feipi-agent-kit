@@ -36,7 +36,7 @@ def current_sources(sources):
                 or any(not isinstance(d, dict) or not all(text(d.get(k)) for k in ('action', 'scope', 'version'))
                        for d in row['decisions'])):
             raise ValueError('原始来源缺少身份、指纹或决定范围')
-    return list(latest.values())
+    return [latest[ref] for ref in sorted(latest)]
 
 
 def matches(item, original, decision, kind):
@@ -56,7 +56,7 @@ def matches(item, original, decision, kind):
             and not summary.lstrip().startswith('>') and digest(summary) != original['sha256'])
 
 
-def source(record, action, scope=None, kinds=('user',), *, sources=()):
+def source(record, action, scope=None, kinds=('user',), *, sources=(), ref=None):
     scope = scope or record.get('scope')
     version = record.get('version')
     if not text(scope) or not text(version) or not text(action):
@@ -68,6 +68,8 @@ def source(record, action, scope=None, kinds=('user',), *, sources=()):
             record, 'prerequisite', scope, ('fact',), sources=sources):
         return None
     for original in current_sources(sources):
+        if ref is not None and original['ref'] != ref:
+            continue
         kind = {'member': 'user', 'policy': 'rule', 'system': 'fact'}.get(original.get('author_type'))
         author = original.get('author_id')
         if kind not in kinds or (kind == 'user' and author != record.get('decider')):
@@ -85,7 +87,7 @@ def source(record, action, scope=None, kinds=('user',), *, sources=()):
 
 
 def authority(record, sources=()):
-    permit = source(record, 'authorize', sources=sources)
+    permit = source(record, 'authorize', sources=sources, ref=record.get('authority'))
     review = source(record, 'review', kinds=('user', 'rule'), sources=sources)
     wait = source(record, 'prerequisite', kinds=('fact',), sources=sources)
     denied = source(record, 'deny', kinds=('user', 'rule'), sources=sources)
@@ -101,7 +103,7 @@ def decided(record, action, sources=()):
     if action not in ('accept', 'revise', 'implement'):
         return False
     scope = 'implement' if action == 'implement' else record.get('scope')
-    origin = source(record, action, scope, sources=sources)
+    origin = source(record, action, scope, sources=sources, ref=decision.get('comment_id'))
     return bool(origin and decision.get('action') == action and decision.get('current') is True
                 and decision.get('version') == record.get('version')
                 and decision.get('actor_type') == 'member' and text(record.get('decider'))

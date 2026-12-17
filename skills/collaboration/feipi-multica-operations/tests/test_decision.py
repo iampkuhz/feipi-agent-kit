@@ -76,6 +76,22 @@ class Decisions(unittest.TestCase):
             with self.subTest(field=field), self.assertRaises(ValueError):
                 report(dict(self.row, decision={**decision, field: value}), self.sources)
 
+    def test_bound_refs_win_in_either_order(self):
+        self.row.update(status='done', result='delivered', artifact='v3-example', authority='原始请求',
+                        decision=dict(action='accept', version='v3', actor_type='member', member='reader',
+                                      comment_id='choice', current=True, artifact='v3-example'))
+        self.row['observed'].update(stage='delivered', status='done', accepted=True)
+        self.sources.extend([evidence('authorize', ref='another'), evidence('review', ref='hold'),
+                             evidence('accept', ref='choice', artifact='v3-example'),
+                             evidence('accept', ref='again', artifact='v3-example')])
+        self.row['origins'].extend([origin('authorize', ref='another'), origin('accept', ref='choice'),
+                                    origin('accept', ref='again')])
+        for _ in range(2):
+            self.assertEqual(authority(self.row, self.sources)['authority'], '原始请求')
+            self.assertIn('已验收', report(self.row, self.sources))
+            self.row['origins'].reverse()
+            self.sources.reverse()
+
     def test_independent_gate_and_general_wording(self):
         self.assertNotIn('试点', report(self.row, self.sources))
         self.assertNotIn('独立定义', report(self.row, self.sources))

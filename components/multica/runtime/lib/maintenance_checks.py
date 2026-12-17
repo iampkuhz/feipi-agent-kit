@@ -90,8 +90,9 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
     source = record.get('check_source')
     # 纯判断可消费现场重验的同步检查，跨 Run 写回必须证明异步来源。
     registered = registered_check(wakes, record)
-    if card['status'] == 'in_review' and (registered or record.get('review_for') == 'checks'):
-        require(record.get('review_for') == 'checks' and source and record.get('event')
+    route = decision.get('review_for', record.get('review_for'))
+    if card['status'] == 'in_review' and (registered or route == 'checks'):
+        require(route == 'checks' and source and record.get('event')
                 and record.get('check_expires') and registered,
                 '检查续接缺少原登记、来源或事件，先查原始回执')
     register = (target == 'in_review' and decision.get('review_for') == 'checks'
@@ -106,8 +107,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None):
             '没有可自动执行的状态变更，核实决定或门禁')
     if target == 'in_review' and decision.get('review_for') == 'checks':
         require(register, '须先确定唯一自动检查来源，其他检查沿原项目门禁')
-    local = decision.get('review_for') == 'local' or (
-        card['status'] == 'in_review' and record.get('review_for') == 'local')
+    local = route == 'local' and card['status'] in ('in_progress', 'in_review')
     if local:
         require(journal, '同一运行验收须保留提交记录')
         path = Path(str(journal) + '.review')

@@ -78,6 +78,19 @@ def finish(record, reason, sources):
     return outcome(reason, 'done')
 
 
+def review_route(record, sources):
+    reason = record.get('review_for')
+    if reason not in ('acceptance', 'implementation', 'changes'):
+        return reason
+    action = (record.get('decision') or {}).get('action')
+    if record['human_stop'] or DECISIONS['decided'](record, action, sources):
+        return reason
+    # 交接列名不是用户决定。按真实门禁恢复原有验收路径，保留写前凭证检查。
+    if record.get('check_source'):
+        return 'checks'
+    return 'local' if record.get('independent') is False else 'independent'
+
+
 def review(record, now, sources):
     decision = record.get('decision') or {}
     reason = record.get('review_for')
@@ -226,11 +239,14 @@ def evaluate(card, lead, runs, wakes, record, now, current_run=None, *, sources=
     if status == 'in_review':
         if not trusted or wait:
             return outcome('await_decision')
+        record['review_for'] = review_route(record, sources)
         if (registered_check(wakes, record)
                 and not (record.get('review_for') == 'checks' and record.get('check_source')
                          and record.get('event'))):
             return outcome('stale_check')
         result = review(record, now, sources)
+        if result.get('target'):
+            result['review_for'] = record['review_for']
     elif trusted and (status == 'blocked' or wait):
         if status != 'blocked' and (wait.get('stage') != status or wait.get('kind') != 'dependency'):
             return outcome('invalid_wait')

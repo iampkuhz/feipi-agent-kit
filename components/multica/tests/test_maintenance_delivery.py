@@ -208,7 +208,7 @@ class CheckEvent(unittest.TestCase):
         self.record.update(gates_passed=True)
         first = self.invoke()
         self.assertEqual((first['target'], first['review_for']), ('in_review', 'local'))
-        self.record.update(binding=first['binding'], review_for='local')
+        self.record.update(binding=first['binding'], review_for='acceptance')
         with patch.dict(self.record, artifact='unreviewed'), self.assertRaises(CommandError):
             self.invoke()
         self.assertEqual(self.invoke()['target'], 'done')
