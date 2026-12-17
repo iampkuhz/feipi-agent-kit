@@ -113,6 +113,11 @@ def record(uid, *, previous=False):
     return dict(wait, **{k: intent[k] for k in ('ticket', 'consumed', 'consumed_revision', 'proof')})
 
 
+def general(flow):
+    return any(step.get('status_key') == 'todo' and (step.get('handler') or {}).get('type') == 'project_lead'
+               for step in flow['steps'])
+
+
 def transferred(snapshot, wait):
     card, flow = snapshot[0], snapshot[5]
     lines = (flow.get('description') or '').splitlines()
@@ -122,6 +127,8 @@ def transferred(snapshot, wait):
         keys = [k for k, r, _ in wait_history.registrations(card['metadata'])
                 if r['run'] == wait['run'] and r['digest'] == wait['digest']]
         require(len(keys) == 1, '无法确认接管登记')
+        if general(flow):
+            wait_history.general_owner(client, card, flow, wait)
         return wait_history.transfer_origin(card, flow, keys[0], wait['anchor'], wait['thread'])
     except (ValueError, KeyError, TypeError) as exc:
         raise CommandError('无法核实本卡对应的接管凭证') from exc
@@ -232,7 +239,7 @@ def timer_owner(rule, uid, wait, run):
             and not any(rule.get(k) for k in ('disabled_at', 'last_error', 'paused_reason', 'parent_comment_id')))
 
 
-def evidence(uid, wait, run, args, transition=None, *, refresh=False):
+def evidence(uid, wait, run, args, transition=None, *, refresh=False, direct=False):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
     comment = run.get('trigger_comment_id')
@@ -288,6 +295,9 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False):
         return proof(rule, facts), expires
 
     row, facts = reply_evidence(uid, wait, run, args.reply)
+    if direct:
+        require(run.get('trigger_comment_revision', 1) == row['revision'],
+                'General 接管答复版本与触发不符')
     return proof(row, facts), None
 
 
@@ -341,7 +351,9 @@ def confirm_card(snapshot, expires=None):
     # 时间线、凭证和运行查询结束后再读原卡，使决定使用最后观察到的修订。
     original = snapshot[0]
     run = active_run(original['id'], *identity())
-    require(trigger(run) == trigger(snapshot[3]) and run['agent_id'] == original['assignee_id']
+    # 投递可在核实期间追加。单独比较，保持历史发送者的 trigger 凭证格式不变。
+    require(all(run.get(k) == snapshot[3].get(k) for k in ('delivered_comment_ids', 'supplement_comment_ids'))
+            and trigger(run) == trigger(snapshot[3]) and run['agent_id'] == original['assignee_id']
             and run['workspace_id'] == original['workspace_id'], '核实期间运行或触发来源已变化')
     card = client('issue', 'get', original['id'])
     fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
@@ -417,8 +429,16 @@ def resume(args, before, wait):
         require(wait.get('consumed'), '缺少消费记录，禁止重发')
         return confirmed_result(args, before, wait, True)
     require(stage == 'blocked', '原阶段已变化')
+    direct = (not wait.get('consumed') and general(before[5])
+              and (wait.get('original_proof') or wait['digest'] != wait_digest(digest, wait)))
+    if direct:
+        require(args.reply and run.get('kind') == 'comment' and run.get('trigger_comment_id') == args.reply
+                and run.get('attempt') == 1 and not any(row.get(k) for row in (run, run.get('attribution') or {})
+                                                         for k in ('retry_of_task_id', 'rerun_of_task_id'))
+                and run.get('delivered_comment_ids') == [args.reply] and not run.get('coalesced_comment_ids')
+                and not run.get('supplement_comment_ids'), 'General 接管只接受原帖唯一直接答复')
     check_path(uid, wait, False)
-    proof, _ = evidence(uid, wait, run, args, refresh=True)
+    proof, _ = evidence(uid, wait, run, args, refresh=True, direct=direct)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')

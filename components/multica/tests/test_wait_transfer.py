@@ -306,6 +306,144 @@ class Transfer(unittest.TestCase):
             self.assertEqual(w.writes.count('in_review'), 1)
             self.assertTrue(original.items() <= w.value.items())
 
+    def test_general_project_lead_transfer_preserves_original_wait(self):
+        w = split.Wait()
+        self.addCleanup(w.doCleanups)
+        w.setUp()
+        w.stage = 'in_progress'
+        project = dict(id='project', workspace_id='ws', workflow_id=old.FLOW, lead_type='agent',
+                       lead_id='owner', archived_at=None)
+        source = load_json(CONFIG / 'workflows/general.json')['steps']
+        for row in source:
+            row.setdefault('handler', {'type': 'none'})
+        target = deepcopy(source)
+        source[1]['instructions'] = '旧版原帖等待'
+        marker = '[workbench workflow key: kit-general]'
+        flow = dict(name='General', id=old.FLOW, workspace_id='ws', is_default=False, description=marker,
+                    project_ids=['project'], steps=source)
+        native = w.call
+        def call(*args, **kw):
+            if args[:2] == ('project', 'workflow'):
+                return dict(workflow=deepcopy(flow))
+            if args[:2] == ('project', 'get'):
+                return deepcopy(project)
+            result = native(*args, **kw)
+            if args[:2] == ('issue', 'get'):
+                result.update(metadata=w.value.copy(), description_revision=0, status_category='blocked')
+            return result
+
+        with patch.object(wait, 'client', side_effect=call):
+            self.assertEqual(wait.handle(w.args)['resume'], 'in_progress')
+            w.writes.clear()
+            original = deepcopy(w.value)
+            reg = json.loads(next(iter(original.values())))
+            at = datetime.fromisoformat(reg['registered'])
+            def stamp(n):
+                return (at + timedelta(seconds=n)).isoformat()
+            for event, n in zip(w.events, (-3, 1)):
+                event['created_at'] = stamp(n)
+            w.root.update(source_task_id='first', created_at=stamp(-1))
+            run = dict(id='first', status='completed', issue_id='issue', workspace_id='ws',
+                       agent_id='owner', created_at=stamp(-2), completed_at=stamp(2))
+
+            updates = []
+
+            def read(*args, **kwargs):
+                if args[:2] == ('workflow', 'list'):
+                    return [deepcopy(flow)]
+                if args[:2] == ('workflow', 'get'):
+                    return deepcopy(flow)
+                if args[:2] == ('workflow', 'update'):
+                    updates.append(args[2])
+                    flow['description'] = args[args.index('--description') + 1]
+                    flow['steps'] = json.loads(Path(args[args.index('--steps-file') + 1]).read_text())
+                    for step in flow['steps']:
+                        step.setdefault('handler', {'type': 'none'})
+                    return
+                if args[:2] == ('issue', 'list'):
+                    card = call('issue', 'get', 'issue')
+                    fields = args[-1].split(',')
+                    return dict(offset=0, total=1, has_more=False, issues=[{k: card[k] for k in fields}])
+                if args[:2] == ('issue', 'runs'):
+                    return [] if '--active' in args else [run]
+                if args[:2] == ('issue', 'timeline'):
+                    return deepcopy(w.events)
+                if args[:2] == ('issue', 'comment'):
+                    return [w.root]
+                return call(*args)
+            read.workspace = 'ws'
+            def plan(steps):
+                return wait_transfer.preview(read, 'ws', 'issue', steps, at + timedelta(seconds=4))
+            before = plan(source)
+            preview = plan(target)
+            self.assertFalse(preview['dispatch'])
+            self.assertEqual(before['marker'], preview['before'])
+            self.assertNotEqual(before['marker'], preview['marker'])
+            with self.assertRaises(CommandError):
+                check_release_window(read, [flow], {old.FLOW: target})
+            flow['description'] = preview['marker'] + '\n' + marker
+            self.assertEqual(check_release_window(read, [flow], {old.FLOW: target}), {old.FLOW: [preview['marker']]})
+            for obj, fields in ((project, dict(lead_id='other')), (project, dict(archived_at=stamp(3))),
+                                (project, dict(workflow_id='other')), (project, dict(lead_type='member')),
+                                (target[2], dict(handler={'type': 'agent', 'id': 'owner'}))):
+                with self.subTest(fields=fields), patch.dict(obj, fields):
+                    with self.assertRaises(ValueError):
+                        plan(target)
+                    with self.assertRaises(CommandError):
+                        check_release_window(read, [flow], {old.FLOW: target})
+            current = deepcopy(flow)
+            definition = load_json(CONFIG / 'workflows/general.json')
+
+            def publish():
+                apply_workflow(read, {}, definition, current, transfers=[preview['marker']])
+
+            with patch.object(w, 'owner', 'other'), self.assertRaises(CommandError):
+                publish()
+            with patch.dict(project, lead_id='other'), self.assertRaises(CommandError):
+                publish()
+            w.rules.append(dict(kind='event', mode='once', enabled=True))
+            with self.assertRaises(CommandError):
+                check_release_window(read, [flow], {old.FLOW: target})
+            with self.assertRaises(CommandError):
+                publish()
+            self.assertEqual(updates, [])
+            self.assertTrue(w.rules.pop()['enabled'])
+            publish()
+            self.assertEqual(updates, [old.FLOW])
+            self.assertEqual(flow['steps'], target)
+            self.assertTrue(plan(target)['installed'])
+            self.assertEqual(w.value, original)
+            self.assertFalse(w.writes)
+            w.run, w.args.action = 'second', 'resume'
+            w.reply['created_at'] = stamp(5)
+            w.revision += 1
+            w.reject()
+            w.trigger.update(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
+            for drift in (dict(coalesced_comment_ids=['other']), dict(supplement_comment_ids=['other']),
+                          dict(attempt=2), dict(attribution=dict(rerun_of_task_id='first'))):
+                with self.subTest(drift=drift), patch.dict(w.trigger, drift):
+                    w.reject()
+            with patch.dict(w.reply, revision=2):
+                w.reject()
+            confirm = wait.confirm_card
+
+            def extra_delivery(*args):
+                with patch.dict(w.trigger, delivered_comment_ids=['reply', 'other']):
+                    return confirm(*args)
+
+            with patch.object(wait, 'confirm_card', side_effect=extra_delivery):
+                w.reject()
+            self.assertFalse(w.writes)
+            with patch.dict(project, lead_id='other'):
+                w.reject()
+            self.assertEqual(wait.handle(w.args)['status'], 'in_progress')
+            w.run = 'third'
+            self.assertTrue(wait.handle(w.args)['read_only'])
+            flow.update(current)
+            self.assertTrue(wait.handle(w.args)['read_only'])
+            self.assertEqual(w.writes, ['consume', 'dispatch', 'seal', 'in_progress'])
+            self.assertTrue(original.items() <= w.value.items())
+
     def test_completed_single_key_with_sender_and_history(self):
         self.enable_reply()
         w = self.w

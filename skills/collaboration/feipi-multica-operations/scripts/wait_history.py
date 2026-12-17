@@ -196,9 +196,29 @@ def same_route(before, after, row):
             and target['delivery'][3:5] == ('done', 'in_review')
             and target['in_review'][3] == 'delivery'), '仅允许交付列的受管改键')
     stage = row['stage']
+    if current['todo'][1] == 'project_lead':
+        # General 只在 Todo 绑定项目负责人，进行中及验收保留同一原席。
+        keys = ('backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled')
+        require(not changes and tuple(current) == keys and stage in ('todo', 'in_progress', 'in_review')
+                and all(s[1:5] == ('project_lead' if k == 'todo' else 'none', '', '', '')
+                        for k, s in current.items()), 'General 的原阶段、接手方式或前后边发生变化')
+        return 'general'
     require(stage in ('todo', 'in_progress', 'in_review', 'delivery') and stage in current and stage in target
             and current[stage][1:3] == ('agent', row['owner']) and current['blocked'][1] == 'none',
             '原阶段或固定接手人变化')
+    return 'engineering'
+
+
+def general_owner(read, card, flow, row):
+    project = read('project', 'get', card['project_id'])
+    lines = (flow.get('description') or '').rstrip().splitlines()
+    require(lines and lines[-1] == '[workbench workflow key: kit-general]'
+            and not flow['is_default'] and project['id'] == card['project_id']
+            and project['workspace_id'] == card['workspace_id'] == flow['workspace_id']
+            and project['workflow_id'] == flow['id'] and not project['archived_at']
+            and project['lead_type'] == card['assignee_type'] == 'agent'
+            and project['lead_id'] == row['owner'] == card['assignee_id'],
+            'General 项目、流程、原负责人或原卡归属不符')
 
 
 def transfer_marker(card, flow, key, anchor, thread, origin):
@@ -255,7 +275,9 @@ def transfer_plan(read, card, flow, target, waiting, runs, now, legacy_registrat
             '等待归属、依赖或运行状态有变化')
     run = original_run(card, runs, row['owner'], row['run'])
     require(run['status'] == 'completed', '登记未正常结束')
-    same_route(flow['steps'], target, row)
+    general = same_route(flow['steps'], target, row) == 'general'
+    if general:
+        general_owner(read, card, flow, row)
     path = read('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed', '--tail', '3')
     require(len(path) >= 2 and path[-1]['details']['to'] == 'blocked', '原阶段不符')
     thread = original_thread(read, card, row)
@@ -272,6 +294,8 @@ def transfer_plan(read, card, flow, target, waiting, runs, now, legacy_registrat
     require(not installed or installed == origin, '目标接管来源有冲突')
     require(read('issue', 'runs', uid) == runs and original_thread(read, card, row) == thread
             and read('issue', 'get', uid) == card, '原卡、运行或原帖在核对中变化')
+    if general:
+        general_owner(read, card, flow, row)
     return dict(marker=after, before=before, installed=before == after and installed == origin,
                 original=fingerprint([card['metadata'], path, row['run'], row['source'], thread]),
                 revision=card['revision'], dispatch=False)

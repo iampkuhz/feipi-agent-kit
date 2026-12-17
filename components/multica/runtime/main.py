@@ -12,8 +12,8 @@ from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_
 from lib.maintenance import add_commands, maintenance
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (apply_skills, check_wait_package, resolve_skill, skill_receipts, skill_versions,
-                        workspace_skill_sources)
+from lib.skills import (PLATFORM, apply_skills, check_wait_package, refresh_platform_skill, resolve_skill,
+                        skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
@@ -50,9 +50,11 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     workflow_rows = client('workflow', 'list')
     skills, agents, squads, workflows, receipts = inspect_workspace(
         client, roles, versions, previous, squad, workflow, workflow_rows)
-    if refresh:
-        from lib.skills import refresh_platform_skill
-        refresh_platform_skill(client, skills, sources)
+    if not sync:
+        try:
+            refresh_platform_skill(client, skills, sources, explicit=refresh, receipt=receipts.get(PLATFORM))
+        except CommandError as exc:
+            skills[PLATFORM].block(str(exc))
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     skipped = []
     if not sync:
@@ -80,6 +82,9 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
     chosen_flows = [(item, workflows[item['key']]) for item in workflow if workflows[item['key']].selected]
+    if skills[PLATFORM].action == '受阻' and (chosen_flows or any(
+            PLATFORM in roles[key]['workspace_skills'] and change.selected for key, change in agent_changes.items())):
+        raise CommandError(f'所选角色或流程依赖未核实的操作包。{skills[PLATFORM].reason}')
     if skipped:
         print(f'\n本次已跳过：{"、".join(skipped)}')
     if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
@@ -136,7 +141,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             if current != skills[key].current:
                 raise CommandError(f'工作区 Skill 在确认后发生变化，请重新运行 apply：{key}')
 
-    shared = any(c.key == 'feipi-multica-operations' and c.current for c in skill_changes)
+    shared = any(c.key == PLATFORM and c.current for c in skill_changes)
     seats = any(key.startswith('feitato-') and change.current and change.selected
                 for key, change in agent_changes.items())
     if (shared or seats) and engineering.current and not engineering.selected:
@@ -162,7 +167,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
                 workflow_targets[change.current['id']] = target
         transfers = check_release_window(client, protected, workflow_targets)
         if transfers:
-            name = 'feipi-multica-operations'
+            name = PLATFORM
             if not skills[name].current or (shared and (agent_changes or squad_change.selected
                     or chosen_flows or len(skill_changes) != 1)):
                 raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
