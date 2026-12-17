@@ -30,6 +30,7 @@ class LocalDelivery(unittest.TestCase):
         git(repo, 'config', 'user.name', 'Test')
         git(repo, 'config', 'user.email', 'test@example.invalid')
         origin = str(self.root / 'source.git')
+        git(self.root, 'init', '-q', '--bare', origin)
         git(repo, 'remote', 'add', 'origin', origin)
         (repo / 'src').mkdir()
         (repo / 'src/old').write_text('old')
@@ -70,8 +71,9 @@ class LocalDelivery(unittest.TestCase):
         owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
         policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
         info = (self.target / '.git').stat()
+        url, endpoint = local.push_destination(self.repo)
         targets = dict(local=policy, target=local.sha(json.dumps([info.st_dev, info.st_ino]).encode()),
-                       push=local.sha(git(self.repo, 'remote', 'get-url', '--push', 'origin').encode()), endpoint='network')
+                       push=url, endpoint=endpoint)
         history = dict(owner=owner, base=self.base, head=self.head, local_floor=self.base, targets=targets)
         record = dict(version=2, pending=True, sending=False, history=history, owner=owner, destinations=targets,
                       state=dict(head=self.head))

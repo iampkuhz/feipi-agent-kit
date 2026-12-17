@@ -361,23 +361,27 @@ def directory_id(folder):
 
 
 def push_identity(url):
-    # 本机路径、file URI、.git 及工作树别名均按实际共享 Git 目录核对。
+    """只接受本机明确仓根或网络地址，不用父仓、补后缀或远端别名猜测对象。"""
     address = os.fsdecode(url)
     if address.startswith('file://'):
-        address = unquote(urlsplit(address).path)
-    elif '://' in address or re.match(r'^[^/]+:', address):
-        # 网络端的磁盘身份不在客户端可见范围，绑定时须另核两端独立。
+        parts = urlsplit(address)
+        if parts.query or parts.fragment or parts.netloc not in ('', 'localhost'):
+            return None
+        address = unquote(parts.path, errors='strict')
+    elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
         return 'network'
-    folder = Path(address).expanduser()
-    if not folder.is_dir():
+    folder = Path(address)
+    if not folder.is_absolute() or not folder.is_dir() or os.path.lexists(str(folder) + '.git'):
         return None
-    # pre-push 继承的是源仓库的 GIT_DIR，不能用它解析另一个仓库。
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
-    result = subprocess.run([*GIT, '-C', str(folder), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
-                            capture_output=True, timeout=30, env=env)
-    if result.returncode or result.stderr:
+    # 只支持普通独立仓和裸仓。拒绝 gitfile、非标准共享目录及歧义缩写。
+    meta = folder / '.git'
+    if not os.path.lexists(meta):
+        meta = folder
+    if (not (meta / 'HEAD').is_file() or not (meta / 'objects').is_dir()
+            or not (meta / 'refs').is_dir() or os.path.lexists(meta / 'commondir')):
         return None
-    return directory_id(Path(os.fsdecode(result.stdout.rstrip(b'\n'))))
+    info = meta.stat()
+    return hashlib.sha256(json.dumps([info.st_dev, info.st_ino]).encode()).hexdigest()
 
 
 def targets(repo):
@@ -434,6 +438,8 @@ def remote_head(repo, history, verify):
         require(live['endpoint'] not in (expected['target'], live['target']),
                 '推送与本地交付指向同一仓库，暂停推送，请核实绑定。')
     url = inspect_git('remote', 'get-url', '--push', 'origin').rstrip(b'\n')
+    require(inspect_git('ls-remote', '--get-url', '--', os.fsdecode(url)) == url + b'\n',
+            '推送地址存在别名或二次改写，不能核实同一目标')
     try:
         line = output('git', 'ls-remote', '--refs', '--exit-code', '--', os.fsdecode(url), MAIN,
                       watch=verify)

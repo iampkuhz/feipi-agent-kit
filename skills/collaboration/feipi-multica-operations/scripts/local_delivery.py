@@ -12,6 +12,7 @@ import secrets
 import subprocess
 import tempfile
 import unicodedata
+from urllib.parse import unquote, urlsplit
 
 
 def require(ok, reason):
@@ -234,6 +235,40 @@ def test_commit(repo, config, head, files):
         return sha(result.stdout)
 
 
+# 操作包和独立安装的 project-run 分开发布。地址判定须按相同格式计算。
+def push_identity(url):
+    """只接受本机明确仓根或网络地址，不用父仓、补后缀或远端别名猜测对象。"""
+    address = os.fsdecode(url)
+    if address.startswith('file://'):
+        parts = urlsplit(address)
+        if parts.query or parts.fragment or parts.netloc not in ('', 'localhost'):
+            return None
+        address = unquote(parts.path, errors='strict')
+    elif re.match(r'^(?:https?|ssh|git)://|^[^/:]+:(?!:)', address):
+        return 'network'
+    folder = Path(address)
+    if not folder.is_absolute() or not folder.is_dir() or os.path.lexists(str(folder) + '.git'):
+        return None
+    # 只支持普通独立仓和裸仓。拒绝 gitfile、非标准共享目录及歧义缩写。
+    meta = folder / '.git'
+    if not os.path.lexists(meta):
+        meta = folder
+    if (not (meta / 'HEAD').is_file() or not (meta / 'objects').is_dir()
+            or not (meta / 'refs').is_dir() or os.path.lexists(meta / 'commondir')):
+        return None
+    info = meta.stat()
+    return hashlib.sha256(json.dumps([info.st_dev, info.st_ino]).encode()).hexdigest()
+
+
+def push_destination(repo):
+    urls = git(repo, 'remote', 'get-url', '--all', '--push', 'origin').splitlines()
+    require(len(urls) == 1 and git(repo, 'ls-remote', '--get-url', '--', os.fsdecode(urls[0])) == urls[0] + b'\n',
+            '须核对唯一、无歧义的推送地址')
+    endpoint = push_identity(urls[0])
+    require(endpoint, '无法核实推送端的实际仓库')
+    return sha(urls[0]), endpoint
+
+
 def check_history(repo, card, base, head, current, *, reserve=False, reserved=None):
     """校验 project-run v2 交接记录。任务外授权的历史补交沿用各自的终端入口。"""
     if card['status'] in ('sync', 'done'):
@@ -259,7 +294,7 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
             and record['owner'] == owner and history and history['owner'] == owner
             and record['state']['head'] == history['head'] == head
             and history['targets'] == record['destinations']
-            and history['targets']['push'] and history['targets']['endpoint']
+            and (history['targets']['push'], history['targets']['endpoint']) == push_destination(repo)
             and history['targets']['local'] == sha(policy.read_bytes())
             and history['targets']['target'] == target_id != history['targets']['endpoint']
             and not os.path.lexists(repo / '.git/info/grafts')
@@ -294,12 +329,11 @@ def evidence(config, card, base, head, files):
         # 回执、核验和两条结卡路径都必须指向交付时的仓库，不能沿用同路径的副本。
         repo = Path(config['source'])
         target = Path(config['target'])
-        urls = git(repo, 'remote', 'get-url', '--all', '--push', 'origin').splitlines()
-        require(len(urls) == 1, '须核对唯一的推送目标和独立的本地交付仓')
+        destination = push_destination(repo)
         ids = [(info.st_dev, info.st_ino) for folder in (repo, target)
                for info in (folder.stat(), (folder / '.git').lstat())]
         version = dict(history_version=2, checkout=sha(json.dumps(
-            [project_identity(repo), ids, sha(urls[0])], sort_keys=True).encode()))
+            [project_identity(repo), ids, destination], sort_keys=True).encode()))
     return dict(**version, project=config['project'], issue=card['id'],
                 revision=card['revision'], stage=card.get('status'),
                 scope=sha(json.dumps({k: v for k, v in card.items() if k not in (
