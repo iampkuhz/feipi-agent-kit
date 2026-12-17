@@ -34,9 +34,30 @@ def engineering_tag(flow, spec):
     return None
 
 
+def nonempty(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def project_devices(client, project):
+    rows = client('project', 'resource', 'list', project['id'])
+    require(isinstance(rows, list), '项目资源应为列表')
+    count = project.get('resource_count', len(rows))
+    require(type(count) is int and count == len(rows), '项目资源数量不符')
+    devices = set()
+    for key, row in index(client, rows).items():
+        require(nonempty(key) and row['project_id'] == project['id'], '项目资源归属不符')
+        ref = row['resource_ref']
+        if row['resource_type'] == 'local_directory':
+            require(nonempty(ref['daemon_id']) and nonempty(ref['local_path']), '目录资源不完整')
+            devices.add(ref['daemon_id'])
+        else:
+            require(row['resource_type'] == 'github_repo' and nonempty(ref['url']), '无法识别的项目资源')
+    return devices
+
+
 def runtime_problem(agent, runtimes, devices, tag, required_devices):
     rid = agent.get('runtime_id')
-    if agent.get('runtime_bound') is not True or not rid:
+    if agent.get('runtime_bound') is not True or not nonempty(rid):
         return '执行机未绑定'
     runtime = runtimes.get(rid)
     if not runtime:
@@ -47,19 +68,17 @@ def runtime_problem(agent, runtimes, devices, tag, required_devices):
             or runtime.get('provider') != 'codex'):
         return '执行机类型不符'
     device = runtime.get('daemon_id')
-    if not device or required_devices - {device}:
+    if not nonempty(device) or required_devices - {device}:
         return '设备与项目资源不符'
     if tag and device_tag(rid) != tag:
         return '独立设备标记不符'
     # 标准角色可分别绑定不同的本机连接。独立流程还允许另一台设备。
-    local = devices.get(device)
-    if not local:
-        if not tag or any(rid in ids for ids, _ in devices.values()):
+    owners = {key for key, (ids, _) in devices.items() if rid in ids}
+    if owners != {device}:
+        if not tag or owners or device in devices:
             return '设备与本机 daemon 回执不符'
     else:
-        ids, version = local
-        if rid not in ids:
-            return '设备与本机 daemon 回执不符'
+        _, version = devices[device]
         reported = (runtime.get('metadata') or {}).get('cli_version')
         if reported and version and reported != version:
             return 'Cloud 与 daemon 的执行机版本不符'
@@ -77,8 +96,10 @@ class EngineeringCheck:
     @cached_property
     def inventory(self):
         daemon = self.client('daemon', 'status')
-        require(daemon.get('status') == 'running' and daemon.get('daemon_id'), '无法核实本机 daemon')
+        require(daemon.get('status') == 'running' and nonempty(daemon.get('daemon_id')), '无法核实本机 daemon')
         ws = select(daemon['workspaces'], self.client.workspace, ('id',), '本机工作区')
+        require(isinstance(ws['runtimes'], list) and all(map(nonempty, ws['runtimes']))
+                and len(set(ws['runtimes'])) == len(ws['runtimes']), '执行机清单无效')
         devices = {c.daemon_id: (c.runtime_ids, c.cli_version) for c in self.client.connections if c.daemon_id}
         devices[daemon['daemon_id']] = set(ws['runtimes']), daemon.get('cli_version')
         runtimes = index(self.client, self.client('runtime', 'list'))
@@ -113,14 +134,14 @@ class EngineeringCheck:
 
     def skill_problems(self, agent, names, catalog):
         attached = agent['skills']
-        if (len(attached) != len(names) or {s['name'] for s in attached} != set(names)
+        if (not isinstance(attached, list) or len(attached) != len(names) or {s['name'] for s in attached} != set(names)
                 or any(s.get('enabled') is not True for s in attached)):
             return ['技能缺失、重复或未启用']
         problems = []
         for binding in attached:
             name = binding['name']
             row = catalog.get(binding['id'])
-            if not row or row['name'] != name:
+            if not nonempty(binding['id']) or not row or row['name'] != name:
                 problems.append(f'技能 {name} 身份不符')
                 continue
             sid = row['id']
@@ -155,13 +176,7 @@ class EngineeringCheck:
 
     def row(self, project, flow, agents, tag):
         try:
-            resources = self.client('project', 'resource', 'list', project['id'])
-            require(isinstance(resources, list), '项目资源应为列表')
-            count = project.get('resource_count', len(resources))
-            require(type(count) is int and count == len(resources), '项目资源数量不符')
-            require(all(r['workspace_id'] == self.client.workspace and r['project_id'] == project['id']
-                        for r in resources), '项目资源归属不符')
-            devices = {r['resource_ref']['daemon_id'] for r in resources if r['resource_type'] == 'local_directory'}
+            devices = project_devices(self.client, project)
         except READ_ERRORS:
             raise CommandError('无法核实项目资源') from None
         try:

@@ -124,8 +124,8 @@ class EngineeringProjects(unittest.TestCase):
             with self.subTest(reason=reason), patch.dict(row, updates):
                 self.check(1, reason)
         self.commands['project', 'resource', 'list', 'p'] = [
-            dict(workspace_id='ws', project_id='p', resource_type='local_directory',
-                 resource_ref=dict(daemon_id='second'))]
+            dict(id='dir', workspace_id='ws', project_id='p', resource_type='local_directory',
+                 resource_ref=dict(daemon_id='second', local_path='/sample'))]
         self.check(1, '设备')
         self.route('other')
         self.check(0, '一致')
@@ -139,7 +139,18 @@ class EngineeringProjects(unittest.TestCase):
                 self.check(1, '无法核实项目资源')
         self.project['resource_count'] = 1
         self.check(1, '无法核实项目资源')
-        self.commands[cmd] = [dict(workspace_id='ws', project_id='p', resource_type='github_repo')]
+        repo = dict(id='repo', workspace_id='ws', project_id='p', resource_type='github_repo',
+                    resource_ref=dict(url='https://example.test/example'))
+        for invalid in (dict(repo, resource_type=None), dict(repo, resource_type='unknown'),
+                        dict(repo, id=''), dict(repo, resource_ref={}), dict(repo, project_id='other')):
+            with self.subTest(reply=invalid), patch.dict(self.commands, {cmd: [invalid]}):
+                self.check(1, '无法核实项目资源')
+        self.commands[cmd] = [repo]
+        self.check(0, '一致')
+        self.project['resource_count'] = 2
+        self.commands[cmd] = [repo, repo]
+        self.check(1, '无法核实项目资源')
+        self.commands[cmd] = [repo, dict(repo, id='other')]
         self.check(0, '一致')
 
     def test_second_local_connection(self):
@@ -147,6 +158,9 @@ class EngineeringProjects(unittest.TestCase):
         self.seats['feitato-analyst']['runtime_id'] = 'other'
         self.check(0, '一致')
         self.other['daemon_id'] = 'wrong'
+        self.check(1, '设备')
+        self.other['daemon_id'] = 'second'
+        self.commands['daemon', 'status']['workspaces'][0]['runtimes'].append('other')
         self.check(1, '设备')
 
     def test_denied_and_independent_routes(self):
