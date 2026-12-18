@@ -842,6 +842,41 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply', stdin='none\nnone\nnone\nnone\n')
         self.assertEqual(saved, self.state())
 
+    def test_bound_workflow_needs_operations_even_without_agent_changes(self):
+        platform = 'feipi-multica-operations'
+        self.apply('apply', stdin='none\nnone\nall\nnone\ny\n')
+        initial = self.state()
+        initial['writes'] = []
+        for flow in initial['workflows'].values():
+            flow['project_ids'] = []
+        for name in ('General', '工程审查与交付'):
+            with self.subTest(name=name):
+                state = deepcopy(initial)
+                flow, = [w for w in state['workflows'].values() if w['name'] == name]
+                flow['project_ids'] = [PROJECT]
+                flow['description'] = re.sub(r'workflow version: \d+', 'workflow version: 1', flow['description'])
+                original = deepcopy(state)
+                package = state['skills'][platform]
+                package.update(updated_at='old')
+                version, = [f for f in package['files'] if f['path'] == 'agents/openai.yaml']
+                version['content'] = 'version: 1\n'
+                self.save(state)
+                # 同一工作区仍有未选的新包和角色，已登记的工程四席均复用。
+                select = 'none\nnone\nall\nnone\n'
+                self.apply('apply', stdin=select + 'n\n')
+                self.assertEqual(self.state(), state)
+                result = self.apply('apply', stdin=select + 'y\n', status=1)
+                self.assertIn(platform, result.stderr)
+                self.assertEqual(self.state(), state)
+                self.save(original)
+                self.apply('apply', stdin=select + 'y\n')
+                saved = self.state()
+                self.assertEqual(saved['writes'], [['update-workflow', flow['id']]])
+                self.assertEqual(saved['workflows'][flow['id']]['project_ids'], [PROJECT])
+                self.assertEqual(saved['agents'], initial['agents'])
+                self.apply('apply', stdin='none\nnone\nnone\nnone\n')
+                self.assertEqual(self.state(), saved)
+
     def test_apply_workflow_includes_only_its_missing_agents_and_skills(self):
         output = self.apply('apply', stdin='none\nnone\nall\nnone\ny\n').stdout
         self.assertIn('Kit Feitato Analyst\n      新建  v8 · 依赖', output)

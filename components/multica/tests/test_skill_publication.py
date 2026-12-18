@@ -132,7 +132,8 @@ class Publication(unittest.TestCase):
         roles = {'role': dict(name='合成角色', version=1, workspace_skills=list(self.sources),
                               inherit_runtime_skills=False, forbidden=[])}
         squad = dict(key='squad', name='小队', version=1, id=None, members=[])
-        flows = [dict(key=key, name=key, version=1, steps=[]) for key in ('kit-engineering', 'kit-general')]
+        flows = [dict(key=key, name=key, version=1, description='合成发布', steps=[])
+                 for key in ('kit-engineering', 'kit-general')]
         with patch('main.choose_group', side_effect=choose), patch('main.read_selection', side_effect=(
                 answer if callable(answer) else lambda prompt: answer)):
             main.publish(self.cloud, roles, self.sources, {k: 2 for k in self.sources}, squad, flows, refresh=refresh)
@@ -417,6 +418,73 @@ class Publication(unittest.TestCase):
         self.counts(1, 0)
         self.assertFalse(self.state['skills'])
         self.assertIn(PLATFORM, self.state['pending'])
+
+    def test_bound_flow_checks_unselected_package_and_drift_after_confirmation(self):
+        self.waiting_workspace(version=2)
+        current = deepcopy(self.cloud.packages)
+        for fault in ('missing', 'create', 'newer', 'different', 'after'):
+            with self.subTest(fault=fault):
+                self.cloud.packages = deepcopy(current)
+                if fault in ('missing', 'create'):
+                    self.cloud.packages.clear()
+                elif fault == 'newer':
+                    self.existing(PLATFORM, 3)
+                elif fault == 'different':
+                    self.cloud.packages[PLATFORM]['files'].pop()
+
+                def confirm(prompt):
+                    if fault == 'after':
+                        self.cloud.packages[PLATFORM]['content'] += ' 同修订被编辑'
+                    return 'y'
+
+                with patch('main.check_release_window', return_value={}), patch('main.apply_workflow') as publish:
+                    with self.assertRaisesRegex(CommandError, '操作包|重新预览'):
+                        self.run_apply(bind=False, select=fault == 'create', flow=True, answer=confirm)
+                    publish.assert_not_called()
+                self.counts(0, 0)
+
+    def test_bound_flow_rechecks_cached_package_without_transfers(self):
+        self.waiting_workspace()
+        with patch('main.check_release_window', return_value={}):
+            self.run_apply(bind=False)
+            self.cloud.packages[PLATFORM]['files'].pop()
+            with self.assertRaisesRegex(CommandError, '重新预览'):
+                self.run_apply(select=False, bind=False, flow=True)
+        self.assertNotIn(PLATFORM, self.state['skills'])
+        self.assertEqual(self.cloud.calls['workflow', 'update'], 0)
+        self.counts(1, 0)
+
+    def test_empty_general_cannot_gain_projects_during_wait_check(self):
+        self.waiting_workspace()
+        flow, = self.cloud.workflows
+        flow['project_ids'] = []
+
+        def bind(*args):
+            flow['project_ids'] = ['new']
+            return {}
+
+        with patch('lib.workflow.check_release_window', side_effect=bind) as window:
+            with self.assertRaisesRegex(CommandError, '项目关联'):
+                self.run_apply(select=False, bind=False, flow=True)
+        window.assert_called_once()
+        self.counts(0, 0)
+        self.assertEqual(self.cloud.calls['workflow', 'update'], 0)
+
+    def test_workflow_rereads_package_after_final_wait_check(self):
+        self.waiting_workspace()
+
+        def drift(*args):
+            self.cloud.packages[PLATFORM]['content'] += ' 导入后同修订漂移'
+            return {}
+
+        with patch('main.check_release_window', return_value={}), patch(
+                'lib.workflow.check_release_window', side_effect=drift) as window:
+            with self.assertRaisesRegex(CommandError, '操作包'):
+                self.run_apply(bind=False, flow=True)
+        window.assert_called_once()
+        self.counts(1, 0)
+        self.assertEqual(self.cloud.calls['workflow', 'update'], 0)
+        self.assertNotIn(PLATFORM, self.state['skills'])
 
     def test_flow_only_transfer_rechecks_cached_package_before_workflow(self):
         waiting = self.waiting_workspace()

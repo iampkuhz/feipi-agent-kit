@@ -8,7 +8,7 @@ import sqlite3
 import sys
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
@@ -224,8 +224,9 @@ class Transfer(unittest.TestCase):
         markers = check_release_window(client, [current], {old.FLOW: self.target})[old.FLOW]
         self.assertEqual(markers, [marker])
 
-        def publish(transfers=markers):
-            apply_workflow(client, agents, definition, current, status_plan=plan, transfers=transfers)
+        def publish(transfers=markers, verify_package=None):
+            apply_workflow(client, agents, definition, current, status_plan=plan, transfers=transfers,
+                           verify_package=verify_package)
         return publish
 
     def test_property_changed_after_preview_never_updates_workflow(self):
@@ -253,8 +254,12 @@ class Transfer(unittest.TestCase):
                     publish()
         with self.assertRaisesRegex(CommandError, '接管清单变化'):
             publish(transfers=[])
+        with self.assertRaisesRegex(CommandError, '操作包复核'):
+            publish()
         self.assertEqual(self.updates, [])
-        publish()
+        verify = Mock()
+        publish(verify_package=verify)
+        verify.assert_called_once_with()
         self.assertEqual(self.updates, [old.FLOW])
         self.assertTrue(self.plan()['installed'])
         self.assertEqual(self.w.writes, [])
@@ -401,7 +406,9 @@ class Transfer(unittest.TestCase):
             definition = load_json(CONFIG / 'workflows/general.json')
 
             def publish():
-                apply_workflow(read, {}, definition, current, transfers=[preview['marker']])
+                verify = Mock()
+                apply_workflow(read, {}, definition, current, transfers=[preview['marker']], verify_package=verify)
+                verify.assert_called_once_with()
 
             with patch.object(w, 'owner', 'other'), self.assertRaises(CommandError):
                 publish()
