@@ -37,7 +37,7 @@ def visible_projects(flow):
     ids = flow.get('project_ids')
     if (not isinstance(ids, list) or not all(isinstance(key, str) and key.strip() for key in ids)
             or len(set(ids)) != len(ids)):
-        raise CommandError('工程 Workflow 项目关联回读不完整，请先核对可见项目，勿重绑')
+        raise CommandError('Workflow 项目关联回读不完整，请先核对可见项目，勿重绑')
     return sorted(ids)
 
 
@@ -46,12 +46,12 @@ def check_projects(current, flows, *details):
     listed = [flow for flow in flows if flow['id'] == current['id']]
     before = visible_projects(current)
     if len(listed) != 1:
-        raise CommandError('无法从列表核实工程 Workflow 项目关联，请先查回')
+        raise CommandError('无法从列表核实 Workflow 项目关联，请先查回')
     for item in (listed[0], *details):
         if (not isinstance(item, dict) or item.get('id') != current['id']
                 or item.get('workspace_id') != current.get('workspace_id')
                 or visible_projects(item) != before):
-            raise CommandError('无法确认工程 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
+            raise CommandError('无法确认 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
 
 
 def read_transfer_flows(client, protected):
@@ -273,12 +273,13 @@ def workflow_description(definition, transfers=()):
     return text
 
 
-def apply_workflow(client, agents, definition, current, *, status_plan=None, transfers=()):
+def apply_workflow(client, agents, definition, current, *, status_plan=None, transfers=(), verify_package=None):
     name = definition['name']
     description = workflow_description(definition, transfers)
     steps = workflow_steps(definition, agents)
-    if (status_plan or transfers) and resolve_workflow(client, definition, project_baseline=current) != current:
-        raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
+    if status_plan is not None or transfers:
+        if resolve_workflow(client, definition, project_baseline=current) != current:
+            raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
     resolve_statuses(client, steps, current, status_plan)
     if current:
         # 清单原为空时也要查新出现的等待，避免没有传入指纹就跳过写前检查。
@@ -292,6 +293,12 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
         path = Path(directory) / 'steps.json'
         path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
         if current:
+            # 等待检查可能耗时。可见项目未变或为空时，仍须复核操作包。
+            if resolve_workflow(client, definition, project_baseline=current) != current:
+                raise CommandError('写入前 Workflow 已变化，请重新预览')
+            if verify_package is None:
+                raise CommandError('已有 Workflow 缺少操作包复核，请通过 apply 重新预览')
+            verify_package()
             workflow_id = current['id']
             client('workflow', 'update', workflow_id, '--name', name, '--description', description,
                    '--steps-file', str(path), output=False)
@@ -300,7 +307,7 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
                              '--steps-file', str(path))
             workflow_id = str(UUID(created['id']))
     saved = client('workflow', 'get', workflow_id)
-    if current and definition['key'] == 'kit-engineering':
+    if current:
         check_projects(current, client('workflow', 'list'), saved)
     if (saved.get('id') != workflow_id or saved['workspace_id'] != client.workspace
             or saved.get('name') != name or saved.get('description') != description

@@ -293,13 +293,17 @@ class TransferCheck:
     verify: Callable[[dict], None]
 
 
-def check_wait_package(client, change, source, receipt):
-    """接管时在确认回执前按原 ID 再读实际内容，防止发布后或同版包漂移。"""
+def check_platform_package(client, change, source, receipt):
+    """在原帖接管和流程写入前复核同一对象和完整内容。"""
+    plan = change.package_plan
+    require((client.server, client.workspace) == (plan.server, plan.workspace)
+            and change.current and change.current['id'] == receipt['id']
+            and receipt['manifest'] == plan.target, '操作包来源或回执已变化，保留原流程')
     row = catalog_skill(client, client('skill', 'list'), PLATFORM)
-    require(row and row['id'] == change.current['id'], '原席操作包已变化，保留原流程')
+    require(row and row['id'] == receipt['id'], '操作包已变化，保留原流程')
     current, remote = read_package(client, row)
     require(current == receipt and remote == local_package(change, source),
-            '原席未安装同版接管入口，保留原流程')
+            '操作包与确认版本不符，保留原流程')
 
 
 def import_skill(client, change, contents, path, state, transfer):

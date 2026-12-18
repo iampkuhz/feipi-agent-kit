@@ -235,4 +235,10 @@ if command not in (('skill', 'get'), ('skill', 'list')):
 if (command == ('workflow', 'get') and 'projects_after_update' in state
         and ['update-workflow', args[2]] in state['writes']):
     response = dict(response, project_ids=state['projects_after_update'])
+if state.get('hide_workflow_projects'):
+    # 两个查询都按调用者可见性过滤，工作区内实际关联保持不变。
+    if command == ('workflow', 'list'):
+        response = [dict(flow, project_ids=[]) for flow in response]
+    elif command == ('workflow', 'get'):
+        response = dict(response, project_ids=[])
 print(json.dumps(response, ensure_ascii=False))

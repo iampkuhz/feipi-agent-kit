@@ -13,8 +13,8 @@ from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_
 from lib.maintenance import add_commands, maintenance, release_lock
 from lib.plan import (Change, choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (PLATFORM, REQUIREMENTS, TransferCheck, apply_skills, binding_ids, check_wait_package,
-                        plan_skill, skill_receipts, skill_versions, workspace_skill_sources)
+from lib.skills import (PLATFORM, REQUIREMENTS, TransferCheck, apply_skills, binding_ids, check_platform_package,
+                        plan_skill, save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
@@ -107,8 +107,10 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     chosen_flows = [(item, workflows[item['key']]) for item in workflow if workflows[item['key']].selected]
     dependencies = {name for key, change in agent_changes.items() if change.selected
                     for name in roles[key]['workspace_skills']}
-    if (chosen_flows or squad_change.selected) and skills[PLATFORM].action == '受阻':
-        raise CommandError(f'所选流程或 Squad 依赖未核实的操作包。{skills[PLATFORM].reason}')
+    platform = skills.get(PLATFORM)
+    if (chosen_flows or squad_change.selected) and (not platform or platform.action == '受阻'):
+        reason = platform.reason if platform else f'缺少 {PLATFORM} 声明，请核对 Kit 来源'
+        raise CommandError(f'所选流程或 Squad 依赖未核实的操作包。{reason}')
     skill_refs = {key: change for key, change in skills.items() if change.selected or key in dependencies}
     for key in sorted(dependencies):
         change = skills[key]
@@ -135,14 +137,32 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     if project_baseline:
         check_projects(project_baseline, workflow_rows)
     status_plans = {}
+    existing_flows = []
     for definition, change in chosen_flows:
+        if change.current:
+            check_projects(change.current, workflow_rows)
+            # 列表和详情都只返回可见项目，空集合不能证明没有接手人。
+            existing_flows.append(change.name)
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan = plan_statuses(client, steps, change.current)
         status_plans[change.key] = plan
+    if existing_flows:
+        # 负责人动态解析，固定席也可复用。流程依赖只参加取件，不补选角色或改变绑定。
+        print(f'升级已有流程 {"、".join(existing_flows)} 需要 {PLATFORM} v{platform.version}，写前复核完整包。')
+        skill_refs[PLATFORM] = platform
     prompt = '确认仅发布以上剩余变更？' if skipped else '确认发布以上变更？'
     if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
         return
+    if existing_flows:
+        # 新建会得到新 ID，不能凭一次成功导入推断已有接手人已挂载它。
+        if not platform.current:
+            raise CommandError(f'已有 Workflow 缺少操作包 {PLATFORM}。'
+                               '请先单独发布，核对接手人已启用原定的包，再重新预览流程')
+        reusable = platform.action == '跳过' and platform.installed == platform.version
+        if not reusable and not platform.selected:
+            raise CommandError(f'已有 Workflow 依赖操作包 {PLATFORM} v{platform.version}。'
+                               '请核实来源和版本，先单独发布或查回匹配的包，再重新预览流程。勿降级或换绑')
 
     prepared = prepare_agents(client, roles, agent_changes, rebind, targets)
     agent_refs = set(agent_changes)
@@ -150,10 +170,13 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         agent_refs.update(squad['members'])
         if resolve_squad(client, squad) != squad_change.current:
             raise CommandError('Squad 在确认后发生变化，请重新运行 apply')
+    confirmed_rows = client('workflow', 'list') if chosen_flows else []
+    if project_baseline:
+        check_projects(project_baseline, confirmed_rows)
     for definition, change in chosen_flows:
         agent_refs.update(step['handler']['id'] for step in definition['steps']
                           if (step.get('handler') or {}).get('type') == 'agent')
-        if resolve_workflow(client, definition, project_baseline=project_baseline) != change.current:
+        if resolve_workflow(client, definition, confirmed_rows, project_baseline=change.current) != change.current:
             raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan_statuses(client, steps, change.current, status_plans[change.key])
@@ -201,7 +224,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             if check_release_window(client, current) != transfers:
                 raise CommandError('接管条件已变化')
             # 原帖和运行记录需要多次查询，结束时再确认期间包和流程没有改变。
-            check_wait_package(client, skills[PLATFORM], sources[PLATFORM], receipt)
+            check_platform_package(client, skills[PLATFORM], sources[PLATFORM], receipt)
             if read_transfer_flows(client, current) != current:
                 raise CommandError('复核期间流程已变化')
         except (ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration,
@@ -225,21 +248,34 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
         skill_ids = binding_ids(client, dependencies, confirmed, path, previous)
         agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
-    if squad_change.selected:
-        apply_squad(client, agent_ids, squad, squad_change.current)
-        detail = f'{squad_change.name} · {squad_change.version_label()}'
-        print(f'Squad  {action_line(squad_change.action, detail)}')
-    for definition, workflow_change in chosen_flows:
-        # 工程更新已提交但回读失败时，重试会按版本跳过工程流程。
-        if resume_general and workflow_change.key == 'kit-general':
-            current = engineering.current
-            saved = client('workflow', 'get', current['id'])
-            check_projects(current, client('workflow', 'list'), saved)
-        apply_workflow(client, agent_ids, definition, workflow_change.current,
-                       status_plan=status_plans[workflow_change.key],
-                       transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
-        detail = f'{workflow_change.name} · {workflow_change.version_label()}'
-        print(f'Workflow  {action_line(workflow_change.action, detail)}')
+
+        def verify_package():
+            if skill_receipts(publisher) != (path, previous):
+                raise CommandError('操作包回执已变化，请重新预览')
+            try:
+                check_platform_package(client, skills[PLATFORM], sources[PLATFORM], confirmed[PLATFORM])
+            except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+                # 尚未发送流程更新，只撤下失效证明，不写入新的导入意图。
+                if PLATFORM in previous['skills'] and skill_receipts(publisher) == (path, previous):
+                    del previous['skills'][PLATFORM]
+                    save_skill_receipts(publisher, path, previous)
+                raise CommandError('写入前操作包未能确认，请查回原对象和包内容后重新预览') from None
+
+        if squad_change.selected:
+            apply_squad(client, agent_ids, squad, squad_change.current)
+            detail = f'{squad_change.name} · {squad_change.version_label()}'
+            print(f'Squad  {action_line(squad_change.action, detail)}')
+        for definition, workflow_change in chosen_flows:
+            # 工程更新已提交但回读失败时，重试会按版本跳过工程流程。
+            if resume_general and workflow_change.key == 'kit-general':
+                current = engineering.current
+                saved = client('workflow', 'get', current['id'])
+                check_projects(current, client('workflow', 'list'), saved)
+            apply_workflow(client, agent_ids, definition, workflow_change.current,
+                           status_plan=status_plans[workflow_change.key], verify_package=verify_package,
+                           transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
+            detail = f'{workflow_change.name} · {workflow_change.version_label()}'
+            print(f'Workflow  {action_line(workflow_change.action, detail)}')
 
 
 def main():
