@@ -276,6 +276,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
                            transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
             detail = f'{workflow_change.name} · {workflow_change.version_label()}'
             print(f'Workflow  {action_line(workflow_change.action, detail)}')
+    print('本批写入已回读。发布验收须在全部配置就位后运行 ./workbench multica verify。')
 
 
 def main():
@@ -284,6 +285,8 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
     publication = apply.add_mutually_exclusive_group()
+    verify = actions.add_parser('verify', help='只读验收全部在用项目、工作区角色和 Skill，有差异时退出非零')
+    verify.set_defaults(prepare=False, names=[])
     add_commands(actions)
     device = actions.add_parser('device', help='在本机独立试跑，不重绑已有 Agent')
     device.add_argument('--engineering', action='store_true', help='同时装配本机工程四席及路由')
@@ -318,6 +321,9 @@ def main():
             publish_device(Multica(purpose='设备试跑'), roles, sources, workflow,
                            include_engineering=args.engineering, apply=args.apply)
             return 0
+        if args.action == 'verify':
+            from lib.projects import projects
+            return projects(Multica(purpose='发布验收'), args, roles, workflow, versions, verify_squad=squad)
         if args.action == 'projects':
             from lib.projects import projects
             return projects(Multica(purpose='核对工作区'), args, roles, workflow, versions) or 0
@@ -332,7 +338,7 @@ def main():
         publish(Multica(), roles, sources, versions, squad, [workflow, declarations()[1]],
                 sync=args.sync_runtime_skills, refresh=args.refresh_platform_skill)
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        action = '项目配置核对或执行失败' if args.action == 'projects' else '配置发布失败'
+        action = {'projects': '项目配置核对或执行失败', 'verify': '发布验收未通过'}.get(args.action, '配置发布失败')
         print(f'Multica {action}（{error}）', file=sys.stderr)
         return 1
     return 0

@@ -267,7 +267,8 @@ def workflow_description(definition, transfers=()):
     text = '\n'.join([*transfers, definition['description'], '', suffix])
     if len(text) > 256 and transfers:
         # 只省略展示说明。版本、键和每份完整凭据不可截断。
-        text = '\n'.join([*transfers, suffix])
+        scope = [s for s in definition['description'].splitlines() if s.startswith('[maintenance scope:')]
+        text = '\n'.join([*transfers, *scope, suffix])
     if len(text) > 256:
         raise CommandError('Workflow 说明超过 256 字符，保留原入口，分批处理等待')
     return text

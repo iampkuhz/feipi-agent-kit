@@ -230,7 +230,7 @@ def check_operators(items, agents, flows, saved):
     return problems
 
 
-def projects(client, args, roles, engineering, versions):
+def projects(client, args, roles, engineering, versions, *, verify_squad=None):
     items = scoped(client, client('project', 'list'))
     chosen = [select(items.values(), n, ('id', 'title'), '项目') for n in args.names]
     require(len({p['id'] for p in chosen}) == len(chosen), '项目重复')
@@ -276,4 +276,7 @@ def projects(client, args, roles, engineering, versions):
     # 单查未受影响项目也要报告全局异常，保留原有非零退出与调用方的拒绝语义。
     if unsafe:
         raise CommandError('；'.join(sorted(set().union(*unsafe.values()))))
+    if verify_squad is not None:
+        from lib.release_verify import verify_release
+        verify_release(checks, items, agents, flows, rows, verify_squad)
     return int(any(row[-1] not in ('一致', '手动指派', '仅展示') for row in rows))
