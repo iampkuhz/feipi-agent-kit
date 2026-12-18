@@ -150,30 +150,43 @@ def member_signal(read, uid, since):
 
 
 def exhausted_run(runs, anchor, target, now):
-    # 后续接手优先。不能用较早入队的执行最后结束来覆盖新的接手。
-    if not runs:
-        return None
-    recent = max(runs, key=lambda r: instant(r['created_at']))
-    if recent['status'] != 'failed' or not 0 < recent['max_attempts'] <= recent['attempt']:
-        return None
     entered = instant(anchor['created_at'])
-    created = instant(recent['created_at'])
-    ended = instant(recent.get('completed_at'))
-    if ended < entered:
+    failures = [r for r in runs if r['status'] == 'failed' and 0 < r['max_attempts'] <= r['attempt']
+                and instant(r.get('completed_at')) >= entered]
+    if not failures:
         return None
-    check(target and recent.get('agent_id') == target, '耗尽执行与当前原席不符')
-    started = instant(recent.get('started_at'))
-    check(created <= started <= ended and int(ended.timestamp()) <= now, '耗尽执行时序不符')
-    check(sum(instant(r['created_at']) == created for r in runs) == 1, '无法确定最近接手')
-    if created < entered:
-        # 仅接受原席执行中亲自换入本阶段的轨迹。重叠执行不能凭完成时间认领。
-        check(anchor['action'] == 'status_changed' and anchor.get('actor_type') == 'agent'
-              and anchor.get('actor_id') == target and started <= entered < ended,
-              '耗尽执行缺少本阶段换列证据')
-        for run in runs:
-            if run is not recent and run.get('agent_id') == target:
-                check(instant(run.get('completed_at')) < entered, '同席换列时有多次执行')
-    return recent['id']
+    check(target and all(r.get('agent_id') == target for r in failures), '耗尽执行与当前原席不符')
+    failure_ids = {r['id'] for r in failures}
+
+    # 先确定本阶段的原席执行。换列前已结束的运行和旁席回复都不能证明后来接手。
+    windows = []
+    for run in runs:
+        if run.get('agent_id') and run['agent_id'] != target:
+            continue
+        ended = instant(run.get('completed_at'))
+        if ended < entered:
+            continue
+        created = instant(run['created_at'])
+        started = instant(run.get('started_at'))
+        check(run.get('id') and run.get('agent_id') == target and created <= started <= ended
+              and int(ended.timestamp()) <= now, '原席执行身份或时序不符')
+        if created < entered:
+            check(anchor['action'] == 'status_changed' and anchor.get('actor_type') == 'agent'
+                  and anchor.get('actor_id') == target and started <= entered < ended,
+                  '原席执行缺少本阶段换列证据')
+        windows.append((created, ended, run))
+
+    # 同时入队或窗口重叠时没有唯一顺序。仅后续独立完成的原席执行能解除耗尽限制。
+    windows.sort(key=lambda w: w[0])
+    check(len({w[2]['id'] for w in windows}) == len(windows)
+          and all(a[1] < b[0] for a, b in zip(windows, windows[1:])), '原席执行重复或接手时序不明')
+    failure = None
+    for _, _, run in windows:
+        if run['status'] in ('completed', 'succeeded'):
+            failure = None
+        elif run['id'] in failure_ids:
+            failure = run['id']
+    return failure
 
 
 def observe(read, scope, project, flow, card, now, task=None):

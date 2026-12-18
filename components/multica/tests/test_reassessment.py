@@ -140,8 +140,82 @@ class Reassessment(unittest.TestCase):
                 for change in (dict(attempt=1), dict(completed_at='2026-01-01T00:01:30.499Z')):
                     with patch.dict(run, change):
                         self.assertFalse(self.scan(now)['candidates'])
-                self.api.runs.append(dict(run, id='new', status='completed', created_at='2026-01-01T08:01:55+08:00'))
+
+    def test_prior_runs_cannot_mask_exhaustion_or_allow_reservation(self):
+        now = NOW - DAY + 200
+        self.api.comments = [dict(id='msg', author_type='member', revision=1,
+                                  created_at='2026-01-01T00:03:00Z', reply_count=0)]
+        for engineering in (False, True):
+            _, failed = self.crossed_stage(engineering)
+            for agent in ('helper', 'lead'):
+                for second in ('09', '10', '20'):
+                    old = dict(failed, id='old', agent_id=agent, status='completed', attempt=1,
+                               created_at=f'2026-01-01T00:00:{second}Z',
+                               started_at='2026-01-01T00:00:21Z', completed_at='2026-01-01T00:00:30Z')
+                    for runs in ([old, failed], [failed, old]):
+                        self.api.runs = runs
+                        for clock, event in ((now, None), (now + DAY, None), (now, 'i')):
+                            with self.subTest(engineering=engineering, agent=agent, second=second,
+                                              first=runs[0]['id'], clock=clock, event=event):
+                                batch = self.scan(clock, event)
+                                obs, = batch['candidates']
+                                self.assertEqual(obs['reason'], 'new_evidence' if event else 'retry_exhausted')
+                                self.assertTrue(obs['exhausted'])
+                                with self.assertRaises(ValueError):
+                                    self.save(batch, 'reserved')
+        self.assertEqual(self.db.execute('SELECT count(*) FROM reviews').fetchone()[0], 0)
+
+    def test_only_completed_owner_takeover_clears_exhaustion(self):
+        now = NOW - DAY + 200
+        for engineering in (False, True):
+            _, failed = self.crossed_stage(engineering)
+            later = dict(failed, id='later', status='completed', attempt=1, created_at='2026-01-01T08:02:06+08:00',
+                         started_at='2026-01-01T00:02:07Z', completed_at='2026-01-01T00:02:30Z')
+            for runs in ([later, failed], [failed, later]):
+                self.api.runs = runs
+                for change in (dict(agent_id='helper'), dict(status='cancelled'), dict(status='failed')):
+                    with self.subTest(change=change, engineering=engineering), patch.dict(later, change):
+                        batch = self.scan(now)
+                        self.assertTrue(batch['candidates'][0]['exhausted'])
+                        with self.assertRaises(ValueError):
+                            self.save(batch, 'reserved')
                 self.assertFalse(self.scan(now)['candidates'])
+                self.assertFalse(self.scan(now + DAY)['candidates'][0]['exhausted'])
+        self.assertEqual(self.save(self.scan(now + DAY), 'reserved')['result'], 'reserved')
+
+    def test_ambiguous_owner_windows_are_order_independent(self):
+        for engineering in (False, True):
+            _, failed = self.crossed_stage(engineering)
+            other = dict(failed, id='other', status='completed', attempt=1)
+            for change in ({}, dict(created_at='2026-01-01T00:01:50Z', started_at='2026-01-01T00:01:51Z'),
+                           dict(agent_id=None), dict(started_at=None), dict(completed_at=None)):
+                with self.subTest(change=change, engineering=engineering), patch.dict(other, change):
+                    for runs in ([failed, other], [other, failed]):
+                        self.api.runs = runs
+                        batch = engine['scan'](self.api, self.scope, self.db, NOW + 200, 'schedule')
+                        self.assertEqual(batch['conflicts'], ['i'])
+                        self.assertFalse(batch['candidates'] or batch['dispatch'])
+
+    def test_periodic_review_and_changed_evidence_preserve_exhaustion(self):
+        now = NOW - DAY + 200
+        _, failed = self.crossed_stage()
+        self.save(self.scan(now), 'diagnosis')
+        peer = dict(failed, id='peer', agent_id='helper', status='completed',
+                    created_at='2026-01-01T00:00:20Z', started_at='2026-01-01T00:00:21Z',
+                    completed_at='2026-01-01T00:00:30Z')
+        self.api.runs.insert(0, peer)
+        self.assertFalse(self.scan(now + 1)['candidates'])
+        periodic = self.scan(now + DAY)
+        self.assertEqual(periodic['candidates'][0]['reason'], 'periodic')
+        with self.assertRaises(ValueError):
+            self.save(periodic, 'reserved')
+        self.api.comments = [dict(id='msg', author_type='member', revision=1,
+                                  created_at='2026-01-01T00:03:00Z', reply_count=0)]
+        changed = self.scan(now + 1, 'i')
+        self.assertEqual(changed['candidates'][0]['reason'], 'changed')
+        self.assertTrue(changed['candidates'][0]['exhausted'])
+        with self.assertRaises(ValueError):
+            self.save(changed, 'reserved')
 
     def test_cross_stage_ambiguous_attribution_has_no_candidate(self):
         move, run = self.crossed_stage()
