@@ -1,4 +1,4 @@
-"""在独立目录接通真实核验器、发布端和通知客户端。禁止网络、命令和真实消息。"""
+"""在独立目录接通真实核验器、发布端和通知客户端。仅启动隔离 Python 子进程，禁止网络和真实消息。"""
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 import fcntl
@@ -6,6 +6,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 from threading import Event
 import unittest
@@ -34,15 +36,18 @@ class Publication(unittest.TestCase):
         self.cards = {k: dict(self.fx.card, id=k, identifier='TEST-' + k) for k in ('a', 'b')}
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name).resolve()
-        self.path = self.root / 'deployments.json'
-        self.state = self.root / 'receipts.json'
-        self.config = dict(self.fx.binding, workspace_slug='test', web_url='https://multica.ai',
-                           enabled=True, decision_source=str(self.path),
-                           decision_scope=dict(view_id='view', projects=['project'], task_root=str(self.root)))
-        self.send = Mock(return_value=71)
+        self.bind(Path(tmp.name).resolve())
         self.pub.initialize(self.config)
         self.assertEqual(self.tick(), 0)
+
+    def bind(self, root):
+        self.root = root
+        self.path = root / 'deployments.json'
+        self.state = root / 'receipts.json'
+        self.config = dict(self.fx.binding, workspace_slug='test', web_url='https://multica.ai',
+                           enabled=True, decision_source=str(self.path),
+                           decision_scope=dict(view_id='view', projects=['project'], task_root=str(root)))
+        self.send = Mock(return_value=71)
 
     def read(self, *args):
         if args[:2] == ('issue', 'get'):
@@ -381,6 +386,101 @@ class Publication(unittest.TestCase):
             self.assertEqual(last.result()['state'], 'unverified')
         self.assertEqual(self.records()['a']['state'], 'unverified')
         self.assertEqual(self.tick(), 0)
+
+
+class Restart(unittest.TestCase):
+    """写入进程丢失全部内存后，只靠磁盘证据阻止过时请求。"""
+
+    @staticmethod
+    def write(root, failure):
+        case = Publication()
+        case.setUp()
+        try:
+            case.bind(root)
+            case.pub.initialize(case.config)
+            case.assertEqual(case.tick(), 0)
+            for key in ('a', 'b'):
+                case.assertEqual(case.publish(key)['state'], 'pending')
+
+            if failure.startswith('withdraw'):
+                case.cards['a']['revision'] = 6
+                case.fx.responses[fixtures.PENDING] = []
+            else:
+                case.attempt(4)
+
+            def get(endpoint):
+                if endpoint == fixtures.RUN:
+                    if failure == 'detail_error':
+                        raise OSError('详情读取失败')
+                    if failure == 'before_detail':
+                        os._exit(86)
+                return case.fx.get(endpoint)
+
+            replace = os.replace
+
+            def interrupt(src, dst):
+                if Path(dst) == case.path:
+                    data = json.loads(Path(src).read_text())
+                    row = data['records'].get('a', {})
+                    if ((failure == 'before_pending' and row.get('state') == 'pending')
+                            or (failure == 'withdraw_interrupt' and 'a' in data['inactive'])):
+                        os._exit(86)
+                replace(src, dst)
+
+            with patch('os.replace', interrupt):
+                result = case.publish(get=get)
+            case.assertEqual(result['state'], 'inactive' if failure == 'withdraw' else 'unverified')
+        finally:
+            case.doCleanups()
+
+    def replay(self, failure):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / 'channel'
+            root.mkdir(mode=0o700)
+            code = ('import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); '
+                    'from test_publish_deployment import Restart; Restart.write(Path(sys.argv[2]), sys.argv[3])')
+            child = subprocess.run([sys.executable, '-IB', '-c', code, str(Path(__file__).resolve().parent),
+                                    str(root), failure], env=dict(HOME=tmp, TMPDIR=tmp, PATH=os.defpath),
+                                   capture_output=True, text=True, timeout=30)
+            self.assertEqual(child.returncode, 0 if failure in ('withdraw', 'detail_error') else 86, child.stderr)
+            case = Publication()
+            case.setUp()
+            self.addCleanup(case.doCleanups)
+            case.bind(root)
+            b = case.records()['b']
+            if failure == 'withdraw':
+                self.assertNotIn('a', case.records())
+            else:
+                self.assertEqual(case.records()['a']['state'], 'unverified')
+            if failure.startswith('withdraw'):
+                case.cards['a']['revision'] = 6
+            else:
+                self.assertEqual(json.loads(case.path.read_text())['history']['run_attempts']['89:47'], 4)
+                case.attempt(3)
+            self.assertEqual(case.publish()['state'], 'unverified')
+            self.assertEqual(case.records()['b'], b)
+            self.assertEqual(case.tick(), 1)
+            case.attempt(4)
+            self.assertEqual(case.publish()['state'], 'pending')
+            self.assertEqual([case.tick(), case.tick()], [1, 0])
+            first, second = [c.args[1]['rich_message']['markdown'] for c in case.send.call_args_list]
+            self.assertIn('/runs/48/attempts/2', first)
+            self.assertIn('/runs/47/attempts/4', second)
+
+    def test_detail_query_failed_after_list(self):
+        self.replay('detail_error')
+
+    def test_exit_before_detail_query(self):
+        self.replay('before_detail')
+
+    def test_exit_before_pending_replace(self):
+        self.replay('before_pending')
+
+    def test_withdrawal_in_new_revision(self):
+        self.replay('withdraw')
+
+    def test_exit_before_withdrawal_replace(self):
+        self.replay('withdraw_interrupt')
 
 
 if __name__ == '__main__':

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """受管端的单次核验与发布。命令行只核对安装和私有存储，不接受外部快照。"""
 import argparse
+from copy import deepcopy
 from datetime import datetime, timezone
 import importlib.util
 import json
@@ -87,7 +88,7 @@ def view_status(config, issue, read):
         return 'unverified'
 
 
-def observe(store, issue, read, get, seen):
+def observe(store, issue, read, get, seen, persist):
     """事件只给出卡号。锁内现查两端，不能把排队前的结果交给写入端。"""
     workspace = store.binding['workspace_id']
     projects = store.scope['projects']
@@ -108,6 +109,7 @@ def observe(store, issue, read, get, seen):
             verify.require(result['workspace_id'] == workspace and result['id'] == args[2]
                            and result['project_id'] in projects, '原卡或前置不在受管范围内')
             verify.require(seen.remember(seen.issues, args[2], result['revision']), '原卡或前置为旧修订')
+            persist()
             if args[2] == issue:
                 card = result
         return result
@@ -116,17 +118,14 @@ def observe(store, issue, read, get, seen):
         result = get(endpoint)
         if endpoint == '/user':
             verify.require(result['id'] == github_id, 'GitHub 当前主体与接收绑定不符')
-        elif re.fullmatch(r'/repos/[^/]+/[^/]+/actions/runs/[0-9]+', endpoint):
-            # 即使随后查询环境失败或确认撤回，也不能重新接受较小的尝试号。
-            repo, run = result['repository'], result['id']
-            verify.require(verify.number(repo['id']) and verify.number(run)
-                           and endpoint == f"/repos/{repo['full_name']}/actions/runs/{run}"
-                           and seen.remember(seen.attempts, f"{repo['id']}:{run}", result['run_attempt']),
-                           '运行归属不符或尝试号已回退')
         return result
 
+    def observe_attempt(repository, run, attempt):
+        verify.require(seen.remember(seen.attempts, f'{repository}:{run}', attempt), '运行尝试号已回退')
+        persist()
+
     report, records = verify.probe(scoped_read, scoped_get, workspace, store.scope['view_id'], issue,
-                                   str(store.path.parent), binding=store.binding)
+                                   str(store.path.parent), binding=store.binding, observe_attempt=observe_attempt)
     return report, records, card
 
 
@@ -135,13 +134,15 @@ def fault(store, issue):
                 checked_at=datetime.now(timezone.utc).isoformat())
 
 
-def reconcile(store, issue, read, get, data):
+def reconcile(store, issue, read, get, data, persist):
     records = data['records']
     seen = client.Observations(data['history'])
     started = datetime.now(timezone.utc).isoformat()
-    result, update, card = observe(store, issue, read, get, seen)
+    result, update, card = observe(store, issue, read, get, seen, persist)
     if result.get('state') == 'inactive':
-        seen.retire(issue)
+        # 撤回发生在当前修订。故障期间暂存的请求也必须封到这次修订。
+        seen.retire(issue, card['revision'])
+        persist()
         records.pop(issue, None)
         data['inactive'][issue] = dict(checked_at=started, project_id=card['project_id'], revision=card['revision'])
         return result
@@ -154,6 +155,7 @@ def reconcile(store, issue, read, get, data):
                 and checked > seen.failures.get(issue, 0)
                 and ('comment_id' not in row or seen.comment(issue, row['comment_id'], row['comment_revision']))):
             seen.source(store.config, issue, row)
+            persist()
             records[issue] = row
             return dict(state='pending')
         result = verify.diagnostic(verify.Unverified('证据已过期、回退或撤回'), {'stage': 'consumer'}, issue)
@@ -169,25 +171,30 @@ def refresh(config, issue, read, get, *, publish=False):
         raise client.Unavailable('须指定单张受管原卡')
     with store.locked():
         receipts = store.receipts()
-        data = store.load()
-        data['inactive'].pop(issue, None)
-        if publish:
-            # 写入中断或进程退出后，客户端只能看到故障标记，不能再投递旧入口。
-            marker = fault(store, issue)
-            data['records'][issue] = marker
-            client.Observations(data['history']).pause(issue, marker)
-            client.private_write(store.path, data)
-            baseline = store.load()
-            if baseline != data:
-                raise client.Unavailable('故障标记写入后读回不符，停止核验')
-        result = reconcile(store, issue, read, get, data)
-        if publish:
+        baseline = store.load()
+        data = deepcopy(baseline)
+
+        def persist():
+            # 锁内先持久化已见事实。直到最后一次替换，目标卡都只有无动作标记。
+            nonlocal baseline
+            if not publish or data == baseline:
+                return
             current = client.DecisionStore(config)
             if current.identity != store.identity or current.load() != baseline or current.receipts() != receipts:
                 raise client.Unavailable('绑定、快照或回执已变化，停止发布')
             client.private_write(store.path, data)
-            if store.load() != data:
+            baseline = store.load()
+            if baseline != data:
                 raise client.Unavailable('快照写入后读回不符，停止消费并核对')
+
+        data['inactive'].pop(issue, None)
+        if publish:
+            marker = fault(store, issue)
+            data['records'][issue] = marker
+            client.Observations(data['history']).pause(issue, marker)
+            persist()
+        result = reconcile(store, issue, read, get, data, persist)
+        persist()
         report = dict(state=result['state'], published=publish)
         if result['state'] == 'unverified':
             report.update(stage=result['checks']['stage'], reason=result['reason'], recovery=result['recovery'])

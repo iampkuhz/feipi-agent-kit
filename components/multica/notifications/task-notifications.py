@@ -1062,11 +1062,11 @@ class Observations:
             self.remember(self.closed, scope, revision)
         return self.remember(self.comments, scope, revision) and revision > self.closed.get(scope, 0)
 
-    def retire(self, key):
+    def retire(self, key, revision=0):
         previous = self.active.pop(key, None) or self.suspended.pop(key, None)
         if previous:
             self.changed = True
-            self.remember(self.withdrawn, previous['token'], previous['revision'])
+            self.remember(self.withdrawn, previous['token'], max(revision, previous['revision']))
 
     def current_attempt(self, record):
         """同一仓库的运行号跨重试不变。即使首次、退避或撤回也记住尝试号。"""
@@ -1120,7 +1120,7 @@ class Observations:
                 return
             previous = self.active.get(key) or self.suspended.get(key)
             if previous and previous['token'] != token:
-                self.retire(key)
+                self.retire(key, revision)
             self.suspended.pop(key, None)
             request = {'token': token, 'revision': revision}
             if self.active.get(key) != request:
