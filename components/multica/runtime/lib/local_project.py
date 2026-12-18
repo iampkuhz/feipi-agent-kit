@@ -151,6 +151,13 @@ def prepare(client, project, resources, daemon):
     if input('确认安装？[y/N] ').strip().lower() not in ('y', 'yes'):
         print('已取消。')
         return
+    install_plan(client, project, plan)
+    print('已核对本机入口。请在 Multica 项目页面选择负责人和工作流。')
+
+
+def install_plan(client, project, plan):
+    path = plan.path
+    isolated = plan.version == 'v2'
     pid = project['id']
     repo = path.parent / 'repo'
     with project_run.write_domain(repo, isolated=isolated) as check:
@@ -185,4 +192,3 @@ def prepare(client, project, resources, daemon):
                 staged.replace(path)
         if read_entry(path) != (plan.content, ENTRY_MODE):
             raise CommandError('项目入口读回失败')
-    print('已核对本机入口。请在 Multica 项目页面选择负责人和工作流。')

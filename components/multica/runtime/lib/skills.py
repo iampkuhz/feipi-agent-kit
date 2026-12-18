@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from typing import Callable
+from threading import Lock
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from lib.bindings import SKILL as PLATFORM, digest as manifest, require
@@ -40,7 +41,16 @@ def skill_versions(sources):
     return versions
 
 
+_STAGING = Lock()
+
+
 def stage_skill(source, destination):
+    # 多包并行取件时，打包器临时调整进程的模块搜索路径，只串行化本地打包。
+    with _STAGING:
+        return _stage_skill(source, destination)
+
+
+def _stage_skill(source, destination):
     destination.mkdir()
     # 直接调用 Kit 的打包实现，避免每一项预览和复核各启动一次解释器。
     # 每次加载独立模块，让 needs_filter 的目录缓存止于本次取件。
