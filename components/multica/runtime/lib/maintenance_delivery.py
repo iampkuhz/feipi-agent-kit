@@ -1,18 +1,91 @@
 """运维任务受管入口。每次仅允许已独立复核的创建、单个零迁移切换或原路回退。"""
+from contextlib import closing, contextmanager
+from fcntl import LOCK_EX, LOCK_NB, flock
 import json
 import os
 from pathlib import Path
+import pwd
 import sqlite3
 import subprocess
+from uuid import UUID
 
 from lib.agents import agent_identity
-from lib.bindings import OPERATOR, SKILL, declarations, identity, require
+from lib.bindings import OPERATOR, SKILL, declarations, identity, operator_limits, require
 from lib.cli import CommandError, in_task_context
+from lib.config import concurrency_problem
 from lib.project_run import current_task
 from lib.maintenance_recovery import fingerprint
 from lib.maintenance_release import (definition, gate, manifest, observe, pinned, preview,
                                      receipt, verify_checkout)
 from lib.workflow import apply_workflow, workflow_marker
+
+
+def operator_data():
+    # 不随各 Run 的 HOME、临时目录、profile 或 checkout 派生另一份发布账本。
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / '.local/share/multica/projects/multica-ops/data'
+
+
+def operator_ledger(workspace):
+    require(str(UUID(workspace)) == workspace, '工作区标识无效')
+    root = operator_data()
+    require(Path(os.environ.get('FEIPI_DATA_DIR') or root) == root and root.is_absolute()
+            and root.resolve() == root and root.is_dir() and root.stat().st_uid == os.getuid()
+            and not root.stat().st_mode & 0o077, '无法证明使用原运维目录，禁止分账本发布')
+    return root / f'maintenance-{workspace}.sqlite3'
+
+
+@contextmanager
+def publication(workspace, ledger):
+    """只打开原账本。目录锁跨越远端调用，进程退出后仍由未决意图拦截。"""
+    require(ledger == operator_ledger(workspace), '发布须沿用原运维账本')
+    directory = os.open(ledger.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            flock(directory, LOCK_EX | LOCK_NB)
+        except BlockingIOError as exc:
+            raise CommandError('同一工作区仍有未确认的发布，原写入者尚未退出') from exc
+        require(ledger.is_file() and not ledger.is_symlink() and ledger.stat().st_nlink == 1
+                and ledger.stat().st_uid == os.getuid() and not ledger.stat().st_mode & 0o077,
+                '原运维账本缺失或不安全，须核实历史未决操作，禁止另建')
+        with closing(sqlite3.connect(ledger.as_uri() + '?mode=rw', uri=True, timeout=10)) as db:
+            require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone(),
+                    '无法核实原运维账本，禁止以空库发布')
+            yield db
+    finally:
+        os.close(directory)
+
+
+def sole_operator(client):
+    operators = [row for row in client('agent', 'list')
+                 if (agent_identity(row)[0] or '').startswith(OPERATOR + '-')]
+    require(len(operators) == 1, '无法确定唯一运维写入设备')
+    return operators[0]
+
+
+def writer_device(client, agent):
+    """只有 Cloud 当前绑定的本机 daemon 能进入同一写域。"""
+    runtime = [r for r in client('runtime', 'list') if r['id'] == agent['runtime_id']]
+    daemon = client('daemon', 'status')
+    role = declarations()[0][OPERATOR]
+    require(agent_identity(agent)[1] == role['version'] and not agent.get('archived_at')
+            and not concurrency_problem(agent, operator_limits(role)[0])
+            and agent['runtime_bound'] is True and agent['visibility'] == agent['permission_mode'] == 'private'
+            and len(runtime) == 1 and runtime[0]['workspace_id'] == agent['workspace_id'] == client.workspace
+            and runtime[0]['provider'] == 'codex' and runtime[0]['runtime_mode'] == 'local'
+            and runtime[0]['status'] == 'online' and daemon['status'] == 'running'
+            and daemon['daemon_id'] and daemon['daemon_id'] == runtime[0]['daemon_id'],
+            '当前设备不是运维角色绑定的执行机，禁止跨设备发布')
+    return daemon
+
+
+@contextmanager
+def admin_publication(client):
+    """管理终端的 General 写入也须避开运维任务及崩溃遗留的意图。"""
+    with publication(client.workspace, operator_ledger(client.workspace)) as db:
+        writer_device(client, sole_operator(client))
+        require(not db.execute('SELECT 1 FROM jobs WHERE result IS NULL LIMIT 1').fetchone(),
+                '仍有未确认的发布，先在原运维账本查回')
+        yield
 
 
 def check_operator(client, request):
@@ -41,7 +114,14 @@ def check_operator(client, request):
             and request['pilot'] in issue['description']
             and pid not in request['projects'], '原卡、发布范围或运维身份发生变化')
     active = client('issue', 'runs', issue['id'], '--active')
+    current = sole_operator(client)
+    require(current['id'] == actor and current['runtime_id'] == agent['runtime_id']
+            and agent_identity(current) == agent_identity(agent), '运维执行机或身份发生变化')
+    daemon = writer_device(client, current)
     require(len(active) == 1 and active[0]['id'] == grant['run']
+            and active[0]['runtime_id'] == agent['runtime_id'] and active[0]['workspace_id'] == workspace
+            and any(row['task_id'] == grant['run'] and row['issue_id'] == issue['id']
+                    and row['phase'] == 'running' for row in daemon['active_tasks'])
             and active[0]['agent_id'] == actor and active[0]['status'] == 'running'
             and active[0]['issue_id'] == issue['id'], '运维执行者或在途任务不符')
 
@@ -136,17 +216,7 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
         intent.append(prior_action['operation'])
     key = fingerprint(intent)
     attempt = fingerprint([key, plan['expected'], request['grant'], request['review']])
-    require(not ledger.is_symlink() and (not ledger.exists() or
-            (ledger.is_file() and ledger.stat().st_uid == os.getuid()
-             and not ledger.stat().st_mode & 0o077)), '执行账本须为私有文件')
-    if not ledger.exists():
-        try:
-            os.close(os.open(ledger, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            raise CommandError('执行账本已由其他进程建立，先核对原请求') from None
-    db = sqlite3.connect(ledger, timeout=10)
-    try:
-        db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
+    with publication(client.workspace, ledger) as db:
         db.execute('CREATE TABLE IF NOT EXISTS unsent (operation TEXT, attempt TEXT PRIMARY KEY, '
                    'expected TEXT, action TEXT, reason TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)')
         db.execute('BEGIN IMMEDIATE')
@@ -197,5 +267,3 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
                 '同一操作的读回发生变化，停止推广')
         db.commit()
         return dict(status='verified', receipt=result, operation=key)
-    finally:
-        db.close()

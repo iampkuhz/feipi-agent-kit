@@ -7,7 +7,7 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (OPERATOR, SKILL, agent_fields, declarations, identity, load_state,
-                          render, require, state_file)
+                          matches_registration, render, require, state_file)
 from lib.config import CONFIG, agent_configs, load_json
 from lib.maintenance_recovery import WATCH, fingerprint
 from lib.maintenance_release import (definition, index, issues, manifest, migration_source, scope_pin,
@@ -52,8 +52,7 @@ def operator(client, project, agent, resources, *, prepare=False):
         return
     state = load_state(client)
     item = state['projects'][pid]
-    require(item['role'] == OPERATOR and not item.get('pending')
-            and all(item[k] == v for k, v in pin.items()) and [s['name'] for s in agent['skills']] == [SKILL]
+    require(matches_registration(item, pin, agent) and [s['name'] for s in agent['skills']] == [SKILL]
             and agent_identity(agent)[0] == f'{OPERATOR}-{pid}', '运维身份已变化')
     desired = render(pid, item, role, agent['skills'][0]['id'])
     require(agent_fields(agent) in (item['installed'], desired), '运维指令漂移')

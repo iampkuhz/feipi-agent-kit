@@ -14,7 +14,8 @@ from unittest.mock import patch
 import test_projects as fixture
 import main
 from lib import local_project
-from lib.bindings import OPERATOR, SKILL, declarations, identity, render, state_file
+from lib.bindings import OPERATOR, SKILL, declarations, identity, protected_digest, render, state_file
+from lib.routes import operator
 from lib.cli import CommandError
 from lib.projects import projects
 from lib.skills import skill_versions, workspace_skill_sources
@@ -285,7 +286,8 @@ class EntryTests(unittest.TestCase):
         client.flow.update(general)
         client.flow['description'] = (general['description'] + f"\n\n[workbench workflow version: {general['version']}]\n"
                                       + fixture.workflow_marker(general))
-        agent = dict(client.agent, id='o', name='独立运维', custom_env_key_count=1, instructions='独立复核')
+        agent = dict(client.agent, id='o', name='独立运维', custom_env_key_count=1, instructions='独立复核',
+                     max_concurrent_tasks=3)
         client.extra = [agent]
         ops = dict(client.projects['alpha'], id='ops', title='ops', lead_id='o')
         client.projects['ops'] = ops
@@ -339,6 +341,35 @@ class EntryTests(unittest.TestCase):
         if not names:
             self.assertIn('本机入口跳过', text)
         self.assertEqual(before, (self.snapshot(), path.read_bytes()))
+
+    def test_only_original_operator_limit_can_differ_in_saved_fingerprint(self):
+        item = self.registered_operator()
+        client = self.fx.client
+        agent, = client.extra
+        args = client, client.projects['ops'], agent, client.resources['ops']
+        for old in (3, 1):
+            saved = dict(item, protected=protected_digest(dict(agent, max_concurrent_tasks=old)))
+            path = self.save_registration({'ops': saved})
+            original = path.read_bytes()
+            operator(*args)
+            self.check(0, '项目路由一致', names=('ops',))
+            for change in (dict(model='other'), dict(runtime_id='other'), dict(custom_env_key_count=2),
+                           dict(max_concurrent_tasks=1), dict(permission_mode='public')):
+                with self.subTest(old=old, change=change), patch.dict(agent, change):
+                    with self.assertRaises(CommandError):
+                        operator(*args, prepare=True)
+                    self.check(1, names=('ops',))
+            self.assertEqual(original, path.read_bytes())
+        for change in (dict(protected=protected_digest(dict(agent, max_concurrent_tasks=2))),
+                       dict(agent='other'), dict(resource='other'), dict(pending=True)):
+            self.save_registration({'ops': dict(item, **change)})
+            with self.assertRaises(CommandError):
+                operator(*args)
+            if 'agent' in change:
+                with self.assertRaisesRegex(CommandError, '身份异常'):
+                    self.check(1, names=('ops',))
+            else:
+                self.check(1, names=('ops',))
 
     def test_missing_operator_fields_preserve_independent_checks(self):
         item = self.registered_operator()

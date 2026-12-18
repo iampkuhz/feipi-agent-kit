@@ -1,7 +1,7 @@
 """只读观察平台路由。选定单个项目时可准备其本机执行入口。"""
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declarations, identity,
-                          load_state, operator_limits, render, require)
+                          load_state, matches_registration, operator_limits, render, require)
 from lib.cli import CommandError, select
 from lib.config import concurrency_problem, maintainer_limit
 from lib.engineering_check import READ_ERRORS, EngineeringCheck, engineering_tag, runtime_problem
@@ -116,8 +116,7 @@ def maintenance_route(client, p, flow, agents, checks, templates, definition, pa
     role = templates[OPERATOR]
     pin = identity(p, agent, resources, role)
     item = load_state(client)['projects'].get(pid)
-    require(item and item['role'] == OPERATOR and not item.get('pending')
-            and all(item[k] == v for k, v in pin.items())
+    require(item and matches_registration(item, pin, agent)
             and agent_fields(agent) == item['installed'] == render(pid, item, role, skill_id),
             '运维保护字段或指令有差异')
     return f"{role['name']} v{version}", None

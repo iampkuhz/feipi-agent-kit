@@ -16,7 +16,8 @@ import test_maintenance as fixtures
 from lib.cli import CommandError
 from lib.maintenance import _run
 from lib.maintenance_checks import advance, local_gate
-from lib.maintenance_delivery import DefinitionWriter, deliver
+from lib.maintenance_delivery import (DefinitionWriter, admin_publication, deliver, operator_ledger,
+                                      writer_device)
 from lib.maintenance_recovery import binding, fingerprint
 from lib.maintenance_release import preview
 
@@ -42,8 +43,15 @@ class Delivery(unittest.TestCase):
     def setUp(self):
         self.temp = TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
-        self.ledger = Path(self.temp.name) / 'ledger.db'
         self.c = fixtures.Cloud()
+        root = Path(self.temp.name).resolve()
+        self.enterContext(patch('lib.maintenance_delivery.operator_data', return_value=root))
+        self.enterContext(patch.dict(os.environ, FEIPI_DATA_DIR=str(root)))
+        self.ledger = operator_ledger(self.c.workspace)
+        self.ledger.touch(mode=0o600)
+        db = sqlite3.connect(self.ledger)
+        db.execute('CREATE TABLE jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
+        db.close()
         self.plan = preview(self.c, self.c.pid)
         self.request = self.prepare(self.plan)
         for key in ('check_operator', 'verify_checkout'):
@@ -89,6 +97,92 @@ class Delivery(unittest.TestCase):
         second = deepcopy(self.request)
         second['candidate'] = second['ci']['head'] = second['review']['head'] = 'second'
         return second
+
+    def test_split_ledgers_cannot_duplicate_or_bypass_pending_operation(self):
+        other = self.ledger.with_name('other.db')
+        other.write_bytes(self.ledger.read_bytes())
+        other.chmod(0o600)
+
+        def second():
+            with self.assertRaisesRegex(CommandError, '原运维账本'):
+                deliver(self.c, self.request, other, writer=lambda c, r, s: c)
+
+        def writer(c, request, spec):
+            second()
+            with self.assertRaisesRegex(CommandError, '未确认的发布'):
+                self.submit()
+
+            def crash(*args):
+                c(*args)
+                raise SystemExit()
+
+            return crash
+
+        with self.assertRaises(SystemExit):
+            self.submit(writer=writer)
+        second()
+        with self.assertRaisesRegex(CommandError, '未确认的发布'):
+            self.submit(self.another_candidate())
+        self.assertEqual(self.submit()['status'], 'verified')
+        second()
+        self.assertEqual(self.c.writes, ['publish'])
+
+    def test_no_new_ledger_on_path_override_loss_or_alias(self):
+        with patch.dict(os.environ, FEIPI_DATA_DIR=str(self.ledger.parent / 'other')):
+            with self.assertRaisesRegex(CommandError, '分账本'):
+                self.submit()
+        old = self.ledger.with_name('saved')
+        self.ledger.rename(old)
+        with self.assertRaisesRegex(CommandError, '原运维账本'):
+            self.submit()
+        self.assertFalse(self.ledger.exists())
+        self.ledger.symlink_to(old)
+        with self.assertRaisesRegex(CommandError, '原运维账本'):
+            self.submit()
+        self.ledger.unlink()
+        self.ledger.touch(mode=0o600)
+        with self.assertRaisesRegex(CommandError, '空库'):
+            self.submit()
+        self.assertFalse(self.c.writes)
+
+    def test_admin_and_task_use_same_device_and_pending_ledger(self):
+        operator = dict(self.c.role, description='[workbench agent key: multica-operator-p version: 2]',
+                        max_concurrent_tasks=3)
+        daemon = dict(daemon_id=self.c.daemon, status='running')
+        runtime = dict(self.c('runtime', 'list')[0], runtime_mode='local')
+
+        class Terminal:
+            workspace = operator['workspace_id']
+            agents = [operator]
+
+            def __call__(self, *cmd):
+                return {('agent', 'list'): self.agents, ('daemon', 'status'): daemon,
+                        ('runtime', 'list'): [runtime]}[cmd]
+
+        terminal = Terminal()
+        for agents in ([], [operator, dict(operator, id='other')]):
+            with patch.object(terminal, 'agents', agents), self.assertRaisesRegex(CommandError, '唯一运维'):
+                with admin_publication(terminal):
+                    self.fail('缺失或重复身份不能进入')
+        with patch.dict(daemon, daemon_id='other'):
+            with self.assertRaisesRegex(CommandError, '跨设备'):
+                writer_device(terminal, operator)
+            with self.assertRaisesRegex(CommandError, '跨设备'), admin_publication(terminal):
+                self.fail('其他设备不能进入')
+        with admin_publication(terminal):
+            with self.assertRaisesRegex(CommandError, '未确认的发布'):
+                self.submit()
+
+        def interrupt(c, request, spec):
+            with self.assertRaisesRegex(CommandError, '未确认的发布'), admin_publication(terminal):
+                self.fail('存在竞争写入')
+            raise SystemExit()
+
+        with self.assertRaises(SystemExit):
+            self.submit(writer=interrupt)
+        with self.assertRaisesRegex(CommandError, '未确认的发布'), admin_publication(terminal):
+            self.fail('不能跨过未决意图')
+        self.assertFalse(self.c.writes)
 
     def test_different_candidate_during_platform_write(self):
         entered, resume = Event(), Event()
@@ -193,7 +287,7 @@ class Delivery(unittest.TestCase):
                 db.close()
             raise CommandError('主干漂移')
 
-        self.verify_checkout.side_effect = lambda req: reject(req) if self.ledger.exists() else None
+        self.verify_checkout.side_effect = lambda req: reject(req) if self.verify_checkout.call_count == 2 else None
         with self.assertRaises(sqlite3.IntegrityError):
             self.submit(writer=DefinitionWriter)
         self.verify_checkout.side_effect = None
