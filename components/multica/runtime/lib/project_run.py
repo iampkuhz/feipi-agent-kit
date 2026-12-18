@@ -138,7 +138,8 @@ def context(binding, issue, repo, watch=None):
             and project['lead_id'] == agent and (project.get('description') or '').strip(),
             '请核对项目负责人、可见性和项目说明')
     resources = query('project', 'resource', 'list', pid, watch=watch)
-    require(len(resources) == 1 and resource_repo(resources[0], ws, pid, binding['daemon']) == repo,
+    require(len(resources) == 1 and resources[0].get('id')
+            and resource_repo(resources[0], ws, pid, binding['daemon']) == repo,
             '执行目录与项目资源不符')
     launch = launch_id(repo, resources[0])
     require(launch == binding.get('launch'), '运行目录、资源或副本已变化，请核对安装版本')
@@ -148,7 +149,8 @@ def context(binding, issue, repo, watch=None):
     # 工单号和 UUID 可指向同一张卡。Run 每次重新核对，不用作跨轮归属。
     revision = card.get('description_revision', card.get('revision'))
     scope = digest([binding, agent, revision, card.get('description'), checkout_id(repo)])
-    owner = dict(issue=card['id'], scope=scope)
+    # 直绑没有 launch。提交归属必须绑定当时实际资源，不能由下次交付补填。
+    owner = dict(issue=card['id'], scope=scope, resource=resources[0]['id'])
     return project, environment(repo, binding['origin'], watch), task, owner
 
 
