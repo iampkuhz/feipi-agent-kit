@@ -15,7 +15,7 @@ from project import task_identity
 import archive
 import wait_legacy
 import wait_history
-from wait_history import KEY, context_digests, fingerprint, wait_digest
+from wait_history import KEY, SPLIT_MARK, context_digests, fingerprint, split_markers, wait_digest
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
 SENDER = ('sender', 'sender_trigger', 'sealed_at')
@@ -40,13 +40,16 @@ def active_run(uid, ws, owner, run):
     return active[0]
 
 
-def current(key):
-    ws, owner, run = identity()
+def current(key, *, reviewer=None):
+    # 独立席只读核验原卡上下文，阶段和登记仍绑定原负责人。写入路径只认本人。
+    ws, operator, run = identity()
+    require(reviewer is None or reviewer == operator, '重审身份不符')
     issue = client('issue', 'get', key)
     uid, pid = issue['id'], issue['project_id']
-    require(issue['workspace_id'] == ws and issue['assignee_id'] == owner and
-            issue['assignee_type'] == 'agent' and issue['blocked_count'] == 0, '身份或依赖不符')
-    active = active_run(uid, ws, owner, run)
+    owner = issue['assignee_id']
+    require(issue['workspace_id'] == ws and (owner == operator or reviewer is not None)
+            and issue['assignee_type'] == 'agent' and issue['blocked_count'] == 0, '身份或依赖不符')
+    active = active_run(uid, ws, operator, run)
     flow = client('project', 'workflow', 'get', pid)['workflow']
     require(flow['workspace_id'] == ws and not flow['is_default'], '工作流归属不符')
     steps = {row['status_key']: row.get('handler') or {} for row in flow['steps']}
@@ -248,6 +251,11 @@ def timer_owner(rule, uid, wait, run):
 def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=None):
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
+    if getattr(args, 'upstream', None):
+        require(not wait['at'] and not args.reply and not run.get('wakeup_id')
+                and not any(w.get('enabled') is not False for w in wakeups(uid)), '已有其他恢复入口')
+        from upstream import verify_split
+        return verify_split(*args.upstream), None
     comment = run.get('trigger_comment_id')
     require((not comment or comment == args.reply) and (wait['at'] or not run.get('wakeup_id')),
             '当前运行与原凭证来源不符')
@@ -307,9 +315,11 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=
     return proof(row, facts), None
 
 
-def reply_evidence(uid, wait, run, reply):
+def reply_evidence(uid, wait, run, reply, *, split=False):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     thread = thread_proof(replies, uid, wait)
+    if not split:
+        require(not split_markers(replies), '已有拆分重审，须核实全部缺项')
     if 'legacy' in wait:
         require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
                     and r['created_at'] == wait['posted'] and r.get('updated_at') == wait['post_updated']
@@ -460,8 +470,9 @@ def resume(args, before, wait):
         return confirmed_result(args, before, wait, True)
     require(stage == 'blocked', '原阶段已变化')
     reply_run = None
-    # 流程已回退时原摘要会再次匹配。未发出的原帖消费意图仍须核对最初投递。
-    pending_reply = wait.get('consumed') and not wait['at'] and not wait.get('reply_to')
+    # 流程即使已回退，成员答复仍须核对最初投递。逐项续办由 evidence 重验原消费席的签发链。
+    pending_reply = (wait.get('consumed') and not wait['at'] and not wait.get('reply_to')
+                     and not getattr(args, 'upstream', None))
     if general(before[5]) and (pending_reply or wait.get('original_proof')
                                or wait['digest'] != wait_digest(digest, wait)):
         reply_run = general_reply_run(card, wait, run, args.reply)
