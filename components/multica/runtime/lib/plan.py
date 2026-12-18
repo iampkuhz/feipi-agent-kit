@@ -5,7 +5,7 @@ import re
 from lib.agents import agent_identity, resolve_agent
 from lib.cli import CommandError
 from lib.config import MAINTAINER, concurrency_problem, maintainer_limit
-from lib.skills import resolve_skill
+from lib.skills import SkillPlan, plan_skill
 from lib.squads import resolve_squad, squad_identity
 from lib.terminal import action_line, table
 from lib.workflow import resolve_workflow, workflow_version
@@ -22,14 +22,15 @@ class Change:
     reason: str = ''
     selected: bool = False
     required: bool = False
+    package_plan: SkillPlan | None = None
 
     @property
     def selectable(self):
-        return self.action in ('新建', '升级', '登记并升级')
+        return self.automatic or self.action == '登记并升级'
 
     @property
     def automatic(self):
-        return self.action in ('新建', '升级')
+        return self.action in ('新建', '升级', '查回')
 
     def assess(self, current, installed, *, managed=True, archived=False):
         self.current, self.installed = current, installed
@@ -60,16 +61,15 @@ class Change:
         return previous
 
 
-def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows=None):
-    skill_rows = client('skill', 'list')
-    skills, receipts = {}, {}
+def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows=None, *,
+                      sources=None, refresh=False):
+    skill_rows = client('skill', 'list') if sources is not None else []
+    skills = {}
     for key, version in sorted(versions.items()):
         change = skills[key] = Change(key, key, version)
         try:
-            current, receipt = resolve_skill(client, skill_rows, key, previous)
-            if receipt:
-                receipts[key] = receipt
-            change.assess(current, receipt['version'] if receipt else None)
+            if sources is not None:
+                plan_skill(client, skill_rows, change, sources[key], previous, refresh)
         except CommandError as error:
             change.block(str(error))
 
@@ -115,7 +115,7 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow, workfl
             change.assess(current, get_version(current) if current else None, managed=managed)
         except CommandError as error:
             change.block(str(error))
-    return skills, agents, groups['Squad'], groups['Workflow'], receipts
+    return skills, agents, groups['Squad'], groups['Workflow']
 
 
 def read_selection(prompt):
@@ -295,6 +295,9 @@ def print_group_plan(label, changes):
     for change in selected:
         required = ' · 依赖' if change.required else ''
         detail = f'{change.name} · {change.version_label()}{required}'
+        if plan := change.package_plan:
+            before = plan.before['manifest'][:12] + ' → ' if plan.before else ''
+            detail += f' · {plan.count} 项 · SHA-256 {before}{plan.target[:12]}'
         print(f'    {action_line(change.action, detail, align=True)}')
 
 

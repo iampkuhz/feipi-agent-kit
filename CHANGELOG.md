@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- workbench multica 发布前后逐包核对内容，查回未确认导入后再绑定
 - feipi-multica-operations v16：本地交付核验提交归属与隔离运行目录
 
 ## 2026-12-17

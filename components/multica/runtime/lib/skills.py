@@ -1,4 +1,5 @@
-"""按 Kit 发布版本同步 Multica 工作区 Skills。"""
+"""按 Kit 实际打包内容发布工作区 Skill，逐包查回和确认。"""
+from dataclasses import dataclass
 import json
 from pathlib import Path
 import re
@@ -7,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 from zipfile import ZipFile, ZIP_DEFLATED
 
+from lib.bindings import SKILL as PLATFORM, digest as manifest, require
 from lib.cli import CommandError, select
 from lib.config import CONFIG, load_json
 from lib.terminal import action_line
@@ -46,10 +48,12 @@ def stage_skill(source, destination):
             # Multica strips the common LICENSE names from an imported archive.
             relative = relative.with_name('LICENSE-KIT.txt')
         try:
-            contents[relative.as_posix()] = path.read_text(encoding='utf-8')
+            body = path.read_text(encoding='utf-8')
         except UnicodeDecodeError:
             # Multica imports UTF-8 supporting files. Host-only icon assets stay in Kit.
             continue
+        require(relative.as_posix() not in contents, f'{source.name} 打包后出现重复路径')
+        contents[relative.as_posix()] = body
     if 'SKILL.md' not in contents:
         raise CommandError(f'本地 Skill 包缺少 SKILL.md：{source.name}')
     return contents
@@ -68,92 +72,227 @@ def workspace_skill_sources(roles):
     return sources
 
 
-def read_skill_version(client, row):
+@dataclass(frozen=True)
+class SkillPlan:
+    server: str
+    workspace: str
+    before: dict | None
+    target: str
+    count: int
+
+
+def package_contents(saved):
+    files = saved.get('files')
+    require(isinstance(saved.get('content'), str) and isinstance(files, list), '缺少 Skill 入口或文件清单')
+    contents = {'SKILL.md': saved['content']}
+    for item in files:
+        path = item.get('path') if isinstance(item, dict) else None
+        require(isinstance(path, str) and path and path not in contents
+                and isinstance(item.get('content'), str)
+                and item.get('skill_id', saved['id']) == saved['id'], 'Skill 文件重复、内容缺失或归属不符')
+        contents[path] = item['content']
+    return contents
+
+
+def catalog_skill(client, rows, name):
+    matches = [row for row in rows if row['name'].casefold() == name.casefold()]
+    if not matches:
+        return None
+    row = select(matches, name, ('name',), 'Skill')
+    require(row['name'] == name and row.get('id') and row.get('updated_at')
+            and row.get('workspace_id', client.workspace) == client.workspace, f'工作区 Skill 身份不符：{name}')
+    return row
+
+
+def read_package(client, row):
     saved = client('skill', 'get', row['id'], '--with-content')
-    if saved['id'] != row['id'] or saved['workspace_id'] != client.workspace:
-        raise CommandError(f'无法核对工作区 Skill 身份：{row["name"]}')
-    metadata = next((item['content'] for item in saved['files'] if item['path'] == VERSION_PATH), '')
-    return {
-        'id': saved['id'],
-        'updated_at': saved['updated_at'],
-        'version': skill_version(metadata),
-    }
+    require(isinstance(saved, dict) and saved.get('id') == row['id'] and saved.get('name') == row['name']
+            and saved.get('workspace_id') == client.workspace and saved.get('updated_at')
+            and all(saved.get(k) == row[k] for k in ('updated_at', 'revision') if k in row),
+            f'工作区 Skill 身份或修订变化：{row["name"]}')
+    contents = package_contents(saved)
+    receipt = dict(id=row['id'], updated_at=saved['updated_at'], version=skill_version(contents.get(VERSION_PATH, '')),
+                   manifest=manifest(contents))
+    if 'revision' in saved:
+        receipt['revision'] = saved['revision']
+    return receipt, contents
 
 
-def observed_skill_version(client, row, previous):
-    if (previous.get('id') == row['id'] and row.get('updated_at')
-            and previous.get('updated_at') == row['updated_at'] and type(previous.get('version')) is int):
-        return previous
-    return read_skill_version(client, row)
+def resolve_skill(client, rows, name, previous, *, local=None):
+    current = catalog_skill(client, rows, name)
+    if not current:
+        return None, None
+    cached = previous.get(name)
+    if (local is not None and isinstance(cached, dict) and cached.get('id') == current['id']
+            and cached.get('updated_at') == current['updated_at'] and cached.get('manifest') == manifest(local)
+            and cached.get('version') == skill_version(local[VERSION_PATH])
+            and ('revision' not in current or current['revision'] == cached.get('revision'))):
+        return current, cached.copy()
+    receipt, remote = read_package(client, current)
+    if local is not None and remote != local:
+        extra = len(remote.keys() - local.keys())
+        require(name != PLATFORM or not extra, f'线上有 {extra} 个独有文件，禁止整包覆盖，请核对主干')
+        total = extra + sum(remote.get(k) != v for k, v in local.items())
+        receipt['difference'] = f'文件 {len(remote)} → {len(local)}，差异 {total} 项'
+    return current, receipt
+
+
+def local_package(change, source):
+    with TemporaryDirectory(prefix='kit-multica-stage-') as root:
+        contents = stage_skill(source, Path(root) / change.key)
+    # import 按入口中的名称处理冲突，不能只在写后核对返回的名称。
+    header = contents['SKILL.md'].splitlines()
+    require(header[:1] == ['---'] and '---' in header[1:]
+            and [s for s in header[1:header.index('---', 1)] if s.startswith('name:')] == [f'name: {change.key}'],
+            f'{change.key} 的入口名称与工作区声明不符')
+    require(skill_version(contents.get(VERSION_PATH, '')) == change.version,
+            f'{change.key} 的打包版本变化，请重新预览')
+    return contents
+
+
+def plan_skill(client, rows, change, source, state, refresh):
+    name = change.key
+    local = local_package(change, source)
+    target = manifest(local)
+    pending = state['pending'].get(name)
+    explicit = refresh and name == PLATFORM
+    previous = {} if explicit or pending else state['skills']
+    row, receipt = resolve_skill(client, rows, name, previous, local=local)
+    if pending:
+        require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,
+                f'{name} 上次未确认，须核对原对象与目标摘要，禁止重发')
+    difference = receipt.pop('difference', '') if receipt else ''
+    change.package_plan = SkillPlan(client.server, client.workspace, receipt, target, len(local))
+    change.assess(row, receipt['version'] if receipt else None)
+    if pending:
+        change.action, change.reason = '查回', '目标内容一致，仅补本地回执'
+    elif difference and change.installed == change.version:
+        if explicit:
+            change.action, change.reason = '升级', '同版平台操作包内容变化，' + difference
+        else:
+            hint = '请从已验主干使用 --refresh-platform-skill' if name == PLATFORM else '请核对发布版本与来源'
+            change.block(f'同版内容不符，{difference}，{hint}')
+    elif difference and change.selectable:
+        change.reason = difference
 
 
 def skill_receipts(client):
     path = client.config_path.with_name(f'kit-skill-releases-{client.workspace}.json')
     try:
-        initial = load_json(path)
-    except (FileNotFoundError, json.JSONDecodeError):
-        initial = {}
-    previous = initial.get('skills', {}) if isinstance(initial, dict) and initial.get('server') == client.server else {}
-    return path, previous
+        state = load_json(path)
+    except FileNotFoundError:
+        state = {}
+    require(isinstance(state, dict) and state.get('server', client.server) == client.server
+            and state.get('workspace', client.workspace) == client.workspace, 'Skill 回执来源不符，请核对服务与工作区')
+    for key in ('skills', 'pending'):
+        require(isinstance(state.setdefault(key, {}), dict), 'Skill 回执结构有误')
+    require(all(isinstance(v, dict) and 'id' in v and v.get('target') for v in state['pending'].values()),
+            '存在无法核对的 Skill 导入记录，请保留现场')
+    return path, state
 
 
-def resolve_skill(client, rows, name, previous):
-    matches = [row for row in rows if row['name'].casefold() == name.casefold()]
-    if not matches:
-        return None, None
-    current = select(matches, name, ('name',), 'Skill')
-    return current, observed_skill_version(client, current, previous.get(name, {}))
-
-
-def apply_skills(client, changes, sources, path, receipts, ids):
-    results = dict(ids)
-    with TemporaryDirectory(prefix='kit-multica-skills-') as directory:
-        scratch = Path(directory)
-        for change in changes:
-            name = change.key
-            contents = stage_skill(sources[name], scratch / name)
-            archive = scratch / f'{name}.skill'
-            with ZipFile(archive, 'w', ZIP_DEFLATED) as zipped:
-                for file, content in contents.items():
-                    zipped.writestr(file, content)
-            result = client('skill', 'import', '--file', str(archive), '--on-conflict',
-                            'overwrite' if change.current else 'fail')
-            published = result.get('skill') or result
-            if published.get('name') != name or (change.current and change.current['id'] != published['id']):
-                raise CommandError(f'工作区 Skill 发布结果未确认：{name}')
-            receipt = read_skill_version(client, published)
-            if receipt['version'] != change.version:
-                raise CommandError(f'工作区 Skill 发布版本读回不一致：{name}')
-            receipts[name] = receipt
-            results[name] = published['id']
-            detail = f'{name} · {change.version_label()}'
-            print(f'工作区 Skill  {action_line(change.action, detail)}')
-    if receipts:
-        save_skill_receipts(client, path, receipts)
-    return results
-
-
-def save_skill_receipts(client, path, receipts):
-    state = {'server': client.server, 'skills': receipts}
+def save_skill_receipts(client, path, state):
+    state.update(server=client.server, workspace=client.workspace)
     with TemporaryDirectory(prefix='kit-multica-skill-receipts-', dir=path.parent) as directory:
         updated = Path(directory) / path.name
         updated.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         updated.replace(path)
 
 
-def refresh_platform_skill(client, changes, sources):
-    """同日修订沿用发布号。只有已登记的同一对象且包内容不同才计划覆盖。"""
-    name = 'feipi-multica-operations'
-    change = changes[name]
-    if not change.current or change.installed != change.version or change.action != '跳过':
-        return
-    saved = client('skill', 'get', change.current['id'], '--with-content')
-    if (saved['workspace_id'] != client.workspace or saved['id'] != change.current['id']
-            or saved.get('updated_at') != change.current['updated_at']):
-        raise CommandError('平台操作包在预览中改变')
-    with TemporaryDirectory() as root:
-        local = stage_skill(sources[name], Path(root) / name)
-    remote = {item['path']: item['content'] for item in saved['files']}
-    remote['SKILL.md'] = saved['content']
-    if remote != local:
-        change.action, change.reason = '升级', '同版平台操作包内容变化'
+def recheck_skill(client, change, row):
+    plan = change.package_plan
+    require((client.server, client.workspace) == (plan.server, plan.workspace)
+            and row == change.current and (not row or read_package(client, row)[0] == plan.before),
+            f'{change.key} 在确认后发生变化，请重新预览')
+
+
+def import_skill(client, change, contents, path, state):
+    name = change.key
+    expected = change.package_plan.target
+    old_id = change.current['id'] if change.current else None
+    with TemporaryDirectory(prefix='kit-multica-skills-') as directory:
+        archive = Path(directory) / f'{name}.skill'
+        with ZipFile(archive, 'w', ZIP_DEFLATED) as zipped:
+            for file, content in contents.items():
+                zipped.writestr(file, content)
+        # 先废止旧回执。即使进程在 import 返回前退出，下次也只能查回。
+        state['skills'].pop(name, None)
+        attempt = state['pending'][name] = dict(id=old_id, target=expected)
+        save_skill_receipts(client, path, state)
+        phase = '导入结果未知'
+        try:
+            result = client('skill', 'import', '--file', str(archive), '--on-conflict',
+                            'overwrite' if old_id else 'fail')
+            phase = '导入结果未知，返回对象未确认'
+            published = result.get('skill') or result
+            require(published.get('name') == name and published.get('id')
+                    and (not old_id or published['id'] == old_id)
+                    and published.get('workspace_id', client.workspace) == client.workspace, '导入身份有误')
+            phase = '导入已返回，回读清单未确认'
+            if not old_id:
+                attempt['id'] = published['id']
+                save_skill_receipts(client, path, state)
+            receipt, remote = read_package(client, published)
+            require(remote == contents and receipt['manifest'] == expected and receipt['version'] == change.version,
+                    '回读清单不符')
+            phase = '内容已确认，保存回执失败'
+            del state['pending'][name]
+            state['skills'][name] = receipt
+            save_skill_receipts(client, path, state)
+        except (ValueError, KeyError, TypeError, AttributeError, OSError, subprocess.SubprocessError):
+            raise CommandError(f'{name} {phase}（目标 {expected[:12]}），停止后续写入。'
+                               '请在原工作区重开 apply 查回，勿重发或自动回退') from None
+    print(f'工作区 Skill  {action_line(change.action, name + " · " + change.version_label())}')
+    return receipt
+
+
+def apply_skills(client, changes, sources, path, state):
+    """批次写前核对所有输入，逐包留证。只把已核实的 ID 交给绑定步骤。"""
+    rows = client('skill', 'list')
+    prepared = {}
+    for name, change in changes.items():
+        plan = change.package_plan
+        require(plan and change.action != '受阻', f'工作区 Skill 未核实：{name}')
+        contents = local_package(change, sources[name])
+        require(manifest(contents) == plan.target, f'{name} 在确认后发生变化，请重新预览')
+        recheck_skill(client, change, catalog_skill(client, rows, name))
+        if change.selected and change.action != '查回':
+            prepared[name] = contents
+        else:
+            require(plan.before and plan.before['manifest'] == plan.target, f'{name} 与待绑定包不符，请先核对升级')
+    confirmed = {}
+    for name, change in changes.items():
+        if name in prepared:
+            if change.current:
+                recheck_skill(client, change, change.current)
+            confirmed[name] = import_skill(client, change, prepared[name], path, state)
+        else:
+            confirmed[name] = change.package_plan.before
+            if change.action == '查回':
+                del state['pending'][name]
+                state['skills'][name] = confirmed[name]
+                save_skill_receipts(client, path, state)
+                print(f'工作区 Skill  查回  {name} · 已补回执，未重发')
+    return confirmed
+
+
+def binding_ids(client, dependencies, confirmed, path, state):
+    if not dependencies:
+        return {}
+    rows = client('skill', 'list')
+    for name in sorted(dependencies):
+        receipt = confirmed[name]
+        try:
+            row = catalog_skill(client, rows, name)
+            require(row and read_package(client, row)[0] == receipt, '绑定前包已变化')
+        except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+            # 前面确认过的包也可能在本批其他写入期间漂移，不能再凭旧时间戳放行。
+            state['skills'].pop(name, None)
+            state['pending'][name] = dict(id=receipt['id'], target=receipt['manifest'])
+            save_skill_receipts(client, path, state)
+            raise CommandError(f'{name} 在绑定前未能确认，停止后续写入，请查回原对象') from None
+    # 旧回执只在实际需要绑定且再次核实后补全。预览、取消和无变化重跑不落盘。
+    if any(state['skills'].get(name) != confirmed[name] for name in dependencies):
+        state['skills'].update({name: confirmed[name] for name in dependencies})
+        save_skill_receipts(client, path, state)
+    return {name: confirmed[name]['id'] for name in dependencies}
