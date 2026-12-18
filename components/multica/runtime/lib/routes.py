@@ -153,6 +153,35 @@ def upgrade_operator(client, before, *, stage=None):
     Path(out.name).replace(path)
 
 
+def rollback_step(req, before, target, journal):
+    """完整回退沿用原前态。只有已查回的流程回退可以单独续做负责人清理。"""
+    receipt = req['receipt']
+    original, applied = receipt['before'], receipt['after']
+    require(original['current'] == target and original['project'] == before['project']
+            and req['side_effects_checked'] is True, '回退依据不足')
+    # 先验回执再依据它判断归属，避免把新增负责人改称原有负责人。
+    if journal and before['kind'] in ('daily', 'news'):
+        journal.confirmed_route(receipt, rollback=False)
+    if original['owner'] is not None:
+        require(applied == before and original['owner'] == before['owner'], '回退依据不足')
+        return None
+
+    require(original['kind'] in ('daily', 'news') and target is None and original['agent']
+            and applied == dict(original, owner=original['agent'], current=original['target']),
+            '原回执不能证明负责人由本次新增')
+    if applied == before:
+        return None
+
+    require(journal and req.get('rollback') is True and before == dict(applied, current=target),
+            '回退中间状态与原回执不符')
+    operation, step = journal.confirmed_route(dict(before=applied, after=before), rollback=True)
+    require(step.get('receipt') == fingerprint(receipt) and step.get('review')
+            and step['review'] != fingerprint(req['review']['evidence']),
+            '须保留原成功回执，重新预览并独立复核剩余的负责人变更')
+    # 改换复核材料也不能重复消费同一次流程回退。
+    return fingerprint(['clear-route-owner', operation])
+
+
 def route(client, req, mode, *, journal=None):
     saved = journal.saved if journal else None
     before = saved['before'] if saved else snapshot(client, req)
@@ -178,10 +207,7 @@ def route(client, req, mode, *, journal=None):
             and req['review']['reviewer'] and req['review']['reviewer'] != req['operator']
             and all(r['passed'] is True and r['evidence'] and r['head'] == req['candidate']
                     for r in [req['review'], req['ci']]), '缺少同版独立复核或原预览')
-    if rollback:
-        previous = req['receipt']
-        require(previous['after'] == before and previous['before']['current'] == target
-                and previous['before']['project'] == pid and req['side_effects_checked'] is True, '回退依据不足')
+    continuation = rollback_step(req, before, target, journal) if rollback else None
     if saved:
         actual = snapshot(client, req)
         if (actual == before and before['instructions']
@@ -191,7 +217,7 @@ def route(client, req, mode, *, journal=None):
             actual = snapshot(client, req)
         require(fingerprint(actual) == saved['wanted'], '尚未核实路由更新，禁止重发')
         result = journal.finish(dict(before=before, after=actual))
-        owner = previous['before']['owner'] if rollback else before['agent']
+        owner = req['receipt']['before']['owner'] if rollback else before['agent']
         require(actual['current'] == target and actual['owner'] == owner
                 and (rollback or not actual['instructions']), '仅核实部分路由更新，剩余步骤须重新预览')
         return result
@@ -202,7 +228,10 @@ def route(client, req, mode, *, journal=None):
     def stage(**change):
         wanted.update(change)
         if journal:
-            journal.reserve(dict(before=before, wanted=fingerprint(wanted)))
+            checkpoint = dict(before=before, wanted=fingerprint(wanted))
+            if rollback and 'current' in change:
+                checkpoint.update(receipt=fingerprint(req['receipt']), review=fingerprint(req['review']['evidence']))
+            journal.reserve(checkpoint, operation=continuation)
 
     if not rollback and before['instructions']:
         upgrade_operator(client, before, stage=stage)
@@ -215,7 +244,7 @@ def route(client, req, mode, *, journal=None):
         stage(current=target)
         client('project', 'workflow', 'set', pid, target or 'default', output=False)
         require(snapshot(client, req) == wanted, '流程回读漂移，停止推广')
-    if rollback and not previous['before']['owner']:
+    if rollback and req['receipt']['before']['owner'] is None:
         stage(owner=None)
         client('project', 'update', pid, '--lead', '', output=False)
     actual = snapshot(client, req)

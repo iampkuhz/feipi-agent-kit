@@ -93,7 +93,9 @@ class AdminJournal:
     def __init__(self, db, binding, expected):
         self.db, self.binding, self.expected = db, binding, expected
         self.key = self.saved = None
-        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_intents'").fetchone():
+        self.has_intents = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_intents'").fetchone() is not None
+        if self.has_intents:
             row = db.execute('SELECT operation, checkpoint FROM admin_intents WHERE binding=?',
                              (binding,)).fetchone()
             if row:
@@ -106,6 +108,23 @@ class AdminJournal:
         pending = self.db.execute('SELECT id FROM jobs WHERE result IS NULL').fetchall()
         require(not pending or (self.key and pending == [(self.key,)]),
                 '仍有未确认的发布，先在原运维账本查回')
+
+    def confirmed_route(self, receipt, *, rollback):
+        """原预览、完整回执和发送前登记须指向同一项已确认的路由操作。"""
+        before = receipt['before']
+        target = before['source' if rollback else 'target']
+        expected = fingerprint([before, target, rollback])
+        require(self.has_intents, '缺少原路由登记')
+        rows = self.db.execute(
+            'SELECT j.id, a.checkpoint FROM jobs j JOIN admin_intents a ON a.operation=j.id '
+            'WHERE a.binding=j.id AND j.expected=? AND j.result=?',
+            (expected, fingerprint(receipt))).fetchall()
+        require(len(rows) == 1, '原账本无法唯一确认路由回执')
+        operation, data = rows[0]
+        checkpoint = json.loads(data)
+        require(checkpoint['before'] == before and checkpoint['wanted'] == fingerprint(receipt['after']),
+                '原路由登记与回执不符')
+        return operation, checkpoint
 
     def reserve(self, checkpoint, *, operation=None):
         """提交后才可写平台。多步路由在上一步核实后才可移动检查点。"""
