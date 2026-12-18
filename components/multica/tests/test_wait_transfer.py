@@ -1,4 +1,5 @@
 """隔离演练。使用操作包实际生成的等待和回执，不访问 Cloud。"""
+from contextlib import contextmanager
 from copy import deepcopy
 from datetime import datetime, timedelta
 import json
@@ -306,7 +307,8 @@ class Transfer(unittest.TestCase):
             self.assertEqual(w.writes.count('in_review'), 1)
             self.assertTrue(original.items() <= w.value.items())
 
-    def test_general_project_lead_transfer_preserves_original_wait(self):
+    @contextmanager
+    def general_transfer(self):
         w = split.Wait()
         self.addCleanup(w.doCleanups)
         w.setUp()
@@ -417,8 +419,13 @@ class Transfer(unittest.TestCase):
             w.run, w.args.action = 'second', 'resume'
             w.reply['created_at'] = stamp(5)
             w.revision += 1
-            w.reject()
             w.trigger.update(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
+            yield w, flow, current, project, original
+
+    def test_general_project_lead_transfer_preserves_original_wait(self):
+        with self.general_transfer() as (w, flow, current, project, original):
+            with patch.dict(w.trigger, clear=True):
+                w.reject()
             for drift in (dict(coalesced_comment_ids=['other']), dict(supplement_comment_ids=['other']),
                           dict(attempt=2), dict(attribution=dict(rerun_of_task_id='first'))):
                 with self.subTest(drift=drift), patch.dict(w.trigger, drift):
@@ -440,6 +447,77 @@ class Transfer(unittest.TestCase):
             w.run = 'third'
             self.assertTrue(wait.handle(w.args)['read_only'])
             flow.update(current)
+            self.assertTrue(wait.handle(w.args)['read_only'])
+            self.assertEqual(w.writes, ['consume', 'dispatch', 'seal', 'in_progress'])
+            self.assertTrue(original.items() <= w.value.items())
+
+    def test_general_late_delivery_preserves_receipts_and_stops_before_transition(self):
+        steps = ['consume', 'dispatch', 'seal']
+        for field in ('supplement_comment_ids', 'delivered_comment_ids'):
+            for index, step in enumerate(steps):
+                with self.subTest(field=field, step=step), self.general_transfer() as (w, flow, current, _, original):
+                    client = wait.client
+
+                    def deliver(*args, **kwargs):
+                        result = client(*args, **kwargs)
+                        if args[:3] == ('issue', 'metadata', 'set') and w.writes[-1] == step:
+                            w.trigger[field] = w.trigger.get(field, []) + ['other']
+                        return result
+
+                    with patch.object(wait, 'client', side_effect=deliver), self.assertRaises(wait.CommandError):
+                        wait.handle(w.args)
+                    self.assertEqual(w.stage, 'blocked')
+                    self.assertEqual(w.writes, steps[:index + 1])
+                    self.assertTrue(original.items() <= w.value.items())
+                    saved = deepcopy(w.value)
+                    w.reject()
+                    flow.update(current)
+                    w.reject()
+                    self.assertEqual(w.value, saved)
+
+    def test_general_interrupted_consumer_rechecked_before_continuation(self):
+        with self.general_transfer() as (w, flow, current, _, original):
+            consumer = w.call('issue', 'runs', 'issue', '--active')[0]
+            consumer['status'] = 'failed'
+            w.interrupt('after_consume')
+            self.assertEqual(w.writes, ['consume'])
+            w.trigger.clear()
+            w.trigger.update(kind='direct', attempt=1)
+            client = wait.client
+
+            def history(*args, **kwargs):
+                if args == ('issue', 'runs', 'issue'):
+                    return [consumer]
+                return client(*args, **kwargs)
+
+            with patch.object(wait, 'client', side_effect=history):
+                with patch.dict(consumer, supplement_comment_ids=['other']):
+                    w.reject()
+                    with patch.dict(flow, current):
+                        w.reject()
+                for fields in (dict(supplement_comment_ids=['other']), dict(attempt=2),
+                               dict(rerun_of_task_id='second')):
+                    with patch.dict(w.trigger, fields):
+                        w.reject()
+                self.assertEqual(wait.handle(w.args)['status'], 'in_progress')
+            self.assertEqual(w.writes, ['consume', 'dispatch', 'seal', 'in_progress'])
+            self.assertTrue(original.items() <= w.value.items())
+
+    def test_general_delivery_after_transition_stops_then_only_reads_back(self):
+        with self.general_transfer() as (w, _, _, _, original):
+            client = wait.client
+
+            def deliver(*args, **kwargs):
+                result = client(*args, **kwargs)
+                if args[:2] == ('issue', 'status'):
+                    w.trigger['supplement_comment_ids'] = ['other']
+                return result
+
+            with patch.object(wait, 'client', side_effect=deliver), self.assertRaises(wait.CommandError):
+                wait.handle(w.args)
+            self.assertEqual(w.stage, 'in_progress')
+            w.run = 'third'
+            w.trigger.clear()
             self.assertTrue(wait.handle(w.args)['read_only'])
             self.assertEqual(w.writes, ['consume', 'dispatch', 'seal', 'in_progress'])
             self.assertTrue(original.items() <= w.value.items())

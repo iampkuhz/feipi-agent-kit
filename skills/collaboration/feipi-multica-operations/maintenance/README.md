@@ -49,3 +49,5 @@ v14 的单键记录不含轨迹锚点。按 [Agents SDK 待办版本](https://op
 事件入口和原席接回见本包根 `references/reassessment.md`。需求管理包单独交付筛选器，通用平台操作复用身份、决定、提及和等待入口。工程列统一使用 delivery，升级必须在目录、历史和旧等待迁移核实后进行。受管预演和反例见 [重审维护](../../../../components/multica/maintenance/reassessment.md)。
 
 等待只读预演、版本接管和回退见本包根 `references/engineering-waits.md` 的「等待接管与历史核对」及 [受管重审](../../../../components/multica/maintenance/reassessment.md)。按 [LangGraph 的中断与重放要求](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 保持一次请求与回执可查。操作包沿用原始凭证前缀和授权边界，框架本身不提供平台事务。用组件 test_wait_transfer 的单键与分键夹具核实目标改变、回退只读、封存缺失和历史释放。预演与发布共用 `scripts/wait_history.py` 的 transfer_plan。测试在指纹登记后单独改变属性并推进修订，须在更新流程前查出旧单键已无法恢复，模拟写入为零。General 合成等待同时覆盖负责人、项目绑定、归档、步骤与唯一答复核对。原版可独立恢复的等待保留原入口，未满足的前置事件不能为了发布而关闭。
+
+General 接管在每次凭证写后和换列前后都与首次观察到的投递比较。按 CLI 0.15.0 [原始投递和补充展示](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/packages/views/issues/components/comment-runs.ts#L131-L148) 分别核对两组字段，保持历史发送者的指纹格式。用组件 test_wait_transfer 在消费、派发、封存后分别追加投递，断言零换列、已写凭证不变。换列后才出现变化时只能停下查回。投递字段不能证明业务执行，CLI 最后一次读取与服务端写入之间仍无原子保障。
