@@ -13,6 +13,7 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/project.py'
 spec = importlib.util.spec_from_file_location('project_context', SCRIPT)
 project = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(project)
+RECEIVER, COORDINATOR, RULE, SOURCE, UPSTREAM = (str(uuid.UUID(int=n)) for n in range(1, 6))
 
 
 class Project(unittest.TestCase):
@@ -54,12 +55,12 @@ class Project(unittest.TestCase):
                 receiver=None, **changes):
         scope = {'workspace_id': 'workspace', 'project_id': 'project'}
         item = dict(scope, id='issue', identifier='DEMO-7', status='blocked',
-                    blocked_count=1, assignee_type='agent', assignee_id='receiver',
+                    blocked_count=1, assignee_type='agent', assignee_id=RECEIVER,
                     blocked_by=[{'id': 'upstream', 'via': 'manual', 'closed': False}])
         item.update(changes)
 
         def records(rows):
-            return [dict({'id': 'record', 'issue_id': 'issue', 'workspace_id': 'workspace'}, **r) for r in rows]
+            return [dict({'id': RULE, 'issue_id': 'issue', 'workspace_id': 'workspace'}, **r) for r in rows]
 
         responses = {('issue', 'get', 'DEMO-7'): item,
                      ('issue', 'runs', 'issue', '--active'): records(active),
@@ -85,26 +86,26 @@ class Project(unittest.TestCase):
         self.assertIn('系统解阻', self.handoff(assignee_type='squad')['checks'][0])
 
     def test_backlog_only_keeps_enabled_rules_and_never_starts(self):
-        rule = {'enabled': True, 'agent_id': 'coordinator', 'instruction': 'private',
-                'condition': {'type': 'other_issue', 'issue_id': 'upstream', 'state': 'done'}}
+        rule = {'enabled': True, 'agent_id': COORDINATOR, 'instruction': 'private',
+                'condition': {'type': 'other_issue', 'issue_id': UPSTREAM, 'state': 'done'}}
         result = self.handoff(status='backlog', rules=[{'enabled': False}, rule])
         self.assertIn('仅登记', result['checks'][0])
         self.assertEqual(len(result['wakeups']), 1)
-        self.assertEqual(result['wakeups'][0]['condition']['issue_id'], 'upstream')
+        self.assertEqual(result['wakeups'][0]['condition']['issue_id'], UPSTREAM)
         self.assertNotIn('private', json.dumps(result))
 
     def test_pr_condition_retains_only_event_and_scope(self):
         for event in ('checks', 'checks_finished', 'merged', 'conflicts'):
             with self.subTest(event=event):
-                rule = dict(enabled=True, kind='event', agent_id='receiver', mode='once',
-                            source_task_id='source', expires_at='2099-01-01T00:00:00Z',
+                rule = dict(enabled=True, kind='event', agent_id=RECEIVER, mode='once', fire_count=0,
+                            source_task_id=SOURCE, expires_at='2099-01-01T00:00:00Z',
                             on_timeout='wake', instruction='private', payload={'private': True},
                             condition=dict(type='pull_request', event=event, payload='private'))
                 result = self.handoff(rules=[rule])
                 entry, = result['wakeups']
                 self.assertEqual(entry['condition'], dict(type='pull_request', event=event,
                                                           issue_id=None, state=None))
-                self.assertEqual(entry['source_task_id'], 'source')
+                self.assertEqual(entry['source_task_id'], SOURCE)
                 self.assertEqual(entry['on_timeout'], 'wake')
                 self.assertNotIn('private', json.dumps(result))
 
@@ -112,8 +113,9 @@ class Project(unittest.TestCase):
         target = str(uuid.UUID(int=6))
         pr = dict(type='pull_request', event='merged')
         issue = dict(type='other_issue', issue_id=target, state='done')
-        rule = dict(enabled=True, kind='event', agent_id='receiver', mode='once',
+        rule = dict(enabled=True, kind='event', agent_id=RECEIVER, mode='once', fire_count=0,
                     expires_at='2099-01-01T00:00:00+08:00', on_timeout='end', condition=pr)
+        self.assertEqual(self.handoff(rules=[rule], expect_pr='merged')['wait_route'], 'condition')
         for change in (
                 dict(condition=None), dict(condition=['private']), dict(condition={'type': 'private'}),
                 dict(condition={'type': 'pull_request'}), dict(condition=dict(pr, event='private')),
@@ -122,7 +124,12 @@ class Project(unittest.TestCase):
                 dict(condition=dict(issue, issue_id={'private': True})), dict(condition=dict(issue, issue_id=None)),
                 dict(condition=dict(issue, event='merged')), dict(condition=dict(pr, pr_id='private')),
                 dict(event_types=['task.completed', 'private', {'private': True}]),
-                dict(filter_task_id='source'), dict(mode=None),
+                dict(filter_task_id=SOURCE), dict(mode=None), dict(agent_id='private'), dict(id='private'),
+                dict(interval_seconds=30), dict(cron_expression='private'), dict(after_seconds=60),
+                dict(at='2099-01-01T00:00:00Z'), dict(max_fires=1), dict(max_fires=2),
+                dict(fire_count=None), dict(fire_count=False), dict(fire_count=-1), dict(fire_count='0'),
+                dict(mode='continuous'), dict(mode='continuous', max_fires=True),
+                dict(mode='continuous', max_fires=0), dict(mode='continuous', max_fires=1001),
                 dict(enabled=False), dict(enabled='true'), dict(kind='at'), dict(agent_id=None),
                 dict(last_error='private'), dict(paused_reason='private'), dict(timed_out_at='private'),
                 dict(expires_at=None), dict(expires_at='2020-01-01T00:00:00Z'),
@@ -139,8 +146,22 @@ class Project(unittest.TestCase):
         expired = self.handoff(rules=[dict(rule, expires_at='2020-01-01T00:00:00Z')])
         self.assertEqual(expired['wakeups'][0]['validity'], 'expired')
 
+    def test_wakeup_issue_target_must_be_a_complete_uuid(self):
+        rule = dict(enabled=True, kind='event', mode='once', agent_id=RECEIVER, fire_count=0,
+                    on_timeout='end', expires_at='2099-01-01T00:00:00Z', next_fire_at='2098-01-01T00:00:00Z')
+        for value in (UPSTREAM, 'private', str(uuid.UUID(int=0)), UPSTREAM.replace('-', ''),
+                      '{' + UPSTREAM + '}', 1, ['private']):
+            with self.subTest(target=value):
+                condition = dict(type='other_issue', issue_id=value, state='done')
+                result = self.handoff(rules=[dict(rule, condition=condition)], expect_issue=(UPSTREAM, 'done'))
+                entry, = result['wakeups']
+                self.assertEqual(entry['condition']['issue_id'], UPSTREAM if value == UPSTREAM else None)
+                self.assertEqual(entry['validity'], 'current' if value == UPSTREAM else 'invalid')
+                self.assertEqual(result['wait_route'], 'condition' if value == UPSTREAM else 'mismatch')
+                self.assertNotIn('private', json.dumps(result))
+
     def test_wait_window_and_receiver_are_checked_separately(self):
-        rule = dict(kind='event', enabled=True, agent_id='coordinator', mode='continuous',
+        rule = dict(kind='event', enabled=True, agent_id=COORDINATOR, mode='continuous',
                     fire_count=1, max_fires=2, expires_at='2099-01-01T00:00:00Z', on_timeout='wake',
                     condition=dict(type='pull_request', event='conflicts'))
 
@@ -148,9 +169,9 @@ class Project(unittest.TestCase):
             return self.handoff(rules=[rule], expect_pr='conflicts', **options)['wait_route']
 
         self.assertEqual(check(), 'mismatch')
-        self.assertEqual(check(receiver='coordinator'), 'condition')
-        self.assertEqual(check(receiver='coordinator', status_category='closed'), 'unknown')
-        self.assertEqual(check(receiver='coordinator', blocked_by=[dict(id='other', closed=False)]), 'unknown')
+        self.assertEqual(check(receiver=COORDINATOR), 'condition')
+        self.assertEqual(check(receiver=COORDINATOR, status_category='closed'), 'unknown')
+        self.assertEqual(check(receiver=COORDINATOR, blocked_by=[dict(id='other', closed=False)]), 'unknown')
 
     def test_stage_closed_and_restricted_waits(self):
         closed = {'id': 'other', 'closed': True, 'status': 'cancelled'}

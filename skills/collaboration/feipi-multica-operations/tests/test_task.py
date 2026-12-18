@@ -107,7 +107,8 @@ print(json.dumps(response))
                     if line.startswith('python3 scripts/project.py handoff') and '--expect-' in line]
         upstream, other = str(UUID(int=6)), str(UUID(int=7))
         rule = dict(id=str(UUID(int=8)), workspace_id=WS, issue_id=CARD, agent_id=OWNER,
-                    enabled=True, kind='event', mode='once', expires_at='2099-01-01T00:00:00Z',
+                    enabled=True, kind='event', mode='once', fire_count=0, max_fires=None,
+                    interval_seconds=None, cron_expression=None, expires_at='2099-01-01T00:00:00Z',
                     on_timeout='wake', instruction='private', payload={'private': True})
         issue = dict(type='other_issue', issue_id=upstream, state='done')
         done = dict(rule, condition=issue)
@@ -132,6 +133,28 @@ print(json.dumps(response))
                 'project get ' + PROJECT, 'issue get ' + CARD, 'issue runs ' + CARD + ' --active',
                 'issue wakeup list ' + CARD])
             return json.loads(run.stdout)
+
+        # 两个流程都从同一查询入口核对已触发次数，不能用默认值恢复耗尽的规则。
+        checks = dict(rule, condition=dict(type='pull_request', event='checks_finished'))
+        repeating = dict(checks, mode='continuous', max_fires=2, fire_count=1)
+        missing = dict(repeating)
+        del missing['fire_count']
+        for status in ('in_progress', 'delivery'):
+            for candidate, validity in (
+                    (repeating, 'current'), (dict(repeating, fire_count=2), 'invalid'),
+                    (missing, 'unknown'), (dict(checks, max_fires=2), 'invalid'),
+                    (dict(checks, interval_seconds=30), 'invalid')):
+                with self.subTest(status=status, candidate=candidate):
+                    result = query(['--expect-pr', 'checks'], [candidate], status=status)
+                    self.assertEqual(result['wakeups'][0]['validity'], validity)
+                    self.assertEqual(result['wait_route'], 'condition' if validity == 'current' else 'mismatch')
+            with self.subTest(status=status, target='malformed'):
+                invalid = dict(done, condition=dict(issue, issue_id='synthetic_marker'))
+                result = query(expected, [invalid], status=status)
+                self.assertNotIn('synthetic_marker', json.dumps(result))
+                self.assertIsNone(result['wakeups'][0]['condition']['issue_id'])
+                self.assertEqual(result['wakeups'][0]['validity'], 'invalid')
+                self.assertEqual(result['wait_route'], 'mismatch')
 
         for event in ('checks', 'checks_finished', 'merged', 'conflicts'):
             pr = dict(rule, condition=dict(type='pull_request', event=event))

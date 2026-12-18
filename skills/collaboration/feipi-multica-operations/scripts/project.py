@@ -318,15 +318,19 @@ def wakeup_validity(rule, condition, deadline, now):
         return 'unavailable'
     if condition['type'] not in ('pull_request', 'other_issue'):
         return 'unknown'
+    # 条件事件的 next_fire_at 是平台下次求值时间，不能与定时规则的输入混淆。
+    incompatible = ('filter_task_id', 'filter_agent_id', 'filter_actor_id', 'filter_actor_type',
+                    'interval_seconds', 'cron_expression', 'at', 'after_seconds')
     if (not deadline or rule.get('kind') != 'event' or rule.get('on_timeout') not in ('wake', 'end')
             or rule.get('event_types') not in (None, [])
-            or any(rule.get(k) is not None for k in ('filter_task_id', 'filter_agent_id',
-                                                     'filter_actor_id', 'filter_actor_type'))):
+            or any(rule.get(k) is not None for k in incompatible)):
         return 'invalid'
-    count = rule.get('fire_count', 0)
-    limit = rule.get('max_fires') if rule.get('mode') == 'continuous' else 1
-    if (rule.get('mode') not in ('once', 'continuous') or type(count) is not int
-            or type(limit) is not int or not 0 <= count < limit <= 1000):
+    mode, limit = rule.get('mode'), rule.get('max_fires')
+    if mode == 'once':
+        if limit is not None:
+            return 'invalid'
+        limit = 1
+    elif mode != 'continuous' or type(limit) is not int or not 1 <= limit <= 1000:
         return 'invalid'
     raw = rule['condition']
     if condition['type'] == 'pull_request':
@@ -335,14 +339,25 @@ def wakeup_validity(rule, condition, deadline, now):
     elif (not condition['state'] or not condition['issue_id'] or condition['issue_id'] == rule['issue_id']
           or raw.keys() - {'type', 'issue_id', 'state', 'identifier'}):
         return 'invalid'
-    return 'current'
+    count = rule.get('fire_count')
+    if count is None:
+        return 'unknown'
+    return 'current' if type(count) is int and 0 <= count < limit else 'invalid'
+
+
+def wakeup_uuid(value):
+    """只投影平台的完整 UUID，不回显任意文本或嵌套字段。"""
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        return None
+    return str(parsed) if parsed.int and str(parsed) == value.lower() else None
 
 
 def wakeup_summary(rule, now):
     """只投影接手证据。有效期和条件结构不能证明事件已发生。"""
-    def token(value):
-        return value if isinstance(value, str) and re.fullmatch(r'[\w.-]{1,128}', value) else None
-
     def choice(value, options):
         return value if value in options else None
 
@@ -354,15 +369,15 @@ def wakeup_summary(rule, now):
         condition['event'] = choice(raw.get('event'), (*PR_EVENTS, 'checks_finished'))
     elif kind == 'other_issue':
         condition['state'] = choice(raw.get('state'), ISSUE_STATES)
-        condition['issue_id'] = token(raw.get('issue_id'))
+        condition['issue_id'] = wakeup_uuid(raw.get('issue_id'))
     deadline = wakeup_deadline(rule.get('expires_at'))
     events = rule.get('event_types')
     if isinstance(events, list):
-        events = [e for e in events if token(e) and re.fullmatch(
+        events = [e for e in events if isinstance(e, str) and len(e) <= 128 and re.fullmatch(
             r'(task|issue|comment|attachment|reaction)\.[a-z_]+', e)]
     else:
         events = None
-    evidence = {k: token(rule.get(k)) for k in ('id', 'agent_id', 'filter_task_id', 'source_task_id')}
+    evidence = {k: wakeup_uuid(rule.get(k)) for k in ('id', 'agent_id', 'filter_task_id', 'source_task_id')}
     validity = wakeup_validity(rule, condition, deadline, now)
     return dict(evidence, kind=choice(rule.get('kind'), ('event', 'at', 'every', 'cron')),
                 mode=choice(rule.get('mode'), ('once', 'continuous')), event_types=events,

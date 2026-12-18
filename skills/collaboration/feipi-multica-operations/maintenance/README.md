@@ -17,6 +17,8 @@ General 和 Engineering 共用 `references/engineering-waits.md`「核对等待�
 
 CLI 0.15.0 的 [PR 参数转换](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/multica/cmd_issue_wakeup.go#L294-L306)将 `checks` 写为 `checks_finished`。按[同版条件定义](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup_condition.go#L189-L219)保留事件或工单 UUID 与状态。按[平台范围](https://multica.ai/docs/issue-wakeups)区分直接关联集合和指定工单。项目要求事件有期限，平台允许无期限，这类规则仅显示，不能据此补发。
 
+按[同版服务端约束](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L155-L169)排除一次规则自带次数上限、事件混入定时设置。按[规则清单字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/generated/wakeup.sql.go#L1029-L1068)校验 UUID 和实际触发次数。重复规则上限为 2 时，次数 1、2 和缺失分别对应可用、耗尽和未知。平台的下次求值时间 `next_fire_at` 可以存在，不影响条件判定。
+
 从包根运行 `python3 -B -m unittest discover -s tests -p test_project.py` 和 `python3 -B -m unittest discover -s tests -p test_task.py`。用同一规则轮换事件复验旧版丢字段，合成 CLI 核对两套入口、另一条 PR 冲突、目标错配、失效、重复读取与原生依赖。只允许项目、原卡、运行及规则查询。发布前另核在途与绑定，发现误匹配时停用本次判定，沿原卡逐项查证，禁止重放信号。
 
 ## 跨项目交付与原帖恢复
