@@ -193,6 +193,10 @@ def prepare_agents(client, roles, changes, rebind, targets):
             raise CommandError(f'Runtime「{client.runtime_name(target)}」返回了无法按角色禁用的本机 Skill')
         policy = runtime_skill_changes(desired, current, target, inventory)
         if change.selected:
+            # 声明并发是新建默认值。升级既有工程席和需求席时保留运行方覆盖。
+            if current and (key.startswith('feitato-') or key == 'multica-requirements-manager'):
+                desired = dict(desired)
+                desired.pop('max_concurrent_tasks', None)
             flags = agent_flags(desired, current, runtime)
             mcp = named_ids(servers, desired['mcp_servers'], 'MCP server') if 'mcp_servers' in desired else None
             env = environment(desired)
@@ -264,6 +268,8 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             if (row.get('workspace_id') != client.workspace or row.get('runtime_id') != targets[key]
                     or row.get('archived_at') or row.get('enabled', True) is not True
                     or row.get('status') == 'disabled' or row.get('runtime_bound') is False
+                    or (change.current and (key.startswith('feitato-') or key == 'multica-requirements-manager')
+                        and row.get('max_concurrent_tasks') != change.current.get('max_concurrent_tasks'))
                     or (key == MAINTAINER and concurrency_problem(row, maintainer_limit(roles[key])))
                     or (change.selected and agent_identity(row) != (key, change.version))):
                 raise CommandError(f'Agent 发布读回与计划不符：{change.name}')

@@ -1,5 +1,11 @@
 # 变更记录
 
+## 2026-12-18
+
+- feipi-multica-operations v16：核验本地交付归属和隔离目录、重审接回与等待接管
+- feipi-multica-manage-requirements v2：核查原件、审批产物和旧帖更正并交回原席
+- feitato-mode-verifier v6：复验用例统一交付列键
+
 ## 2026-12-17
 
 - feipi-multica-operations v15：图标、等待、差异交付、返修封存与最新版 CLI 认证分工

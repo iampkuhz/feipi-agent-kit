@@ -13,9 +13,10 @@
 
 参见 [General 发布与验收](general.md)。共享角色私有且并发为 1。仓库、运维、日常和资讯复用同一流程。项目身份和受保护配置留在当前工作区，Kit 保存规则。
 
-- **各项目维护自己的配置。** 用项目说明保存业务边界和特殊授权，用本项目仓规保存操作与测试要求。选择本机 daemon 唯一的 `local_directory` 资源，执行模式 `in_place`。目录约定为 `~/.local/share/multica/projects/<项目标识>/repo`，独立 Git 副本，origin 仓库名与标识相同，主干 main。首次准备前核对真实来源。旁边的 data、cache、tmp 目录属当前用户，权限 700。不要将真实数据、环境副本或原始材料放进 Kit。
+- **各项目维护自己的配置。** 用项目说明保存业务边界和特殊授权，用本项目仓规保存操作与测试要求。选择本机 daemon 唯一的 `local_directory` 资源，执行模式 `in_place`。固定 Git 副本为 `~/.local/share/multica/projects/<项目标识>/repo`。原生运行文件需要与 Git 隔离时，按[单项目切换](project-run.md#单项目切换)将资源目录设为同级的 `run`，保留原副本。origin 仓库名与标识相同，主干 main。首次准备前核对真实来源。旁边的 data、cache、tmp 目录属当前用户，权限 700。不要将真实数据、环境副本或原始材料放进 Kit。
 - **本机按项目准备。** 运行 `./workbench multica projects --prepare "项目全名"`。只在 repo 的上一级安装私有入口，记录服务、工作区、项目和 daemon 标识及 Git 来源摘要。不保存负责人、工作流、凭据或原 Agent 环境。换机或更换资源时先核实新绑定和旧入口归属，保留原件供回退。确认后移走旧入口并在新位置重新准备。
 - **每次按任务核对。** 入口只用任务注入的绝对路径 MULTICA_CLI_PATH，不依赖登录 shell 的 PATH。在副本根执行 `python3 -I ../project-run 工单号` 检查任务、指派、项目、负责人、资源与仓库，查看本项目说明。业务命令在工单号后直接追加，复杂命令可传 `sh -c '…'`。子进程才获得 FEIPI_PROJECT_KEY、FEIPI_PROJECT_REPO、FEIPI_DATA_DIR、FEIPI_CACHE_DIR、FEIPI_TMP_ROOT 和缓存位置。仅用本项目数据，原件须明确授权。未通过入口执行的独立 shell 不继承这些值。共用执行机和路径检查不提供操作系统级访问隔离。
+- **换卡前核对交付历史。** 工作区干净时仍可能有前卡的本地提交。按[推送与本地交付](project-history.md)核验实际目标、升级和回退。普通子命令的 Git 传输关闭。只有已授权的推送才能单独走受管入口。
 - **按项目验收后再归档旧身份。** 检查已有任务、唤醒、自动化与流程引用。切换前在 Kit 根运行 `python3 components/multica/maintenance/retire.py 旧维护员UUID`，仅在本机保存原项目未完卡的状态和运行编号。保留清单原始修改时间。切换后在原项目新建一张仅验证路由和环境的 Todo，建卡和执行均须晚于清单，核实唯一运行、结果、无业务副作用和实际终态。逐项核对全部迁移后，在 Kit 根执行 `python3 components/multica/maintenance/retire.py 旧维护员UUID 验收工单号`。仅支持原 v1 专属维护员，需原本机快照。确认后工具复核接手和引用，归档并读回。外部系统、其他用户的聊天定时唤醒和其他项目的非指派文本引用需另核。保留终态工单及无项目使用的历史流程。
 - **有异常就停批。** 原状态未变化时，可在平台恢复已归档身份，按迁移前记录手动改回负责人和流程、还原变动的项目说明，静默恢复相关未结束工单的指派及正文。先核对最新修订、在途运行和已有引用。不要用旧快照覆盖别人的新修改。回退不撤销已有运行。不再使用的本机入口先核对版本、归属和无使用者再移走。
 - **运维入口独立保留。** `runtime/config/project-roles/` 仅保留运维模板。工作区本机私有的 `kit-projects-<工作区>.json` 保留保护字段、原始和已安装状态。旧业务登记仅作迁移复核和恢复参考。运维配置变更按全局审查流程单独办理。
@@ -23,6 +24,8 @@
 按运行上下文解析业务环境的设计参考 [OpenAI Agents SDK](https://openai.github.io/openai-agents-python/context/)，仓规加载参考 [Codex AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md)。Multica 使用[流程的项目负责人](https://multica.ai/docs/workflows)动态派发，Kit 在任务入口核对实际资源。
 
 ### 同机写入互斥与恢复
+
+**换卡前先确认未交付改动。** 同机锁只覆盖单次命令。固定副本里的索引和工作区会跨命令保留。诊断、原卡续做、中断核对与逐项目升级见[固定副本换卡](project-run.md)。
 
 - **在不同副本工作。** 独立仓库和各自的 data、cache、tmp 可以同时执行。把一个不可分割的操作放在同一次 `project-run` 中。入口按目录对象非阻塞加锁，遇到同一写域直接拒绝，不排队、续租或重派。先查原任务的实际写入，再决定是否仍有工作。多个命令之间的整卡互斥仍依赖平台。
 - **慢查询期间继续检查。** 入口以 0.25 秒为本地轮询间隔，核对当前任务和目录。每 15 秒发起一次平台归属复核。按 [Python 子进程的超时语义](https://docs.python.org/3/library/subprocess.html#subprocess.Popen.communicate)分段等待同一次 CLI 或 Git 查询，各次查询总期限仍为 30 秒。即使查询卡住，发现本地任务失效也会停止本轮命令组。轮询间隔不保证实时响应，也不能消除远端变更传到本机之前的时间差。
@@ -52,7 +55,9 @@
 
 `./workbench multica apply --preview` 从同一套声明预览 Agent 配置版本、工作区挂载和本机 Skill 策略。实际本机禁用范围由部署时的 runtime 清单决定。
 
-工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。版本一致或线上版本较高时跳过，线上版本较低或缺少版本时可发布仓库版本。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。
+工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。普通包版本一致或线上版本较高时跳过，线上版本较低或缺少版本时可发布仓库版本。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。
+
+平台操作包还要核对文件清单。[Multica 的同名导入说明](https://multica.ai/docs/skills)和 CLI 0.15.0 的 `skill import --on-conflict overwrite` 允许同名覆盖，不会替发布方合并分支。只能从已合入且复核通过的主干发布。相同版本号和文件数都不能证明内容一致。管理终端运行 `./workbench multica apply`，检查文件数、差异数及前后摘要，预演时在确认前退出。发现同版差异时默认拦截，核准清单后用 `./workbench multica apply --refresh-platform-skill` 单独选择操作包。线上有本地缺少的文件时即使显式刷新也停止。每次写前重取双方清单，导入后逐包读回全文核对。回读不符时已有写入，停批并比对私有前态，无竞争且可安全恢复时再回退。清单不能证明同路径修改的来源，也不能替代独立复核、排他窗口及[等待接管核对](reassessment.md)。
 
 运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 

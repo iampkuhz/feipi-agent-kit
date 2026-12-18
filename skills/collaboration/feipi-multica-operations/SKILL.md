@@ -38,3 +38,7 @@ General 流程（包括会议纪要）录卡、接手、换列和续接前，先
 建卡或维护 Description 时，从本 Skill 根读 `templates/task.md`。报告本轮实质变化时读 `templates/progress.md`。工程 Workflow 各席读当前步骤指定的交接模板。三类稿件的每级列表条目都以可独立读懂的加粗结论起笔，一条写一件事，再补必要条件、证据或动作。发布前删去提示和无内容的条目或小节，保留影响接手的待决事项。平台写入按已选动作执行。
 
 仅提供本地目录时，按 `references/project-setup.md`「从目录查项目」做只读定位。清单外的动作、CLI 版本差异、平台行为或异常，读 `references/platform-reference.md`「检索顺序」，在原授权内确认能执行的同一动作。
+
+## 异常重审与接回
+
+收到工作区周期核查、异常事件或原席交回时，从本包根读 `references/reassessment.md`。使用受管范围与本轮身份，筛选、核权和交付分别留证。不得从超时或候选推断批准。

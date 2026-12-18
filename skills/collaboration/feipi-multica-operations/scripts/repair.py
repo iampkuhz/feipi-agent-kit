@@ -38,7 +38,9 @@ def context(uid, action):
             and card['assignee_type'] == 'agent' and card['blocked_count'] == 0, '卡片、阶段或前置不符')
     flow = client('project', 'workflow', 'get', card['project_id'])['workflow']
     steps = {step['status_key']: step for step in flow['steps']}
-    delivery = steps[REVIEW]['next_status_key']
+    delivery = 'delivery'
+    require(steps[REVIEW]['next_status_key'] == delivery and steps[delivery]['back_status_key'] == REVIEW,
+            '工程交付列或退回边不符')
     keys = [WORK, REVIEW, delivery]
     require(flow['workspace_id'] == ws and not flow['is_default'] and steps[WORK]['next_status_key'] == REVIEW
             and steps[REVIEW]['back_status_key'] == WORK and steps[delivery]['next_status_key'] == 'done'
