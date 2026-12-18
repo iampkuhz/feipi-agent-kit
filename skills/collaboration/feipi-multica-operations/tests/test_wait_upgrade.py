@@ -556,6 +556,18 @@ class Upgrade(unittest.TestCase):
             self.take_over()
             self.reject()
 
+    def test_interrupted_original_reply_does_not_ignore_late_delivery(self):
+        self.fault = 'consumed'
+        with self.assertRaises(Crash):
+            self.resume()
+        consumer = self.run
+        consumer.update(status='failed', completed_at=stamp(6100))
+        self.take_over()
+        for changed in (dict(supplement_comment_ids=['other']), dict(delivered_comment_ids=[ANSWER, 'other'])):
+            with self.subTest(changed=changed), patch.dict(consumer, changed):
+                self.reject()
+        self.assertEqual(self.writes, ['consumed'])
+
     def test_interruption(self):
         for timer in (False, True):
             for step in ('consumed', 'dispatch', 'sealed', 'status'):

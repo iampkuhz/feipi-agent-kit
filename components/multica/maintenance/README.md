@@ -55,7 +55,9 @@
 
 `./workbench multica apply --preview` 从同一套声明预览 Agent 配置版本、工作区挂载和本机 Skill 策略。实际本机禁用范围由部署时的 runtime 清单决定。
 
-工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。版本一致或线上版本较高时跳过，线上版本较低或缺少版本时可发布仓库版本。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。
+工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。普通包版本一致或线上版本较高时跳过，线上版本较低或缺少版本时可发布仓库版本。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。
+
+平台操作包还要核对文件清单。[Multica 的同名导入说明](https://multica.ai/docs/skills)和 CLI 0.15.0 的 `skill import --on-conflict overwrite` 允许同名覆盖，不会替发布方合并分支。只能从已合入且复核通过的主干发布。相同版本号和文件数都不能证明内容一致。管理终端运行 `./workbench multica apply`，检查文件数、差异数及前后摘要，预演时在确认前退出。发现同版差异时默认拦截，核准清单后用 `./workbench multica apply --refresh-platform-skill` 单独选择操作包。线上有本地缺少的文件时即使显式刷新也停止。每次写前重取双方清单，导入后逐包读回全文核对。回读不符时已有写入，停批并比对私有前态，无竞争且可安全恢复时再回退。清单不能证明同路径修改的来源，也不能替代独立复核、排他窗口及[等待接管核对](reassessment.md)。
 
 运行 `./workbench multica apply` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 

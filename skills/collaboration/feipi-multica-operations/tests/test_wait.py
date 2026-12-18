@@ -225,8 +225,20 @@ class Wait(unittest.TestCase):
     def test_general_lead_returns_to_review(self):
         self.general = True
         self.start()
+        self.trigger.update(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
+        consumer = self.call('issue', 'runs', 'issue', '--active')[0]
+        consumer['status'] = 'failed'
         self.interrupt('after_consume')
-        self.recovered()
+        self.trigger = dict(kind='direct', attempt=1)
+        self.reject()  # 缺少原消费运行，不能只凭新运行放行。
+
+        def history(*args, **kwargs):
+            if args == ('issue', 'runs', 'issue'):
+                return [consumer]
+            return self.call(*args, **kwargs)
+
+        with patch.object(wait, 'client', side_effect=history):
+            self.recovered()
 
     def test_new_block_after_finished_legacy_wait(self):
         self.value[wait.KEY] = json.dumps(dict(run='previous', consumed='finished'))

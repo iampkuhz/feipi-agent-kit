@@ -49,14 +49,12 @@ def delivery_context(issue):
     fields = context_fields(current['id'])
     if not all(isinstance(fields.get(key), str) and fields[key].strip() for key in ('repository', 'base')):
         raise CommandError('缺少工单的工程交付仓库或目标分支')
-    ready = [row['key'] for row in client('issue-status', 'list') if row['name'] == DEFINITION['ready_status_name'] and not row.get('archived_at')]
-    if not ready and DEFINITION['ready_status_name'] == 'Delivery':
-        # 共用操作包先于工程列改名发布。过渡期只接受同一历史列。
-        ready = [row['key'] for row in client('issue-status', 'list')
-                 if row['name'] == '待合入' and row['key'] == 'started_2' and not row.get('archived_at')]
-    if len(ready) != 1:
-        raise CommandError('工作区缺少唯一的 Delivery 状态')
-    return current, fields, ready[0]
+    ready = [r for r in client('issue-status', 'list') if not r.get('archived_at')
+             and (r['key'] == 'delivery' or r['name'].casefold() == 'delivery')]
+    if (len(ready) != 1 or ready[0]['key'] != 'delivery' or ready[0]['name'] != DEFINITION['ready_status_name']
+            or ready[0]['category'] not in ('started', 'in_progress') or ready[0].get('is_system')):
+        raise CommandError('工作区缺少唯一的 delivery / Delivery 交付列')
+    return current, fields, 'delivery'
 
 
 SHA = re.compile(r'[0-9a-f]{40}')

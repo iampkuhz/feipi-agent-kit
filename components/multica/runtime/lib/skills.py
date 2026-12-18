@@ -1,4 +1,5 @@
 """按 Kit 发布版本同步 Multica 工作区 Skills。"""
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ from lib.config import CONFIG, load_json
 from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
+PLATFORM = 'feipi-multica-operations'
 VERSION_PATH = 'agents/openai.yaml'
 VERSION_PATTERN = re.compile(r'^version:[ \t]*([0-9]+)[ \t]*$', re.M)
 
@@ -68,16 +70,28 @@ def workspace_skill_sources(roles):
     return sources
 
 
+def manifest(contents):
+    return sha256(json.dumps(contents, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+
+
+def platform_contents(saved):
+    contents = {item['path']: item['content'] for item in saved['files']}
+    contents['SKILL.md'] = saved['content']
+    if (saved['name'] != PLATFORM or len(contents) != len(saved['files']) + 1
+            or not all(isinstance(v, str) for v in contents.values())):
+        raise CommandError('平台操作包身份或文件清单不完整')
+    return contents
+
+
 def read_skill_version(client, row):
     saved = client('skill', 'get', row['id'], '--with-content')
     if saved['id'] != row['id'] or saved['workspace_id'] != client.workspace:
         raise CommandError(f'无法核对工作区 Skill 身份：{row["name"]}')
     metadata = next((item['content'] for item in saved['files'] if item['path'] == VERSION_PATH), '')
-    return {
-        'id': saved['id'],
-        'updated_at': saved['updated_at'],
-        'version': skill_version(metadata),
-    }
+    receipt = dict(id=saved['id'], updated_at=saved['updated_at'], version=skill_version(metadata))
+    if row['name'] == PLATFORM:
+        receipt['manifest'] = manifest(platform_contents(saved))
+    return receipt
 
 
 def observed_skill_version(client, row, previous):
@@ -116,6 +130,10 @@ def apply_skills(client, changes, sources, path, receipts, ids):
             with ZipFile(archive, 'w', ZIP_DEFLATED) as zipped:
                 for file, content in contents.items():
                     zipped.writestr(file, content)
+            if name == PLATFORM and change.current:
+                pair = platform_pair(client, change, contents)
+                if pair != change.package_plan:
+                    raise CommandError('平台操作包在确认后发生变化，须重新预览')
             result = client('skill', 'import', '--file', str(archive), '--on-conflict',
                             'overwrite' if change.current else 'fail')
             published = result.get('skill') or result
@@ -124,6 +142,8 @@ def apply_skills(client, changes, sources, path, receipts, ids):
             receipt = read_skill_version(client, published)
             if receipt['version'] != change.version:
                 raise CommandError(f'工作区 Skill 发布版本读回不一致：{name}')
+            if name == PLATFORM and receipt.get('manifest') != manifest(contents):
+                raise CommandError('平台操作包回读清单与实际发布内容不符，停止后续写入')
             receipts[name] = receipt
             results[name] = published['id']
             detail = f'{name} · {change.version_label()}'
@@ -141,19 +161,54 @@ def save_skill_receipts(client, path, receipts):
         updated.replace(path)
 
 
-def refresh_platform_skill(client, changes, sources):
-    """同日修订沿用发布号。只有已登记的同一对象且包内容不同才计划覆盖。"""
-    name = 'feipi-multica-operations'
-    change = changes[name]
-    if not change.current or change.installed != change.version or change.action != '跳过':
-        return
-    saved = client('skill', 'get', change.current['id'], '--with-content')
-    if (saved['workspace_id'] != client.workspace or saved['id'] != change.current['id']
-            or saved.get('updated_at') != change.current['updated_at']):
+def platform_pair(client, change, local):
+    row = change.current
+    saved = client('skill', 'get', row['id'], '--with-content')
+    if (saved['workspace_id'] != client.workspace or saved['id'] != row['id']
+            or saved.get('updated_at') != row['updated_at']):
         raise CommandError('平台操作包在预览中改变')
+    remote = platform_contents(saved)
+    if (skill_version(remote.get(VERSION_PATH, '')) != change.installed
+            or skill_version(local[VERSION_PATH]) != change.version):
+        raise CommandError('平台操作包版本在预览中改变')
+    missing = remote.keys() - local.keys()
+    if missing:
+        raise CommandError(f'线上有 {len(missing)} 个独有文件，禁止整包覆盖，先核对合入后的主干')
+    count = sum(remote.get(key) != value for key, value in local.items())
+    pair = manifest(remote), manifest(local)
+    change.reason = (f'文件 {len(remote)} → {len(local)}，差异 {count} 项，'
+                     f'摘要 {pair[0][:12]} → {pair[1][:12]}')
+    return pair
+
+
+def refresh_platform_skill(client, changes, sources, *, explicit=True, receipt=None):
+    """普通预览揭示同版差异。仅显式刷新可选同版替换，线上独有文件始终保留。"""
+    change = changes[PLATFORM]
+    if not change.current or change.action == '受阻' or (change.installed or 0) > change.version:
+        return
     with TemporaryDirectory() as root:
-        local = stage_skill(sources[name], Path(root) / name)
-    remote = {item['path']: item['content'] for item in saved['files']}
-    remote['SKILL.md'] = saved['content']
-    if remote != local:
-        change.action, change.reason = '升级', '同版平台操作包内容变化'
+        local = stage_skill(sources[PLATFORM], Path(root) / PLATFORM)
+    # 只在列表身份与更新时间已匹配、且本地清单也未变时复用已验回执。
+    if (not explicit and change.installed == change.version and receipt
+            and receipt.get('id') == change.current['id'] and change.current.get('updated_at')
+            and receipt.get('updated_at') == change.current['updated_at']
+            and receipt.get('manifest') == manifest(local)):
+        return
+    change.package_plan = platform_pair(client, change, local)
+    if change.installed == change.version and change.package_plan[0] != change.package_plan[1]:
+        reason = '同版平台操作包内容变化，' + change.reason
+        if explicit:
+            change.action, change.reason = '升级', reason
+        else:
+            change.block(reason + '，请从已验主干使用 --refresh-platform-skill')
+
+
+def check_wait_package(client, row, source):
+    """接管须确认原席能读取新凭证。同版同名不代表程序相同。"""
+    remote = client('skill', 'get', row['id'], '--with-content')
+    with TemporaryDirectory() as tmp:
+        local = stage_skill(source, Path(tmp) / source.name)
+    actual = platform_contents(remote)
+    if (remote['workspace_id'] != client.workspace or remote['id'] != row['id']
+            or remote['name'] != source.name or actual != local):
+        raise CommandError('原席未安装同版接管入口，保留原流程')
