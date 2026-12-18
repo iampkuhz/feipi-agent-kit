@@ -61,7 +61,7 @@ class Progress:
         self.stop.set()
         self.worker.join()
         self.elapsed = monotonic() - self.start
-        if self.live:
+        if self.live and self.active:
             print('\r\033[K', end='', file=self.stream, flush=True)
 
     def count(self, key, n=1):
@@ -74,13 +74,22 @@ class Progress:
         with self.lock:
             self.active.append(bar)
             self._show()
+        ended = False
         try:
             yield bar
+            ended = True
         finally:
             with self.lock:
+                now = monotonic()
                 self.active.remove(bar)
-                self.stages.append(dict(name=name, seconds=round(monotonic() - bar.start, 3),
+                self.stages.append(dict(name=name, seconds=round(now - bar.start, 3),
                                         done=bar.done, total=bar.total))
+                if self.live:
+                    # 先把结束的阶段写成独立一行，再在下一行刷新仍在运行的阶段。
+                    mark = color('结束', 90, self.stream) if ended else color('中断', 31, self.stream)
+                    print(f'\r\033[K{mark} · {bar.label(now)}', file=self.stream, flush=True)
+                    if self.active:
+                        self._show()
 
     def _tick(self):
         while not self.stop.wait(1 if self.live else 10):

@@ -93,6 +93,29 @@ class PlanReads(unittest.TestCase):
 
 
 class Presentation(unittest.TestCase):
+    def test_finished_stage_stays_above_live_line(self):
+        stream = StringIO()
+        stream.isatty = lambda: True
+        clear = '\r\033[K'
+        with patch.dict(os.environ, {'TERM': 'xterm', 'NO_COLOR': '1', 'COLUMNS': '100'}), \
+                patch.object(progress, 'monotonic', return_value=0) as clock, \
+                progress.Progress(stream=stream) as p:
+            with p.stage('运行与等待', 2) as cards:
+                cards.advance()
+                with p.stage('核对 Skill', 1) as skills:
+                    skills.advance()
+                    clock.return_value = 8
+                # 长阶段尚未退出，短阶段已换行，当前行只有剩余进度。
+                self.assertIn(clear + '结束 · 核对 Skill 1/1 00:08\n' + clear +
+                              '累计 00:08 · 运行与等待 1/2 00:08', stream.getvalue())
+                cards.advance()
+                clock.return_value = 17
+            with self.assertRaises(ValueError), p.stage('复查'):
+                raise ValueError('中断')
+        lines = [line.split(clear)[-1] for line in stream.getvalue().split('\n')]
+        self.assertEqual(lines, ['结束 · 核对 Skill 1/1 00:08', '结束 · 运行与等待 2/2 00:17',
+                                 '中断 · 复查 00:00', ''])
+
     def test_progress_overlap_nonterminal_and_shell(self):
         stream = StringIO()
         with progress.Progress(stream=stream) as p:
