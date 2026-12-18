@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """仅向已核对的本人提醒可执行的待决请求。普通验收摘要保留显式预览。"""
 import argparse
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
 from html import escape, unescape
+from html.parser import HTMLParser
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,7 @@ import re
 import stat
 import subprocess
 import time
+from typing import FrozenSet, NamedTuple, Optional
 import urllib.error
 import urllib.request
 from urllib.parse import quote, urlsplit
@@ -312,15 +315,29 @@ def eligible(config, key, issue, record, now):
     if (not isinstance(record, dict) or issue.get('status') != 'blocked'
             or re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', issue.get('title') or '')):
         return None
-    fields = ('request_id', 'candidate', 'decider_id', 'project_id', 'source_ref',
-              'author_id', 'comment_id', 'entry')
+    fields = ('request_id', 'candidate', 'decider_id', 'project_id', 'source_ref', 'entry')
+    if record.get('presentation') == 'project_workflow':
+        run = record.get('run')
+        if (record.get('source') != 'live_protection_rule' or record.get('action') != 'github_deployment'
+                or not isinstance(run, dict) or run.get('event') != 'workflow_dispatch'
+                or not positive(run.get('repository_id')) or run.get('pull_request') is not None
+                or 'conclusion' not in run or record.get('request_id') != record.get('source_ref')
+                or not isinstance(record.get('dependency_revisions'), dict)
+                or any(k in record for k in ('comment_id', 'comment_revision', 'author_id'))):
+            return None
+    else:
+        if ('presentation' in record or not positive(record.get('comment_revision'))
+                or not positive(record.get('description_revision'))):
+            return None
+        fields += ('author_id', 'comment_id')
     if not all(isinstance(record.get(k), str) and record[k].strip() for k in fields):
         return None
     if (not same_source_scope(config, key, record) or issue.get('project_id') != record['project_id']
             or record.get('state') != 'pending' or record.get('can_act') is not True
             or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._+-]{0,127}', record['candidate'])
             or PRIVATE_TEXT.search(record['candidate']) or record.get('current_candidate') != record['candidate']
-            or not all(positive(record.get(k)) for k in ('revision', 'description_revision', 'comment_revision'))):
+            or not positive(record.get('revision')) or type(record.get('description_revision')) is not int
+            or record['description_revision'] < 0):
         return None
     try:
         checked, expires = (instant(record[k]) for k in ('checked_at', 'expires_at'))
@@ -420,15 +437,21 @@ def same_source_scope(config, key, record):
             and record.get('chat_id') == config['telegram_chat_id'])
 
 
+class CommitRef(NamedTuple):
+    value: str
+    start: int
+    end: int
+
+
 def release_tokens(first, following):
     # 用等长空格替换下划线强调符，保留内部下划线及首屏边界。
     text = re.sub(r'(?<!\w)_+|_+(?!\w)', lambda m: ' ' * len(m[0]), first + following, flags=re.ASCII)
 
     def tokens(pattern):
-        return {m[0] for m in re.finditer(pattern, text, re.ASCII) if m.start() < len(first)}
+        return (m for m in re.finditer(pattern, text, re.ASCII) if m.start() < len(first))
 
-    commits = tokens(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)')
-    tags = tokens(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)')
+    commits = tuple(CommitRef(m[0], *m.span()) for m in tokens(r'(?<!\w)[a-fA-F0-9]{40}(?!\w)'))
+    tags = {m[0] for m in tokens(r'(?<![\w+-])v[0-9]+(?:\.[0-9]+)+(?:[-+][\w+-]+(?:\.[\w+-]+)*)?(?![\w+-]|\.\w)')}
     return commits, tags
 
 
@@ -442,8 +465,10 @@ def inline_text(text):
 def checked_refs(first, following=''):
     commits, tags = release_tokens(first, following)
     other_commits, other_tags = release_tokens(inline_text(first), inline_text(following))
-    if other_commits - commits or other_tags - tags:
-        return set(), set()
+    # 去格式后多出一次相同的 SHA 也是冲突。不能先按值去重。
+    if (Counter(c.value for c in other_commits) - Counter(c.value for c in commits)
+            or other_tags - tags):
+        return (), set()
     return commits, tags
 
 
@@ -456,16 +481,217 @@ def release_refs(card):
     # 也不能用首屏外的字符补齐一个 SHA。
     following = text[FIRST_SCREEN:FIRST_SCREEN + 256]
     if following and checked_refs(first, following) != refs:
-        return set(), set()
+        return (), set()
     return refs
 
 
+class PlainText(HTMLParser):
+    """只保留 HTML 之外的原文，不把标签、属性、注释或隐藏元素当作版本依据。"""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=False)
+        self.elements = []
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag not in ('area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link',
+                       'meta', 'param', 'source', 'track', 'wbr'):
+            self.elements.append(tag)
+
+    def handle_endtag(self, tag):
+        if self.elements and self.elements[-1] == tag:
+            self.elements.pop()
+
+    def handle_data(self, data):
+        if not self.elements:
+            self.parts.append(data)
+
+
+# 只识别完整的单行链接。目的地址允许一层配对括号，标题可含右括号；
+# 不支持的格式交给下方的段落保护，不能从半个标题继续取证。
+INLINE_LINK = re.compile(
+    r'''!?\[([^\[\]\\\n]*)\]\([ \t]*(?:[^\s()\\<>]|\\.|\([^\s()\\]*\))+'''
+    r'''(?:[ \t]+(?:"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|\([^()\\\n]*\)))?[ \t]*\)''')
+
+
+def visible_release_refs(card):
+    """只用可见明文作正证。仍用原文否决冲突、拼接和截断的标识。"""
+    commits, tags = release_refs(card)
+    values = tuple(c.value for c in commits)
+    if not values or len(set(values)) != len(values):
+        return (), set()
+    parser = PlainText()
+    # 不调用 close 将首屏截断的半个标签重新解释为文本。
+    try:
+        parser.feed((card.get('description') or '')[:FIRST_SCREEN])
+    except (AssertionError, ValueError):
+        return (), set()
+    text = ' '.join(parser.parts)
+    # 完整链接按原位去掉，保留同一行和后面的明文。引用定义和不完整链接
+    # 的续行可能仍在标题内，保守跳过到段末。
+    lines = []
+    for paragraph in re.split(r'\n[ \t]*\n', text):
+        for line in paragraph.splitlines():
+            line = INLINE_LINK.sub(' ', line)
+            if re.search(r'\]\s*[:(]|^\s*>|<', line):
+                break
+            lines.append(re.sub(r'\S*(?:://|/|[?&]\w+=)\S+', ' ', line))
+    visible, visible_tags = release_tokens('\n'.join(lines), '')
+    if tuple(c.value for c in visible) != values or visible_tags != tags:
+        return (), set()
+    return commits, tags
+
+
+class PublicCandidate(NamedTuple):
+    tag: str
+    expected: Optional[str]
+    history: FrozenSet[str]
+
+    def matches_tag_commit(self, sha):
+        if self.expected is not None:
+            return sha == self.expected
+        return bool(self.history) and sha not in self.history
+
+
+# 关联项只提供上下文，不决定发行提交。换行不切断声明，句末后的说明也不归到最后一项。
+RELEASE_ROLE = re.compile(
+    r'候选|本次|当前|目标|最终|待发|新版|唯一提交|发行版提交|本轮发[行布]|'
+    r'取用|选用|作为发[行布]|candidate|current|target|\bhead\b', re.I)
+ITEM_REFERENCE = re.compile(
+    r'前者|后者|二者|两者|[前后上下]一?[项条个笔]|第[一二三四五六七八九十0-9]+[项条个笔次]|'
+    r'(?:上述|以上|前述|上面|其中|该|此|前|后)(?:的|一个|一条|一项)?(?:提交|记录|版本|SHA)|'
+    r'former|latter', re.I)
+ITEM_PREFIX = re.compile(
+    r'\x00([^\x00]+)\x00(?:对应的?|已合入|已合并|的?(?:合入|合并)?提交|合入|合并|SHA)?[：:（(]?$')
+HISTORY_ROLE = re.compile(r'历史(?:提交|记录|版本)?')
+HISTORY_PREFIX = re.compile(HISTORY_ROLE.pattern + r'[：:]?$')
+CANDIDATE_FIELD = re.compile(
+    r'(?:(?:本次|当前)?候选(?:提交|SHA)?|(?:current)?candidate(?:SHA)?)[：:=]?', re.I)
+LINK_LABEL = re.compile(r'\x00[^\x00]*\x00')
+
+
+def commit_context(card, commits):
+    """按原始位置切分，再单独处理各段的格式。链接地址和标题都不参与关联。"""
+    text = card['description'][:FIRST_SCREEN]
+    if '\x00' in text or '\x01' in text:
+        return ()
+    parts = []
+    start = 0
+    for ref in commits:
+        parts.append(text[start:ref.start])
+        start = ref.end
+    parts.append(text[start:])
+
+    def plain(part):
+        marked = INLINE_LINK.sub(lambda m: '' if m[0].startswith('!') else '\x00' + m[1] + '\x00', part)
+        return re.sub(r'[*_~\x60\\\s\u200b-\u200f\ufeff]', '', marked)
+
+    return tuple(map(plain, parts))
+
+
+def current_record(prefix, suffix, tag):
+    """无上游定位时，首屏须完整符合版本与提交二元组，或带有明确的候选字段。"""
+    separators = ' ，,。.;；'
+    if (prefix.strip(separators), suffix.strip(separators)) in ((tag, ''), ('', tag)):
+        return True
+
+    # 附带链接只允许修饰显式字段。保留分隔，不能把链接两侧的碎片拼成字段名。
+    before, after = (LINK_LABEL.sub(' ', part).strip(separators) for part in (prefix, suffix))
+    if after == tag:
+        field = before
+    elif after:
+        return False
+    elif before.startswith(tag):
+        field = before[len(tag):].lstrip(separators)
+    elif before.endswith(tag):
+        field = before[:-len(tag)].rstrip(separators)
+    else:
+        return False
+    return CANDIDATE_FIELD.fullmatch(field) is not None
+
+
+def linked_version(parts, tag):
+    """版本可在提交任一侧。检查每个版本是否被当作某个关联项的值。"""
+    return bool(tag) and any(ITEM_PREFIX.search(prefix) for part in parts for prefix in part.split(tag)[:-1])
+
+
+def single_candidate(card, commits, tags, *, structured=False):
+    """只接受一次出现的当前提交。单个历史项也不能充当发行回执。"""
+    if len(commits) != 1 or len(tags) > 1 or (not structured and not tags):
+        return None
+    parts = commit_context(card, commits)
+    if not parts or any(HISTORY_ROLE.search(part) for part in parts):
+        return None
+    prefix, suffix = parts
+    tag = next(iter(tags), '')
+    # 结构化发行已有独立的提交依据，可省略版本或附带说明。关联项仍须排除。
+    if structured and not ITEM_PREFIX.search(prefix) and not linked_version(parts, tag):
+        return commits[0].value
+    if current_record(prefix, suffix, tag):
+        return commits[0].value
+
+
+def history_only(card, commits, tag):
+    """多项须全部来自同一类清单，每个原始位置有独立归属。"""
+    parts = commit_context(card, commits)
+    if not parts or len(commits) < 2 or linked_version(parts, tag):
+        return False
+    labels = set()
+    declaration = HISTORY_PREFIX.search(parts[0])
+    if declaration:
+        if not re.search(r'(?:^|[。！？!?；;：:]|v[0-9]+\.[0-9]+\.[0-9]+)$', parts[0][:declaration.start()]):
+            return False
+        if any(part.strip('，,、；;') for part in parts[1:-1]):
+            return False
+        # 只消费直接引出清单的声明。其他历史标记仍可能约束版本，不能一并抹去。
+        parts = (parts[0][:declaration.start()], *parts[1:])
+    else:
+        for prefix in parts[:-1]:
+            item = ITEM_PREFIX.search(prefix)
+            if not item or item[1].casefold() in labels:
+                return False
+            labels.add(item[1].casefold())
+
+    # 用原始位置标出每个 SHA，保留首屏中没有 SHA 的指代声明。措辞只能否决。
+    for statement in re.split(r'[。！？!?；;]', '\x01'.join(parts)):
+        if tag in statement and HISTORY_ROLE.search(statement):
+            return False
+        if not RELEASE_ROLE.search(statement):
+            continue
+        if ('\x01' in statement or ITEM_REFERENCE.search(statement)
+                or any(label in statement.casefold() for label in labels)):
+            return False
+    return True
+
+
+def public_candidate(card):
+    """原卡确定版本和候选约束，实际发行提交从项目仓库同名标签解析。"""
+    commits, tags = visible_release_refs(card)
+    if not commits or len(tags) != 1:
+        return None
+    tag, = tags
+    if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+', tag) or any(c.value != c.value.lower() for c in commits):
+        return None
+    expected = single_candidate(card, commits, tags)
+    if expected:
+        return PublicCandidate(tag, expected, frozenset())
+    if history_only(card, commits, tag):
+        return PublicCandidate(tag, None, frozenset(c.value for c in commits))
+
+
 def matches_candidate(card, record):
+    if record.get('presentation') == 'project_workflow':
+        candidate = public_candidate(card)
+        if not candidate or candidate.tag != record['run']['tag']:
+            return False
+        sha = record['candidate']
+        tag_sha = record['run'].get('tag_commit', candidate.expected)
+        return tag_sha == sha and candidate.matches_tag_commit(sha)
     if record['action'] == 'github_deployment':
-        commits, tags = release_refs(card)
+        commits, tags = visible_release_refs(card)
         tag = record['run'].get('tag')
-        return (commits == {record['candidate']} and len(tags) <= 1
-                and (not tag or not tags or tags == {tag}))
+        candidate = single_candidate(card, commits, tags, structured=True)
+        return candidate == record['candidate'] and (not tag or not tags or tags == {tag})
     candidate = re.escape(record['candidate'])
     text = (card.get('description') or '')[:FIRST_SCREEN + 1]
     match = re.search(rf'(?<![\w.+-]){candidate}(?![\w.+-])', text, re.ASCII)
@@ -486,11 +712,16 @@ def current_decision(config, key, record, seen):
             config, key, record['source_ref'], 'member', config['decision_owner_id'],
             record.get('source_revision'), seen):
         return None
-    content = original_comment(config, key, record['comment_id'], 'agent', record['author_id'],
-                               record['comment_revision'], seen)
-    data = summary(content or '', 'decision')
-    if not data:
-        return None
+    if record.get('presentation') == 'project_workflow':
+        run = record['run']
+        data = legacy_summary({'功能': '正式发行', '情况': f"{run['repository']} 的 {run['tag']} 等待审核。",
+                               '请你': '在 GitHub 核对本次正式发布，批准或退回。'}, 'decision')
+    else:
+        content = original_comment(config, key, record['comment_id'], 'agent', record['author_id'],
+                                   record['comment_revision'], seen)
+        data = summary(content or '', 'decision')
+        if not data:
+            return None
     live, _ = cli(config, 'issue', 'get', key)
     if live.get('id') != key or live.get('workspace_id') != config['workspace_id']:
         return None
@@ -690,6 +921,9 @@ class Observations:
         self.closed = state.setdefault('closed_comments', {})
         self.active = state.setdefault('active_requests', {})
         self.withdrawn = state.setdefault('withdrawn', {})
+        self.attempts = state.setdefault('run_attempts', {})
+        self.suspended = state.setdefault('suspended_requests', {})
+        self.failures = state.setdefault('verification_failures', {})
         self.changed = False
 
     def remember(self, table, key, revision):
@@ -711,10 +945,33 @@ class Observations:
         return self.remember(self.comments, scope, revision) and revision > self.closed.get(scope, 0)
 
     def retire(self, key):
-        previous = self.active.pop(key, None)
+        previous = self.active.pop(key, None) or self.suspended.pop(key, None)
         if previous:
             self.changed = True
             self.remember(self.withdrawn, previous['token'], previous['revision'])
+
+    def current_attempt(self, record):
+        """同一仓库的运行号跨重试不变。即使首次、退避或撤回也记住尝试号。"""
+        run = record.get('run')
+        if record.get('source') != 'live_protection_rule' or not isinstance(run, dict):
+            return True
+        repo, identifier, attempt = run.get('repository'), run.get('id'), run.get('run_attempt')
+        if (not isinstance(repo, str) or not positive(identifier) or not positive(attempt)
+                or record.get('source_ref') != f"{repo}:{identifier}:{attempt}:{run.get('environment_id')}"):
+            return False
+        repository = run.get('repository_id')
+        scope = str(repository) if positive(repository) else repo.casefold()
+        return self.remember(self.attempts, f'{scope}:{identifier}', attempt)
+
+    def pause(self, key, record):
+        # 用核验端时间分隔故障前后的证据。暂存指纹使后续确切撤回仍可封住同版请求。
+        stamp = instant(record['checked_at'])
+        if not stamp.tzinfo:
+            raise Unavailable('接入故障时间缺少时区')
+        self.remember(self.failures, key, int(stamp.timestamp() * 1_000_000))
+        if key in self.active:
+            self.suspended[key] = self.active.pop(key)
+            self.changed = True
 
     def source(self, config, key, record):
         if not same_source_scope(config, key, record):
@@ -743,8 +1000,10 @@ class Observations:
             # 列表可能落后于来源。先登记已见请求，是否允许动作另由 eligible 判断。
             if self.withdrawn.get(token, 0) >= revision:
                 return
-            if key in self.active and self.active[key]['token'] != token:
+            previous = self.active.get(key) or self.suspended.get(key)
+            if previous and previous['token'] != token:
                 self.retire(key)
+            self.suspended.pop(key, None)
             request = {'token': token, 'revision': revision}
             if self.active.get(key) != request:
                 self.active[key] = request
@@ -752,12 +1011,56 @@ class Observations:
 
     def sources(self, config):
         # 来源读失败时让异常上抛，只有成功读取的完整集合才能表明请求已移除。
+        if not config.get('decision_source'):
+            return {}
         records = decision_records(config)
-        for key in self.active.keys() - records.keys():
+        for key in (self.active.keys() | self.suspended.keys()) - records.keys():
             self.retire(key)
+        current = {}
         for key, record in records.items():
+            if isinstance(record, dict) and record.get('state') == 'unverified':
+                if record.get('issue_id') != key or record.get('workspace_id') != config['workspace_id']:
+                    raise Unavailable('接入故障标记归属不符')
+                self.pause(key, record)
+                current[key] = record
+                continue
+            if same_source_scope(config, key, record):
+                if not self.current_attempt(record):
+                    continue
+                if key in self.failures and record.get('state') == 'pending':
+                    try:
+                        stamp = instant(record['checked_at'])
+                        if not stamp.tzinfo or int(stamp.timestamp() * 1_000_000) <= self.failures[key]:
+                            continue
+                    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+                        continue
             self.source(config, key, record)
-        return records
+            current[key] = record
+        return current
+
+
+def coverage(config, issues, records, defaults, projects):
+    """仅报告可观察的接入缺口。没有记录的卡可能是机器等待，不据此请求人工处理。"""
+    blocked = [key for key, row in issues.items() if row.get('status') == 'blocked'
+               and 'decision' in projects.get(row.get('project_id'), defaults)['events']
+               and not re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', row.get('title') or '')]
+    if not blocked:
+        return None
+    if not config.get('decision_source'):
+        reason, recovery = '未配置待决来源', '接入受管核验端的私有 decision_source'
+    elif any(isinstance(records.get(k), dict) and records[k].get('state') == 'unverified' for k in blocked):
+        reason, recovery = '单卡核验暂时失败', '核对上游诊断，恢复后重新核验两端的当前请求'
+    elif not config.get('decision_owner_id'):
+        reason, recovery = '缺少接收人绑定', '核对私聊与 Multica 成员的受管绑定'
+    elif not positive(config.get('github_user_id')) and any(
+            isinstance(records.get(k), dict) and records[k].get('action') == 'github_deployment' for k in blocked):
+        reason, recovery = '缺少 GitHub 接收人绑定', '用 --check-access 核实身份后核对受管 github_user_id'
+    elif not records:
+        reason, recovery = '空快照无法证明审核覆盖', '核对受管核验端最近一次单卡结果和采集时间'
+    else:
+        return None
+    return dict(state='unverified', owner='运维', reason=reason, recovery=recovery,
+                scope='开启待决提醒的 Blocked 卡', scope_count=len(blocked))
 
 
 def tick(config, state_path, collect=snapshot, deliver=send):
@@ -768,7 +1071,13 @@ def tick(config, state_path, collect=snapshot, deliver=send):
     state['workspace_id'] = workspace
     seen = Observations(state)
     try:
-        return process(config, state_path, state, seen, collect, deliver)
+        result = process(config, state_path, state, seen, collect, deliver)
+        if seen.coverage != state.get('coverage'):
+            state['coverage'] = seen.coverage
+            seen.changed = True
+            if seen.coverage:
+                result['operations'] = seen.coverage
+        return result
     finally:
         # 即使后页超时，已确认的更新仍然生效，未完成的快照不能替换原游标。
         if seen.changed:
@@ -781,12 +1090,13 @@ def process(config, state_path, state, seen, collect, deliver):
     current = collect(config, previous, seen.page) if collect is snapshot else collect(config, previous)
     seen.page(current['issues'])
     records = seen.sources(config)
+    defaults, projects = policies(config)
+    seen.coverage = coverage(config, current['issues'], records, defaults, projects)
     if 'snapshot' not in state:
         state.update(snapshot=current, initialized_at=datetime.now(timezone.utc).isoformat())
         seen.changed = True
         return {'initialized': True, 'delivered': 0}
 
-    defaults, projects = policies(config)
     now = time.time()
     if state.get('retry_at', 0) > now:
         return {'delivered': 0, 'backoff': True}
@@ -805,8 +1115,8 @@ def process(config, state_path, state, seen, collect, deliver):
                 or record['revision'] <= seen.withdrawn.get(token, 0)):
             continue
         legacy = state.get('pending') or state.get('legacy_pending') or {}
-        if (record['comment_id'] in state.get('decisions', {}).get(key, [])
-                or record['comment_id'] in legacy.get('decisions', {}).get(key, [])):
+        if (record.get('comment_id') in state.get('decisions', {}).get(key, [])
+                or record.get('comment_id') in legacy.get('decisions', {}).get(key, [])):
             receipts[token] = {'state': 'legacy'}
             continue
         if retries.get(token, 0) > time.time():
@@ -966,8 +1276,8 @@ def main():
         except BlockingIOError:
             return
         result = tick(config, args.state)
-        if result.get('delivered') or result.get('initialized'):
-            print(json.dumps(result))
+        if result.get('delivered') or result.get('initialized') or result.get('operations'):
+            print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == '__main__':
