@@ -104,7 +104,7 @@ def approved_transfer(client, flow, target, row, waiting, runs, rules):
             or client('issue', 'wakeup', 'list', uid) != rules or client('issue', 'runs', uid, '--active')
             or client('issue', 'get', uid) != card):
         raise ValueError('未消费等待缺少已复核接管指纹或在核对中变化')
-    return marker
+    return [marker] + ([plan['checkpoint']] if plan.get('checkpoint') else [])
 
 
 def check_release_window(client, flows, targets=None):
@@ -143,8 +143,8 @@ def check_release_window(client, flows, targets=None):
                             waiting = WAIT_HISTORY['pending'](client, row, runs)
                             if waiting:
                                 target = (targets or {}).get(flow['id'], flow.get('steps'))
-                                marker = approved_transfer(client, flow, target, row, waiting, runs, rules)
-                                transfers.setdefault(flow['id'], []).append(marker)
+                                markers = approved_transfer(client, flow, target, row, waiting, runs, rules)
+                                transfers.setdefault(flow['id'], []).extend(markers)
                         except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
                             raise CommandError(f'工单 {uid} 等待尚未核实，保留原入口。{exc}') from exc
                 if not page['has_more']:
