@@ -1,9 +1,12 @@
 """隔离验证。合成发布端只允许一次创建，合成业务卡只允许原卡换列和一次条件。"""
 from copy import deepcopy
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from pathlib import Path
+import sqlite3
 from tempfile import TemporaryDirectory
+from threading import Event
 import time
 from types import SimpleNamespace
 import unittest
@@ -82,6 +85,45 @@ class Delivery(unittest.TestCase):
         self.assertEqual(response, self.submit())
         self.assertEqual(self.c.writes, ['publish'])
 
+    def another_candidate(self):
+        second = deepcopy(self.request)
+        second['candidate'] = second['ci']['head'] = second['review']['head'] = 'second'
+        return second
+
+    def test_different_candidate_during_platform_write(self):
+        entered, resume = Event(), Event()
+
+        def writer(c, request, spec):
+            entered.set()
+            self.assertTrue(resume.wait(10))
+            return c
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            first = pool.submit(self.submit, writer=writer)
+            try:
+                self.assertTrue(entered.wait(10))
+                with self.assertRaisesRegex(CommandError, '未确认的发布'):
+                    self.submit(self.another_candidate())
+                self.assertFalse(self.c.writes)
+            finally:
+                resume.set()
+            self.assertEqual(first.result(), self.submit())
+        self.assertEqual(self.c.writes, ['publish'])
+
+    def test_crash_after_send_only_original_can_reconcile(self):
+        def writer(c, request, spec):
+            def send(*args):
+                c(*args)
+                raise SystemExit('模拟进程退出')
+            return send
+
+        with self.assertRaises(SystemExit):
+            self.submit(writer=writer)
+        with self.assertRaisesRegex(CommandError, '未确认的发布'):
+            self.submit(self.another_candidate())
+        self.assertEqual(self.submit()['status'], 'verified')
+        self.assertEqual(self.c.writes, ['publish'])
+
     def test_ambiguous_response_never_resent(self):
         def writer(c, request, spec):
             def send(*args):
@@ -92,6 +134,75 @@ class Delivery(unittest.TestCase):
         with self.assertRaises(CommandError):
             self.submit()
         self.assertEqual(self.c.writes, [])
+
+    def test_rejected_before_cli_is_archived_without_replaying(self):
+        self.verify_checkout.side_effect = [None, CommandError('主干漂移')]
+        with patch('lib.maintenance_delivery.subprocess.run') as cli:
+            with self.assertRaisesRegex(CommandError, '主干漂移'):
+                self.submit(writer=DefinitionWriter)
+            self.verify_checkout.side_effect = None
+            with self.assertRaisesRegex(CommandError, '发送前撤销'):
+                self.submit(writer=DefinitionWriter)
+            cli.assert_not_called()
+        db = sqlite3.connect(self.ledger)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM jobs').fetchone(), (0,))
+        audit = db.execute('SELECT expected, action, reason FROM unsent').fetchall()
+        self.assertEqual(audit, [(self.plan['expected'], 'publish', 'CommandError')])
+        self.assertEqual(self.submit(self.another_candidate())['status'], 'verified')
+        self.assertEqual(self.c.writes, ['publish'])
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM unsent').fetchone(), (1,))
+
+    def test_switch_and_rollback_reject_before_cli_then_accept_new_grant(self):
+        self.submit()
+        request = self.prepare(preview(self.c, self.c.pid))
+        for action in ('switch', 'rollback'):
+            self.assertEqual(request['action'], action)
+            self.check_operator.side_effect = [None, CommandError('授权变化')]
+            with patch('lib.maintenance_delivery.subprocess.run') as cli:
+                with self.assertRaisesRegex(CommandError, '授权变化'):
+                    self.submit(request, writer=DefinitionWriter)
+                cli.assert_not_called()
+            self.check_operator.side_effect = None
+            request['grant']['run'] = 'new-run'
+            result = self.submit(request)
+            self.assertEqual(result['status'], 'verified')
+            if action == 'switch':
+                request = self.prepare(preview(self.c, self.c.pid, True),
+                                       switch_receipt=result['receipt'], side_effects_checked=True)
+        self.assertEqual(len(self.c.writes), 3)
+
+    def test_cli_timeout_keeps_intent_even_when_definition_is_missing(self):
+        self.c.cli = 'synthetic'
+        with patch('lib.maintenance_delivery.subprocess.run', side_effect=TimeoutError) as cli:
+            with self.assertRaisesRegex(CommandError, '停止重发'):
+                self.submit(writer=DefinitionWriter)
+            with self.assertRaises(CommandError):
+                self.submit(writer=DefinitionWriter)
+            with self.assertRaisesRegex(CommandError, '未确认的发布'):
+                self.submit(self.another_candidate())
+            cli.assert_called_once()
+        self.assertFalse(self.c.writes)
+
+    def test_audit_failure_does_not_release_intent(self):
+        def reject(_):
+            db = sqlite3.connect(self.ledger)
+            try:
+                db.execute("CREATE TRIGGER stop BEFORE DELETE ON jobs BEGIN SELECT RAISE(ABORT,'stop'); END")
+            finally:
+                db.close()
+            raise CommandError('主干漂移')
+
+        self.verify_checkout.side_effect = lambda req: reject(req) if self.ledger.exists() else None
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.submit(writer=DefinitionWriter)
+        self.verify_checkout.side_effect = None
+        with self.assertRaisesRegex(CommandError, '未确认的发布'):
+            self.submit(self.another_candidate())
+        db = sqlite3.connect(self.ledger)
+        self.addCleanup(db.close)
+        self.assertEqual(db.execute('SELECT COUNT(*) FROM unsent').fetchone(), (0,))
+        self.assertFalse(self.c.writes)
 
     def test_preconditions(self):
         for key in ('expected', 'issue', 'description', 'main', 'head', 'projects'):
