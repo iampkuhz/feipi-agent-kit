@@ -16,6 +16,12 @@ python3 scripts/upstream.py plan "$record" --sources "$sources"
 
 `reuse` 只复用在途。遇 `check_dependencies`、`check_route`、`closed`、`missing_receipt` 或 `unverified` 查该卡缺少的关系、实物或权限。遇 `check_authority` 先核原据。`external` 保留真实外部条件，`original_reply` 保留原决定入口。`check_reply` 还须核对原帖直接答复。只有 `locate_producer` 且查重确无同范围卡才可新交办。
 
+## 同一问题再次失败
+
+以本次失败的验收回执核对原卡、责任项目、产物和版本。重复通知、换 Run 或旧请求未查清时，只查原交办记录。新版本失败要重新核权、查重和复验，旧版的成功交付与已消费的目录恢复答复都不能解除本次缺项。不得靠改名、改版本或改产物标识绕过查重。
+
+已有上游接手时，在本项填实际生产卡的 `issue`，仅跟进该卡。主会话已交办的返修单列为主会话介入，不计自主恢复。升级后不追发存量，不改已有等待或唤醒。同标题的历史卡也可能触发 `reconcile`，须逐一核对版本与实际范围，不能据标题判定已修复。
+
 ## 单项交办
 
 仅限有权在目标 General 项目建卡并触发 Todo 的原席。目标项目负责人必须可用。按 `templates/task.md`、`references/mentions.md` 准备无提及的脱敏交接正文，写明授权定位、合成复现、版本、解除条件、结果返回位置和资料边界。原件不能外发时只写允许共享的索引与摘要。填本项 `title`，在已核原据的同 scope、version 下记录 `dispatch` 动作和对应 origin。该动作另含 `owner`、`artifact` 与最终正文 UTF-8 的 `sha256`。不得由实施许可推断有跨项目派发权。

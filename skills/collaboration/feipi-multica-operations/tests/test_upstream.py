@@ -52,7 +52,7 @@ class Upstream(unittest.TestCase):
 
     def add_decision(self, gap, action, src=None, **kwargs):
         src = src or self.src
-        d = dict(action=action, scope=gap['project'] + '/' + gap['key'], version='v2', **kwargs)
+        d = dict(action=action, scope=gap['project'] + '/' + gap['key'], version=gap['version'], **kwargs)
         src['decisions'].append(d)
         gap['origins'].append(dict(kind='user', ref=src['ref'], revision=src['revision'],
                                    quote=self.base.description if src == self.src else self.base.reply['content'], **d))
@@ -214,6 +214,68 @@ class Upstream(unittest.TestCase):
             self.order(preview)
         self.assertEqual(self.order(preview)['state'], 'reconcile')
         self.assertEqual(len(self.children), 1)
+
+    def test_repeat_failure_and_next_version_have_distinct_requests(self):
+        self.base.stage = 'in_review'
+        first = self.order()
+        self.assertEqual(self.order(first['preview'])['state'], 'created')
+        # 只剩原请求时仍不得重派。换 Run 后同版失败也只查回。
+        self.base.run = 'repeat'
+        self.rows.clear()
+        self.assertEqual(self.order(first['preview']), dict(state='reconcile', issues=[]))
+        self.gap['version'] = 'v3'
+        self.body = 'v3 修复工具，返回校验值'
+        self.add_decision(self.gap, 'authorize')
+        with self.assertRaises(wait.CommandError):
+            self.order()
+        self.add_decision(self.gap, 'dispatch', owner='owner', artifact=self.gap['artifact'],
+                          sha256=decision.digest(self.body))
+        later = self.order()
+        self.assertNotEqual(first['request'], later['request'])
+        with self.assertRaises(wait.CommandError):
+            self.order(first['preview'])
+        self.rows.append(dict(id='manual', project_id='tools', title='修复工具'))
+        self.assertEqual(self.order(later['preview']), dict(state='reconcile', issues=['manual']))
+        self.assertEqual(len(self.children), 1)
+        self.assertEqual(list(self.meta), [first['request']])
+
+    def test_new_version_cannot_reuse_previous_success(self):
+        self.delivered()
+        self.assertEqual(self.plan()['tool'], 'verified')
+        self.gap['version'] = 'v3'
+        self.assertEqual(self.plan()['tool'], 'check_authority')
+        self.add_decision(self.gap, 'authorize')
+        self.assertEqual(self.plan()['tool'], 'unverified')
+        self.bind(self.gap)
+        self.assertEqual(self.plan()['tool'], 'unverified')
+        self.assertFalse(self.children or self.meta or self.base.writes)
+
+    def test_manual_repair_does_not_consume_directory_reply_again(self):
+        b = self.base
+        b.stage = 'in_review'
+        self.block()
+        b.reply.update(content='目录已恢复', created_at=self.time(0))
+        self.posts.append(b.reply)
+        self.sources.append(dict(ref='reply', revision=1, author_type='member', author_id='member',
+                                 mode='quote', sha256=decision.digest(b.reply['content']), decisions=[]))
+        b.trigger = dict(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
+        b.args.action = 'resume'
+        self.assertEqual(wait.handle(b.args)['status'], 'in_review')
+        before = b.value.copy()
+        b.writes.clear()
+        b.run = 'recheck'
+        b.trigger = dict(attempt=1, kind='direct', attribution=dict(
+            source='direct_human', precise=True, evidence=dict(kind='issue_assignment', ref_id='issue')))
+        self.gap['issue'] = 'child'
+        self.rows.append(dict(id='child', workspace_id='ws', project_id='tools', assignee_type='agent',
+                              assignee_id='owner', status='in_progress', status_category='started', blocked_count=0))
+        self.runs.append(dict(id='manual', workspace_id='ws', issue_id='child', agent_id='owner', status='running'))
+        self.assertEqual(self.plan()['tool'], 'reuse')
+        with self.assertRaises(wait.CommandError):
+            self.order()
+        self.assertTrue(wait.handle(b.args)['read_only'])
+        self.assertEqual(b.value, before)
+        self.assertFalse(self.children or self.meta or b.writes)
 
     def test_directory_conflict(self):
         self.paths['tools'] = '/first/folder'
