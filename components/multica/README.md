@@ -175,3 +175,20 @@ python3 skills/collaboration/feipi-multica-operations/scripts/project.py handoff
 调度采用 [OpenAI Symphony](https://github.com/openai/symphony/blob/main/SPEC.md) 的按当前状态和执行名额重新判定，参考 [Inngest 的事件等待](https://www.inngest.com/docs/durable-execution/durable-agents/human-in-the-loop) 释放等待期间的计算资源。具体实现复用 Multica [原生关系校验](https://github.com/multica-ai/multica/blob/v0.15.0/server/migrations/746_issue_blocker_rules.up.sql)和[单卡唤醒](https://multica.ai/docs/issue-wakeups)。
 
 [配置维护](maintenance/README.md) · [Agent 字段示例](maintenance/agent.example.jsonc)
+
+## 本机独立采集（macOS）
+
+管理员在登录图形会话的 Mac 上从 Kit 根执行 `./workbench multica collection`。它在当前用户的 `~/.local/share/multica/collection` 安装独立副本，并登记只处理终态文件的 `local.multica.collection`。用已连接 daemon 的官方 CLI 确认工作区和发起人，不保存令牌。无需变更云端角色、现有工作流或在途测量。其他执行机不复制本机绑定。
+
+启动席只在新任务有独立采集授权、卡已指派本人且无其他接回入口时使用。先把程序、候选及输入放在本机持久私有目录，脱离本次检出和临时目录。前台命令负责逐样本验证、必要的存活检测和清理，异常立即非零退出。只使用合成或获准数据，禁止把凭据放入命令或路径。下面传原卡和原评论的完整 UUID。无原评论时省略 `--parent`。超时应覆盖测量、准备和清理。
+
+```sh
+/usr/bin/python3 -IB "$HOME/.local/share/multica/collection/collect.py" start \
+  --issue "$issue" --parent "$comment" --workdir "$dir" --timeout "$seconds" \
+  -- /usr/bin/python3 -IB "$dir/measure.py"
+```
+
+- **登记后退出。** 原席用任务 CLI 登记唯一的单次到期规则。按输出保存原 Run、候选、目录、规则和时限，释放工程写域，立即结束本轮。不挂起 Agent、不反复查询、不开第二条定时器。未拿到启动回执先查原目录和原规则。采集进程由 launchd 单次启动，独立 HOME，不继承任务环境。程序须使用绝对路径或系统 PATH，不得自行脱离进程组。
+- **完成和异常共用原规则。** 正常退出、失败、超时都在 `jobs/<原 Run UUID>/` 写入 `result.json`。用户侧通知程序只在发起人、工作区、项目、工单、原席、阶段、原 Run、规则和期限吻合时调用一次 `issue wakeup trigger`。不运行队列指定的命令。回执不明只查回。用户离线、停电或无法触发时，由原规则在超时后五分钟接回。主动取消时同时停用原规则，按归属清理本次作业，不能把已取消或缺失的样本计入成功。触发前最后一次读与服务端写入之间仍可能有竞争。
+- **接手先核验。** 读 `job.json`、`started.json`、`result.json` 和 `delivery.json`，只按需查私有 `output.log`。确认原候选、采集证据、停机和权限后再复算。退出码只说明进程结果。中断或数据不足时报告缺项，不自动续跑。缺少回执时按原 Run 核实 `local.multica.collection.<原 Run UUID>` 是否已停止，保留现场。
+- **隔离验收。** 从 Kit 根运行 `python3 -B -m unittest discover -s components/multica/tests -p 'test_collection*.py'`。有图形会话时用唯一标签实测启动端退出、独立采集和本机通知。Cloud 通过合成 CLI 回放，另核真实平台回执。停用本机入口前先核完全部在途作业，在用户终端执行 `launchctl bootout "gui/$(id -u)/local.multica.collection"`，移走本服务的 LaunchAgent 文件，保留历史结果。
