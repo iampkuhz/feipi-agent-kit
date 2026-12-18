@@ -41,11 +41,7 @@ class Repair(unittest.TestCase):
         self.seats = {}
         for step in flow['steps']:
             if 'new_status' in step:
-                step.pop('new_status')
-                step['status_key'] = 'started_2'
-            for role in ('next_status_key', 'back_status_key'):
-                if step.get(role) == 'delivery':
-                    step[role] = 'started_2'
+                step['status_key'] = step.pop('new_status')['key']
             if 'handler' not in step:
                 step['handler'] = dict(type='none')
                 continue

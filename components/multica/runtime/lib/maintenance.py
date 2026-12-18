@@ -27,6 +27,9 @@ def add_commands(actions):
         task = tasks.add_parser(name, help=help_text)
         task.add_argument('checkpoint', type=Path)
         task.add_argument('--sources', type=Path, help='由当前运行独立回查的私有来源清单')
+    monitor = tasks.add_parser('monitor', help='预览、逐步发布、核对工作区异常重审或只读筛选')
+    monitor.add_argument('mode', choices=['plan', 'apply', 'verify', 'scan'])
+    monitor.add_argument('request', type=Path)
     routes = tasks.add_parser('routes', help='运维、日常和资讯的单项目配置')
     routes.add_argument('mode', choices=['plan', 'apply', 'verify', 'rollback'])
     routes.add_argument('request', type=Path)
@@ -55,6 +58,7 @@ class Reader:
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')
+                or args[:2] == ('issue', 'timeline')
                 or args[:3] in (('issue', 'comment', 'list'), ('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
                                 ('project', 'workflow', 'get'),
                                 ('project', 'resource', 'list'), ('squad', 'member', 'list'))
@@ -149,7 +153,20 @@ def _run(args):
     task = args.operation
     started = time.monotonic()
     now = time.time()
-    if task == 'preview':
+    if task == 'monitor':
+        from audit import monitor
+        require(args.request.is_file() and not args.request.is_symlink()
+                and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
+                '须提供私有范围文件')
+        client = Reader() if in_task_context() else Multica(purpose='核对工作区异常重审')
+        if args.mode == 'apply':
+            from lib.routes import apply_review
+            require(not in_task_context(), '调度发布仅限已核对的管理终端')
+            with release_lock(client):
+                result = apply_review(client, load_json(args.request))
+        else:
+            result = monitor(client, args.mode, load_json(args.request), int(now))
+    elif task == 'preview':
         result = definition()
     elif task == 'evaluate':
         data = load_json(args.checkpoint)
