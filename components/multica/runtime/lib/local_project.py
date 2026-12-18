@@ -1,5 +1,6 @@
 """安装与只读核对共用同一份本机入口预览。"""
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -126,10 +127,12 @@ def local_plan(client, project, resources, daemon):
         binding['launch'] = launch
     header = f'# FeiPi project-run {version} ' + json.dumps(binding, sort_keys=True)
     source = Path(project_run.__file__).read_text(encoding='utf-8')
-    content = header + '\n' + source.replace('\nBINDING = None ', f'\nBINDING = {binding!r} ', 1)
+    content = (header + '\n' + source.replace('\nBINDING = None ', f'\nBINDING = {binding!r} ', 1)).encode()
+    # 终端操作包不执行本机脚本。完整性标记检测残缺，安装预览仍须与 Kit 原件逐字节核对。
+    content += b'\n# FeiPi sha256 ' + hashlib.sha256(content).hexdigest().encode() + b'\n'
     current = read_entry(target, (header.encode(), original.encode()))
     # v1 不改变存量头部，确认窗口仍须拒绝同路径资源被替换。
-    return LocalPlan(target, version, resources[0].get('id'), content.encode('utf-8'), current)
+    return LocalPlan(target, version, resources[0].get('id'), content, current)
 
 
 def prepare(client, project, resources, daemon):
