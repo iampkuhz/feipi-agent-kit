@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+from time import monotonic
 
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
 from lib.bindings import declarations, digest
@@ -280,6 +281,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
 
 
 def main():
+    started = monotonic()
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
     actions = parser.add_subparsers(dest='action', required=True)
@@ -289,7 +291,11 @@ def main():
     publication.add_argument('--plan', action='store_true', help='只读盘点全部在用项目和发布差异')
     publication.add_argument('--deploy-plan', metavar='摘要', help='只部署已核准计划，停在验收前')
     plan = actions.add_parser('plan', help='按远端主干只读盘点和生成发布计划')
-    plan.add_argument('--final', action='store_true', help='存在差异则返回非零')
+    source = plan.add_mutually_exclusive_group()
+    source.add_argument('--history', action='store_true', help='只读本机最近的正式计划耗时，不访问工作区')
+    plan.add_argument('--timing', action='store_true', help='列出阶段耗时、CLI 调用与重试次数')
+    plan.add_argument('--verbose', action='store_true', help='展开未变项、核对范围和完整计划摘要')
+    source.add_argument('--final', action='store_true', help='存在差异则返回非零')
     actions.add_parser('test', help='只读检查真实路由并隔离回放功能场景')
     verify = actions.add_parser('verify', help='只读验收全部在用项目、工作区角色和 Skill，有差异时退出非零')
     verify.set_defaults(prepare=False, names=[])
@@ -315,6 +321,9 @@ def main():
     if args.action == 'projects' and args.prepare and len(args.names) != 1:
         project.error('--prepare 需要一个项目全名或 ID')
     try:
+        if args.action == 'plan' and args.history:
+            from lib.release_display import show_history
+            return show_history(args.verbose, args.timing)
         if args.action == 'maintenance':
             return maintenance(args)
         roles = agent_configs('codex')
@@ -329,9 +338,11 @@ def main():
             return 0
         if args.action in ('plan', 'test', 'verify'):
             from lib.release_apply import stage
+            if args.action == 'plan':
+                return stage(Multica(purpose=None), roles, sources, versions, squad, workflow,
+                             final=args.final, started=started, timing=args.timing, verbose=args.verbose)
             return stage(Multica(), roles, sources, versions, squad, workflow,
-                         test=args.action == 'test', final=getattr(args, 'final', False),
-                         verify=args.action == 'verify')
+                         test=args.action == 'test', verify=args.action == 'verify')
         if args.action == 'projects':
             from lib.projects import projects
             return projects(Multica(purpose='核对工作区'), args, roles, workflow, versions) or 0

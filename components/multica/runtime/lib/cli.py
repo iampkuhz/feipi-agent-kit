@@ -175,7 +175,9 @@ class Multica:
         self.runtime_labels = {}
         self.runtime_candidates = None
         self.runtime_lookup_error = None
-        print(f'{purpose}：{labels[index]} · CLI profile {connection.profile}', flush=True)
+        self.workspace_label = labels[index]
+        if purpose:
+            print(f'{purpose}：{labels[index]} · CLI profile {connection.profile}', flush=True)
 
     def use_connection(self, connection):
         self.command = connection.command

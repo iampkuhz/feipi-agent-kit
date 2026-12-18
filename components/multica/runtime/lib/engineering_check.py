@@ -39,8 +39,9 @@ def nonempty(value):
     return isinstance(value, str) and bool(value.strip())
 
 
-def project_devices(client, project):
-    rows = client('project', 'resource', 'list', project['id'])
+def project_devices(client, project, rows=None):
+    if rows is None:
+        rows = client('project', 'resource', 'list', project['id'])
     require(isinstance(rows, list), '项目资源应为列表')
     count = project.get('resource_count', len(rows))
     require(type(count) is int and count == len(rows), '项目资源数量不符')
@@ -196,9 +197,9 @@ class EngineeringCheck:
             problems.append(reason)
         return problems + self.skill_problems(agent, role['workspace_skills'], catalog)
 
-    def row(self, project, flow, agents, tag):
+    def row(self, project, flow, agents, tag, *, resources=None):
         try:
-            devices = project_devices(self.client, project)
+            devices = project_devices(self.client, project, resources)
         except READ_ERRORS:
             raise CommandError('无法核实项目资源') from None
         try:
