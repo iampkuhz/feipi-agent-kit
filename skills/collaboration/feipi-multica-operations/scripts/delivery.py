@@ -134,12 +134,23 @@ def close(args):
     if (receipt['repo'].casefold(), receipt['base']) != (fields['repository'].casefold(), fields['base']):
         raise CommandError('工单目标与独立验收回执不符')
     evidence = merge_evidence(receipt['repo'], receipt['pr'], receipt['base'], receipt['head'])
+    # 发布卡还要核对正式交付，普通 PR 的原路径保持不变。
+    version = (current.get('metadata') or {}).get('kit_release_ship')
+    if version:
+        from release import finish
+        release_scope = client, current['workspace_id'], current['project_id'], version, issue
+        if current['status'] != 'done':
+            finish(*release_scope, preflight=True, head=receipt['head'])
     if current['status'] != 'done':
-        if client('issue', 'get', issue)['status'] != ready or context_fields(issue) != fields:
+        latest = client('issue', 'get', issue)
+        if (latest['status'] != ready or (latest.get('metadata') or {}).get('kit_release_ship') != version
+                or context_fields(issue) != fields):
             raise CommandError('合入核对期间工单状态或交付证据已变化，未结卡')
         client('issue', 'status', issue, 'done', '--no-start', output=False)
         if client('issue', 'get', issue)['status'] != 'done':
             raise CommandError('未读回工单 Done 状态')
+    if version:
+        evidence['release'] = finish(*release_scope, head=receipt['head'])
     print(json.dumps({**evidence, 'issue_id': issue, 'status': 'done'}, ensure_ascii=False))
 
 

@@ -51,6 +51,8 @@ multica issue wakeup create "$issue" --agent-id "$coordinator" --mode once \
 
 ## 交还执行资源
 
+版本汇总父卡保持静默，由发布子卡按本包根 `references/engineering-release.md`「组织交付」接手。下文仅适用于需要主动协调的执行父卡。
+
 父卡有接手人且不在 Backlog，核实平台子卡完成规则已开启。按 `issue children` 核阶段和必需子卡。未分阶段等最后一张子卡结束，已在 Todo 的后续阶段由平台放行。父卡只在需组织下一阶段或收齐子卡时合验。没有适用的恢复入口时，先补齐接手安排。
 
 先保存可跨目录取回的候选、证据、剩余验收、当前阶段和恢复条件，按「回复与发布材料」静默交接并读回。清理本轮临时进程和锁，交出分支与目录写权。需要启动已获准子卡时，最后一步才将已登记子卡移入 Todo。父席立即返回结束 Run，不在父 Run 里等子卡。仅改 Blocked 或加 `--no-start` 不会结束 Run。
