@@ -139,6 +139,15 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.cloud.calls['bind'], bindings)
         self.assertEqual(self.cloud.calls['agent', 'create'], bindings)
 
+    def test_repeat_staging_rechecks_new_nested_exclusions(self):
+        source = self.sources['demo']
+        initial = stage_skill(source, self.root / 'first')
+        excluded = source / 'agents/tests'
+        excluded.mkdir()
+        (excluded / 'ignored.txt').write_text('不随包发布')
+        self.assertEqual(stage_skill(source, self.root / 'second'), initial)
+        self.assertFalse((self.root / 'second/agents/tests').exists())
+
     def test_archive_empty_file_filters_binding_and_steady_cache(self):
         self.run_apply()
         self.counts(1, 1)
@@ -273,6 +282,76 @@ class Publication(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, '重新预览'):
             self.run_apply()
         self.counts(1, 0)
+
+        self.assertNotIn('demo', self.state['skills'])
+        reads = self.cloud.calls['skill', 'get']
+        self.run_apply(select=False, bind=False)
+        self.assertEqual(self.cloud.calls['skill', 'get'], reads + 1)
+        self.counts(1, 0)
+
+    def test_recovery_rechecks_after_other_imports_without_agent(self):
+        self.sources.clear()
+        self.add('second')
+
+        def lost(event, row):
+            if event == 'import':
+                raise TimeoutError()
+
+        self.cloud.fault = lost
+        with self.assertRaisesRegex(CommandError, '结果未知'):
+            self.run_apply(bind=False)
+        pending = self.state['pending']['second']
+        self.add('first')
+        trace = []
+
+        def drift(event, row):
+            trace.append((event, row['name']))
+            if event == 'import' and row['name'] == 'first':
+                self.cloud.packages['second'].update(content='他人修改', revision=2, updated_at='2')
+
+        self.cloud.fault = drift
+        with self.assertRaisesRegex(CommandError, '查回'):
+            self.run_apply(bind=False)
+        self.counts(2, 0)
+        self.assertEqual(self.state['pending']['second'], pending)
+        self.assertEqual(set(self.state['skills']), {'first'})
+        self.assertNotIn('已补回执', self.output.getvalue())
+        self.assertIn(('get', 'second'), trace[trace.index(('import', 'first')) + 1:])
+        self.cloud.fault = None
+        self.run_apply(bind=False)
+        self.counts(2, 0)
+        self.assertEqual(self.state['pending']['second'], pending)
+
+    def test_recovery_checks_same_revision_drift_when_sorted_before_import(self):
+        def lost(event, row):
+            if event == 'import':
+                raise TimeoutError()
+
+        self.cloud.fault = lost
+        with self.assertRaises(CommandError):
+            self.run_apply(bind=False)
+        self.add('later')
+
+        def drift(event, row):
+            if event == 'import' and row['name'] == 'later':
+                self.cloud.packages['demo']['content'] = '同修订变化'
+
+        self.cloud.fault = drift
+        with self.assertRaisesRegex(CommandError, '查回'):
+            self.run_apply(bind=False)
+        self.counts(2, 0)
+        self.assertIn('demo', self.state['pending'])
+        self.assertEqual(set(self.state['skills']), {'later'})
+
+    def test_invalid_details_invalidate_only_affected_proof(self):
+        self.add('other')
+        self.run_apply(bind=False)
+        original = self.state['skills']['other']
+        self.cloud.packages['demo']['files'].append(dict(path='SKILL.md', content='重复'))
+        with self.assertRaises(CommandError):
+            self.run_apply()
+        self.assertEqual(self.state['skills'], {'other': original})
+        self.counts(2, 0)
 
     def test_no_blind_create_after_timeout_without_visible_object(self):
         def vanished(event, row):

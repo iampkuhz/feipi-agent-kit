@@ -1,5 +1,6 @@
 """按 Kit 实际打包内容发布工作区 Skill，逐包查回和确认。"""
 from dataclasses import dataclass
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path
 import re
@@ -35,8 +36,18 @@ def skill_versions(sources):
 
 def stage_skill(source, destination):
     destination.mkdir()
-    subprocess.run([sys.executable, str(KIT / 'scripts/package_skill.py'), 'stage',
-                    str(source), str(destination), 'copy'], check=True)
+    # 直接调用 Kit 的打包实现，避免每一项预览和复核各启动一次解释器。
+    # 每次加载独立模块，让 needs_filter 的目录缓存止于本次取件。
+    spec = spec_from_file_location('package_skill', KIT / 'scripts/package_skill.py')
+    packer = module_from_spec(spec)
+    spec.loader.exec_module(packer)
+    search = sys.path[:]
+    try:
+        icons = packer.shared_icons(source)
+    finally:
+        sys.path[:] = search
+    for name, path in packer.package_entries(source, icons, 'copy').items():
+        packer.stage_entry(path, destination / name, 'copy', icons)
     contents = {}
     for path in sorted(destination.rglob('*')):
         if not path.is_file() or path.is_symlink():
@@ -199,11 +210,25 @@ def save_skill_receipts(client, path, state):
         updated.replace(path)
 
 
-def recheck_skill(client, change, row):
+def recheck_skill(client, change, rows, path, state):
     plan = change.package_plan
-    require((client.server, client.workspace) == (plan.server, plan.workspace)
-            and row == change.current and (not row or read_package(client, row)[0] == plan.before),
-            f'{change.key} 在确认后发生变化，请重新预览')
+    name = change.key
+    require((client.server, client.workspace) == (plan.server, plan.workspace),
+            f'{name} 工作区已变化，请重新预览')
+    try:
+        # 从预览时的 ID 取件，同时核对同名对象仍唯一。相同时间戳不能替代实际内容。
+        actual = read_package(client, change.current)[0] if change.current else None
+        require(actual == plan.before and catalog_skill(client, rows, name) == change.current,
+                '工作区对象或内容已变化')
+    except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
+        # 仅撤下已失效的证明。此处未发送新请求，不新增待查，也不清除已有待查。
+        if name in state['skills']:
+            del state['skills'][name]
+            save_skill_receipts(client, path, state)
+        if change.action == '查回':
+            raise CommandError(f'{name} 查回未确认，保留待查记录，请核对原对象，勿重发') from None
+        raise CommandError(f'{name} 在确认后发生变化或无法核实，请重新预览') from None
+    return actual
 
 
 def import_skill(client, change, contents, path, state):
@@ -255,24 +280,29 @@ def apply_skills(client, changes, sources, path, state):
         require(plan and change.action != '受阻', f'工作区 Skill 未核实：{name}')
         contents = local_package(change, sources[name])
         require(manifest(contents) == plan.target, f'{name} 在确认后发生变化，请重新预览')
-        recheck_skill(client, change, catalog_skill(client, rows, name))
+        recheck_skill(client, change, rows, path, state)
         if change.selected and change.action != '查回':
             prepared[name] = contents
         else:
             require(plan.before and plan.before['manifest'] == plan.target, f'{name} 与待绑定包不符，请先核对升级')
-    confirmed = {}
-    for name, change in changes.items():
-        if name in prepared:
-            if change.current:
-                recheck_skill(client, change, change.current)
-            confirmed[name] = import_skill(client, change, prepared[name], path, state)
-        else:
-            confirmed[name] = change.package_plan.before
-            if change.action == '查回':
-                del state['pending'][name]
-                state['skills'][name] = confirmed[name]
-                save_skill_receipts(client, path, state)
-                print(f'工作区 Skill  查回  {name} · 已补回执，未重发')
+    confirmed = {name: change.package_plan.before for name, change in changes.items() if not change.selected}
+    for name, contents in prepared.items():
+        change = changes[name]
+        if change.current:
+            recheck_skill(client, change, rows, path, state)
+        confirmed[name] = import_skill(client, change, contents, path, state)
+
+    # 本批其他导入可能使预检快照失效。所有写入完成后再查回，且不依赖是否选了 Agent。
+    recoveries = [c for c in changes.values() if c.action == '查回']
+    if recoveries:
+        rows = client('skill', 'list')
+        for change in recoveries:
+            name = change.key
+            receipt = recheck_skill(client, change, rows, path, state)
+            del state['pending'][name]
+            state['skills'][name] = confirmed[name] = receipt
+            save_skill_receipts(client, path, state)
+            print(f'工作区 Skill  查回  {name} · 已补回执，未重发')
     return confirmed
 
 
