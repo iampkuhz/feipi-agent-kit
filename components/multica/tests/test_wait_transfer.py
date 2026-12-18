@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sqlite3
 import sys
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -308,7 +309,7 @@ class Transfer(unittest.TestCase):
             self.assertTrue(original.items() <= w.value.items())
 
     @contextmanager
-    def general_transfer(self):
+    def general_publication(self, on_update=None):
         w = split.Wait()
         self.addCleanup(w.doCleanups)
         w.setUp()
@@ -348,7 +349,7 @@ class Transfer(unittest.TestCase):
             run = dict(id='first', status='completed', issue_id='issue', workspace_id='ws',
                        agent_id='owner', created_at=stamp(-2), completed_at=stamp(2))
 
-            updates = []
+            updates, replies = [], []
 
             def read(*args, **kwargs):
                 if args[:2] == ('workflow', 'list'):
@@ -361,6 +362,8 @@ class Transfer(unittest.TestCase):
                     flow['steps'] = json.loads(Path(args[args.index('--steps-file') + 1]).read_text())
                     for step in flow['steps']:
                         step.setdefault('handler', {'type': 'none'})
+                    if on_update:
+                        on_update()
                     return
                 if args[:2] == ('issue', 'list'):
                     card = call('issue', 'get', 'issue')
@@ -371,7 +374,8 @@ class Transfer(unittest.TestCase):
                 if args[:2] == ('issue', 'timeline'):
                     return deepcopy(w.events)
                 if args[:2] == ('issue', 'comment'):
-                    return [w.root]
+                    self.assertEqual(args[4:], ('--thread', w.root['id'], '--full'))
+                    return [w.root, *replies]
                 return call(*args)
             read.workspace = 'ws'
             def plan(steps):
@@ -410,17 +414,65 @@ class Transfer(unittest.TestCase):
                 publish()
             self.assertEqual(updates, [])
             self.assertTrue(w.rules.pop()['enabled'])
-            publish()
-            self.assertEqual(updates, [old.FLOW])
-            self.assertEqual(flow['steps'], target)
-            self.assertTrue(plan(target)['installed'])
-            self.assertEqual(w.value, original)
+            yield SimpleNamespace(w=w, flow=flow, current=current, project=project, original=original,
+                                  target=target, plan=lambda: plan(target), publish=publish, replies=replies,
+                                  updates=updates, stamp=stamp)
+
+    @contextmanager
+    def general_transfer(self):
+        with self.general_publication() as p:
+            w = p.w
+            p.publish()
+            self.assertEqual(p.updates, [old.FLOW])
+            self.assertEqual(p.flow['steps'], p.target)
+            self.assertTrue(p.plan()['installed'])
+            self.assertEqual(w.value, p.original)
             self.assertFalse(w.writes)
             w.run, w.args.action = 'second', 'resume'
-            w.reply['created_at'] = stamp(5)
+            w.reply['created_at'] = p.stamp(5)
             w.revision += 1
             w.trigger.update(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
-            yield w, flow, current, project, original
+            yield w, p.flow, p.current, p.project, p.original
+
+    def add_split_review(self, p):
+        ask = dict(p.w.root, id='ask', parent_id=p.w.root['id'], content='请核实', created_at=p.stamp(3))
+        receipt = dict(ask, id='audit', parent_id='ask', author_id='other', source_task_id='assess',
+                       created_at=p.stamp(4), content='复核结果\nKit upstream v1 ' + 'f' * 64)
+        p.replies.extend([ask, receipt])
+        p.w.revision += 2
+
+    def test_split_receipt_invalidates_preapproved_general_transfer(self):
+        with self.general_publication() as p:
+            self.add_split_review(p)
+            for parent in ('ask', 'thread', 'wrong'):
+                with self.subTest(parent=parent), patch.dict(p.replies[-1], parent_id=parent):
+                    with self.assertRaisesRegex(ValueError, '拆分重审'):
+                        p.plan()
+                    with self.assertRaisesRegex(CommandError, '拆分重审'):
+                        p.publish()
+            self.assertEqual(p.updates, [])
+            self.assertEqual(p.flow, p.current)
+            self.assertEqual(p.w.value, p.original)
+            self.assertFalse(p.w.writes)
+
+    def test_truncated_review_cannot_prove_wait_is_clear(self):
+        with self.general_publication() as p:
+            self.add_split_review(p)
+            p.replies[-1].update(content='复核结果', content_truncated=True)
+            with self.assertRaisesRegex(ValueError, '线程内容不完整'):
+                p.plan()
+            with self.assertRaisesRegex(CommandError, '线程内容不完整'):
+                p.publish()
+            self.assertEqual(p.updates, [])
+
+    def test_split_receipt_during_workflow_write_stops_readback(self):
+        # 模拟最后一次读取后才到达。回读须报错，不能把这次切换当成已核实。
+        with self.general_publication(on_update=lambda: self.add_split_review(p)) as p:
+            with self.assertRaisesRegex(CommandError, '拆分重审'):
+                p.publish()
+            self.assertEqual(p.updates, [old.FLOW])
+            self.assertEqual(p.w.value, p.original)
+            self.assertFalse(p.w.writes)
 
     def test_general_project_lead_transfer_preserves_original_wait(self):
         with self.general_transfer() as (w, flow, current, project, original):
