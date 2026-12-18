@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "定义需求范围"
   short_description: "从原话和证据整理需求，区分目标、候选办法、验收及变更影响。"

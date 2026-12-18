@@ -13,6 +13,7 @@ from zipfile import ZipFile, ZIP_DEFLATED
 from lib.bindings import SKILL as PLATFORM, digest as manifest, require
 from lib.cli import CommandError, select
 from lib.config import CONFIG, load_json
+from lib.skill_history import SCOPE, first_version, source_at
 from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
@@ -135,7 +136,7 @@ def resolve_skill(client, rows, name, previous, *, local=None):
     if not current:
         return None, None
     cached = previous.get(name)
-    if (local is not None and isinstance(cached, dict) and cached.get('id') == current['id']
+    if (name != SCOPE and local is not None and isinstance(cached, dict) and cached.get('id') == current['id']
             and cached.get('updated_at') == current['updated_at'] and cached.get('manifest') == manifest(local)
             and cached.get('version') == skill_version(local[VERSION_PATH])
             and ('revision' not in current or current['revision'] == cached.get('revision'))):
@@ -147,6 +148,39 @@ def resolve_skill(client, rows, name, previous, *, local=None):
         total = extra + sum(remote.get(k) != v for k, v in local.items())
         receipt['difference'] = f'文件 {len(remote)} → {len(local)}，差异 {total} 项'
     return current, receipt
+
+
+def scope_baseline(source, commit):
+    with source_at(KIT, source.relative_to(KIT), commit) as snapshot:
+        return stage_skill(snapshot, snapshot.parent / 'out')
+
+
+def check_scope_release(source, commit):
+    """对比候选与合入目标的实包，维护用例和不分发的文件不触发升版。"""
+    before = scope_baseline(source, commit)
+    with TemporaryDirectory(prefix='kit-scope-check-') as temp:
+        after = stage_skill(source, Path(temp) / SCOPE)
+    previous = skill_version(before.get(VERSION_PATH, ''))
+    version = skill_version(after.get(VERSION_PATH, ''))
+    require(previous and version and (before == after or version > previous),
+            f'{SCOPE} 发布内容变化，须递增版本（v{previous} → v{version}）')
+
+
+def check_scope_source(source, prior, receipt, version, target):
+    if isinstance(prior, dict) and prior.get('id'):
+        require(receipt and receipt['id'] == prior['id'], f'{SCOPE} 原对象已变化，须核实归属')
+    if not receipt or (receipt['version'] and receipt['version'] >= version):
+        return  # 新建、同版及线上较新仍沿用原计划
+    installed = receipt['version']
+    commit = first_version(KIT, source.relative_to(KIT), installed)
+    baseline = scope_baseline(source, commit)
+    require(skill_version(baseline.get(VERSION_PATH, '')) == installed
+            and manifest(baseline) == receipt['manifest'],
+            f'{SCOPE} 线上内容与 v{installed} 首次交付不符，禁止覆盖')
+    # 即使 Cloud 落后多个版本，也不能把主线上后来改写的同版包作为升级目标。
+    release = first_version(KIT, source.relative_to(KIT), version)
+    require(manifest(scope_baseline(source, release)) == target,
+            f'{SCOPE} v{version} 在首次交付后发生变化，请递增版本')
 
 
 def local_package(change, source):
@@ -173,6 +207,8 @@ def plan_skill(client, rows, change, source, state, refresh):
     if pending:
         require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,
                 f'{name} 上次未确认，须核对原对象与目标摘要，禁止重发')
+    if name == SCOPE and not pending:
+        check_scope_source(source, state['skills'].get(name), receipt, change.version, target)
     difference = receipt.pop('difference', '') if receipt else ''
     change.package_plan = SkillPlan(client.server, client.workspace, receipt, target, len(local))
     change.assess(row, receipt['version'] if receipt else None)
@@ -223,7 +259,11 @@ def recheck_skill(client, change, rows, path, state):
                 '工作区对象或内容已变化')
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         # 仅撤下已失效的证明。此处未发送新请求，不新增待查，也不清除已有待查。
-        if name in state['skills']:
+        if name == SCOPE and change.current and name not in state['pending']:
+            # 即使首次升级还没有成功回执，也要让下次预览识别同名替换对象。
+            state['skills'][name] = {'id': change.current['id']}
+            save_skill_receipts(client, path, state)
+        elif name in state['skills']:
             del state['skills'][name]
             save_skill_receipts(client, path, state)
         if change.action == '查回':
@@ -295,6 +335,19 @@ def import_skill(client, change, contents, path, state, transfer):
 
 def apply_skills(client, changes, sources, path, state, *, transfer=None):
     """批次写前核对所有输入，逐包留证。只把已核实的 ID 交给绑定步骤。"""
+    scope = changes.get(SCOPE)
+    if scope and scope.selected and scope.action == '升级' and SCOPE not in state['pending']:
+        # 确认后的首次查询就可能中断。先固定所选对象，不签发成功证明或导入意图。
+        plan = scope.package_plan
+        require(plan and plan.before and (client.server, client.workspace) == (plan.server, plan.workspace)
+                and scope.current and scope.current['id'] == plan.before['id'],
+                f'{SCOPE} 原对象或工作区已变化，请重新预览')
+        prior = state['skills'].get(SCOPE)
+        if not isinstance(prior, dict) or not prior.get('id'):
+            state['skills'][SCOPE] = {'id': plan.before['id']}
+            save_skill_receipts(client, path, state)
+        else:
+            require(prior['id'] == plan.before['id'], f'{SCOPE} 原对象已变化，请重新预览')
     rows = client('skill', 'list')
     prepared = {}
     for name, change in changes.items():

@@ -2,6 +2,7 @@
 
 ## 2026-12-18
 
+- feipi-requirements-define-scope v2：区分展示与确认，按实包核对升级来源
 - workbench multica 发布前后逐包核对内容，查回未确认导入后再绑定
 - feipi-multica-operations v16：核归属、补交、返修、重审、接管、复核与研发版本收尾
 - feipi-multica-manage-requirements v2：复核原件、审批与旧帖，研发需求自动归版
