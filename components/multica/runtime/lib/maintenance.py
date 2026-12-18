@@ -62,6 +62,7 @@ class Reader:
                 or args[:3] in (('issue', 'comment', 'list'), ('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
                                 ('project', 'workflow', 'get'),
                                 ('project', 'resource', 'list'), ('squad', 'member', 'list'))
+                or args[:2] == ('autopilot', 'trigger-list')
                 or (args[:3] == ('project', 'workflow', 'set') and args[-1] == '--dry-run'),
                 '任务入口只读')
         return run_json([self.cli, *args, '--output', 'json'])

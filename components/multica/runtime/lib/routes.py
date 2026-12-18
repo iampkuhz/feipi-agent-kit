@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
+from lib import monitor_receipts
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (OPERATOR, SKILL, agent_fields, declarations, identity, load_state,
                           render, require, state_file)
@@ -216,7 +217,7 @@ def review_package(client, manager):
     return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
 
 
-def review_plan(client, request):
+def review_plan(client, request, *, written=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
@@ -266,12 +267,15 @@ def review_plan(client, request):
     expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
                     title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
     other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
+    pin = written if written is not None else monitor_receipts.previous(client, request)
+    require(bool(candidates) == bool(pin), '调度与回执未同时存在，禁止接管或重建')
     action = 'create'
     args = ['autopilot', 'create', '--title', spec['title'], '--description', prompt,
             '--agent', manager['id'], '--mode', spec['execution_mode']]
     if candidates:
         row, = candidates
-        detail = client('autopilot', 'get', row['id'])
+        detail, history = monitor_receipts.observe(client, row['id'])
+        monitor_receipts.check_identity(row, detail, history, pin, launching=written is not None and not proof)
         task, triggers = detail['autopilot'], detail['triggers']
         require(task['id'] == row['id'] and not task.get('project_id') and not task.get('subscribers')
                 and all(task[k] == v for k, v in expected.items() if k != 'description')
@@ -301,6 +305,8 @@ def review_plan(client, request):
                  package=package,
                  deployed=deployed, manager_version=agent_identity(manager)[1],
                  current=fingerprint(detail) if candidates else None)
+    if candidates:
+        state.update(monitor_receipt=pin, history=history)
     return dict(**state, expected=fingerprint(state))
 
 
@@ -319,11 +325,27 @@ def apply_review(client, request):
                     for check in (approval['review'], approval['ci'])),
             '缺少同版复核、写域或回退依据，或发布对象已变化')
     require(review_plan(client, request) == before, '写入前预览已变化')
-    client(*before['args'], output=False)
-    after = review_plan(client, request)
+    # release_lock 内先记录意图。超时、进程中断或读回失败都不能重新发送。
+    prior = before.get('monitor_receipt')
+    pending = dict(state='pending', action=action, expected=before['expected'], prior=prior)
+    monitor_receipts.save(client, pending)
+    try:
+        result = client(*before['args'], output=True)
+        pin = monitor_receipts.native_receipt(action, result, prior)
+    except Exception:
+        # 返回值丢失或不可信，独立查回也不能把推断当作成功回执。
+        for row in client('autopilot', 'list')['autopilots']:
+            if row['title'] == before['scope']['schedule']['title'] or (prior and row['id'] == prior['autopilot_id']):
+                monitor_receipts.observe(client, row['id'])
+        raise
+    monitor_receipts.save(client, dict(pending, receipt=pin))
+    after = review_plan(client, request, written=pin)
     require(after['action'] == ('schedule' if action == 'create' else 'verified')
             and after['count'] == before['count'] + int(action == 'create')
+            and (action != 'expand' or after['history'] == before['history'])
+            and after['manager_state'] == 'idle' and after['manager_updated'] == before['manager_updated']
             and after['deployed'] and after['scope'] == before['scope']
             and after['other'] == before['other'] and after['package'] == before['package'],
             '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
+    monitor_receipts.save(client, dict(pending, state='confirmed', receipt=pin))
     return dict(action=action, before=before, after=after)

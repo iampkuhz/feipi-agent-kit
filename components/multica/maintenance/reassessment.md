@@ -34,6 +34,16 @@
 6. 仅在实际回执成立后把 phase 改成 workspace，保留原试点和排除范围，新增 pilot_receipt。记录 root、comment、revision、operation、batch、run、owner、evidence、另一次 replay_batch、replay_comment 和数值为零的 replay_count。原席完成后，需求席按需求管理包的「一次交回」复跑，在同一线程留下静默回执。replay_comment 指向该条原始评论，正文为单独一行的 /note、空行和 `Kit replay <operation> <batch> <replay_batch> <run> 0`。批次须不同。独立席按原帖、完整讨论、原阶段归属、实际运行及复跑记录交叉验证。只填零、原席不符、第二次交接、重试或合并触发均不放行。重新 plan 后只允许 expand 原计划。扩围移除试点原文定位，重读在用项目、排除项和旧订阅。事件和周期共用同一筛选器。
 7. 异常先停止扩大范围。超时先查原调度及运行，不能重发创建。只有确认仍是本批次的唯一调度且无人并写，才用原生 autopilot update 对本次调度暂停，复核没有新触发。扩围异常时核实原版指令与回执后恢复原指令，保留暂停。包、角色和流程按同一前态及依赖逆序回退，核实权限、版本、路由及无关对象。不得恢复暂停订阅、删除运行历史或重置原卡。
 
+### 创建、加时与核验
+
+- **写前核对管理端。** 在已复核的最新主干检查原机发布锁、跨设备独占和原有发布账本。存在未决请求时，先由原受管入口核实恢复结果。不得换旧版本、另起配置目录或删除记录绕过保护。
+- **沿用原生写入回执。** 在同一管理员配置目录和同一工作区按顺序执行。创建时保存调度 ID。加时前必须仍是该对象，且没有触发器、触发时间或运行。加时后还须核对原生触发器 ID、所属调度及首次计划时间。扩围也要沿用原对象。相同名称、指令和时区不能代替 ID。
+- **核实每次回读。** 每步计划、写前复查、写后回读和 verify 都比对 autopilot list、get、trigger-list 与 runs。首次写入两步的回读必须尚未触发。后续逐页核对记录属于原调度和原定时触发器，时间不得早于首次计划。只读任务复验已创建对象时，从已核实的发布回执取 after.monitor_receipt，原样加入私有请求的 monitor_receipt，不能从待验对象倒填。管理终端只认自己的持久记录。
+- **先记请求，再发一次。** 管理端在 CLI 配置文件旁按工作区保存私有的 `monitor-<工作区 ID>.json`。先写 pending，写后检查全部通过才写 confirmed。即使网络超时后看不到对象也不能重发。缺失回执、原对象被替换、提前运行或运行记录不完整时，保留原文件和原生记录，停止下一步。不删除文件或换目录重试。同机文件锁不能证明跨配置目录或跨设备独占。
+- **异常时核对原件。** 发布者查原请求、原生返回、完整清单、运行和订阅变动。只在确认唯一目标和排他后按第 7 步暂停本次调度，回读目标、触发器、运行及旁路订阅。暂停不撤销已发生的运行。结果无法核实的 pending 仅供查证，不能由同名对象自动补齐。保留不确定状态，交原发布者对账。
+
+[CLI 0.15.0 的调度命令](https://github.com/multica-ai/multica/blob/2e230d5e4/server/cmd/multica/cmd_autopilot.go)由 get 与 trigger-list 分别读取同一详情接口。[原生响应](https://github.com/multica-ai/multica/blob/2e230d5e4/server/internal/handler/autopilot.go)提供对象标识、触发器归属和带总数的运行列表。两次读取能发现部分并发变化，不能提供事务隔离。沿用上文的中断重放约束，丢回执或读回不符时不自动重试。
+
 ### 试点交接与投递
 
 CLI 0.15.0 的原卡 Run 可读到 `delivered_comment_ids`。同版的[数据库迁移](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/migrations/157_agent_task_delivered_comments.up.sql#L1-L8)区分计划合并与实际投递，[运行展示](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/packages/views/issues/components/comment-runs.ts#L131-L148)还核对后续补充。投递只能说明评论到达某次运行，无法证明发生了第二次业务执行。Cloud 服务版本仍以现场为准。

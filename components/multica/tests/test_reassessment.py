@@ -3,6 +3,7 @@ from copy import deepcopy
 from pathlib import Path
 import sqlite3
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -279,7 +280,10 @@ class MonitorTests(unittest.TestCase):
         self.rows = [self.news]
         self.triggers = []
         self.writes = []
-        self.client = Mock(workspace='w', side_effect=self.read)
+        self.history = []
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.client = Mock(workspace='w', side_effect=self.read, config_path=Path(tmp.name) / 'config')
         package = patch('lib.routes.review_package', return_value=(True, 'engine', 'package'))
         self.package = package.start()
         self.addCleanup(package.stop)
@@ -287,19 +291,21 @@ class MonitorTests(unittest.TestCase):
     def read(self, *args, **kw):
         if 'output' in kw:
             self.writes.append(args[:2])
-            self.assertFalse(kw['output'])
+            self.assertTrue(kw['output'])
             if args[:2] == ('autopilot', 'create'):
                 self.rows.append(dict(title=args[3], id='a', workspace_id='w', project_id=None, status='active',
                                       description=args[5], assignee_id='m', assignee_type='agent',
-                                      updated_at=START, execution_mode='run_only'))
+                                      updated_at=START, execution_mode='run_only', last_run_at=None))
+                return self.rows[-1]
             elif args[:2] == ('autopilot', 'trigger-add'):
                 self.triggers.append(dict(kind=args[4], enabled=True, cron_expression='TZ=' + args[8] + ' ' + args[6],
-                                          timezone=args[8]))
+                                          timezone=args[8], autopilot_id=args[2], id='tr', last_fired_at=None,
+                                          created_at=START, next_run_at='2026-01-01T01:00:00Z'))
+                return self.triggers[0]
             elif args[:2] == ('autopilot', 'update'):
                 self.rows[-1]['description'] = args[4]
-            else:
-                self.fail('unexpected write')
-            return
+                return self.rows[-1]
+            self.fail('unexpected write')
         if args[:2] == ('issue', 'comment') and '--thread' in args:
             return [self.comment, *self.replies]
         if args[0] in ('project', 'workflow', 'issue'):
@@ -308,8 +314,12 @@ class MonitorTests(unittest.TestCase):
             return [self.manager]
         if args == ('autopilot', 'list'):
             return dict(total=len(self.rows), autopilots=self.rows)
-        if args == ('autopilot', 'get', 'a'):
-            return dict(autopilot=self.rows[-1], triggers=self.triggers)
+        if args == ('autopilot', 'get', self.rows[-1]['id']):
+            return deepcopy(dict(autopilot=self.rows[-1], triggers=self.triggers))
+        if args == ('autopilot', 'trigger-list', self.rows[-1]['id']):
+            return deepcopy(dict(total=len(self.triggers), triggers=self.triggers))
+        if args == ('autopilot', 'runs', self.rows[-1]['id']):
+            return deepcopy(dict(total=len(self.history), runs=self.history))
         self.fail('unexpected read')
 
     def apply(self, expected=None):
@@ -359,6 +369,180 @@ class MonitorTests(unittest.TestCase):
         self.rows.append(dict(self.rows[-1], id='b'))
         with self.assertRaises(CommandError):
             review_plan(self.client, self.request)
+
+    def change_after_write(self, operation, change):
+        # 让返回值保持写入当刻的标识，随后仅改变 Cloud 回读，避免共享对象掩盖错绑。
+        def intercept(*args, **kw):
+            result = deepcopy(self.read(*args, **kw))
+            if 'output' in kw and args[1] == operation:
+                change(result)
+            return result
+        self.client.side_effect = intercept
+
+    def assert_stopped(self, count):
+        from audit import monitor
+        with self.assertRaises(CommandError):
+            monitor(self.client, 'verify', self.request, 0)
+        with self.assertRaises(CommandError):
+            self.apply()
+        self.assertEqual(len(self.writes), count)
+        self.assertEqual(self.news['status'], 'paused')
+
+    def test_create_last_run_without_history(self):
+        self.change_after_write('create', lambda _: self.rows[-1].update(last_run_at=START))
+        with self.assertRaisesRegex(CommandError, '已有触发'):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_run_only_visible_in_history(self):
+        self.change_after_write('create', lambda _: self.history.append(dict(id='early', autopilot_id='a')))
+        with self.assertRaisesRegex(CommandError, '非本调度'):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_creation_id_changed_on_readback(self):
+        self.change_after_write('create', lambda _: self.rows[-1].update(id='replacement'))
+        with self.assertRaisesRegex(CommandError, '原写入回执'):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_replaced_between_commands(self):
+        result = self.apply()
+        self.assertEqual(result['after']['monitor_receipt'], dict(autopilot_id='a', trigger_id=None))
+        self.rows[-1]['id'] = 'replacement'
+        self.assert_stopped(1)
+
+    def test_run_between_creation_and_scheduling(self):
+        self.apply()
+        self.rows[-1]['last_run_at'] = START
+        self.assert_stopped(1)
+
+    def test_list_exposes_trigger_missing_from_detail(self):
+        self.apply()
+        with patch.dict(self.rows[-1], trigger_kinds=['schedule']):
+            self.assert_stopped(1)
+        with patch.dict(self.rows[-1], next_run_at=START):
+            self.assert_stopped(1)
+
+    def test_target_drift_between_list_and_get(self):
+        self.apply()
+        def drift(*args, **kw):
+            result = deepcopy(self.read(*args, **kw))
+            if args == ('autopilot', 'list'):
+                result['autopilots'][-1]['assignee_id'] = 'other'
+            return result
+        self.client.side_effect = drift
+        self.assert_stopped(1)
+
+    def test_reader_allows_trigger_list_only(self):
+        from lib.maintenance import Reader
+        with patch.dict('os.environ', MULTICA_WORKSPACE_ID='w'), patch('lib.maintenance.run_json') as read:
+            client = Reader()
+            client('autopilot', 'trigger-list', 'a')
+            for op in ('trigger-add', 'trigger-update', 'trigger-delete', 'trigger'):
+                with self.assertRaises(CommandError):
+                    client('autopilot', op, 'a')
+            read.assert_called_once_with([client.cli, 'autopilot', 'trigger-list', 'a', '--output', 'json'])
+
+    def test_manager_started_during_creation(self):
+        self.change_after_write('create', lambda _: self.manager.update(status='working'))
+        with self.assertRaisesRegex(CommandError, '回读不符'):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_replaced_after_trigger_write(self):
+        def replace(_):
+            self.rows[-1]['id'] = 'replacement'
+            self.triggers[0]['autopilot_id'] = 'replacement'
+        self.apply()
+        self.change_after_write('trigger-add', replace)
+        with self.assertRaisesRegex(CommandError, '原写入回执'):
+            self.apply()
+        self.assert_stopped(2)
+
+    def test_foreign_trigger_on_readback(self):
+        self.apply()
+        self.change_after_write('trigger-add', lambda _: self.triggers[0].update(autopilot_id='b'))
+        with self.assertRaisesRegex(CommandError, '触发器归属'):
+            self.apply()
+        self.assert_stopped(2)
+
+    def test_trigger_fired_before_readback(self):
+        self.apply()
+        self.change_after_write('trigger-add', lambda _: self.triggers[0].update(last_fired_at=START))
+        with self.assertRaisesRegex(CommandError, '已有触发'):
+            self.apply()
+        self.assert_stopped(2)
+
+    def test_verify_rechecks_stored_identity_and_trigger_list(self):
+        self.apply()
+        self.apply()
+        with patch.dict(self.rows[-1], id='b'), patch.dict(self.triggers[0], autopilot_id='b'):
+            self.assert_stopped(2)
+        for change in (dict(id='second'), dict(autopilot_id='b'), dict(last_fired_at=START)):
+            with self.subTest(change=change), patch.dict(self.triggers[0], change):
+                self.assert_stopped(2)
+        self.client.side_effect = lambda *a, **kw: (dict(total=0, triggers=[])
+                if a[:2] == ('autopilot', 'trigger-list') else self.read(*a, **kw))
+        self.assert_stopped(2)
+
+    def test_missing_native_receipt_cannot_adopt_lookalike(self):
+        self.change_after_write('create', lambda result: result.clear())
+        with self.assertRaisesRegex(CommandError, '缺少原生'):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_response_lost_no_replay_even_if_object_not_visible(self):
+        def timeout(_):
+            self.rows.pop()
+            raise TimeoutError()
+        self.change_after_write('create', timeout)
+        with self.assertRaises(TimeoutError):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_schedule_response_lost_checks_target_without_replay(self):
+        self.apply()
+        def timeout(_):
+            raise TimeoutError()
+        self.change_after_write('trigger-add', timeout)
+        with self.assertRaises(TimeoutError):
+            self.apply()
+        self.assertEqual(self.client.call_args.args, ('autopilot', 'runs', 'a'))
+        self.assert_stopped(2)
+
+    def test_runs_after_scheduling_match_trigger_and_all_pages(self):
+        from audit import monitor
+        self.apply()
+        self.apply()
+        due = self.triggers[0]['next_run_at']
+        self.rows[-1]['last_run_at'] = due
+        self.triggers[0]['last_fired_at'] = due
+        self.history.append(dict(id='r', source='schedule', trigger_id='tr', autopilot_id='a', triggered_at=due))
+        with patch.dict(self.history[0], triggered_at=START):
+            self.assert_stopped(2)
+        self.assertEqual(monitor(self.client, 'verify', self.request, 0)['action'], 'verified')
+        def another_page(*args, **kw):
+            if args[:2] == ('autopilot', 'runs'):
+                runs = self.history if len(args) == 3 else [dict(self.history[0], id='s', trigger_id='other')]
+                return dict(total=2, runs=runs)
+            return self.read(*args, **kw)
+        self.client.side_effect = another_page
+        self.assert_stopped(2)
+
+    def test_task_view_needs_the_original_receipt(self):
+        from audit import monitor
+        self.apply()
+        pin = self.apply()['after']['monitor_receipt']
+        def reader(*args):
+            return self.read(*args)
+        reader.workspace = 'w'
+        with self.assertRaises(CommandError):
+            monitor(reader, 'verify', self.request, 0)
+        result = monitor(reader, 'verify', dict(self.request, monitor_receipt=pin), 0)
+        self.assertEqual(result['action'], 'verified')
+        with patch.dict(self.triggers[0], next_run_at=START):
+            self.assert_stopped(2)
 
     def prepare_replay(self):
         self.apply()
