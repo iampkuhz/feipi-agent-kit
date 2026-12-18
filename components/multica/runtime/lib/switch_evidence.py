@@ -28,6 +28,17 @@ def private_bytes(path):
     return path.read_bytes()
 
 
+def original_reviewer(value, operator, owner):
+    """旧请求也可能用外部签署人标识。保留原件，UUID 不得换一种写法冒充独立方。"""
+    require(isinstance(value, str) and value and value == value.strip(), '原复核人标识无效')
+    try:
+        reviewer = UUID(value.lower())
+    except ValueError:
+        # 旧版未要求 UUID。非平台标识的实际签署人仍须回原系统核实。
+        return
+    require(str(reviewer) == value and value not in (operator, owner), '原复核人不独立或标识不规范')
+
+
 def original(archive, workspace, operator):
     """用已验的定义发布回执重建关联前态。只接受首个零迁移试点。"""
     raw = {name: private_bytes(archive / (name + '.json')) for name in
@@ -45,20 +56,20 @@ def original(archive, workspace, operator):
             and type(grant['revision']) is int and grant['revision'] > 0
             and state['source'] == state['v1'] != state['v2'] and state['switched'] == []
             and state['pin'] == fingerprint([workspace, pid, projects, HEAD, LEGACY, SPEC])
-            and all(str(UUID(x)) == x for x in (*projects, state['v1'], state['v2'],
+            and all(str(UUID(x)) == x for x in (*projects, operator, state['owner'], state['v1'], state['v2'],
                                                 grant['issue'], grant['run'], grant['project'])),
             '原只读入口、声明、项目顺序或意图不符')
     before = dict(state, pin=None, v2=None)
     for request, action, source in ((publish, 'publish', before), (switch, 'switch', state)):
         expected = fingerprint([action, source])
         review = request['review']
+        original_reviewer(review.get('reviewer'), operator, state['owner'])
         require(request['plan'] == dict(action=action, before=source, expected=expected)
                 and request['expected'] == review['expected'] == expected
                 and request['action'] == action and request['project'] == pid
                 and request['grant'] == grant and review['issue'] == grant['issue']
                 and review['description'] == grant['description'] and review['projects'] == projects
-                and review['main'] == LEGACY and review['reviewer']
-                and review['reviewer'] not in (operator, state['owner'])
+                and review['main'] == LEGACY and review.get('action', action) == action
                 and all(item['passed'] is True and item['head'] == HEAD and item['evidence']
                         for item in (review, request['ci']))
                 and all(request[k] == switch[k] for k in

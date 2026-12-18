@@ -211,6 +211,63 @@ class Retirement(unittest.TestCase):
         with patch.object(self, 'review', other):
             self.assert_stopped()
 
+    def test_review_action_matches_use(self):
+        before = self.file.read_bytes()
+        for action in ('rollback', 'switch', 'apply ', '', None, False, ['apply']):
+            with self.subTest(action=action), patch.dict(self.review, action=action):
+                with self.assertRaises(CommandError):
+                    self.change('apply')
+                self.assertEqual(self.file.read_bytes(), before)
+        self.review['action'] = 'apply'
+        self.assertEqual(self.change('apply')['status'], 'retired_unsent')
+        self.assertEqual(self.change('verify'), self.change('apply'))
+        self.assertEqual(self.change('rollback')['status'], 'restored_pending')
+        self.assertEqual(self.change('verify'), self.change('rollback'))
+
+    def test_independent_uuid_for_both_actions(self):
+        actor = self.binding['operator']
+        invalid = (actor, actor.upper(), actor + ' ', ' ' + actor, actor.replace('-', ''),
+                   '{' + actor + '}', 'urn:uuid:' + actor, '00000000-0000-0000-0000-000000000000',
+                   'ffffffff-ffff-ffff-ffff-ffffffffffff', uid() + ' ', '复核人', None, 1, [])
+        del self.review['rollback_evidence']
+        before = self.file.read_bytes()
+        for reviewer in invalid:
+            with self.subTest(mode='apply', reviewer=reviewer), patch.dict(self.review, reviewer=reviewer):
+                with self.assertRaises(CommandError):
+                    self.change('apply')
+                self.assertEqual(self.file.read_bytes(), before)
+        self.change('apply')
+        before = self.file.read_bytes()
+        for reviewer in invalid:
+            with self.subTest(mode='rollback', reviewer=reviewer):
+                with self.assertRaises(CommandError):
+                    self.change('rollback', dict(self.review, action='rollback', reviewer=reviewer))
+                self.assertEqual(self.file.read_bytes(), before)
+        self.assertEqual(self.change('verify')['status'], 'retired_unsent')
+
+    def test_operator_uuid_must_also_be_canonical(self):
+        for actor in (self.binding['operator'] + ' ', '运维', None):
+            with self.subTest(actor=actor), patch.dict(self.binding, operator=actor):
+                token = self.change('plan')['expected']
+                before = self.file.read_bytes()
+                with patch.object(self, 'token', token), patch.dict(self.review, expected=token):
+                    with self.assertRaises(CommandError):
+                        self.change('apply')
+                self.assertEqual(self.file.read_bytes(), before)
+
+    def test_audit_digest_alone_cannot_validate_bad_review(self):
+        self.change('apply')
+        # 模拟旧版可能已经保存的错误复核，连同标记和摘要一起重建。
+        for bad in (dict(self.review, action='rollback'),
+                    dict(self.review, reviewer=self.binding['operator'] + ' ')):
+            digest = fingerprint(bad)
+            with self.db:
+                self.db.execute('UPDATE switch_retirements SET review=?', (digest,))
+                self.db.execute('UPDATE jobs SET result=? WHERE id=?',
+                                (f'{recovery.RETIRED}:{self.token}:{digest}', self.proof['operation']))
+            with patch.object(self, 'review', bad):
+                self.assert_stopped()
+
     def test_rollback_review_is_separate(self):
         del self.review['rollback_evidence']
         self.change('apply')
@@ -224,6 +281,15 @@ class Retirement(unittest.TestCase):
                          [(fingerprint(self.review),), (fingerprint(rollback),)])
         with self.assertRaises(CommandError):
             self.change('verify', self.review)
+        bad = dict(rollback, reviewer=self.binding['operator'] + ' ')
+        self.db.execute('UPDATE switch_retirements SET review=? WHERE state=?',
+                        (fingerprint(bad), recovery.RESTORED))
+        self.db.commit()
+        before = self.file.read_bytes()
+        for mode in ('plan', 'verify', 'rollback'):
+            with self.assertRaises(CommandError):
+                self.change(mode, bad)
+        self.assertEqual(self.file.read_bytes(), before)
         self.db.execute('UPDATE switch_retirements SET review=NULL WHERE state=?', (recovery.RESTORED,))
         self.db.commit()
         with self.assertRaises(CommandError):
@@ -234,6 +300,10 @@ class Retirement(unittest.TestCase):
             ('switch-request', 'main', 'f'*40), ('switch-request', 'plan.before.spec', 'unknown'),
             ('switch-request', 'action', 'rollback'), ('switch-request', 'grant.run', uid()),
             ('switch-request', 'grant.revision', 3), ('switch-request', 'review.passed', False),
+            ('switch-request', 'review.action', 'rollback'),
+            ('switch-request', 'review.reviewer', self.binding['operator'] + ' '),
+            ('publish-request', 'review.reviewer', self.binding['operator'].upper()),
+            ('publish-request', 'review.reviewer', self.proof['state']['owner'].replace('-', '')),
             ('switch-request', 'expected', 'bad'), ('publish-request', 'operator', uid()),
             ('publish-result', 'receipt.after.owner', uid()), ('switch-result', 'status', 'verified'),
             ('switch-result', 'project', uid())]:
@@ -390,6 +460,12 @@ os._exit(17)
             recover('apply', token)
         with patch.dict(self.c.daemon, daemon_id=uid()), self.assertRaises(CommandError):
             recover('apply', token)
+        data = json.loads(self.request.read_bytes())
+        save(self.request, dict(data, recheck=dict(reviewer=self.binding['operator'] + ' ')))
+        with self.assertRaises(CommandError):
+            recover('apply', token)
+        self.assertEqual(self.file.read_bytes(), before)
+        save(self.request, data)
         self.assertEqual(recover('apply', token)['status'], 'retired_unsent')
         after = self.file.read_bytes()
         recover('apply', token)

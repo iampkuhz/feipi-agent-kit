@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import sqlite3
+from uuid import UUID
 
 from lib import maintenance_delivery as delivery
 from lib.agents import agent_identity
@@ -46,11 +47,30 @@ def checked_schema(db):
     return schema
 
 
-def review_digest(review, token, operator):
-    require(isinstance(review, dict) and review.get('expected') == token
+def actor_uuid(value):
+    """只接受平台回读的规范 UUID，禁止把同一身份的别名当成独立复核人。"""
+    require(isinstance(value, str), '执行者或复核人须使用平台 UUID')
+    try:
+        actor = UUID(value)
+    except ValueError:
+        raise CommandError('执行者或复核人 UUID 无效') from None
+    require(str(actor) == value and actor.version in range(1, 9), '执行者或复核人 UUID 不规范')
+    return actor
+
+
+def independent(review, operator):
+    require(isinstance(review, dict) and actor_uuid(review.get('reviewer')) != actor_uuid(operator),
+            '缺少独立复核人或执行者自审')
+
+
+def review_digest(review, token, operator, *, action='apply'):
+    independent(review, operator)
+    # 原归档契约允许省略 action。单独的回退凭据必须显式指定 rollback。
+    require(review.get('action', 'apply') == action, '复核动作与本次处置不符')
+    require(review.get('expected') == token
             and review.get('passed') is True and review.get('side_effects_checked') is True
-            and all(isinstance(review.get(k), str) and review[k].strip() for k in ('reviewer', 'evidence'))
-            and review['reviewer'] != operator, '缺少对应预览的独立复核或副作用核实记录')
+            and isinstance(review.get('evidence'), str) and review['evidence'].strip(),
+            '缺少对应预览的独立复核或副作用核实记录')
     return fingerprint(review)
 
 
@@ -59,11 +79,8 @@ def rollback_digest(review, rollback_review, token, operator):
     if rollback_review is None:
         require(isinstance(review.get('rollback_evidence'), str) and review['rollback_evidence'].strip(),
                 '未核实回退依据')
-        rollback_review = review
-    else:
-        require(isinstance(rollback_review, dict) and rollback_review.get('action') == 'rollback',
-                '单独的回退复核须明确对应回退动作')
-    return review_digest(rollback_review, token, operator)
+        return review_digest(review, token, operator)
+    return review_digest(rollback_review, token, operator, action='rollback')
 
 
 def snapshot(db, proof, binding, review, rollback_review):
@@ -139,6 +156,8 @@ def recover(client, path, mode, expected):
     path = path.absolute()
     raw = private_bytes(path)
     request = json.loads(raw)
+    if 'recheck' in request:
+        independent(request['recheck'], request.get('operator'))
     archive = Path(request['archive'])
     ledger = delivery.operator_ledger(client.workspace)
     require(archive.is_relative_to(ledger.parent) and archive.resolve() == archive
