@@ -6,11 +6,19 @@ import re
 
 KEY = 'kit_external_wait'
 RECEIPT = 'kit_wait.'
+SPLIT_MARK = 'Kit upstream v1 '
 
 
 def require(condition, message):
     if not condition:
         raise ValueError(message)
+
+
+def split_markers(posts):
+    # 只查等待根帖的完整线程。错层或冲突标记也要拦截，签发链另由逐项入口核实。
+    require(all(not r.get('content_truncated') and isinstance(r.get('content'), str) for r in posts),
+            '等待线程内容不完整')
+    return [r for r in posts if any(line.startswith(SPLIT_MARK) for line in r['content'].splitlines())]
 
 
 def stamp(value):
@@ -244,6 +252,7 @@ def transfer_origin(card, flow, key, anchor, thread):
 def original_thread(read, card, row):
     require(row['at'] is None and not row.get('reply_to'), '定时或嵌套来源另按原入口核实')
     posts = read('issue', 'comment', 'list', card['id'], '--thread', row['source'], '--full')
+    require(not split_markers(posts), '已有拆分重审，保留原流程逐项核实')
     roots = [c for c in posts if c['id'] == row['source']]
     require(len(roots) == 1, '缺少唯一原帖')
     root = roots[0]
