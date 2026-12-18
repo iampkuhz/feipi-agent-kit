@@ -7,11 +7,12 @@ from tempfile import NamedTemporaryFile, TemporaryDirectory
 
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (OPERATOR, SKILL, agent_fields, declarations, identity, load_state,
-                          render, require, state_file)
+                          matches_registration, render, require, state_file)
 from lib.config import CONFIG, agent_configs, load_json
 from lib.maintenance_recovery import WATCH, fingerprint
 from lib.maintenance_release import (definition, index, issues, manifest, migration_source, scope_pin,
                                      validate_flow, validate_proofs, verify_checkout)
+from lib.route_history import RouteHistory, owner_step, read_legacy, route_expected
 from lib.workflow import resolve_workflow
 
 ROUTES = load_json(CONFIG / 'routes.json')
@@ -52,8 +53,7 @@ def operator(client, project, agent, resources, *, prepare=False):
         return
     state = load_state(client)
     item = state['projects'][pid]
-    require(item['role'] == OPERATOR and not item.get('pending')
-            and all(item[k] == v for k, v in pin.items()) and [s['name'] for s in agent['skills']] == [SKILL]
+    require(matches_registration(item, pin, agent) and [s['name'] for s in agent['skills']] == [SKILL]
             and agent_identity(agent)[0] == f'{OPERATOR}-{pid}', '运维身份已变化')
     desired = render(pid, item, role, agent['skills'][0]['id'])
     require(agent_fields(agent) in (item['installed'], desired), '运维指令漂移')
@@ -132,13 +132,16 @@ def snapshot(client, req):
                 protected=protected, count=len(cards), candidate=req['candidate'])
 
 
-def upgrade_operator(client, before):
+def upgrade_operator(client, before, *, stage=None):
     pid, aid = before['project'], before['agent']
     p = client('project', 'get', pid)
     a = client('agent', 'get', aid)
     resources = client('project', 'resource', 'list', pid)
     saved, desired = operator(client, p, a, resources, prepare=True)
+    if stage:
+        stage(instructions=False)
     if agent_fields(a) != desired:
+        require(stage is not None, '尚未查到运维指令更新，禁止重发')
         client('agent', 'update', aid, '--instructions', desired['instructions'],
                '--description', desired['description'], output=False)
     updated = client('agent', 'get', aid)
@@ -151,8 +154,30 @@ def upgrade_operator(client, before):
     Path(out.name).replace(path)
 
 
-def route(client, req, mode):
-    before = snapshot(client, req)
+def rollback_step(req, before, target, history):
+    """完整回退沿用原前态。只有已查回的流程回退可以单独续做负责人清理。"""
+    receipt = req['receipt']
+    original, applied = receipt['before'], receipt['after']
+    require(original['current'] == target and original['project'] == before['project']
+            and req['side_effects_checked'] is True, '回退依据不足')
+    if original['owner'] is not None:
+        require(applied == before and original['owner'] == before['owner'], '回退依据不足')
+        return None
+
+    require(original['kind'] in ('daily', 'news') and target is None and original['agent']
+            and applied == dict(original, owner=original['agent'], current=original['target']),
+            '原回执不能证明负责人由本次新增')
+    if applied == before:
+        return None
+
+    require(history and req.get('rollback') is True and before == dict(applied, current=target),
+            '回退中间状态与原回执不符')
+    return history.resume(before)
+
+
+def route(client, req, mode, *, journal=None):
+    saved = journal.saved if journal else None
+    before = saved['before'] if saved else snapshot(client, req)
     pid = before['project']
     if mode == 'verify':
         require(before['current'] == before['target'] and before['owner'] == before['agent']
@@ -161,44 +186,99 @@ def route(client, req, mode):
     rollback = mode == 'rollback' or (mode == 'plan' and req.get('rollback') is True)
     target = before['source'] if rollback else before['target']
     require(not rollback or before['kind'] != 'operations' or target, '运维原绑定已退役，禁止切到默认流程')
-    if target != before['current']:
+    if not saved and target != before['current']:
         dry = client('project', 'workflow', 'set', pid, target or 'default', '--dry-run')
         plan = dry['plan']
         require(dry['dry_run'] is True and plan['affected_issues'] == 0 and plan['required'] == []
                 and plan['total_issues'] == before['count'] == sum(r['issue_count'] for r in plan['unchanged']),
                 '切换会移动卡片')
-    expected = fingerprint([before, target, rollback])
+    managed = before['kind'] in ('daily', 'news')
+    require(mode == 'plan' or not managed or journal, '项目路由变更须使用原账本')
+    setup = owner_step(client, before, journal) if managed and not rollback else None
+    if managed and saved is not None:
+        require(saved.get('route_version', 1) == 1, '路由登记版本未知，保留原记录')
+    legacy = managed and saved is not None and 'route_version' not in saved
+    expected = (fingerprint([before, target, rollback]) if legacy
+                else route_expected(before, rollback, req.get('receipt'), setup))
     if mode == 'plan':
-        return dict(before=before, expected=expected, destination=target)
+        plan = dict(before=before, expected=expected, destination=target)
+        if rollback and managed:
+            plan.update(operation=req['receipt'].get('operation'), restore_owner=req['receipt']['before']['owner'])
+        if setup:
+            plan.update(owner_step=setup, restore_owner=None)
+        return plan
     verify_checkout(req)
     require(mode in ('apply', 'rollback') and expected == req['expected'] and req['operator']
             and req['review']['reviewer'] and req['review']['reviewer'] != req['operator']
             and all(r['passed'] is True and r['evidence'] and r['head'] == req['candidate']
                     for r in [req['review'], req['ci']]), '缺少同版独立复核或原预览')
-    if rollback:
-        previous = req['receipt']
-        require(previous['after'] == before and previous['before']['current'] == target
-                and previous['before']['project'] == pid and req['side_effects_checked'] is True, '回退依据不足')
+    if legacy:
+        result = read_legacy(journal, before, snapshot(client, req))
+        owner = req['receipt']['before']['owner'] if rollback else before['agent']
+        require(result['after']['current'] == target and result['after']['owner'] == owner,
+                '旧版路由仅完成部分步骤，保留原记录')
+        return result
+    history = RouteHistory(journal, before, req, rollback, setup) if managed else None
+    continuation = rollback_step(req, before, target, history) if rollback else None
+
+    def finish(actual):
+        result = dict(before=before, after=actual)
+        if not journal:
+            return result
+        if history and not rollback and journal.key:
+            result['operation'] = journal.key
+            if setup:
+                result.update(before=dict(before, owner=None), owner_step=setup)
+        return journal.finish(result, on_confirm=history.confirm if history else None)
+
+    if saved:
+        actual = snapshot(client, req)
+        if (actual == before and before['instructions']
+                and fingerprint(dict(before, instructions=False)) == saved['wanted']):
+            # 远端已更新而本机登记尚未落盘时，只补本机登记。
+            upgrade_operator(client, before)
+            actual = snapshot(client, req)
+        require(fingerprint(actual) == saved['wanted'], '尚未核实路由更新，禁止重发')
+        result = finish(actual)
+        owner = req['receipt']['before']['owner'] if rollback else before['agent']
+        require(actual['current'] == target and actual['owner'] == owner
+                and (rollback or not actual['instructions']), '仅核实部分路由更新，剩余步骤须重新预览')
+        return result
+
     require(snapshot(client, req) == before, '变更前状态漂移')
     wanted = dict(before)
+
+    def stage(**change):
+        wanted.update(change)
+        if journal:
+            checkpoint = dict(before=before, wanted=fingerprint(wanted))
+            if history:
+                checkpoint['route_version'] = 1
+                if setup:
+                    checkpoint['owner_step'] = setup
+                if not rollback and 'owner' in change:
+                    checkpoint['review'] = history.evidence
+            if rollback and 'current' in change:
+                checkpoint.update(receipt=fingerprint(req['receipt']), review=fingerprint(req['review']['evidence']))
+            journal.reserve(checkpoint, operation=continuation, on_reserve=history.reserve if history else None)
+
     if not rollback and before['instructions']:
-        upgrade_operator(client, before)
-        wanted['instructions'] = False
+        upgrade_operator(client, before, stage=stage)
         require(snapshot(client, req) == wanted, '运维身份更新后漂移')
     if not rollback and not before['owner']:
+        stage(owner=before['agent'])
         client('project', 'update', pid, '--lead', before['name'], output=False)
-        wanted['owner'] = before['agent']
         require(snapshot(client, req) == wanted, '未核实负责人')
     if target != before['current']:
+        stage(current=target)
         client('project', 'workflow', 'set', pid, target or 'default', output=False)
-        wanted['current'] = target
         require(snapshot(client, req) == wanted, '流程回读漂移，停止推广')
-    if rollback and not previous['before']['owner']:
+    if rollback and req['receipt']['before']['owner'] is None:
+        stage(owner=None)
         client('project', 'update', pid, '--lead', '', output=False)
-        wanted['owner'] = None
     actual = snapshot(client, req)
     require(actual == wanted, '回读不符，停止推广')
-    return dict(before=before, after=actual)
+    return finish(actual)
 
 
 def review_package(client, manager):
@@ -216,7 +296,7 @@ def review_package(client, manager):
     return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
 
 
-def review_plan(client, request):
+def review_plan(client, request, *, target_digest=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
@@ -263,6 +343,9 @@ def review_plan(client, request):
     candidates = [r for r in rows if r['title'] == spec['title'] or
                   (not r.get('project_id') and r['assignee_id'] == manager['id'])]
     require(len(candidates) <= 1, '存在重叠的需求调度，禁止新建')
+    if target_digest is not None:
+        require(candidates and fingerprint(candidates[0]['id']) == target_digest,
+                '原调度已消失或被替换，禁止确认写入')
     expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
                     title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
     other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
@@ -304,26 +387,40 @@ def review_plan(client, request):
     return dict(**state, expected=fingerprint(state))
 
 
-def apply_review(client, request):
+def apply_review(client, request, *, journal=None):
     """在已验合并提交上一次提交一项原生命令。超时或回读不符时只查回。"""
     approval = request['approval']
     verify_checkout(approval)
-    before = review_plan(client, request)
+    saved = journal.saved if journal else None
+    before = saved or review_plan(client, request)
     action = before['action']
-    require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
-            and approval['expected'] == before['expected'] and approval['action'] == action
+    require(approval['expected'] == before['expected'] and approval['action'] == action
             and approval['workspace'] == client.workspace and approval['operator']
             and approval['review']['reviewer'] and approval['review']['reviewer'] != approval['operator']
             and approval['exclusive_evidence'] and approval['rollback']
             and all(check['head'] == approval['candidate'] and check['passed'] is True and check['evidence']
                     for check in (approval['review'], approval['ci'])),
             '缺少同版复核、写域或回退依据，或发布对象已变化')
-    require(review_plan(client, request) == before, '写入前预览已变化')
-    client(*before['args'], output=False)
-    after = review_plan(client, request)
+    if saved:
+        target_digest = saved['target_digest']
+    else:
+        require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
+                and review_plan(client, request) == before, '写入前预览已变化或调度尚不可用')
+        target_digest = None if action == 'create' else fingerprint(before['args'][2])
+        if journal:
+            # 不将指令、范围原文或命令参数写入账本。
+            checkpoint = {k: before[k] for k in ('action', 'expected', 'count', 'other', 'package')}
+            checkpoint['scope_digest'] = fingerprint(before['scope'])
+            checkpoint['target_digest'] = target_digest
+            journal.reserve(checkpoint)
+        client(*before['args'], output=False)
+    after = review_plan(client, request, target_digest=target_digest)
+    scope = saved['scope_digest'] if saved else fingerprint(before['scope'])
     require(after['action'] == ('schedule' if action == 'create' else 'verified')
             and after['count'] == before['count'] + int(action == 'create')
-            and after['deployed'] and after['scope'] == before['scope']
+            and after['deployed'] and fingerprint(after['scope']) == scope
             and after['other'] == before['other'] and after['package'] == before['package'],
             '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
+    if journal:
+        journal.finish(dict(expected=before['expected'], after=after['expected']))
     return dict(action=action, before=before, after=after)

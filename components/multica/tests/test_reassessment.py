@@ -360,6 +360,17 @@ class MonitorTests(unittest.TestCase):
         with self.assertRaises(CommandError):
             review_plan(self.client, self.request)
 
+    def test_schedule_readback_requires_the_original_autopilot(self):
+        from lib.maintenance_recovery import fingerprint
+        self.apply()
+        self.apply()
+        target = fingerprint(self.rows[-1]['id'])
+        self.assertEqual(review_plan(self.client, self.request, target_digest=target)['action'], 'verified')
+        self.rows[-1]['id'] = 'replacement'
+        with self.assertRaisesRegex(CommandError, '被替换'):
+            review_plan(self.client, self.request, target_digest=target)
+        self.assertEqual(len(self.writes), 2)
+
     def prepare_replay(self):
         self.apply()
         self.apply()

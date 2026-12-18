@@ -23,10 +23,10 @@ def digest(data):
 
 
 def operator_limits(role):
-    """旧版缺项保持串行。隔离试合并的额度不能用于启动平台任务。"""
-    tasks = role.get('max_concurrent_tasks', 1)
+    """仅接受本次确认的运维额度。隔离试合并不占用新的平台任务。"""
+    tasks = role.get('max_concurrent_tasks')
     checks = role.get('candidate_checks', 1)
-    require(type(tasks) is int and tasks == 1, '跨设备写入尚未互斥，运维任务上限须为 1')
+    require(type(tasks) is int and tasks == 3, '运维任务上限须为 3')
     require(type(checks) is int and checks in (1, 2), '隔离候选检查上限须为 1 或 2')
     return tasks, checks
 
@@ -71,6 +71,11 @@ def agent_fields(agent):
                 skills=sorted(s['id'] for s in agent['skills']))
 
 
+def protected_digest(agent):
+    return digest({k: v for k, v in agent.items() if k not in
+                   ('instructions', 'description', 'skills', 'updated_at', 'status')})
+
+
 def identity(project, agent, resources, role):
     pid = project['id']
     require(project['visibility'] == 'private' and project['lead_type'] == 'agent'
@@ -88,9 +93,19 @@ def identity(project, agent, resources, role):
             and ref['url'].rstrip('/').endswith('/feipi-agent-kit')
             and '独立复核' in agent['instructions'], '运维仓库、主干或全局审查要求不符')
     # 只保存保护字段指纹，避免抄录机器参数。
-    protected = {k: v for k, v in agent.items() if k not in
-                 ('instructions', 'description', 'skills', 'updated_at', 'status')}
-    return dict(title=project['title'], agent=agent['id'], resource=digest(resources), protected=digest(protected))
+    return dict(title=project['title'], agent=agent['id'], resource=digest(resources), protected=protected_digest(agent))
+
+
+def matches_registration(item, pin, agent):
+    """仅对已通过 identity 的运维实例重算旧指纹。保留原登记和当前指纹。"""
+    if item.get('role') != OPERATOR or item.get('pending'):
+        return False
+    if any(item.get(k) != v for k, v in pin.items() if k != 'protected'):
+        return False
+    if item.get('protected') == pin['protected']:
+        return True
+    # 只有把当前整份受保护快照中的上限还原为 1 才能匹配的历史登记可兼容。
+    return item.get('protected') == protected_digest(dict(agent, max_concurrent_tasks=1))
 
 
 def render(pid, item, role, skill_id):

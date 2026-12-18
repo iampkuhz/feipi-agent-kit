@@ -1,18 +1,174 @@
 """运维任务受管入口。每次仅允许已独立复核的创建、单个零迁移切换或原路回退。"""
+from contextlib import closing, contextmanager
+from fcntl import LOCK_EX, LOCK_NB, flock
 import json
 import os
 from pathlib import Path
+import pwd
 import sqlite3
 import subprocess
+from uuid import UUID
 
 from lib.agents import agent_identity
-from lib.bindings import OPERATOR, SKILL, declarations, identity, require
+from lib.bindings import OPERATOR, SKILL, declarations, identity, operator_limits, require
 from lib.cli import CommandError, in_task_context
+from lib.config import concurrency_problem
 from lib.project_run import current_task
 from lib.maintenance_recovery import fingerprint
 from lib.maintenance_release import (definition, gate, manifest, observe, pinned, preview,
-                                     receipt, verify_checkout)
+                                     receipt, release_key, verify_checkout)
 from lib.workflow import apply_workflow, workflow_marker
+
+
+def operator_data():
+    # 不随各 Run 的 HOME、临时目录、profile 或 checkout 派生另一份发布账本。
+    return Path(pwd.getpwuid(os.getuid()).pw_dir) / '.local/share/multica/projects/multica-ops/data'
+
+
+def operator_ledger(workspace):
+    require(str(UUID(workspace)) == workspace, '工作区标识无效')
+    root = operator_data()
+    require(Path(os.environ.get('FEIPI_DATA_DIR') or root) == root and root.is_absolute()
+            and root.resolve() == root and root.is_dir() and root.stat().st_uid == os.getuid()
+            and not root.stat().st_mode & 0o077, '无法证明使用原运维目录，禁止分账本发布')
+    return root / f'maintenance-{workspace}.sqlite3'
+
+
+def check_ledger_file(ledger):
+    require(ledger.is_file() and not ledger.is_symlink() and ledger.stat().st_nlink == 1
+            and ledger.stat().st_uid == os.getuid() and not ledger.stat().st_mode & 0o077,
+            '原运维账本缺失或不安全，须核实历史未决操作，禁止另建')
+
+
+@contextmanager
+def ledger_snapshot(workspace):
+    """只读预览不占发布目录锁。写入仍须在原事务内重新比对。"""
+    ledger = operator_ledger(workspace)
+    check_ledger_file(ledger)
+    with closing(sqlite3.connect(ledger.as_uri() + '?mode=ro', uri=True, timeout=10)) as db:
+        db.execute('BEGIN')
+        yield db
+
+
+@contextmanager
+def publication(workspace, ledger):
+    """只打开原账本。目录锁跨越远端调用，进程退出后仍由未决意图拦截。"""
+    require(ledger == operator_ledger(workspace), '发布须沿用原运维账本')
+    directory = os.open(ledger.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            flock(directory, LOCK_EX | LOCK_NB)
+        except BlockingIOError as exc:
+            raise CommandError('同一工作区仍有未确认的发布，原写入者尚未退出') from exc
+        check_ledger_file(ledger)
+        with closing(sqlite3.connect(ledger.as_uri() + '?mode=rw', uri=True, timeout=10)) as db:
+            require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone(),
+                    '无法核实原运维账本，禁止以空库发布')
+            yield db
+    finally:
+        os.close(directory)
+
+
+def sole_operator(client):
+    operators = [row for row in client('agent', 'list')
+                 if (agent_identity(row)[0] or '').startswith(OPERATOR + '-')]
+    require(len(operators) == 1, '无法确定唯一运维写入设备')
+    return operators[0]
+
+
+def writer_device(client, agent):
+    """只有 Cloud 当前绑定的本机 daemon 能进入同一写域。"""
+    runtime = [r for r in client('runtime', 'list') if r['id'] == agent['runtime_id']]
+    daemon = client('daemon', 'status')
+    role = declarations()[0][OPERATOR]
+    require(agent_identity(agent)[1] == role['version'] and not agent.get('archived_at')
+            and not concurrency_problem(agent, operator_limits(role)[0])
+            and agent['runtime_bound'] is True and agent['visibility'] == agent['permission_mode'] == 'private'
+            and len(runtime) == 1 and runtime[0]['workspace_id'] == agent['workspace_id'] == client.workspace
+            and runtime[0]['provider'] == 'codex' and runtime[0]['runtime_mode'] == 'local'
+            and runtime[0]['status'] == 'online' and daemon['status'] == 'running'
+            and daemon['daemon_id'] and daemon['daemon_id'] == runtime[0]['daemon_id'],
+            '当前设备不是运维角色绑定的执行机，禁止跨设备发布')
+    return daemon
+
+
+def confirm(db, key, expected, result, *, on_confirm=None):
+    digest = fingerprint(result)
+    updated = db.execute('UPDATE jobs SET result=? WHERE id=? AND expected=? AND result IS NULL',
+                         (digest, key, expected))
+    require(db.execute('SELECT expected, result FROM jobs WHERE id=?', (key,)).fetchone() == (expected, digest),
+            '同一操作的读回发生变化，停止推广')
+    # 只在第一次确认时推进关联状态。重复查回不能重新激活已回退的操作。
+    if updated.rowcount and on_confirm:
+        on_confirm(result)
+    db.commit()
+
+
+class AdminJournal:
+    """在原 jobs 中占用写域。按原请求找回发送前快照，不从新预览推断旧操作。"""
+
+    def __init__(self, db, binding, expected):
+        self.db, self.binding, self.expected = db, binding, expected
+        self.key = self.saved = None
+        self.has_intents = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_intents'").fetchone() is not None
+        if self.has_intents:
+            row = db.execute('SELECT operation, checkpoint FROM admin_intents WHERE binding=?',
+                             (binding,)).fetchone()
+            if row:
+                self.key, self.saved = row[0], json.loads(row[1])
+                require(db.execute('SELECT expected FROM jobs WHERE id=?', (self.key,)).fetchone() == (expected,),
+                        '原发布记录缺失或不符，停止写入')
+        self.check_pending()
+
+    def check_pending(self):
+        pending = self.db.execute('SELECT id FROM jobs WHERE result IS NULL').fetchall()
+        require(not pending or (self.key and pending == [(self.key,)]),
+                '仍有未确认的发布，先在原运维账本查回')
+
+    def reserve(self, checkpoint, *, operation=None, on_reserve=None):
+        """提交后才可写平台。多步路由在上一步核实后才可移动检查点。"""
+        require(self.saved is None and self.expected, '缺少原预览或原请求只允许查回')
+        db = self.db
+        db.execute('BEGIN IMMEDIATE')
+        self.check_pending()
+        data = json.dumps(checkpoint, ensure_ascii=False)
+        if self.key is None:
+            self.key = operation or self.binding
+            require(not db.execute('SELECT 1 FROM jobs WHERE id=?', (self.key,)).fetchone(),
+                    '已有同一发布记录，须用原请求查回')
+            db.execute('CREATE TABLE IF NOT EXISTS admin_intents '
+                       '(binding TEXT PRIMARY KEY, operation TEXT UNIQUE, checkpoint TEXT NOT NULL)')
+            if on_reserve:
+                on_reserve()
+            db.execute('INSERT INTO jobs VALUES(?,?,NULL)', (self.key, self.expected))
+            db.execute('INSERT INTO admin_intents VALUES(?,?,?)', (self.binding, self.key, data))
+        else:
+            require(operation is None, '已登记发布操作，禁止重复发送')
+            changed = db.execute('UPDATE admin_intents SET checkpoint=? WHERE binding=? AND operation=? '
+                                 'AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND expected=? AND result IS NULL)',
+                                 (data, self.binding, self.key, self.key, self.expected))
+            require(changed.rowcount == 1, '路由发布记录发生变化')
+        db.commit()
+
+    def finish(self, result, *, on_confirm=None):
+        if self.key is not None:
+            confirm(self.db, self.key, self.expected, result, on_confirm=on_confirm)
+        return result
+
+
+@contextmanager
+def admin_publication(client, scope=None, request=None):
+    """管理终端与任务端共用原账本。主干前进后的复验证据不改变请求身份。"""
+    with publication(client.workspace, operator_ledger(client.workspace)) as db:
+        writer_device(client, sole_operator(client))
+        original = dict(request or {})
+        original.pop('recheck', None)
+        if scope == 'monitor':
+            original['approval'] = dict(original['approval'])
+            original['approval'].pop('recheck', None)
+        approval = original['approval'] if scope == 'monitor' else original
+        yield AdminJournal(db, fingerprint([client.workspace, scope, original]), approval.get('expected'))
 
 
 def check_operator(client, request):
@@ -41,7 +197,14 @@ def check_operator(client, request):
             and request['pilot'] in issue['description']
             and pid not in request['projects'], '原卡、发布范围或运维身份发生变化')
     active = client('issue', 'runs', issue['id'], '--active')
+    current = sole_operator(client)
+    require(current['id'] == actor and current['runtime_id'] == agent['runtime_id']
+            and agent_identity(current) == agent_identity(agent), '运维执行机或身份发生变化')
+    daemon = writer_device(client, current)
     require(len(active) == 1 and active[0]['id'] == grant['run']
+            and active[0]['runtime_id'] == agent['runtime_id'] and active[0]['workspace_id'] == workspace
+            and any(row['task_id'] == grant['run'] and row['issue_id'] == issue['id']
+                    and row['phase'] == 'running' for row in daemon['active_tasks'])
             and active[0]['agent_id'] == actor and active[0]['status'] == 'running'
             and active[0]['issue_id'] == issue['id'], '运维执行者或在途任务不符')
 
@@ -126,27 +289,15 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
     pin = manifest(request, state)
     # 同版重复发布不能因重启、Run 或预览时间不同变成新操作。
     prior_action = request.get('previous_operation')
-    intent = [client.workspace, definition()['key'], action, pin if action == 'publish' else plan['expected']]
     if prior_action:
         require(action in ('switch', 'rollback') and prior_action['status'] == 'verified'
                 and prior_action['receipt']['action'] == ('rollback' if action == 'switch' else 'switch')
                 and prior_action['receipt']['after'] == state
                 and request['review']['previous_operation'] == prior_action['operation'],
                 '已验前序操作与本次状态不符')
-        intent.append(prior_action['operation'])
-    key = fingerprint(intent)
+    key = release_key(plan, request, prior_action)
     attempt = fingerprint([key, plan['expected'], request['grant'], request['review']])
-    require(not ledger.is_symlink() and (not ledger.exists() or
-            (ledger.is_file() and ledger.stat().st_uid == os.getuid()
-             and not ledger.stat().st_mode & 0o077)), '执行账本须为私有文件')
-    if not ledger.exists():
-        try:
-            os.close(os.open(ledger, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        except FileExistsError:
-            raise CommandError('执行账本已由其他进程建立，先核对原请求') from None
-    db = sqlite3.connect(ledger, timeout=10)
-    try:
-        db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
+    with publication(client.workspace, ledger) as db:
         db.execute('CREATE TABLE IF NOT EXISTS unsent (operation TEXT, attempt TEXT PRIMARY KEY, '
                    'expected TEXT, action TEXT, reason TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)')
         db.execute('BEGIN IMMEDIATE')
@@ -190,12 +341,5 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
         if after == state and action != 'publish' and not (prior and prior[1]):
             return dict(action=action, project=pid, status='await_platform_link', expected=plan['expected'])
         result = receipt(plan, request, after)
-        digest = fingerprint(result)
-        db.execute('UPDATE jobs SET result=? WHERE id=? AND (result IS NULL OR result=?)',
-                   (digest, key, digest))
-        require(db.execute('SELECT result FROM jobs WHERE id=?', (key,)).fetchone()[0] == digest,
-                '同一操作的读回发生变化，停止推广')
-        db.commit()
+        confirm(db, key, plan['expected'], result)
         return dict(status='verified', receipt=result, operation=key)
-    finally:
-        db.close()
