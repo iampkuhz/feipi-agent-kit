@@ -280,6 +280,7 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.execute('alpha')[0], 1)
 
     def task(self):
+        self.client.resources['alpha'][0]['id'] = 'alpha-resource'
         self.execute('alpha', prepare=True)
         env = dict(MULTICA_WORKSPACE_ID='ws', MULTICA_AGENT_ID='a', MULTICA_TASK_ID='t',
                    MULTICA_SERVER_URL=self.client.server, MULTICA_TOKEN='mat_fixture')
@@ -298,6 +299,9 @@ class ProjectTests(unittest.TestCase):
         load, card, run = self.task()
         self.assertEqual(load()[1]['FEIPI_DATA_DIR'], str(self.repo.parent / 'data'))
         self.assertEqual(load()[1]['FEIPI_PROJECT_KEY'], 'alpha')
+        self.assertEqual(load()[3]['resource'], 'alpha-resource')
+        with patch.dict(self.client.resources['alpha'][0], id=''), self.assertRaises(ValueError):
+            load()
         path = self.home / 'turn.json'
         path.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='t', MULTICA_TOKEN='mat_turn'))))
         path.chmod(0o600)
