@@ -59,7 +59,7 @@ class EngineeringProjects(unittest.TestCase):
                             files=[dict(path='agents/openai.yaml', content_hash=self.digest('agents/openai.yaml'))])
         self.commands = {
             ('project', 'list'): [self.project], ('workflow', 'list'): [self.flow],
-            ('issue-status', 'list'): [dict(name='Delivery', key='started_2', category='started')],
+            ('issue-status', 'list'): [dict(name='Delivery', key='delivery', category='started')],
             ('runtime', 'list'): [self.runtime, self.other],
             ('daemon', 'status'): dict(status='running', daemon_id='d', cli_version='1', server_url=self.server,
                                         workspaces=[dict(id='ws', runtimes=['local'])]),
@@ -67,11 +67,8 @@ class EngineeringProjects(unittest.TestCase):
             ('skill', 'get', 's'): self.receipt,
         }
         for step in self.flow['steps']:
-            for field in ('next_status_key', 'back_status_key'):
-                if step.get(field) == 'delivery':
-                    step[field] = 'started_2'
-            if step.pop('new_status', None):
-                step['status_key'] = 'started_2'
+            if 'new_status' in step:
+                step['status_key'] = step.pop('new_status')['key']
             if step.get('handler'):
                 key = step['handler']['id']
                 role = self.roles[key]

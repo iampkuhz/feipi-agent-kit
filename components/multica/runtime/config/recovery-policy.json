@@ -5,5 +5,15 @@
   ],
   "max_returns": 2,
   "scan_interval_minutes": 30,
-  "dispatch": false
+  "dispatch": false,
+  "reassessment": {
+    "hours": {
+      "todo": 24,
+      "in_progress": 24,
+      "in_review": 24,
+      "delivery": 24,
+      "blocked": 48
+    },
+    "period_hours": 24
+  }
 }

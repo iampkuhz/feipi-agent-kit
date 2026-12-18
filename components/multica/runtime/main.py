@@ -12,10 +12,12 @@ from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_
 from lib.maintenance import add_commands, maintenance
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import apply_skills, resolve_skill, skill_receipts, skill_versions, workspace_skill_sources
+from lib.skills import (PLATFORM, apply_skills, check_wait_package, refresh_platform_skill, resolve_skill,
+                        skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
-from lib.workflow import apply_workflow, check_projects, plan_statuses, resolve_workflow, workflow_steps
+from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
+                          resolve_workflow, workflow_steps)
 
 
 def apply_fields(client):
@@ -48,9 +50,11 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     workflow_rows = client('workflow', 'list')
     skills, agents, squads, workflows, receipts = inspect_workspace(
         client, roles, versions, previous, squad, workflow, workflow_rows)
-    if refresh:
-        from lib.skills import refresh_platform_skill
-        refresh_platform_skill(client, skills, sources)
+    if not sync:
+        try:
+            refresh_platform_skill(client, skills, sources, explicit=refresh, receipt=receipts.get(PLATFORM))
+        except CommandError as exc:
+            skills[PLATFORM].block(str(exc))
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     skipped = []
     if not sync:
@@ -78,6 +82,9 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
     chosen_flows = [(item, workflows[item['key']]) for item in workflow if workflows[item['key']].selected]
+    if skills[PLATFORM].action == '受阻' and (chosen_flows or any(
+            PLATFORM in roles[key]['workspace_skills'] and change.selected for key, change in agent_changes.items())):
+        raise CommandError(f'所选角色或流程依赖未核实的操作包。{skills[PLATFORM].reason}')
     if skipped:
         print(f'\n本次已跳过：{"、".join(skipped)}')
     if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
@@ -103,10 +110,6 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan = plan_statuses(client, steps, change.current)
         status_plans[change.key] = plan
-        for step in steps:
-            status = step.get('new_status')
-            if status and (row := plan[status['key']]) and row['name'] != status['name']:
-                print(f"  工作区状态改名：{row['name']} → {status['name']}（保留 {row['key']}，Default 如有同一列也会改名）")
     prompt = '确认仅发布以上剩余变更？' if skipped else '确认发布以上变更？'
     if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
@@ -138,11 +141,47 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             if current != skills[key].current:
                 raise CommandError(f'工作区 Skill 在确认后发生变化，请重新运行 apply：{key}')
 
+    shared = any(c.key == PLATFORM and c.current for c in skill_changes)
+    seats = any(key.startswith('feitato-') and change.current and change.selected
+                for key, change in agent_changes.items())
+    if (shared or seats) and engineering.current and not engineering.selected:
+        spec = next(item for item in workflow if item['key'] == 'kit-engineering')
+        plan_statuses(client, workflow_steps(spec, agent_ids, planning=True), engineering.current)
+    protected = [change.current for _, change in chosen_flows if change.current]
+    if seats and engineering.current:
+        protected.append(engineering.current)
+    if shared:
+        listed = client('workflow', 'list')
+        if listed != workflow_rows:
+            raise CommandError('操作包引用的流程或项目在预览后变化')
+        protected.extend(row for row in listed if row.get('project_ids'))
+    transfers = {}
+    if protected:
+        workflow_targets = {}
+        for definition, change in chosen_flows:
+            if change.current:
+                target = workflow_steps(definition, agent_ids, planning=True)
+                for step in target:
+                    if 'new_status' in step:
+                        step['status_key'] = step.pop('new_status')['key']
+                workflow_targets[change.current['id']] = target
+        transfers = check_release_window(client, protected, workflow_targets)
+        if transfers:
+            name = PLATFORM
+            if not skills[name].current or (shared and (agent_changes or squad_change.selected
+                    or chosen_flows or len(skill_changes) != 1)):
+                raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
+            if not shared:
+                check_wait_package(client, skills[name].current, sources[name])
     if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
         apply_fields(client)
     skill_ids = {key: change.current['id'] for key, change in skills.items() if change.current}
     if skill_refs:
         skill_ids = apply_skills(client, skill_changes, sources, path, receipts, skill_ids)
+    if transfers and shared:
+        check_wait_package(client, skills[name].current, sources[name])
+        if check_release_window(client, protected) != transfers:
+            raise CommandError('操作包发布后等待接管清单不符，停止后续写入')
     if agent_refs and skill_changes:
         recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
     agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
@@ -157,7 +196,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             saved = client('workflow', 'get', current['id'])
             check_projects(current, client('workflow', 'list'), saved)
         apply_workflow(client, agent_ids, definition, workflow_change.current,
-                       status_plan=status_plans[workflow_change.key])
+                       status_plan=status_plans[workflow_change.key],
+                       transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
         detail = f'{workflow_change.name} · {workflow_change.version_label()}'
         print(f'Workflow  {action_line(workflow_change.action, detail)}')
 

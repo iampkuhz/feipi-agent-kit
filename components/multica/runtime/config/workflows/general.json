@@ -3,7 +3,7 @@
   "name": "General",
   "description": "普通项目、运维、会议纪要与资讯共用。待办按负责人接手，原卡完成执行、验收和交付。",
   "schema_version": 1,
-  "version": 1,
+  "version": 2,
   "steps": [
     {
       "status_key": "backlog"
@@ -13,7 +13,7 @@
       "handler": {
         "type": "project_lead"
       },
-      "instructions": "使用当前任务身份，先读工作区 $feipi-multica-operations 的 SKILL.md 和 references/general.md，逐项核对用户原话、前任交接、范围和项目限制。只接已授权的本项目原卡。先写 in_progress，执行后写 in_review，再核对原始要求、证据和剩余步骤。满足门禁且交付完整才写 done。以上同一 Run 连续执行，每步用 issue status 加 --no-start 并读回，不重复派发。退回、续做回 in_progress。缺必要外部条件才写 blocked，先保存恢复阶段和责任人，核实唯一恢复入口后释放执行槽。唤醒只触发核对，禁止把推断写成用户审批。收到合成试点仅用卡内输入和独立临时目录，禁止访问真实业务数据。"
+      "instructions": "使用当前任务身份，先读工作区 $feipi-multica-operations 的 SKILL.md 和 references/general.md，逐项核对用户原话、前任交接、范围和项目限制。只接已授权的本项目原卡。先写 in_progress，执行后写 in_review，再核对原始要求、证据和剩余步骤。满足门禁且交付完整才写 done。以上同一 Run 连续执行，每步用 issue status 加 --no-start 并读回，不重复派发。退回、续做回 in_progress。缺必要外部条件才写 blocked，先保存恢复阶段和责任人，核实唯一恢复入口后释放执行槽。唤醒只触发核对，禁止把推断写成用户审批。收到合成试点仅用卡内输入和独立临时目录，禁止访问真实业务数据。 收到异常重审交回时，从工作区 $feipi-multica-operations 包根读 references/reassessment.md「原席接回」，先核对当前版本与唯一入口。"
     },
     {
       "status_key": "in_progress"
