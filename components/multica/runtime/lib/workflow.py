@@ -261,12 +261,21 @@ def workflow_steps(definition, agents, *, planning=False):
     return steps
 
 
+def workflow_description(definition, transfers=()):
+    suffix = (f'[workbench workflow version: {definition["version"]}]\n'
+              f'{workflow_marker(definition)}')
+    text = '\n'.join([*transfers, definition['description'], '', suffix])
+    if len(text) > 256 and transfers:
+        # 只省略展示说明。版本、键和每份完整凭据不可截断。
+        text = '\n'.join([*transfers, suffix])
+    if len(text) > 256:
+        raise CommandError('Workflow 说明超过 256 字符，保留原入口，分批处理等待')
+    return text
+
+
 def apply_workflow(client, agents, definition, current, *, status_plan=None, transfers=(), verify_package=None):
     name = definition['name']
-    description = (f'{definition["description"]}\n\n[workbench workflow version: {definition["version"]}]\n'
-                   f'{workflow_marker(definition)}')
-    if transfers:
-        description = '\n'.join([*transfers, description])
+    description = workflow_description(definition, transfers)
     steps = workflow_steps(definition, agents)
     if status_plan is not None or transfers:
         if resolve_workflow(client, definition, project_baseline=current) != current:

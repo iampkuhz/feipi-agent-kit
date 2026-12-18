@@ -4,7 +4,7 @@
 
 - feipi-requirements-define-scope v2：区分展示与确认，按实包核对升级来源
 - workbench multica 发布前后逐包核对内容，查回未确认导入后再绑定
-- feipi-multica-operations v16：核归属、返修、重审、旧等待接管与研发版本收尾
+- feipi-multica-operations v16：核归属、返修、重审、旧等待接管、流程说明长度及研发版本收尾
 - feipi-multica-manage-requirements v2：核原件、审批、旧帖、首窗及跨轮耗尽，研发自动归版
 - feitato-mode-verifier v6：复验用例统一交付列键
 
