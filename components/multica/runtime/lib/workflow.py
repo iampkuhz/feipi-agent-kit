@@ -284,13 +284,12 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
         path = Path(directory) / 'steps.json'
         path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
         if current:
-            # 等待检查可能耗时。即使原来没有项目，也不能把刚绑定的流程当成预建项。
+            # 等待检查可能耗时。可见项目未变或为空时，仍须复核操作包。
             if resolve_workflow(client, definition, project_baseline=current) != current:
                 raise CommandError('写入前 Workflow 已变化，请重新预览')
-            if visible_projects(current):
-                if verify_package is None:
-                    raise CommandError('已关联项目的 Workflow 缺少操作包复核，请通过 apply 重新预览')
-                verify_package()
+            if verify_package is None:
+                raise CommandError('已有 Workflow 缺少操作包复核，请通过 apply 重新预览')
+            verify_package()
             workflow_id = current['id']
             client('workflow', 'update', workflow_id, '--name', name, '--description', description,
                    '--steps-file', str(path), output=False)

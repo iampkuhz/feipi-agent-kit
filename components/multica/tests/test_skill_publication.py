@@ -455,7 +455,7 @@ class Publication(unittest.TestCase):
         self.counts(1, 0)
 
     def test_empty_general_cannot_gain_projects_during_wait_check(self):
-        self.waiting_workspace()
+        self.waiting_workspace(version=2)
         flow, = self.cloud.workflows
         flow['project_ids'] = []
 
@@ -465,6 +465,21 @@ class Publication(unittest.TestCase):
 
         with patch('lib.workflow.check_release_window', side_effect=bind) as window:
             with self.assertRaisesRegex(CommandError, '项目关联'):
+                self.run_apply(select=False, bind=False, flow=True)
+        window.assert_called_once()
+        self.counts(0, 0)
+        self.assertEqual(self.cloud.calls['workflow', 'update'], 0)
+
+    def test_empty_project_list_still_requires_package_at_final_write(self):
+        self.waiting_workspace(version=2)
+        self.cloud.workflows[0]['project_ids'] = []
+
+        def drift(*args):
+            self.cloud.packages[PLATFORM]['content'] += ' 同修订漂移'
+            return {}
+
+        with patch('lib.workflow.check_release_window', side_effect=drift) as window:
+            with self.assertRaisesRegex(CommandError, '操作包'):
                 self.run_apply(select=False, bind=False, flow=True)
         window.assert_called_once()
         self.counts(0, 0)

@@ -123,6 +123,13 @@ class MulticaCase(unittest.TestCase):
     def apply(self, *args, status=0, stdin=CONFIRM_NEW):
         return self.run_cli(str(ROOT / 'workbench'), 'multica', *args, status=status, stdin=stdin)
 
+    def install_operations(self):
+        name = 'feipi-multica-operations'
+        catalog = ROOT / 'components/multica/runtime/config/workspace-skills.json'
+        number = sorted(json.loads(catalog.read_text())).index(name) + 1
+        self.apply('apply', stdin=f'{number}\nnone\nnone\nnone\ny\n')
+        self.assertEqual(self.state()['writes'], [['import', name]])
+
     def gate(self, *args, status=0):
         return self.run_cli(sys.executable, str(DELIVERY), *args, '--issue', 'T-1', status=status)
 
@@ -447,6 +454,10 @@ class MulticaCase(unittest.TestCase):
             'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [], 'project_ids': [],
         }
         self.save(initial)
+        result = self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\n1\n\ny\n', status=1)
+        self.assertIn('缺少操作包', result.stderr)
+        self.assertEqual(self.state(), initial)
+        self.install_operations()
         self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='\n\n1\n\ny\n')
         configured = self.state()
         self.assertEqual(set(configured['workflows']), {legacy_id})
@@ -723,6 +734,14 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(receivers, {r['id'] for r in copies if r['name'].startswith('Kit Feitato')})
         self.apply('device', '--engineering', '--apply')
         self.assertEqual(self.state(), saved)
+        route['project_ids'] = []
+        route['description'] = re.sub(r'workflow version: \d+', 'workflow version: 1', route['description'])
+        saved['writes'] = []
+        self.save(saved)
+        self.apply('device', '--engineering', '--apply')
+        saved = self.state()
+        self.assertEqual(saved['writes'], [['update-workflow', route['id']]])
+        copies = [v for uid, v in saved['agents'].items() if uid not in base['agents']]
         copies[0]['runtime_id'] = RUNTIME
         self.save(saved)
         self.apply('device', '--engineering', '--apply', status=1)
@@ -842,6 +861,13 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply', stdin='none\nnone\nnone\nnone\n')
         self.assertEqual(saved, self.state())
 
+    def test_precreate_general_without_operations(self):
+        self.apply('apply', stdin='none\nnone\n2\nnone\ny\n')
+        saved = self.state()
+        flow, = saved['workflows'].values()
+        self.assertEqual(flow['name'], 'General')
+        self.assertEqual(saved['writes'], [['create-workflow', flow['id']]])
+
     def test_bound_workflow_needs_operations_even_without_agent_changes(self):
         platform = 'feipi-multica-operations'
         self.apply('apply', stdin='none\nnone\nall\nnone\ny\n')
@@ -868,6 +894,16 @@ class MulticaCase(unittest.TestCase):
                 result = self.apply('apply', stdin=select + 'y\n', status=1)
                 self.assertIn(platform, result.stderr)
                 self.assertEqual(self.state(), state)
+                # list 和 get 均隐藏真实关联。即使有同修订回执，缺件也不能放行。
+                damaged = deepcopy(original)
+                files = damaged['skills'][platform]['files']
+                files.remove(next(f for f in files if f['path'].startswith('references/')))
+                for fault, broken in (('旧版', state), ('同版缺件', damaged)):
+                    with self.subTest(fault=fault):
+                        broken['hide_workflow_projects'] = True
+                        self.save(broken)
+                        self.apply('apply', stdin=select + 'y\n', status=1)
+                        self.assertEqual(self.state(), broken)
                 self.save(original)
                 self.apply('apply', stdin=select + 'y\n')
                 saved = self.state()
@@ -936,6 +972,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(saved['workflows'][saved['writes'][0][1]]['name'], 'General')
 
     def test_apply_adds_only_missing_agents_once_for_both_consumers(self):
+        self.install_operations()
         initial = self.legacy_engineering()
         initial['agents'][AGENT] = dict(id=AGENT, name=GENERAL_EXECUTOR, workspace_id=WORKSPACE,
                                         runtime_id=RUNTIME, instructions='不参与本次登记')
@@ -966,6 +1003,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(self.state(), saved)
 
     def test_apply_supplements_archived_role_and_reuses_registered_agent(self):
+        self.install_operations()
         initial = self.legacy_engineering()
         analyst, coordinator, implementer, verifier = initial['agents'].values()
         analyst['description'] = '[workbench agent key: feitato-analyst version: 8]'

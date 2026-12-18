@@ -137,31 +137,31 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     if project_baseline:
         check_projects(project_baseline, workflow_rows)
     status_plans = {}
-    bound = []
+    existing_flows = []
     for definition, change in chosen_flows:
         if change.current:
             check_projects(change.current, workflow_rows)
-            if visible_projects(change.current):
-                bound.append(change.name)
+            # 列表和详情都只返回可见项目，空集合不能证明没有接手人。
+            existing_flows.append(change.name)
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan = plan_statuses(client, steps, change.current)
         status_plans[change.key] = plan
-    if bound:
+    if existing_flows:
         # 负责人动态解析，固定席也可复用。流程依赖只参加取件，不补选角色或改变绑定。
-        print(f'已关联项目的 {"、".join(bound)} 需要 {PLATFORM} v{platform.version}，写前复核完整包。')
+        print(f'升级已有流程 {"、".join(existing_flows)} 需要 {PLATFORM} v{platform.version}，写前复核完整包。')
         skill_refs[PLATFORM] = platform
     prompt = '确认仅发布以上剩余变更？' if skipped else '确认发布以上变更？'
     if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
         return
-    if bound:
+    if existing_flows:
         # 新建会得到新 ID，不能凭一次成功导入推断已有接手人已挂载它。
         if not platform.current:
-            raise CommandError(f'已关联项目的 Workflow 缺少操作包 {PLATFORM}。'
+            raise CommandError(f'已有 Workflow 缺少操作包 {PLATFORM}。'
                                '请先单独发布，核对接手人已启用原定的包，再重新预览流程')
         reusable = platform.action == '跳过' and platform.installed == platform.version
         if not reusable and not platform.selected:
-            raise CommandError(f'已关联项目的 Workflow 依赖操作包 {PLATFORM} v{platform.version}。'
+            raise CommandError(f'已有 Workflow 依赖操作包 {PLATFORM} v{platform.version}。'
                                '请核实来源和版本，先单独发布或查回匹配的包，再重新预览流程。勿降级或换绑')
 
     prepared = prepare_agents(client, roles, agent_changes, rebind, targets)
