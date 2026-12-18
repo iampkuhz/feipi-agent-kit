@@ -39,6 +39,29 @@ def current_sources(sources):
     return [latest[ref] for ref in sorted(latest)]
 
 
+def general_sources(sources, issue, workflow):
+    """委派和换列共用同一来源边界。文件与条文的实际适用性由运行方独立回查。"""
+    expected = {}
+    for row in current_sources(sources):
+        if row['author_type'] == 'member':
+            if row['ref'] == issue and row['decisions'] and row['revision'] != 0:
+                raise ValueError('编辑人身份未核实，不能沿用建卡人决定')
+            expected[row['ref']] = (row['author_id'], row['revision'], row['sha256'])
+        if row['author_type'] == 'policy':
+            if any(d['action'] == 'independent' for d in row['decisions']):
+                if not policy_clause(row, workflow) or row['document_sha256'] == workflow:
+                    raise ValueError('须重新核对独立复核条文及所属文件，不能用工作流替代')
+            elif row['sha256'] != workflow:
+                raise ValueError('须重新核对当前强制规则')
+    return expected
+
+
+def policy_clause(row, workflow):
+    document = row.get('document_sha256')
+    return (text(document) and bool(re.fullmatch('[0-9a-f]{64}', document))
+            and row['sha256'] not in (document, workflow))
+
+
 def same_action(item, decision):
     return all(item.get(k) == decision[k] for k in ('action', 'scope', 'version'))
 
@@ -95,11 +118,8 @@ def matches_for(record, action, scope=None, kinds=('user',), *, sources=(), ref=
                 continue
             # 交接漏抄不得抹掉原件中仍适用的硬边界。修改请求能阻止结案，执行仍须核实决定。
             linked = any(matches(item, original, decision, kind) for item in record.get('origins') or [])
-            if kind == 'rule' and action == 'review':
-                # 条文与所属文件都由独立回查提供，不依赖交接是否保留了 workflow。
-                document = original.get('document_sha256')
-                linked = (linked and text(document) and bool(re.fullmatch('[0-9a-f]{64}', document))
-                          and original['sha256'] not in (document, record.get('workflow')))
+            if kind == 'rule' and action in ('review', 'independent'):
+                linked = linked and policy_clause(original, record.get('workflow'))
             if action in ('deny', 'review', 'prerequisite') or boundary or linked:
                 yield dict(decision, ref=original['ref'], kind=kind, author_id=author,
                            revision=original['revision'], linked=linked)
