@@ -30,10 +30,15 @@ def digest(data):
     return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
-def epoch(value):
+def instant(value):
+    check(isinstance(value, str), '时间缺失')
     dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
     check(dt.tzinfo is not None, '时间缺少时区')
-    return int(dt.timestamp())
+    return dt
+
+
+def epoch(value):
+    return int(instant(value).timestamp())
 
 
 def validate(policy):
@@ -144,6 +149,33 @@ def member_signal(read, uid, since):
     return signal, any(epoch(c['created_at']) >= since or c['revision'] > 1 for c in rows)
 
 
+def exhausted_run(runs, anchor, target, now):
+    # 后续接手优先。不能用较早入队的执行最后结束来覆盖新的接手。
+    if not runs:
+        return None
+    recent = max(runs, key=lambda r: instant(r['created_at']))
+    if recent['status'] != 'failed' or not 0 < recent['max_attempts'] <= recent['attempt']:
+        return None
+    entered = instant(anchor['created_at'])
+    created = instant(recent['created_at'])
+    ended = instant(recent.get('completed_at'))
+    if ended < entered:
+        return None
+    check(target and recent.get('agent_id') == target, '耗尽执行与当前原席不符')
+    started = instant(recent.get('started_at'))
+    check(created <= started <= ended and int(ended.timestamp()) <= now, '耗尽执行时序不符')
+    check(sum(instant(r['created_at']) == created for r in runs) == 1, '无法确定最近接手')
+    if created < entered:
+        # 仅接受原席执行中亲自换入本阶段的轨迹。重叠执行不能凭完成时间认领。
+        check(anchor['action'] == 'status_changed' and anchor.get('actor_type') == 'agent'
+              and anchor.get('actor_id') == target and started <= entered < ended,
+              '耗尽执行缺少本阶段换列证据')
+        for run in runs:
+            if run is not recent and run.get('agent_id') == target:
+                check(instant(run.get('completed_at')) < entered, '同席换列时有多次执行')
+    return recent['id']
+
+
 def observe(read, scope, project, flow, card, now, task=None):
     uid, stage = card['id'], card['status']
     ws = scope['workspace']
@@ -177,25 +209,23 @@ def observe(read, scope, project, flow, card, now, task=None):
     entered = epoch(anchor['created_at'])
     progress = max([entered] + [epoch(e['created_at']) for e in history if e['action'] == 'description_updated'])
     check(progress <= now, '记录时间在未来')
-    recent = max(runs, key=lambda r: (r['created_at'], r['id']), default=None)
-    exhausted = bool(recent and recent['status'] == 'failed' and epoch(recent['created_at']) >= entered
-                     and 0 < recent['max_attempts'] <= recent['attempt'])
     last_edit = max((epoch(a['created_at']) for a in history if a['action'] == 'description_updated'), default=0)
     bounce = sum(e['details'].get('from') == 'in_review' and e['details'].get('to') == 'in_progress'
                  for e in moves if epoch(e['created_at']) >= last_edit) >= 2
     target = owner(project, flow, stage)
     if target != row['assignee_id'] or target == scope['manager']:
         target = None
+    failure = exhausted_run(runs, anchor, target, now)
     binding = [ws, project['id'], uid, stage, anchor['id']]
     if scope.get('pilot_binding'):
         check(scope['only'] == uid and scope['pilot_binding'] == dict(operation=digest(binding), owner=target,
               flow=digest([flow['id'], flow['steps']])), '首卡绑定变化，停止重审')
     members, member_update = member_signal(read, uid, entered)
     signal = digest([binding, row['description_revision'], row['title'], row['properties'], target,
-                     members, recent['id'] if exhausted else None])
+                     members, failure])
     # operation 与机器人评论、重评批次、设备和修订无关。换版只重审，不重发。
     return dict(issue=uid, project=project['id'], stage=stage, owner=target, entered=entered, progress=progress,
-                exhausted=exhausted, repeated=bounce, updated=member_update or progress > entered, signal=signal, operation=digest(binding),
+                exhausted=bool(failure), repeated=bounce, updated=member_update or progress > entered, signal=signal, operation=digest(binding),
                 revision=row['revision'], description_revision=row['description_revision'],
                 snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'],
                                  sorted(r['id'] for r in runs), sorted(w['id'] for w in wakes)]))

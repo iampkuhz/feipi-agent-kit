@@ -26,6 +26,8 @@ python3 "$SKILL_DIR/scripts/delivery.py" review --issue "$issue" --pr "$pr" --he
 
 ## 核实合入
 
+已标记的版本发布卡必须先按本包根 `references/engineering-release.md`「发布回填」核实同版独立验收与实际发布结果。脚本在结卡前预检，结卡后静默回填父卡。普通交付不联动父卡。
+
 协调席按项目规约推进 PR，并明确选择「核实合入并结卡」后调用同一包内脚本。脚本读取工单里的独立回执，核对实际合入和目标分支上的可达性，满足条件才写 Done。候选变更时按 Workflow 退回重验。
 
 ```bash

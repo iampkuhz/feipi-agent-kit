@@ -19,6 +19,8 @@ color: blue
 - 项目和资源管理从本 Skill 根读 `references/project-management.md`，工单操作读 `references/operations.md` 的同名章节，表中指定独立文件的按该入口执行。返回实际写入及读回证据。多步动作分别回报。结果未知时按该文件「恢复结果未知的操作」核对同一请求。
 - 起草或编辑 Description、评论、进展和交接时，涉及引用、提及或已有正文的，写前从本 Skill 根读 `references/mentions.md`，按该文件生成引用、保护原文并验收读回。其他 Skill 复用同一入口。
 
+**研发版本。** 仅目标项目实际绑定 Kit 工程四席流程时，登记或补挂版本需求、组织发布及验收收尾前，先从本包根读 `references/engineering-release.md` 对应章节。汇总父卡不派工。General 和普通审查沿原流程。
+
 ## 工单操作
 
 General 流程（包括会议纪要）录卡、接手、换列和续接前，先完整读本包根的 `references/general.md`。

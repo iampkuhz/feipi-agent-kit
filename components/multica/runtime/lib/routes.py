@@ -297,6 +297,25 @@ def review_package(client, manager):
     return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
 
 
+def protected_subscriptions(client, rows):
+    # 父对象的更新时间不一定随触发器变化。只取配置字段，不保留回调地址和凭据。
+    protected = {}
+    for row in rows:
+        uid = row['id']
+        page = client('autopilot', 'trigger-list', uid)
+        rules = page['triggers']
+        require(isinstance(rules, list) and page['total'] == len(rules)
+                and all(r.get('autopilot_id') == uid and r.get('id') and r.get('kind')
+                        and type(r.get('enabled')) is bool for r in rules)
+                and len({r['id'] for r in rules}) == len(rules), '旁路触发器缺失、重复或归属不符')
+        kinds = sorted(set(r['kind'] for r in rules if r['enabled']))
+        require(sorted(set(row.get('trigger_kinds') or [])) == kinds, '旁路触发器与清单不一致')
+        fields = ('kind', 'enabled', 'cron_expression', 'timezone', 'provider', 'updated_at')
+        protected[uid] = [row['status'], row['updated_at'], kinds,
+                          {r['id']: [r.get(k) for k in fields] for r in rules}]
+    return fingerprint(protected)
+
+
 def review_plan(client, request, *, written=None, target_digest=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
@@ -351,7 +370,7 @@ def review_plan(client, request, *, written=None, target_digest=None):
                 '原调度已消失或被替换，与原写入回执不符')
     expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
                     title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
-    other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
+    other = protected_subscriptions(client, (r for r in rows if r not in candidates))
     pin = written if written is not None else monitor_receipts.previous(client, request)
     require(bool(candidates) == bool(pin), '调度与回执未同时存在，禁止接管或重建')
     action = 'create'

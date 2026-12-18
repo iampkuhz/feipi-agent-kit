@@ -17,9 +17,9 @@ from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
 REQUIREMENTS = 'feipi-multica-manage-requirements'
-# 仅允许从 Kit ccb96d43 的完整 v2 包到首次时间校验版。两端均由 stage_skill 生成。
+# 仅允许已部署的完整 v2 包（Kit 18b2fc19）升级到核定组合包。两端均由 stage_skill 生成。
 REQUIREMENTS_PAIR = ('aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814',
-                     '14c849a5f1ab50dc9c82310232fe6f261186a6ed9407524056df49176f986773')
+                     'bff6793e8518a47d10b5ec9f65ea62a8165f63cb5f2c2ba481c1d51106c33f6e')
 VERSION_PATH = 'agents/openai.yaml'
 VERSION_PATTERN = re.compile(r'^version:[ \t]*([0-9]+)[ \t]*$', re.M)
 
@@ -166,6 +166,12 @@ def local_package(change, source):
     return contents
 
 
+def check_requirements_refresh(installed, version, source, target):
+    old, new = REQUIREMENTS_PAIR
+    require(installed == version == 2 and target == new and source in (old, new),
+            '需求包版本或清单不在已核定的正向范围')
+
+
 def plan_skill(client, rows, change, source, state, refresh):
     name = change.key
     local = local_package(change, source)
@@ -182,14 +188,12 @@ def plan_skill(client, rows, change, source, state, refresh):
     change.package_plan = SkillPlan(client.server, client.workspace, receipt, target, len(local))
     change.assess(row, receipt['version'] if receipt else None)
     if requirements:
-        old, new = REQUIREMENTS_PAIR
-        require(row and change.installed == change.version == 2 and target == new
-                and receipt['manifest'] in (old, new), '需求包版本或清单不在已核定的正向范围')
+        check_requirements_refresh(change.installed, change.version, receipt['manifest'] if row else None, target)
     if pending:
         change.action, change.reason = '查回', '目标内容一致，仅补本地回执'
     elif difference and change.installed == change.version:
         if requirements:
-            change.action, change.reason = '升级', '同版需求管理包首次时间校验，' + difference
+            change.action, change.reason = '升级', '同版需求管理包已核定的修订，' + difference
         elif explicit:
             change.action, change.reason = '升级', '同版平台操作包内容变化，' + difference
         else:

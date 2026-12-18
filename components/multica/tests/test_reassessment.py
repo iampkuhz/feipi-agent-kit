@@ -103,11 +103,60 @@ class Reassessment(unittest.TestCase):
 
     def test_exhaustion_is_diagnostic(self):
         self.api.runs = [dict(id='r', issue_id='i', workspace_id='w', created_at=START, status='failed',
-                              attempt=2, max_attempts=2)]
+                              agent_id='lead', started_at=START, completed_at=START, attempt=2, max_attempts=2)]
         batch = self.scan(NOW - 1)
         self.assertEqual(batch['candidates'][0]['reason'], 'retry_exhausted')
         with self.assertRaises(ValueError):
             self.save(batch, 'reserved')
+
+    def crossed_stage(self, engineering=False):
+        if engineering:
+            steps = load_json(CONFIG / 'workflows/engineering.json')['steps']
+            for step in steps:
+                if 'new_status' in step:
+                    step['status_key'] = step.pop('new_status')['key']
+                if step.get('status_key') == 'in_progress':
+                    step['handler']['id'] = 'lead'
+            self.api.flow.update(steps=steps, description='[workbench workflow key: kit-engineering]')
+        self.api.card['status'] = 'in_progress'
+        move = dict(id='move', action='status_changed', actor_type='agent', actor_id='lead',
+                    created_at='2026-01-01T00:01:30.500Z', details={'from': 'in_review', 'to': 'in_progress'})
+        run = dict(id='r', issue_id='i', workspace_id='w', agent_id='lead', status='failed',
+                   created_at='2026-01-01T00:00:10Z', started_at='2026-01-01T00:00:11Z',
+                   completed_at='2026-01-01T00:02:05Z', attempt=2, max_attempts=2)
+        self.api.history[1:] = [move]
+        self.api.runs = [run]
+        return move, run
+
+    def test_cross_stage_exhaustion_is_diagnostic_in_both_workflows(self):
+        now = NOW - DAY + 200
+        for engineering in (False, True):
+            with self.subTest(engineering=engineering):
+                _, run = self.crossed_stage(engineering)
+                batch = self.scan(now)
+                self.assertEqual([c['reason'] for c in batch['candidates']], ['retry_exhausted'])
+                with self.assertRaises(ValueError):
+                    self.save(batch, 'reserved')
+                for change in (dict(attempt=1), dict(completed_at='2026-01-01T00:01:30.499Z')):
+                    with patch.dict(run, change):
+                        self.assertFalse(self.scan(now)['candidates'])
+                self.api.runs.append(dict(run, id='new', status='completed', created_at='2026-01-01T08:01:55+08:00'))
+                self.assertFalse(self.scan(now)['candidates'])
+
+    def test_cross_stage_ambiguous_attribution_has_no_candidate(self):
+        move, run = self.crossed_stage()
+        def conflict():
+            batch = engine['scan'](self.api, self.scope, self.db, NOW - DAY + 200, 'schedule')
+            self.assertEqual(batch['conflicts'], ['i'])
+            self.assertFalse(batch['candidates'] or batch['dispatch'])
+        for row, delta in ((run, dict(agent_id='other')), (run, dict(started_at=None)),
+                           (run, dict(completed_at=None)), (run, dict(started_at='2026-01-01T00:01:31Z')),
+                           (move, dict(actor_type='member')), (move, dict(actor_id='other')),
+                           (self.api.card, dict(assignee_id='other'))):
+            with self.subTest(delta=delta), patch.dict(row, delta):
+                conflict()
+        self.api.runs.append(dict(run, id='other', created_at=START))
+        conflict()
 
     def test_competing_event_and_schedule_claim_same_operation(self):
         batch, event = self.scan(), self.scan(event='i')
@@ -276,7 +325,9 @@ class MonitorTests(unittest.TestCase):
                             description=f"[workbench agent key: {key} version: {role['version']}]",
                             skills=[dict(enabled=True, name=n) for n in role['workspace_skills']])
         self.news = dict(title='old', id='n', workspace_id='w', project_id='news', status='paused',
-                         updated_at=START, assignee_id='other')
+                         updated_at=START, assignee_id='other', trigger_kinds=['schedule'])
+        self.news_rule = dict(id='old', autopilot_id='n', kind='schedule', enabled=True,
+                              cron_expression='0 7 * * *', timezone='Asia/Hong_Kong', updated_at=START)
         self.rows = [self.news]
         self.triggers = []
         self.writes = []
@@ -316,6 +367,8 @@ class MonitorTests(unittest.TestCase):
             return dict(total=len(self.rows), autopilots=self.rows)
         if args == ('autopilot', 'get', self.rows[-1]['id']):
             return deepcopy(dict(autopilot=self.rows[-1], triggers=self.triggers))
+        if args == ('autopilot', 'trigger-list', self.news['id']):
+            return deepcopy(dict(total=1, triggers=[self.news_rule]))
         if args == ('autopilot', 'trigger-list', self.rows[-1]['id']):
             return deepcopy(dict(total=len(self.triggers), triggers=self.triggers))
         if args == ('autopilot', 'runs', self.rows[-1]['id']):
@@ -499,6 +552,27 @@ class MonitorTests(unittest.TestCase):
             self.apply()
         self.assertEqual(len(self.writes), count)
         self.assertEqual(self.news['status'], 'paused')
+
+    def test_protected_trigger_change_stops_before_write(self):
+        request = self.approved_request()
+        for change in (dict(id='new'), dict(autopilot_id='x'), dict(enabled=False),
+                       dict(cron_expression='1 7 * * *'), dict(timezone='UTC')):
+            with self.subTest(change=change), patch.dict(self.news_rule, change), self.assertRaises(CommandError):
+                self.publish(request)
+        self.assertFalse(self.writes)
+
+    def test_protected_kinds_missing_after_creation(self):
+        self.change_after_write('create', lambda _: self.news.pop('trigger_kinds'))
+        with self.assertRaisesRegex(CommandError, '旁路'):
+            self.apply()
+        self.assert_stopped(1)
+
+    def test_protected_schedule_drift_after_trigger_add(self):
+        self.apply()
+        self.change_after_write('trigger-add', lambda _: self.news_rule.update(timezone='UTC'))
+        with self.assertRaisesRegex(CommandError, '旁路'):
+            self.apply()
+        self.assert_stopped(2)
 
     def test_create_last_run_without_history(self):
         self.change_after_write('create', lambda _: self.rows[-1].update(last_run_at=START))

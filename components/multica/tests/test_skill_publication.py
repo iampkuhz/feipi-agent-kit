@@ -260,6 +260,27 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.state['pending'], {})
         self.assertEqual(set(self.state['skills']), set(self.sources))
 
+    def test_registered_requirements_package_matches_real_release_pair(self):
+        from lib import skills
+        name = skills.REQUIREMENTS
+        source = skills.KIT / skills.load_json(skills.CONFIG / 'workspace-skills.json')[name]
+        package = stage_skill(source, self.root / name)
+        self.assertEqual(set(package), {'SKILL.md', VERSION_PATH, 'references/reassessment.md', 'scripts/reassess.py'})
+        version = skills.skill_version(package[VERSION_PATH])
+        # 来自已部署的 Kit 18b2fc19 实包。独立于运行库的常量，浅检出也会核验当前打包结果。
+        original = 'aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814'
+        target = manifest(package)
+        self.assertNotEqual(original, target)
+        skills.check_requirements_refresh(2, version, original, target)
+        with self.assertRaises(CommandError):
+            skills.check_requirements_refresh(version, 2, target, original)
+        self.cloud.store(name, package)
+        main.refresh_requirements(self.cloud, {name: source}, {name: version})
+        self.cloud.store(name, dict(package, extra='未核定内容'))
+        with self.assertRaisesRegex(CommandError, '正向范围'):
+            main.refresh_requirements(self.cloud, {name: source}, {name: version})
+        self.counts(0, 0)
+
     def requirements_refresh(self):
         from contextlib import nullcontext
         from lib import maintenance_delivery, skills

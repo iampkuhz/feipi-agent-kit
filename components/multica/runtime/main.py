@@ -255,7 +255,7 @@ def main():
     publication.add_argument('--sync-runtime-skills', action='store_true',
                              help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
     publication.add_argument('--refresh-requirements-skill', action='store_true',
-                             help='单独核对并正向刷新需求管理包 v2 的首个计划窗口校验')
+                             help='单独核对并正向刷新需求管理包 v2 的核定修订')
     publication.add_argument('--refresh-platform-skill', action='store_true',
                              help='比较同版平台操作包的实际内容，有差异时纳入升级计划')
     publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
