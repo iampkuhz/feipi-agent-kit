@@ -145,6 +145,64 @@ class Transfer(unittest.TestCase):
         self.assertTrue(w.resume()['read_only'])
         self.assertEqual(w.writes.count('status'), 1)
 
+    def test_independently_pinned_revision_and_original_reply(self):
+        w = self.w
+        edit = old.activity('description_updated', 6)
+        w.events.insert(2, edit)
+        w.old['revision'] += 1
+        w.card['revision'] += 1
+        w.card['description_revision'] += 1
+        w.data[wait.KEY] = json.dumps(w.old, ensure_ascii=False)
+        original = w.data[wait.KEY]
+        with self.assertRaisesRegex(ValueError, '合并更新'):
+            self.plan()
+        pinned = wait.wait_legacy.revision_checkpoint(w.card, self.flow, w.events, w.block, wait.fingerprint)
+        for desc in (pinned + 'x', pinned + '\n' + pinned, ''):
+            with patch.dict(self.flow, description=desc + '\n' + self.before['description']), self.assertRaises(ValueError):
+                self.plan()
+        self.flow['description'] = pinned + '\n' + self.before['description']
+        plan = self.plan()
+        self.assertEqual(plan['checkpoint'], pinned)
+        self.assertFalse(plan['dispatch'])
+        for row, update in [(edit, dict(id='other')), (w.card, dict(revision=w.card['revision']+1)),
+                            (self.flow, dict(id='other')), (w.card, dict(properties={'changed':'x'}))]:
+            with patch.dict(row, update), self.assertRaises(ValueError):
+                self.plan()
+        self.flow.update(steps=self.target, description=plan['marker']+'\n'+self.flow['description'])
+        self.assertTrue(self.plan()['installed'])
+        self.enable_reply()
+        with patch.dict(self.flow, description=plan['marker']+'\n'+self.before['description']):
+            w.reject()
+        self.assertFalse(w.resume()['read_only'])
+        self.assertTrue(w.resume()['read_only'])
+        self.assertEqual(w.data[wait.KEY], original)
+        self.assertEqual(w.writes, ['consumed','dispatch','sealed','status'])
+
+    def test_only_verified_recovery_can_retire_a_superseded_legacy_record(self):
+        w = self.w
+        row = dict(w.old, stage='in_review')
+        following = dict(row, revision=20, run='next', source='next-post', registered=old.stamp(48))
+        nxt = dict(w.first, id='next', created_at=old.stamp(37), started_at=old.stamp(38),
+                   completed_at=old.stamp(50))
+        sender = dict(w.run, status='completed', started_at=old.stamp(22), completed_at=old.stamp(34),
+                      delivered_comment_ids=[old.ANSWER])
+        restore = old.activity('status_changed', 25, **{'from':'blocked','to':'in_review'})
+        def check():
+            wait.wait_history.retired_registration(lambda *a:[w.root,w.reply], w.card,
+                [w.first, sender, nxt], row, w.first, restore, following)
+        check()
+        for obj, change in [(sender, dict(delivered_comment_ids=[])), (w.reply, dict(parent_id='other')),
+                            (w.root,dict(revision=2)), (following,dict(run=w.first['id'])),
+                            (sender,dict(status='failed')), (sender,dict(agent_id='different'))]:
+            with patch.dict(obj, change), self.assertRaises(ValueError):
+                check()
+        restore['created_at'] = old.stamp(12)
+        with patch.dict(w.root, revision=3, source_task_id='next', updated_at=old.stamp(41)):
+            check()
+            with patch.dict(w.root, updated_at=old.stamp(30)), self.assertRaises(ValueError):
+                check()
+        self.assertEqual(w.writes, [])
+
     def test_no_transfer_on_drift_or_answer(self):
         with patch.dict(self.target[3]['handler'], id='other'), self.assertRaises(ValueError):
             self.plan()
