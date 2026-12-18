@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import subprocess
 import sys
 from time import sleep
+from pathlib import Path
 
 from lib.bindings import digest, require
 from lib.cli import CommandError
@@ -209,4 +210,12 @@ def functional(client, projects, flows, seat_ids):
     for name in ('test_attach_and_replay', 'test_close_and_replay', 'test_engineering_only', 'test_delivery_path'):
         require(any(line.startswith(name + ' ') and line.endswith(' ... ok') for line in result.stderr.splitlines()),
                 f'缺少成功的隔离验收 {name}')
-    print(f'功能验收通过，{allowed} 个工程项目可归版，{len(projects)-allowed} 个普通项目拒绝归版。')
+    tests = Path(__file__).resolve().parents[2] / 'tests'
+    waits = subprocess.run([sys.executable, '-I', '-B', '-m', 'unittest', 'discover', '-v', '-s',
+                            str(tests), '-p', 'test_release_verify.py'], check=True, capture_output=True,
+                           text=True, timeout=60)
+    for name in ('test_nested_reply_and_replay', 'test_direct_reply_and_duplicate_marker'):
+        require(any(line.startswith(name + ' ') and line.endswith(' ... ok') for line in waits.stderr.splitlines()),
+                f'缺少成功的等待接续验收 {name}')
+    print(f'线上只读检查通过，{allowed} 个工程项目可归版，{len(projects)-allowed} 个普通项目拒绝归版。')
+    print('隔离回放通过，覆盖父卡关联、回填关闭、Delivery、原帖与嵌套等待和重复事件。')

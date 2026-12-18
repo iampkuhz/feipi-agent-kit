@@ -27,7 +27,9 @@ class Apply(unittest.TestCase):
 
     def test_preview_no_lock_and_apply_without_changes(self):
         with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \
-                patch.object(app, 'main_revision', return_value='sha'):
+                patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'report'):
+            cls.return_value.changed = 0
+            cls.return_value.steps = []
             cls.return_value.errors = []
             args = (None,) * 6
             self.assertEqual(app.rollout(*args, preview=True), 0)
@@ -40,7 +42,7 @@ class Apply(unittest.TestCase):
 
     def test_independent_batches_continue_and_fail_closed(self):
         job = app.Rollout.__new__(app.Rollout)
-        job.steps, job.errors, job.changed = [], [], 0
+        job.steps, job.errors, job.changed, job.journal = [], [], 0, None
         job.before, job.check = object(), Mock()
         job.projects, job.flows, job.ids = {}, {}, {}
         job.client = job.engineering = job.versions = job.squad = job.roles = None
@@ -122,7 +124,10 @@ class Apply(unittest.TestCase):
         old = pinned(dict(spec, version=1), '1' * 64)
         flow = dict(id='f', name='General', project_ids=['p'], is_default=False, workspace_id='ws',
                     description=workflow_description(old), steps=deepcopy(spec['steps']))
-        flow['steps'][1]['instructions'] = 'previous'
+        for step in flow['steps']:
+            step.setdefault('handler', {'type': 'none'})
+            step.setdefault('instructions', '')
+        flow['steps'][1]['instructions'] = flow['steps'][1]['instructions'].removesuffix(state.general_wait.ADDITION)
         snapshot = state.Window({'a': {'project_id': 'p'}}, {'a': ({}, {})},
                                 {'a': ('general', '[g1:' + 'A' * 43 + ']')}, '')
         target = app.general_target(flow, spec, snapshot)
@@ -134,6 +139,16 @@ class Apply(unittest.TestCase):
                 app.switch_general(read, flow, target, Mock(side_effect=CommandError('复核失败')))
             self.assertEqual(read.call_count, 1)
             self.assertIn('--dry-run', read.call_args.args)
+        for index in (1, 6):
+            with patch.dict(flow['steps'][index], instructions='custom'), self.assertRaises(CommandError):
+                app.general_target(flow, spec, snapshot)
+        with patch.dict(flow, description='custom' + flow['description']), self.assertRaises(CommandError):
+            app.general_target(flow, spec, snapshot)
+        timer = {'id': dict(kind='at', mode='once', enabled=True)}
+        with patch.dict(snapshot.states, a=({}, timer)), self.assertRaises(CommandError):
+            app.general_target(flow, spec, snapshot)
+        with patch.dict(snapshot.states, b=({}, timer)), patch.dict(snapshot.cards, b={'project_id': 'engineering'}):
+            self.assertEqual(app.general_target(flow, spec, snapshot), target)
         snapshot.states['a'][0]['task'] = {}
         with self.assertRaises(CommandError):
             app.general_target(flow, spec, snapshot)
@@ -154,15 +169,70 @@ class Apply(unittest.TestCase):
 
     def test_healthy_repeat_has_no_mutations(self):
         job = app.Rollout.__new__(app.Rollout)
-        job.steps, job.errors, job.changed = [], [], 0
+        job.steps, job.errors, job.changed, job.journal = [], [], 0, None
         job.before, job.check = object(), Mock()
         job.projects, job.flows = {}, {}
         job.ids = {k: k for k in agent_configs('codex')}
         job.client = job.engineering = job.versions = job.squad = job.roles = None
         with patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'verify_projects',
-                return_value=0) as verify, patch.object(app, 'functional') as functional:
+                return_value=0) as verify, patch.object(app, 'functional') as functional, patch.object(app, 'system_state'):
             for _ in range(2):
                 job.execute('sha')
                 job.verify('sha')
                 self.assertEqual(job.changed, 0)
             self.assertEqual((verify.call_count, functional.call_count), (2, 2))
+
+    def test_new_activity_blocks_first_write(self):
+        job = app.Rollout.__new__(app.Rollout)
+        write = Mock()
+        job.steps = [('包', write, ())]
+        job.client, job.flows, job.projects, job.journal = Mock(), {}, {}, None
+        job.before = state.Window({'a': {'revision': 1}}, {'a': ({}, {})}, {}, 'same')
+        for field, replacement in [('cards', {'a': {'revision': 2}}),
+                                   ('states', {'a': ({'run': {}}, {})}),
+                                   ('states', {'a': ({}, {'wake': {}})}), ('schedules', 'changed')]:
+            new = deepcopy(job.before)
+            setattr(new, field, replacement)
+            with patch.object(app, 'window', return_value=new), patch.object(app, 'check_scope'), \
+                    self.assertRaisesRegex(CommandError, '原卡'):
+                job.execute('sha')
+            write.assert_not_called()
+
+    def test_deploy_only_matches_plan_and_stops(self):
+        job = Mock(steps=[], errors=[], changed=0)
+        with patch.object(app, 'release_lock'), patch.object(app, 'main_revision', return_value='sha'), \
+                patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'approved')):
+            with self.assertRaises(CommandError):
+                app.rollout(*([None] * 6), deploy_plan='different')
+            job.execute.assert_not_called()
+            app.rollout(*([None] * 6), deploy_plan='approved')
+            job.execute.assert_called_once()
+            job.verify.assert_not_called()
+
+    def test_final_requires_fresh_zero_difference(self):
+        job = Mock(errors=[], steps=[('updated', None, ())], packages={}, before=state.Window({}, {}, {}, ''))
+        job.facts = dict(archive={}, entries={})
+        job.projects = job.live_agents = {}
+        with patch('lib.release_plan.plan_identity', return_value='key'), self.assertRaises(CommandError):
+            app.report(job, 'sha', final=True)
+
+    def test_step_commands_are_independent(self):
+        import main
+        with patch.object(main, 'Multica'), patch.object(app, 'stage', return_value=0) as stage, \
+                patch.object(app, 'rollout') as deploy:
+            for args in (['plan'], ['plan', '--final'], ['verify'], ['test']):
+                with patch.object(sys, 'argv', ['main.py', *args]):
+                    self.assertEqual(main.main(), 0)
+                self.assertEqual(stage.call_args.kwargs, dict(test=args[0] == 'test', verify=args[0] == 'verify',
+                                                             final='--final' in args))
+            deploy.assert_not_called()
+
+    def test_readonly_plan_bound_to_run_and_main(self):
+        from lib.release_plan import plan_identity
+        job = SimpleNamespace(client=SimpleNamespace(workspace='ws', server='cloud'), projects={}, flows={},
+                              facts={}, receipts={}, steps=[], packages={}, before=state.Window({}, {}, {}, ''))
+        first = plan_identity(job, 'A')
+        self.assertEqual(first, plan_identity(job, 'A'))
+        self.assertNotEqual(first, plan_identity(job, 'B'))
+        job.before.states['issue'] = ({'run': {}}, {})
+        self.assertNotEqual(first, plan_identity(job, 'A'))

@@ -121,6 +121,9 @@ def verify_release(checks, items, agents, flows, rows, squad):
         row, = matches
         ids[key] = row['id']
         problems = agent_differences(row, key, role)
+        if (row['visibility'] != 'private' or row['permission_mode'] != role.get('permission_mode', 'private')
+                or row.get('invocation_targets') or row.get('custom_env_key_count')):
+            problems.append('权限或调用范围')
         runtime = runtime_problem(row, runtimes, devices, '', set())
         require(not runtime, f'{key} {runtime}')
         rid = row['runtime_id']
