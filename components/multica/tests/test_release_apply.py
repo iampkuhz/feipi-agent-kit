@@ -1,0 +1,168 @@
+"""默认发布命令、无写入复验、保护运行与原凭据。"""
+from copy import deepcopy
+from pathlib import Path
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
+from lib import release_apply as app
+from lib import release_state as state
+from lib.bindings import declarations
+from lib.cli import CommandError
+from lib.config import agent_configs
+from lib.maintenance_release import pinned
+from lib.workflow import workflow_description
+
+
+class Apply(unittest.TestCase):
+    def test_default_command_and_preview(self):
+        import main
+        with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run:
+            for options in ([], ['--plan']):
+                with patch.object(sys, 'argv', ['main.py', 'apply', *options]):
+                    self.assertEqual(main.main(), 0)
+                self.assertEqual(run.call_args.kwargs['preview'], bool(options))
+
+    def test_preview_no_lock_and_apply_without_changes(self):
+        with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \
+                patch.object(app, 'main_revision', return_value='sha'):
+            cls.return_value.errors = []
+            args = (None,) * 6
+            self.assertEqual(app.rollout(*args, preview=True), 0)
+            lock.assert_not_called()
+            cls.return_value.execute.assert_not_called()
+            cls.return_value.verify.assert_not_called()
+            app.rollout(*args)
+            cls.return_value.execute.assert_called_once_with('sha')
+            cls.return_value.verify.assert_called_once_with('sha')
+
+    def test_independent_batches_continue_and_fail_closed(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.steps, job.errors, job.changed = [], [], 0
+        job.before, job.check = object(), Mock()
+        job.projects, job.flows, job.ids = {}, {}, {}
+        job.client = job.engineering = job.versions = job.squad = job.roles = None
+        write = Mock()
+        job.add('已阻断', Mock(side_effect=CommandError('保留原运行')))
+        job.add('独立', write)
+        with patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'verify_projects', return_value=1):
+            job.execute('sha')
+            with self.assertRaisesRegex(CommandError, '已阻断'):
+                job.verify('sha')
+        self.assertEqual(job.changed, 1)
+        write.assert_called_once_with()
+
+    def test_same_version_requires_trusted_receipt(self):
+        before = dict(id='original', manifest='old', revision=3)
+        def plan(client, rows, change, *args):
+            change.installed = change.version
+            change.action = '受阻'
+            change.package_plan = SimpleNamespace(before=before, target='new')
+        with patch.object(app, 'plan_skill', plan):
+            for prior in (None, dict(before, revision=2), dict(before, id='new')):
+                with self.assertRaises(CommandError):
+                    app.plan_package(None, [], 'ops', None, 1, dict(skills={'ops': prior}))
+            change = app.plan_package(None, [], 'ops', None, 1, dict(skills={'ops': before}))
+            self.assertTrue(change.selected)
+            self.assertEqual(change.action, '升级')
+            with self.assertRaises(CommandError):
+                app.plan_package(None, [], app.SCOPE, None, 1, dict(skills={app.SCOPE: before}))
+
+    def test_live_compatibility(self):
+        a = {'agents/openai.yaml': 'version: 4\nname: previous\n', 'body': 'one'}
+        b = {'agents/openai.yaml': 'version: 5\nname: previous\n', 'body': 'one'}
+        self.assertTrue(app.compatible('verifier', a, b))
+        self.assertFalse(app.compatible('verifier', a, dict(b, body='two')))
+        self.assertFalse(app.compatible(app.PLATFORM, a, dict(b, extra='unknown')))
+
+    def test_role_upgrade_and_repeat(self):
+        key = 'feitato-verifier'
+        role = agent_configs('codex')[key]
+        row = dict(role, id='agent', runtime_bound=True, updated_at='t', workspace_id='ws',
+                   description=f'[workbench agent key: {key} version: 1]', max_concurrent_tasks=8,
+                   instructions='old')
+        snapshot = state.Window({}, {'issue': ({'run': {'agent_id': 'agent'}}, {})}, {}, '')
+        calls = []
+        def client(*args, **kw):
+            if args[1] == 'get':
+                return deepcopy(row)
+            if args[1] == 'tasks':
+                return [dict(id='run', status='running', workspace_id='ws', agent_id='agent')]
+            self.assertEqual(args[:3], ('agent', 'update', 'agent'))
+            calls.append(args)
+            for opt, value in zip(args[3::2], args[4::2]):
+                row[opt[2:].replace('-', '_')] = int(value) if opt == '--max-concurrent-tasks' else value
+        client.workspace = 'ws'
+        updates = app.role_patch(key, role, row)
+        with self.assertRaises(CommandError):
+            app.update_role(client, key, role, deepcopy(row), updates, state.Window({}, {}, {}, ''))
+        with self.assertRaises(CommandError):
+            limited = dict(role, max_concurrent_tasks=0)
+            app.update_role(client, key, limited, deepcopy(row), app.role_patch(key, limited, row), snapshot)
+        app.update_role(client, key, role, deepcopy(row), updates, snapshot)
+        self.assertFalse(app.role_patch(key, role, row))
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn('--runtime-id', calls[0])
+
+    def test_timer_preserved_and_drift_detected(self):
+        timer = dict(kind='at', next_fire_at='original', revision=1, enabled=True, fire_count=0)
+        for field in ('next_fire_at', 'enabled', 'revision', 'fire_count'):
+            self.assertNotEqual(state.wake_signature(timer), state.wake_signature(dict(timer, **{field: 'other'})))
+        dependency = dict(timer, kind='event', condition=dict(type='other_issue'))
+        self.assertEqual(state.wake_signature(dependency),
+                         state.wake_signature(dict(dependency, next_fire_at='next')))
+        snapshot = state.Window({'a': {'revision': 1}}, {'a': ({}, {'w': timer})}, {}, '')
+        with patch.object(state, 'active', return_value=({}, {})), self.assertRaises(CommandError):
+            snapshot.recheck(lambda *args: {'revision': 1})
+
+    def test_general_no_migration_or_duplicate_writes(self):
+        spec = declarations()[1]
+        old = pinned(dict(spec, version=1), '1' * 64)
+        flow = dict(id='f', name='General', project_ids=['p'], is_default=False, workspace_id='ws',
+                    description=workflow_description(old), steps=deepcopy(spec['steps']))
+        flow['steps'][1]['instructions'] = 'previous'
+        snapshot = state.Window({'a': {'project_id': 'p'}}, {'a': ({}, {})},
+                                {'a': ('general', '[g1:' + 'A' * 43 + ']')}, '')
+        target = app.general_target(flow, spec, snapshot)
+        self.assertIn(snapshot.waits['a'][1], target['description'])
+        self.assertEqual(app.general_target(target, spec, snapshot), target)
+        for count in (0, 1):
+            read = Mock(return_value=dict(plan=dict(affected_issues=count, required=[])))
+            with self.assertRaises(CommandError):
+                app.switch_general(read, flow, target, Mock(side_effect=CommandError('复核失败')))
+            self.assertEqual(read.call_count, 1)
+            self.assertIn('--dry-run', read.call_args.args)
+        snapshot.states['a'][0]['task'] = {}
+        with self.assertRaises(CommandError):
+            app.general_target(flow, spec, snapshot)
+
+    def test_functional_requires_general_rejection(self):
+        flow = {'description': '[workbench workflow key: kit-general]'}
+        with patch.object(state.release, 'route', return_value=('f', [], 'delivery')), self.assertRaises(CommandError):
+            state.functional(SimpleNamespace(workspace="ws"), {'p': {'workflow_id': 'f'}}, {'f': flow}, [])
+
+    def test_retry_reads_only(self):
+        native = Mock(side_effect=[CommandError('offline'), 'read', CommandError('unknown')])
+        client = state.ReleaseClient(native)
+        with patch.object(state, 'sleep'):
+            self.assertEqual(client('issue', 'get', 'a'), 'read')
+            with self.assertRaises(CommandError):
+                client('agent', 'update', 'agent')
+            self.assertEqual(native.call_count, 3)
+
+    def test_healthy_repeat_has_no_mutations(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.steps, job.errors, job.changed = [], [], 0
+        job.before, job.check = object(), Mock()
+        job.projects, job.flows = {}, {}
+        job.ids = {k: k for k in agent_configs('codex')}
+        job.client = job.engineering = job.versions = job.squad = job.roles = None
+        with patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'verify_projects',
+                return_value=0) as verify, patch.object(app, 'functional') as functional:
+            for _ in range(2):
+                job.execute('sha')
+                job.verify('sha')
+                self.assertEqual(job.changed, 0)
+            self.assertEqual((verify.call_count, functional.call_count), (2, 2))

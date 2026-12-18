@@ -14,6 +14,13 @@ import sys
 import urllib.request
 
 if sys.version_info < (3, 11):
+    # 管理终端可能先找到 macOS 自带的 Python。仅对 Multica 复用 PATH 中可用的新版解释器。
+    if sys.argv[1:2] == ['multica']:
+        for minor in range(11, 16):
+            candidate = shutil.which(f'python3.{minor}')
+            if candidate and not subprocess.call([candidate, '-I', '-c',
+                                                  'import sys; sys.exit(sys.version_info < (3, 11))']):
+                os.execv(candidate, [candidate, '-B', *sys.argv])
     sys.exit(f'工作台需要 Python 3.11 或更新版本（当前 {sys.version.split()[0]}）。请将新版 python3 放在 PATH 前面。')
 
 ROOT = Path(__file__).resolve().parents[2]

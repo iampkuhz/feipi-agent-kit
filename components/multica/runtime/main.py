@@ -285,6 +285,8 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
     publication = apply.add_mutually_exclusive_group()
+    publication.add_argument('--interactive', action='store_true', help='手工分批装配，不代替全量发布验收')
+    publication.add_argument('--plan', action='store_true', help='只读盘点全部在用项目和发布差异')
     verify = actions.add_parser('verify', help='只读验收全部在用项目、工作区角色和 Skill，有差异时退出非零')
     verify.set_defaults(prepare=False, names=[])
     add_commands(actions)
@@ -335,6 +337,9 @@ def main():
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
                              ensure_ascii=False, indent=2))
             return 0
+        if not (args.interactive or args.refresh_platform_skill or args.sync_runtime_skills):
+            from lib.release_apply import rollout
+            return rollout(Multica(), roles, sources, versions, squad, workflow, preview=args.plan)
         publish(Multica(), roles, sources, versions, squad, [workflow, declarations()[1]],
                 sync=args.sync_runtime_skills, refresh=args.refresh_platform_skill)
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
