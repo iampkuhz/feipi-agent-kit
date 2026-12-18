@@ -16,7 +16,7 @@ from lib.config import concurrency_problem
 from lib.project_run import current_task
 from lib.maintenance_recovery import fingerprint
 from lib.maintenance_release import (definition, gate, manifest, observe, pinned, preview,
-                                     receipt, verify_checkout)
+                                     receipt, release_key, verify_checkout)
 from lib.workflow import apply_workflow, workflow_marker
 
 
@@ -78,14 +78,76 @@ def writer_device(client, agent):
     return daemon
 
 
+def confirm(db, key, expected, result):
+    digest = fingerprint(result)
+    db.execute('UPDATE jobs SET result=? WHERE id=? AND expected=? AND result IS NULL',
+               (digest, key, expected))
+    require(db.execute('SELECT expected, result FROM jobs WHERE id=?', (key,)).fetchone() == (expected, digest),
+            '同一操作的读回发生变化，停止推广')
+    db.commit()
+
+
+class AdminJournal:
+    """在原 jobs 中占用写域。按原请求找回发送前快照，不从新预览推断旧操作。"""
+
+    def __init__(self, db, binding, expected):
+        self.db, self.binding, self.expected = db, binding, expected
+        self.key = self.saved = None
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='admin_intents'").fetchone():
+            row = db.execute('SELECT operation, checkpoint FROM admin_intents WHERE binding=?',
+                             (binding,)).fetchone()
+            if row:
+                self.key, self.saved = row[0], json.loads(row[1])
+                require(db.execute('SELECT expected FROM jobs WHERE id=?', (self.key,)).fetchone() == (expected,),
+                        '原发布记录缺失或不符，停止写入')
+        self.check_pending()
+
+    def check_pending(self):
+        pending = self.db.execute('SELECT id FROM jobs WHERE result IS NULL').fetchall()
+        require(not pending or (self.key and pending == [(self.key,)]),
+                '仍有未确认的发布，先在原运维账本查回')
+
+    def reserve(self, checkpoint, *, operation=None):
+        """提交后才可写平台。多步路由在上一步核实后才可移动检查点。"""
+        require(self.saved is None and self.expected, '缺少原预览或原请求只允许查回')
+        db = self.db
+        db.execute('BEGIN IMMEDIATE')
+        self.check_pending()
+        data = json.dumps(checkpoint, ensure_ascii=False)
+        if self.key is None:
+            self.key = operation or self.binding
+            require(not db.execute('SELECT 1 FROM jobs WHERE id=?', (self.key,)).fetchone(),
+                    '已有同一发布记录，须用原请求查回')
+            db.execute('CREATE TABLE IF NOT EXISTS admin_intents '
+                       '(binding TEXT PRIMARY KEY, operation TEXT UNIQUE, checkpoint TEXT NOT NULL)')
+            db.execute('INSERT INTO jobs VALUES(?,?,NULL)', (self.key, self.expected))
+            db.execute('INSERT INTO admin_intents VALUES(?,?,?)', (self.binding, self.key, data))
+        else:
+            require(operation is None, '已登记发布操作，禁止重复发送')
+            changed = db.execute('UPDATE admin_intents SET checkpoint=? WHERE binding=? AND operation=? '
+                                 'AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND expected=? AND result IS NULL)',
+                                 (data, self.binding, self.key, self.key, self.expected))
+            require(changed.rowcount == 1, '路由发布记录发生变化')
+        db.commit()
+
+    def finish(self, result):
+        if self.key is not None:
+            confirm(self.db, self.key, self.expected, result)
+        return result
+
+
 @contextmanager
-def admin_publication(client):
-    """管理终端的 General 写入也须避开运维任务及崩溃遗留的意图。"""
+def admin_publication(client, scope=None, request=None):
+    """管理终端与任务端共用原账本。主干前进后的复验证据不改变请求身份。"""
     with publication(client.workspace, operator_ledger(client.workspace)) as db:
         writer_device(client, sole_operator(client))
-        require(not db.execute('SELECT 1 FROM jobs WHERE result IS NULL LIMIT 1').fetchone(),
-                '仍有未确认的发布，先在原运维账本查回')
-        yield
+        original = dict(request or {})
+        original.pop('recheck', None)
+        if scope == 'monitor':
+            original['approval'] = dict(original['approval'])
+            original['approval'].pop('recheck', None)
+        approval = original['approval'] if scope == 'monitor' else original
+        yield AdminJournal(db, fingerprint([client.workspace, scope, original]), approval.get('expected'))
 
 
 def check_operator(client, request):
@@ -206,15 +268,13 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
     pin = manifest(request, state)
     # 同版重复发布不能因重启、Run 或预览时间不同变成新操作。
     prior_action = request.get('previous_operation')
-    intent = [client.workspace, definition()['key'], action, pin if action == 'publish' else plan['expected']]
     if prior_action:
         require(action in ('switch', 'rollback') and prior_action['status'] == 'verified'
                 and prior_action['receipt']['action'] == ('rollback' if action == 'switch' else 'switch')
                 and prior_action['receipt']['after'] == state
                 and request['review']['previous_operation'] == prior_action['operation'],
                 '已验前序操作与本次状态不符')
-        intent.append(prior_action['operation'])
-    key = fingerprint(intent)
+    key = release_key(plan, request, prior_action)
     attempt = fingerprint([key, plan['expected'], request['grant'], request['review']])
     with publication(client.workspace, ledger) as db:
         db.execute('CREATE TABLE IF NOT EXISTS unsent (operation TEXT, attempt TEXT PRIMARY KEY, '
@@ -260,10 +320,5 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
         if after == state and action != 'publish' and not (prior and prior[1]):
             return dict(action=action, project=pid, status='await_platform_link', expected=plan['expected'])
         result = receipt(plan, request, after)
-        digest = fingerprint(result)
-        db.execute('UPDATE jobs SET result=? WHERE id=? AND (result IS NULL OR result=?)',
-                   (digest, key, digest))
-        require(db.execute('SELECT result FROM jobs WHERE id=?', (key,)).fetchone()[0] == digest,
-                '同一操作的读回发生变化，停止推广')
-        db.commit()
+        confirm(db, key, plan['expected'], result)
         return dict(status='verified', receipt=result, operation=key)

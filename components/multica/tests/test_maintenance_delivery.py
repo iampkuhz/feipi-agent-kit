@@ -1,6 +1,7 @@
 """隔离验证。合成发布端只允许一次创建，合成业务卡只允许原卡换列和一次条件。"""
 from copy import deepcopy
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 import json
 import os
 from pathlib import Path
@@ -72,6 +73,210 @@ class Delivery(unittest.TestCase):
 
     def submit(self, request=None, writer=lambda c, r, s: c):
         return deliver(self.c, request or self.request, self.ledger, writer=writer)
+
+    def admin(self, request=None, operation='release', mode='apply'):
+        self.c.config_path = self.ledger.parent / 'config.json'
+        path = self.ledger.parent / 'approval.json'
+        path.write_text(json.dumps(request or self.request))
+        path.chmod(0o600)
+        args = SimpleNamespace(operation=operation, approval=path, request=path,
+                               project=self.c.pid, rollback=mode == 'rollback', mode=mode)
+        with patch('lib.maintenance.Multica', return_value=self.c), patch('lib.maintenance.verify_checkout'), \
+                patch('lib.maintenance.in_task_context', return_value=False), patch('lib.routes.verify_checkout'), \
+                patch('lib.maintenance_delivery.writer_device'), patch('lib.maintenance_delivery.sole_operator'):
+            return _run(args)
+
+    def pending(self):
+        with closing(sqlite3.connect(self.ledger)) as db:
+            return db.execute('SELECT count(*) FROM jobs WHERE result IS NULL').fetchone()[0]
+
+    def lost_create(self, start, follow):
+        hidden = []
+        call = self.c.call
+
+        def delay(*args):
+            result = call(*args)
+            if args[:2] == ('workflow', 'create'):
+                self.assertEqual(self.pending(), 1)
+                hidden.append(self.c.flows.pop())
+                raise TimeoutError()
+            return result
+
+        with patch.object(self.c, 'call', side_effect=delay):
+            with self.assertRaises((CommandError, TimeoutError)):
+                start()
+            for retry in (follow, start, self.submit, lambda: self.admin(self.another_candidate())):
+                with self.assertRaises(CommandError):
+                    retry()
+                self.assertEqual(self.pending(), 1)
+        self.assertEqual(self.c.writes, ['publish'])
+        self.c.flows.extend(hidden)
+        result = start()
+        self.assertEqual(self.pending(), 0)
+        self.assertEqual(start(), result)
+        self.assertEqual(self.submit()['receipt'], result.get('receipt', result))
+        self.assertEqual(self.c.writes, ['publish'])
+
+    def test_admin_timeout_then_delivery_only_observes(self):
+        # 终端没有任务端的 plan，需要从账本恢复原预览。
+        approval = {k: v for k, v in self.request.items() if k not in ('grant', 'plan')}
+        self.lost_create(lambda: self.admin(approval), self.submit)
+
+    def test_delivery_timeout_then_admin_cannot_create(self):
+        self.lost_create(self.submit, self.admin)
+
+    def test_admin_process_exit_then_delivery_confirms_original(self):
+        call = self.c.call
+        received = self.ledger.parent / 'received.json'
+
+        def stop(*args):
+            result = call(*args)
+            if args[:2] == ('workflow', 'create'):
+                received.write_text(json.dumps(result))
+                os._exit(79)
+            return result
+
+        child = os.fork()
+        if not child:
+            try:
+                with patch.object(self.c, 'call', side_effect=stop):
+                    self.admin()
+            finally:
+                os._exit(90)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), 79)
+        self.assertEqual(self.pending(), 1)
+        for retry in (self.submit, self.admin):
+            with self.assertRaises(CommandError):
+                retry()
+        self.c.flows.append(json.loads(received.read_text()))
+        self.assertEqual(self.submit()['receipt'], self.admin())
+        self.assertEqual(self.pending(), 0)
+        self.assertFalse(self.c.writes)
+
+    def test_admin_preflight_and_atomic_reservation(self):
+        with self.assertRaises(CommandError):
+            self.admin(dict(self.request, expected='other'))
+        self.assertEqual(self.pending(), 0)
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute("CREATE TRIGGER stop BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT,'stop'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.admin()
+        self.assertEqual(self.pending(), 0)
+        self.assertFalse(self.c.writes)
+
+    def test_previous_pending_is_untouched(self):
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute("INSERT INTO jobs VALUES('historic','switch',NULL)")
+            db.commit()
+            for retry in (self.admin, self.submit, lambda: self.admin(self.request, 'routes')):
+                with self.assertRaisesRegex(CommandError, '未确认的发布'):
+                    retry()
+            self.assertEqual(db.execute('SELECT * FROM jobs').fetchall(), [('historic', 'switch', None)])
+        self.assertFalse(self.c.writes)
+
+    def test_admin_switch_and_rollback_replay(self):
+        self.admin()
+        switch = self.prepare(preview(self.c, self.c.pid))
+        receipt = self.admin(switch)
+        self.assertEqual(receipt, self.admin(switch))
+        rollback = self.prepare(preview(self.c, self.c.pid, True), switch_receipt=receipt,
+                                side_effects_checked=True)
+        self.assertEqual(self.admin(rollback, mode='rollback'), self.admin(rollback, mode='rollback'))
+        with self.assertRaises(CommandError):
+            self.admin(switch)
+        self.assertEqual(len(self.c.writes), 3)
+
+    def test_route_partial_readback_does_not_start_next_step(self):
+        from lib.routes import route
+        state = dict(kind='daily', project='p', agent='a', name='agent', instructions=False, owner=None,
+                     source=None, target='general', current=None, count=0)
+        req = dict(self.request, project='p')
+        call = self.c.call
+        writes = []
+
+        def delay(*args):
+            if args[:2] == ('project', 'update'):
+                writes.append(args)
+                self.assertEqual(self.pending(), 1)
+                raise TimeoutError()
+            return call(*args)
+
+        with patch('lib.routes.snapshot', side_effect=lambda *a: deepcopy(state)), \
+                patch.object(self.c, 'call', side_effect=delay):
+            req['expected'] = route(self.c, req, 'plan')['expected']
+            with self.assertRaises(TimeoutError):
+                self.admin(req, 'routes')
+            for retry in (lambda: self.admin(req, 'routes'), self.submit, self.admin):
+                with self.assertRaises(CommandError):
+                    retry()
+            state['owner'] = 'a'
+            with self.assertRaisesRegex(CommandError, '部分路由'):
+                self.admin(req, 'routes')
+            self.assertEqual(self.pending(), 0)
+            self.assertEqual(len(writes), 1)
+            self.assertFalse(self.c.writes)
+
+    def test_route_interrupted_at_second_step_and_rollback(self):
+        from lib.routes import route
+        state = dict(kind='daily', project='p', agent='a', name='agent', instructions=False, owner=None,
+                     source=None, target='general', current=None, count=0)
+        req = dict(self.request, project='p')
+        call = self.c.call
+        writes = []
+
+        def send(*args):
+            if '--dry-run' in args:
+                return call(*args)
+            writes.append(args)
+            self.assertEqual(self.pending(), 1)
+            if args[1] == 'update':
+                state['owner'] = 'a' if args[-1] else None
+            else:
+                state['current'] = None if args[-1] == 'default' else args[-1]
+            if len(writes) == 2:
+                raise TimeoutError()
+
+        with patch('lib.routes.snapshot', side_effect=lambda *a: deepcopy(state)), \
+                patch.object(self.c, 'call', side_effect=send):
+            req['expected'] = route(self.c, req, 'plan')['expected']
+            with self.assertRaises(TimeoutError):
+                self.admin(req, 'routes')
+            receipt = self.admin(req, 'routes')
+            self.assertEqual(self.admin(req, 'routes'), receipt)
+            self.assertEqual(len(writes), 2)
+            req.update(rollback=True, receipt=receipt, side_effects_checked=True)
+            req['expected'] = route(self.c, req, 'plan')['expected']
+            for _ in range(2):
+                self.assertEqual(self.admin(req, 'routes', 'rollback')['after'], receipt['before'])
+            self.assertEqual(len(writes), 4)
+            self.assertEqual(self.pending(), 0)
+
+    def test_monitor_pending_blocks_both_ends_until_exact_readback(self):
+        req = dict(approval=dict(self.request, action='create', expected='plan',
+                                 exclusive_evidence='lock', rollback='pause'))
+        plan = dict(action='create', expected='plan', args=['autopilot', 'create', 'private'],
+                    deployed=True, manager_state='idle', count=0, scope={'private': 1},
+                    other='other', package='package')
+        with patch('lib.routes.review_plan', return_value=plan), \
+                patch.object(self.c, 'call', side_effect=TimeoutError) as send:
+            with self.assertRaises(TimeoutError):
+                self.admin(req, 'monitor')
+            with self.assertRaises(CommandError):
+                self.admin(req, 'monitor')
+            send.assert_called_once()
+        with self.assertRaises(CommandError):
+            self.submit()
+        with closing(sqlite3.connect(self.ledger)) as db:
+            self.assertNotIn('private', db.execute('SELECT checkpoint FROM admin_intents').fetchone()[0])
+        after = dict(plan, expected='new', action='schedule', count=1)
+        with patch('lib.routes.review_plan', return_value=dict(after, other='changed')):
+            with self.assertRaises(CommandError):
+                self.admin(req, 'monitor')
+        self.assertEqual(self.pending(), 1)
+        with patch('lib.routes.review_plan', return_value=after):
+            for _ in range(2):
+                self.assertEqual(self.admin(req, 'monitor')['after'], after)
+        self.assertEqual(self.pending(), 0)
 
     def test_no_input_and_same_result(self):
         first = self.submit()

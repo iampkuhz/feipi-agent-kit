@@ -131,13 +131,16 @@ def snapshot(client, req):
                 protected=protected, count=len(cards), candidate=req['candidate'])
 
 
-def upgrade_operator(client, before):
+def upgrade_operator(client, before, *, stage=None):
     pid, aid = before['project'], before['agent']
     p = client('project', 'get', pid)
     a = client('agent', 'get', aid)
     resources = client('project', 'resource', 'list', pid)
     saved, desired = operator(client, p, a, resources, prepare=True)
+    if stage:
+        stage(instructions=False)
     if agent_fields(a) != desired:
+        require(stage is not None, '尚未查到运维指令更新，禁止重发')
         client('agent', 'update', aid, '--instructions', desired['instructions'],
                '--description', desired['description'], output=False)
     updated = client('agent', 'get', aid)
@@ -150,8 +153,9 @@ def upgrade_operator(client, before):
     Path(out.name).replace(path)
 
 
-def route(client, req, mode):
-    before = snapshot(client, req)
+def route(client, req, mode, *, journal=None):
+    saved = journal.saved if journal else None
+    before = saved['before'] if saved else snapshot(client, req)
     pid = before['project']
     if mode == 'verify':
         require(before['current'] == before['target'] and before['owner'] == before['agent']
@@ -160,7 +164,7 @@ def route(client, req, mode):
     rollback = mode == 'rollback' or (mode == 'plan' and req.get('rollback') is True)
     target = before['source'] if rollback else before['target']
     require(not rollback or before['kind'] != 'operations' or target, '运维原绑定已退役，禁止切到默认流程')
-    if target != before['current']:
+    if not saved and target != before['current']:
         dry = client('project', 'workflow', 'set', pid, target or 'default', '--dry-run')
         plan = dry['plan']
         require(dry['dry_run'] is True and plan['affected_issues'] == 0 and plan['required'] == []
@@ -178,26 +182,46 @@ def route(client, req, mode):
         previous = req['receipt']
         require(previous['after'] == before and previous['before']['current'] == target
                 and previous['before']['project'] == pid and req['side_effects_checked'] is True, '回退依据不足')
+    if saved:
+        actual = snapshot(client, req)
+        if (actual == before and before['instructions']
+                and fingerprint(dict(before, instructions=False)) == saved['wanted']):
+            # 远端已更新而本机登记尚未落盘时，只补本机登记。
+            upgrade_operator(client, before)
+            actual = snapshot(client, req)
+        require(fingerprint(actual) == saved['wanted'], '尚未核实路由更新，禁止重发')
+        result = journal.finish(dict(before=before, after=actual))
+        owner = previous['before']['owner'] if rollback else before['agent']
+        require(actual['current'] == target and actual['owner'] == owner
+                and (rollback or not actual['instructions']), '仅核实部分路由更新，剩余步骤须重新预览')
+        return result
+
     require(snapshot(client, req) == before, '变更前状态漂移')
     wanted = dict(before)
+
+    def stage(**change):
+        wanted.update(change)
+        if journal:
+            journal.reserve(dict(before=before, wanted=fingerprint(wanted)))
+
     if not rollback and before['instructions']:
-        upgrade_operator(client, before)
-        wanted['instructions'] = False
+        upgrade_operator(client, before, stage=stage)
         require(snapshot(client, req) == wanted, '运维身份更新后漂移')
     if not rollback and not before['owner']:
+        stage(owner=before['agent'])
         client('project', 'update', pid, '--lead', before['name'], output=False)
-        wanted['owner'] = before['agent']
         require(snapshot(client, req) == wanted, '未核实负责人')
     if target != before['current']:
+        stage(current=target)
         client('project', 'workflow', 'set', pid, target or 'default', output=False)
-        wanted['current'] = target
         require(snapshot(client, req) == wanted, '流程回读漂移，停止推广')
     if rollback and not previous['before']['owner']:
+        stage(owner=None)
         client('project', 'update', pid, '--lead', '', output=False)
-        wanted['owner'] = None
     actual = snapshot(client, req)
     require(actual == wanted, '回读不符，停止推广')
-    return dict(before=before, after=actual)
+    result = dict(before=before, after=actual)
+    return journal.finish(result) if journal else result
 
 
 def review_package(client, manager):
@@ -215,7 +239,7 @@ def review_package(client, manager):
     return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
 
 
-def review_plan(client, request):
+def review_plan(client, request, *, target_digest=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
@@ -262,6 +286,9 @@ def review_plan(client, request):
     candidates = [r for r in rows if r['title'] == spec['title'] or
                   (not r.get('project_id') and r['assignee_id'] == manager['id'])]
     require(len(candidates) <= 1, '存在重叠的需求调度，禁止新建')
+    if target_digest is not None:
+        require(candidates and fingerprint(candidates[0]['id']) == target_digest,
+                '原调度已消失或被替换，禁止确认写入')
     expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
                     title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
     other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
@@ -303,26 +330,40 @@ def review_plan(client, request):
     return dict(**state, expected=fingerprint(state))
 
 
-def apply_review(client, request):
+def apply_review(client, request, *, journal=None):
     """在已验合并提交上一次提交一项原生命令。超时或回读不符时只查回。"""
     approval = request['approval']
     verify_checkout(approval)
-    before = review_plan(client, request)
+    saved = journal.saved if journal else None
+    before = saved or review_plan(client, request)
     action = before['action']
-    require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
-            and approval['expected'] == before['expected'] and approval['action'] == action
+    require(approval['expected'] == before['expected'] and approval['action'] == action
             and approval['workspace'] == client.workspace and approval['operator']
             and approval['review']['reviewer'] and approval['review']['reviewer'] != approval['operator']
             and approval['exclusive_evidence'] and approval['rollback']
             and all(check['head'] == approval['candidate'] and check['passed'] is True and check['evidence']
                     for check in (approval['review'], approval['ci'])),
             '缺少同版复核、写域或回退依据，或发布对象已变化')
-    require(review_plan(client, request) == before, '写入前预览已变化')
-    client(*before['args'], output=False)
-    after = review_plan(client, request)
+    if saved:
+        target_digest = saved['target_digest']
+    else:
+        require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
+                and review_plan(client, request) == before, '写入前预览已变化或调度尚不可用')
+        target_digest = None if action == 'create' else fingerprint(before['args'][2])
+        if journal:
+            # 不将指令、范围原文或命令参数写入账本。
+            checkpoint = {k: before[k] for k in ('action', 'expected', 'count', 'other', 'package')}
+            checkpoint['scope_digest'] = fingerprint(before['scope'])
+            checkpoint['target_digest'] = target_digest
+            journal.reserve(checkpoint)
+        client(*before['args'], output=False)
+    after = review_plan(client, request, target_digest=target_digest)
+    scope = saved['scope_digest'] if saved else fingerprint(before['scope'])
     require(after['action'] == ('schedule' if action == 'create' else 'verified')
             and after['count'] == before['count'] + int(action == 'create')
-            and after['deployed'] and after['scope'] == before['scope']
+            and after['deployed'] and fingerprint(after['scope']) == scope
             and after['other'] == before['other'] and after['package'] == before['package'],
             '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
+    if journal:
+        journal.finish(dict(expected=before['expected'], after=after['expected']))
     return dict(action=action, before=before, after=after)

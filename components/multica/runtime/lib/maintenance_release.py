@@ -317,15 +317,42 @@ def validate_proofs(approval, state, earlier):
                 seen_issues.add(row['issue'])
 
 
-def execute(client, plan, approval):
+def release_key(plan, approval, previous=None):
+    """与既有任务账本兼容，创建操作按同一版本和范围去重。"""
+    state, action = plan['before'], plan['action']
+    target = manifest(approval, state) if action == 'publish' else plan['expected']
+    intent = [state['workspace'], definition()['key'], action, target]
+    if previous:
+        intent.append(previous['operation'])
+    return fingerprint(intent)
+
+
+def execute(client, plan, approval, *, journal=None):
     """按已复核的独立差异执行，项目关联只允许零卡迁移。"""
     action, state = plan['action'], plan['before']
     require(action in ('publish', 'switch', 'rollback'), '已是目标配置')
     gate(plan, approval)
     pid = state['project']
+    if journal and journal.saved is not None:
+        require(journal.key == release_key(plan, approval), '原发布操作不符')
+        return journal.finish(receipt(plan, approval, observe(client, pid)))
+
+    def reserve():
+        if journal:
+            journal.reserve(plan, operation=release_key(plan, approval))
+
     require(preview(client, pid, action == 'rollback') == plan, '确认后前态变化')
     if action == 'publish':
-        apply_workflow(client, {}, pinned(definition(), manifest(approval, state)), None)
+        spec = pinned(definition(), manifest(approval, state))
+
+        def publish(*args, **options):
+            require(args[:2] in (('workflow', 'create'), ('workflow', 'get')), '禁止附带其他写入')
+            if args[1] == 'create':
+                reserve()
+            return client(*args, **options)
+
+        publish.workspace = client.workspace
+        apply_workflow(publish, {}, spec, None)
     else:
         dest = state['previous_flow'] if action == 'rollback' else state['target_flow']
         # 原生 dry-run 不预留项目。重新核对迁移计划之后才可能发生的变化。
@@ -346,12 +373,14 @@ def execute(client, plan, approval):
                         and sorted(flow.get('project_ids') or []) == state['switched'],
                         '迁移预览后批准范围或项目引用变化')
         require(preview(client, pid, action == 'rollback') == plan, '切换前又发生变化')
+        reserve()
         try:
             client('project', 'workflow', 'set', pid, dest)
         except (ValueError, OSError, subprocess.SubprocessError):
             # 可能已生效，只能读回，不能重发。
             pass
-    return receipt(plan, approval, observe(client, pid))
+    result = receipt(plan, approval, observe(client, pid))
+    return journal.finish(result) if journal else result
 
 
 def receipt(plan, approval, after):
