@@ -236,3 +236,28 @@ class Apply(unittest.TestCase):
         self.assertNotEqual(first, plan_identity(job, 'B'))
         job.before.states['issue'] = ({'run': {}}, {})
         self.assertNotEqual(first, plan_identity(job, 'A'))
+
+    def test_final_rechecks_whole_window_before_reporting(self):
+        args = [None] * 6
+        with patch.object(app, 'Rollout') as cls, patch.object(app, 'main_revision', return_value='sha'), \
+                patch.object(app, 'report') as report:
+            job = cls.return_value
+            job.before, job.errors = state.Window({}, {}, {}, 'after'), []
+            earlier = SimpleNamespace(before=state.Window({}, {}, {}, 'before'))
+            with self.assertRaisesRegex(CommandError, '最终盘点'):
+                app.inspect_plan(*args, final=True, original=earlier)
+            job.check.assert_called_once_with(full=True)
+            report.assert_not_called()
+            job.check.side_effect = CommandError('新增执行')
+            with self.assertRaisesRegex(CommandError, '新增执行'):
+                app.inspect_plan(*args, final=True)
+            report.assert_not_called()
+
+    def test_default_refuses_failed_preflight_before_journal(self):
+        job = Mock(errors=['权限异常'], steps=[('包', None, ())])
+        with patch.object(app, 'release_lock'), patch.object(app, 'Journal') as journal, \
+                patch.object(app, 'inspect_plan', return_value=(job, 'sha', None)):
+            with self.assertRaises(CommandError):
+                app.rollout(*([None] * 6))
+            journal.assert_not_called()
+            job.execute.assert_not_called()

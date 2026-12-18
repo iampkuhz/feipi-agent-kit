@@ -13,7 +13,7 @@ from lib.cli import CommandError
 from lib.config import CONFIG, MAINTAINER, load_json
 from lib.device import engineering_steps
 from lib.engineering_check import READ_ERRORS, EngineeringCheck
-from lib.local_project import local_plan, install_plan
+from lib.local_project import local_plan, install_plan, read_entry
 from lib.maintenance import release_lock
 from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
@@ -189,6 +189,7 @@ class Rollout:
         self.steps, self.errors = [], []
         self.changed = 0
         self.before = self.journal = None
+        self.entries = {}
         self.checks = EngineeringCheck(client, roles, engineering, versions)
         self.live_agents = index(client, [row for row in self.agents if not row.get('archived_at')])
         self.facts = dict(resources={}, entries={}, roles={k: role_signature(v) for k, v in self.live_agents.items()})
@@ -263,6 +264,7 @@ class Rollout:
             if project.get('lead_id') == self.ids.get(MAINTAINER) and MAINTAINER in self.ids:
                 require(project['lead_type'] == 'agent', '本机项目负责人不符')
                 plan = local_plan(self.client, project, resources, daemon)
+                self.entries[pid] = plan
                 self.facts['entries'][pid] = entry_signature(plan)
                 if plan.difference():
                     self.add(f'{project["title"]} · 本机入口 {plan.difference()}', self.entry, project, plan)
@@ -310,6 +312,19 @@ class Rollout:
             require(window(c, self.flows) == self.before, '原卡、任务、等待或调度变化')
         else:
             self.before.recheck(c)
+
+    def confirm_plan(self):
+        # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及完整执行窗口。
+        c = self.client
+        agents = {row['id']: role_signature(row) for row in c('agent', 'list') if not row.get('archived_at')}
+        require(agents == self.facts['roles'], '盘点期间角色发生变化')
+        catalog = c('skill', 'list')
+        require(all(catalog_skill(c, catalog, name) == ch.current for name, ch in self.packages.items())
+                and skill_receipts(c) == (self.path, self.receipts), '盘点期间受管包或回执变化')
+        require(all(read_entry(p.path) == p.current for p in self.entries.values()), '盘点期间本机入口变化')
+        previous = digest(self.facts)
+        system_state(self)
+        require(digest(self.facts) == previous, '盘点期间状态、小队或归档范围发生变化')
 
     def package_ready(self):
         change = self.packages[PLATFORM]
@@ -435,17 +450,21 @@ class Rollout:
         print(f'配置与功能核对通过，本次完成 {self.changed} 批变更，原卡、执行和调度均未改变。')
 
 
-def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, preview=False):
+def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, preview=False,
+                 original=None):
     revision = None if preview else main_revision()
     print('5/5 Plan · 独立复盘' if final else '1/5 Plan · 发布前检查', flush=True)
     job = Rollout(client, roles, sources, versions, squad, engineering)
     job.plan()
     if job.before:
-        job.check()
+        job.check(full=True)
+        if not job.errors:
+            job.confirm_plan()
+    if original is not None:
+        require(original.before == job.before and original.flows == job.flows
+                and original.projects.keys() == job.projects.keys(), '最终盘点与首轮的原卡、执行或范围不符')
     require(preview or main_revision() == revision, '盘点期间主干发生变化')
-    key = None
-    if not job.errors or final or preview:
-        key = report(job, revision or '只读预览', final)
+    key = report(job, revision or '只读预览', final)
     return job, revision, key
 
 
@@ -484,8 +503,9 @@ def rollout(client, roles, sources, versions, squad, engineering, *, preview=Fal
         job, revision, key = inspect_plan(*args, preview=preview)
         if preview:
             return 0
+        require(key and not job.errors, '发布计划没有通过，未部署')
         if deploy_plan is not None:
-            require(key and key == deploy_plan, '已确认计划与主干或现场不符，未部署')
+            require(key == deploy_plan, '已确认计划与主干或现场不符，未部署')
         print('2/5 Apply · 分批更新并逐项回读', flush=True)
         if job.steps and job.before:
             job.journal = Journal(job, revision, key)
@@ -497,7 +517,7 @@ def rollout(client, roles, sources, versions, squad, engineering, *, preview=Fal
             print(f'完成 {job.changed} 批部署，停在配置验收之前。')
             return 0
         job.verify(revision)
-        _, after, _ = inspect_plan(*args, final=True)
+        _, after, _ = inspect_plan(*args, final=True, original=job)
         require(revision == after, '复盘时主干变化')
         print(f'五步全部通过，主干 {revision}，本次完成 {job.changed} 批，最终零差异。')
         return 0
