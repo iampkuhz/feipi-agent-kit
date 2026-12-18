@@ -137,10 +137,12 @@ def fault(store, issue):
 def reconcile(store, issue, read, get, data, persist):
     records = data['records']
     seen = client.Observations(data['history'])
+    inactive_revisions = data['history'].setdefault('inactive_revisions', {})
     started = datetime.now(timezone.utc).isoformat()
     result, update, card = observe(store, issue, read, get, seen, persist)
     if result.get('state') == 'inactive':
-        # 撤回发生在当前修订。故障期间暂存的请求也必须封到这次修订。
+        # 首次撤回后可能已经没有活动或暂存请求。每次确认空集仍独立记下修订。
+        seen.remember(inactive_revisions, issue, card['revision'])
         seen.retire(issue, card['revision'])
         persist()
         records.pop(issue, None)
@@ -151,7 +153,10 @@ def reconcile(store, issue, read, get, data, persist):
         token = client.eligible(store.config, issue, card, row, time.time())
         # 客户端可能错过整个撤回或换版区间。发布端也要保留这些单调约束。
         checked = int(client.instant(row['checked_at']).timestamp() * 1_000_000)
-        if (token and seen.current_attempt(row) and row['revision'] > seen.withdrawn.get(token, 0)
+        # 空集只延长本卡已撤回指纹的失效范围，不阻止同一修订下首次出现的新请求。
+        withdrawn = token in seen.withdrawn and row['revision'] <= max(
+            seen.withdrawn[token], inactive_revisions.get(issue, 0))
+        if (token and seen.current_attempt(row) and not withdrawn
                 and checked > seen.failures.get(issue, 0)
                 and ('comment_id' not in row or seen.comment(issue, row['comment_id'], row['comment_revision']))):
             seen.source(store.config, issue, row)

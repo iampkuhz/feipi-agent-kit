@@ -1,5 +1,6 @@
 """在独立目录接通真实核验器、发布端和通知客户端。仅启动隔离 Python 子进程，禁止网络和真实消息。"""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 from copy import deepcopy
 import fcntl
 import importlib.util
@@ -138,6 +139,41 @@ class Publication(unittest.TestCase):
         self.attempt(3)
         self.assertEqual(self.publish()['state'], 'pending')
         self.assertEqual(self.tick(), 1)
+
+    def test_inactive_applies_to_all_retired_fingerprints_but_not_a_new_request(self):
+        self.assertEqual(self.publish()['state'], 'pending')
+        with patch.dict(self.fx.responses, {fixtures.PENDING: []}):
+            self.assertEqual(self.publish()['state'], 'inactive')
+        # 同一尝试的另一个环境也是独立请求。不能只记住最后移除的指纹。
+        with patch.dict(self.fx.pending['environment'], id=18):
+            self.assertEqual(self.publish()['state'], 'pending')
+        self.cards['a']['revision'] = 6
+        with patch.dict(self.fx.responses, {fixtures.PENDING: []}):
+            self.assertEqual(self.publish()['state'], 'inactive')
+        for environment in (17, 18):
+            with patch.dict(self.fx.pending['environment'], id=environment):
+                self.assertEqual(self.publish()['state'], 'unverified')
+                self.assertEqual(self.tick(), 0)
+        with patch.dict(self.fx.pending['environment'], id=19):
+            self.assertEqual(self.publish()['state'], 'pending')
+            self.assertEqual([self.tick(), self.tick()], [1, 0])
+
+    def test_only_verified_empty_updates_the_matching_card(self):
+        self.publish()
+        with patch.dict(self.fx.responses, {fixtures.PENDING: []}):
+            self.assertEqual(self.publish()['state'], 'inactive')
+            self.cards['a']['revision'] = 6
+            self.cards['b']['revision'] = 7
+            self.assertEqual(self.publish('b')['state'], 'inactive')
+            before = self.path.read_bytes()
+            self.assertEqual(self.publish(publish=False)['state'], 'inactive')
+            self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.publish(get=Mock(side_effect=OSError()))['state'], 'unverified')
+        history = json.loads(self.path.read_text())['history']
+        self.assertEqual(history['inactive_revisions'], {'a': 5, 'b': 7})
+        self.assertEqual(history['revisions']['a'], 6)
+        self.assertEqual(self.publish()['state'], 'pending')
+        self.assertEqual([self.tick(), self.tick()], [1, 0])
 
     def test_unchecked_inactive_and_stale_are_distinct_for_operations(self):
         self.assertEqual(self.pub.check(self.config)['state'], 'unverified')
@@ -392,7 +428,7 @@ class Restart(unittest.TestCase):
     """写入进程丢失全部内存后，只靠磁盘证据阻止过时请求。"""
 
     @staticmethod
-    def write(root, failure):
+    def write(root, failure, withdrawals):
         case = Publication()
         case.setUp()
         try:
@@ -403,8 +439,16 @@ class Restart(unittest.TestCase):
                 case.assertEqual(case.publish(key)['state'], 'pending')
 
             if failure.startswith('withdraw'):
-                case.cards['a']['revision'] = 6
+                print(case.pub.client.fingerprint(case.records()['a']), flush=True)
                 case.fx.responses[fixtures.PENDING] = []
+                for revision in withdrawals[:-1]:
+                    case.cards['a']['revision'] = revision
+                    case.assertEqual(case.publish()['state'], 'inactive')
+                    case.assertEqual(set(case.records()), {'b'})
+                    if failure == 'withdraw_recover':
+                        case.assertEqual(case.publish(get=Mock(side_effect=OSError()))['state'], 'unverified')
+                        case.assertNotIn('entry', case.records()['a'])
+                case.cards['a']['revision'] = withdrawals[-1]
             else:
                 case.attempt(4)
 
@@ -429,35 +473,50 @@ class Restart(unittest.TestCase):
 
             with patch('os.replace', interrupt):
                 result = case.publish(get=get)
-            case.assertEqual(result['state'], 'inactive' if failure == 'withdraw' else 'unverified')
+            case.assertEqual(result['state'], 'inactive' if failure.startswith('withdraw') else 'unverified')
         finally:
             case.doCleanups()
 
-    def replay(self, failure):
-        with tempfile.TemporaryDirectory() as tmp:
+    def replay(self, failure, withdrawals=(6,)):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as cleanup:
             root = Path(tmp).resolve() / 'channel'
             root.mkdir(mode=0o700)
             code = ('import sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); '
-                    'from test_publish_deployment import Restart; Restart.write(Path(sys.argv[2]), sys.argv[3])')
+                    'from test_publish_deployment import Restart; '
+                    'Restart.write(Path(sys.argv[2]), sys.argv[3], list(map(int, sys.argv[4:])))')
             child = subprocess.run([sys.executable, '-IB', '-c', code, str(Path(__file__).resolve().parent),
-                                    str(root), failure], env=dict(HOME=tmp, TMPDIR=tmp, PATH=os.defpath),
+                                    str(root), failure, *map(str, withdrawals)],
+                                   env=dict(HOME=tmp, TMPDIR=tmp, PATH=os.defpath),
                                    capture_output=True, text=True, timeout=30)
-            self.assertEqual(child.returncode, 0 if failure in ('withdraw', 'detail_error') else 86, child.stderr)
+            interrupted = failure in ('before_detail', 'before_pending', 'withdraw_interrupt')
+            self.assertEqual(child.returncode, 86 if interrupted else 0, child.stderr)
             case = Publication()
             case.setUp()
-            self.addCleanup(case.doCleanups)
+            cleanup.callback(case.doCleanups)
             case.bind(root)
             b = case.records()['b']
-            if failure == 'withdraw':
+            if failure in ('withdraw', 'withdraw_recover'):
                 self.assertNotIn('a', case.records())
             else:
                 self.assertEqual(case.records()['a']['state'], 'unverified')
             if failure.startswith('withdraw'):
-                case.cards['a']['revision'] = 6
+                case.cards['a']['revision'] = withdrawals[-1]
+                history = json.loads(case.path.read_text())['history']
+                self.assertEqual(history['withdrawn'], {child.stdout.strip(): withdrawals[0]})
+                self.assertNotIn('a', history['active_requests'])
+                self.assertNotIn('a', history['suspended_requests'])
             else:
                 self.assertEqual(json.loads(case.path.read_text())['history']['run_attempts']['89:47'], 4)
                 case.attempt(3)
             self.assertEqual(case.publish()['state'], 'unverified')
+            if failure.startswith('withdraw'):
+                self.assertEqual(history['inactive_revisions'], {'a': withdrawals[-1]})
+                self.assertEqual(case.publish(get=Mock(side_effect=OSError()))['state'], 'unverified')
+                self.assertEqual(case.publish()['state'], 'unverified')
+                recovered = json.loads(case.path.read_text())['history']
+                for key in ('withdrawn', 'inactive_revisions'):
+                    self.assertEqual(recovered[key], history[key])
+                self.assertNotIn('entry', case.records()['a'])
             self.assertEqual(case.records()['b'], b)
             self.assertEqual(case.tick(), 1)
             case.attempt(4)
@@ -481,6 +540,17 @@ class Restart(unittest.TestCase):
 
     def test_exit_before_withdrawal_replace(self):
         self.replay('withdraw_interrupt')
+
+    def test_same_final_withdrawal_across_histories(self):
+        for revisions in ((6, 6), (5, 6), (6, 7), (5, 6, 7), (5, 5, 6, 6, 7, 7)):
+            with self.subTest(revisions=revisions):
+                self.replay('withdraw', revisions)
+
+    def test_repeat_withdrawal_after_query_failure(self):
+        self.replay('withdraw_recover', (5, 6, 7))
+
+    def test_exit_before_repeated_withdrawal_replace(self):
+        self.replay('withdraw_interrupt', (5, 6))
 
 
 if __name__ == '__main__':
