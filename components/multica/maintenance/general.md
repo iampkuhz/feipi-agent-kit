@@ -9,12 +9,34 @@
 | Backlog | 只登记，异常对账不查询此列 | 按明确授权由原有入口启动 |
 | Todo | 由 Workflow 派给当前项目负责人 | 原席进入 In Progress 并核对唯一运行 |
 | In Progress | 执行、自检，记录版本、证据和已生效的动作 | 进入 In Review 验收，不能直接结案 |
-| In Review | 原卡等验收、实施授权或修改决定 | 绑定有权人、当前版本和交付物。修改保留原范围，理由必填，最多两次。问询和超时不放行 |
+| In Review | 原席先自验，按依据组织独立复核或等原决定 | 绑定有权人、当前版本和交付物。修改保留原范围，理由必填，最多两次。问询和超时不放行 |
 | Blocked | 只保留一个原生依赖、一次事件或明确的原卡人工入口 | 核实实物、授权、期限和阶段后恢复。到期只诊断 |
 | Done | 停止自动续接 | 重开时重新核实授权 |
 | Cancelled | 停止自动续接，核对在途与副作用 | 取消的依赖不得视为完成 |
 
 实际状态由接手 Run 按角色规则显式更新。保留项目自身的审查和资料限制。当前阶段有原始授权、低风险、可自动验收、产物和检查齐全、适用门禁全部通过才自动完成。“给我看看”可自动验收并展示方案。“等我确认”须等同版决定。接受方案不授权实施或接触真实数据。已授权全程则标明已完成阶段继续，不能提前结卡。待审的后续 Run 未必收到 Todo 指令，交接记录和一次事件指令中须保留重读入口。实测新 Run 是否确实读到该指令是发布验收项。
+
+## 原卡委派与接回
+
+General 的 In Review 没有处理席。Todo 已要求读取操作包的 General 规约。原席仅在存在独立门禁时按[原卡独立复核](../../../skills/collaboration/feipi-multica-operations/references/general-review.md)发起一次提及。保留项目负责人和原卡流程。不能用发现停滞、审批通知、人工等待或工程席换列代替委派。受派席不能直接推进原卡。
+
+受管 `maintenance advance` 沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。成员退修仍按原决定入口读取 returns。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
+
+送验和接回都核对同卡历史。按 Run 的 delegated_from_task_id、trigger_comment_id 及直接回复的 parent_id 定位原帖，再核对 source_task_id、实际投递、候选和完整原文。查找历史时不按现任席位过滤。交接帖编辑、换负责人、换验证席或两席一起更换时，预览和接回均须指出旧帖或 Run，保留 In Review。只对同范围已核实的独立退修按原委派去重。按 `recovery-policy.json` 的 max_returns 最多自动退修两次，结果中的 independent_returns 不含本地自查和成员决定。原帖只保存修订摘要，核对时在原卡修订区间内复算。历史不全、原帖或角色变化、超过上限时按原帖定位问题，由原席复查范围和证据。次数不触发人工审批。
+
+同时有本地源码交付和原卡独立复核时，按[两项验收的顺序](../../../skills/collaboration/feipi-multica-operations/references/general-review.md#同时要求本地交付和独立复核)执行。保留接回时的完整 review，交付结果回写后刷新 binding。仅在本地回执、当前目标、资源和唯一结果均通过现场校验时，用回执中的交付修订核实原委派和通过回帖。独立复验后再只读核对交付，变更即停。没有本地回执时不能用检查点指定修订偏移。
+
+### 依据与复验
+
+按 [Agents SDK 的服务端恢复校验](https://openai.github.io/openai-agents-python/human_in_the_loop/#keep-approval-state-on-the-server)把待处理请求与实际执行逐一核对。独立复核使用原卡回帖和每次在途 Run 的投递记录，不改成员撤回等待的存量回执。用合成卡重放通过和退修，分别在接回前或最后一次 `issue runs --active` 加入旧重审帖的补投、多投或替换投递。即使完整历史仍只显示本轮回帖，两个方向均应零换列，恢复单一投递后各只换列一次。末次读取与远端写入之间仍存在并发窗口。
+
+[OpenAI Agents SDK 编排模式](https://openai.github.io/openai-agents-python/multi_agent/#core-sdk-patterns)说明由负责人调用专项角色并保留最终责任。这里用显式评论交给已获准的验证席，不切换项目负责人。[A2A 协议的幂等约定](https://a2a-protocol.org/latest/specification/#331-idempotency)允许按消息标识去重，未保证每次发送都幂等。[LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)强调恢复时避免重复副作用。本实现按阶段复用同一请求键，回传绑定原请求，异常先查证。框架不能替代实际权限或保证跨系统原子性。
+
+[OpenAI Agents SDK 的待处理任务版本管理](https://openai.github.io/openai-agents-python/human_in_the_loop/#versioning-pending-tasks)要求恢复时处理定义变化。本项目用原件、角色与候选指纹核对来源。发生漂移时停止自动续接，不能按新定义套用旧结论。Multica 换列没有预期修订条件，只能在写前复核，写后核对恰好增加一次修订并复查成员输入。并发撤权可能与换列同时生效，必须报告冲突，查实当前状态，禁止重发或自动回滚。
+
+适配 Multica CLI 0.15.0 的[评论提及](https://multica.ai/docs/mentioning-agents)和[按目标返回的派发结果](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/handler/comment.go#L91-L117)。服务端版本以实测字段为准。运行 `python3 -m unittest discover -s components/multica/tests -p test_general_review.py`。修改原回帖的作者、触发 Run、候选或正文，重复投递，或把接手时点提前到上一席退出前，均应阻止推进。另测首轮合并唤醒或重跑、编辑后的建卡说明、用工作流代替条文、写入时撤权、五次同席自查与跨版本独立退修。首轮委派和回传同时改名后，第三次送验须指出首轮原帖并保留 In Review。预览后再改写也不能发送，重新接回亦不能放行。另测两次直接运行留下的同席自查回复。编辑任一帖后首次送验应成功，缺少来源 Run、作者不同或有评论投递时须停查。在两轮退修后更换项目负责人和原卡指派，按新候选重核授权及流程。不得漏掉旧席原帖或用单轮回执换列。用户撤回逐项确认后继续核其他限制。不可仅凭隔离用例发布。
+
+发布前对照已验主干预览工作区包文件差异、操作包版本、全部引用与在途，保持 General 的列、角色权限、工程触发和存量等待不变。仅在受管发布授权下分批验证。异常停批，查回已发评论与 Run，保留在途原候选和凭证。无冲突时按受管快照恢复原操作包和同版管理入口，复查绑定，不回放已发请求。
 
 ## 本地源码交付
 
