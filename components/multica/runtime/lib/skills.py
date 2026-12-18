@@ -259,7 +259,11 @@ def recheck_skill(client, change, rows, path, state):
                 '工作区对象或内容已变化')
     except (ValueError, KeyError, TypeError, OSError, subprocess.SubprocessError):
         # 仅撤下已失效的证明。此处未发送新请求，不新增待查，也不清除已有待查。
-        if name in state['skills']:
+        if name == SCOPE and change.current and name not in state['pending']:
+            # 即使首次升级还没有成功回执，也要让下次预览识别同名替换对象。
+            state['skills'][name] = {'id': change.current['id']}
+            save_skill_receipts(client, path, state)
+        elif name in state['skills']:
             del state['skills'][name]
             save_skill_receipts(client, path, state)
         if change.action == '查回':

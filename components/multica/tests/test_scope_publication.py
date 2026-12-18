@@ -11,7 +11,7 @@ import test_skill_publication as publication
 from lib.cli import CommandError
 from lib.plan import Change, inspect_workspace
 from lib.skills import (KIT, SCOPE, VERSION_PATH, apply_skills, check_scope_release,
-                        local_package, manifest, skill_receipts, skill_versions,
+                        local_package, manifest, save_skill_receipts, skill_receipts, skill_versions,
                         workspace_skill_sources)
 
 
@@ -165,3 +165,22 @@ class ScopeRelease(unittest.TestCase):
             self.assertEqual(self.plan(), '受阻')
             self.assertIn('完整 Kit 历史', self.change.reason)
         self.imports(1)
+
+    def test_lost_object_between_plans_keeps_identity_without_success_proof(self):
+        for cached in (True, False):
+            with self.subTest(cached=cached), TemporaryDirectory() as directory:
+                self.cloud = publication.Cloud(Path(directory))
+                self.cloud.store(SCOPE, self.old)
+                self.assertEqual(self.plan(), '升级')
+                if cached:
+                    self.state['skills'][SCOPE] = self.change.package_plan.before
+                    save_skill_receipts(self.cloud, self.path, self.state)
+                self.cloud.packages['new'] = dict(self.cloud.packages.pop(SCOPE), id='new')
+                with self.assertRaisesRegex(CommandError, '重新预览'):
+                    self.apply()
+                self.assertEqual(self.plan(), '受阻')
+                self.assertEqual(self.state['skills'][SCOPE], {'id': SCOPE})
+                self.assertFalse(self.state['pending'])
+                self.cloud.packages[SCOPE] = dict(self.cloud.packages.pop('new'), id=SCOPE)
+                self.assertEqual(self.plan(), '升级')
+                self.imports(0)
