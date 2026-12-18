@@ -27,7 +27,9 @@ Kit `69b99bde`、官方 CLI 0.15.0 的合成项目响应、Python 3.11、Git 2.5
 
 在 `5f04aaa4` 复验发现直绑路径带尾斜杠被拒，资源 ID 变化后仍可结卡。直绑沿用入口的 [Path 比较](https://docs.python.org/3.11/library/pathlib.html#pure-paths)，接受 `repo/`，不展开 `..` 或链接。运行时把实际资源 ID 写入提交归属，交付和两条结卡路径重新核对。隔离入口仍逐字检查 `run`。两种模式都检查入口属主、独立文件、0700 权限和全文校验值，预检与回执另绑定整份入口摘要。校验值能发现截断和意外改动，不能证明来源，安装仍需与受管版本逐字节比对。
 
-同一目标分支的历史回执按 [Git 祖先关系](https://git-scm.com/docs/git-merge-base#Documentation/git-merge-base.txt---is-ancestor)核对。交付 C0..C2 后若目标回退到 C0，C0..C3 也在预检时拒绝，不能换区间键重发。旧回执没有目标路径摘要时保守核查同项目同分支。核对并恢复 C2 后，可另行核准 C2..C3。回执丢失或遭篡改时无法据此还原现场，须停写查证。
+同一目标分支的历史回执按 [Git 祖先关系](https://git-scm.com/docs/git-merge-base#Documentation/git-merge-base.txt---is-ancestor)核对。`5bf5e934` 按路径筛选，改名后会漏查。现按 [Python 的目录对象比较](https://docs.python.org/3.11/library/os.path.html#os.path.samestat)分别记录目标根目录和 `.git` 的身份摘要，沿用设备号、inode 及系统提供的创建时间。只要路径或任一目录仍相同，就核对该项目同一分支的历史。旧回执缺少任一摘要时也核对，禁止按现状补签。该判定只限制重放，不替代完整绑定和授权。设备迁移、目录重建或回执丢失后无法单凭这些标识判定历史，须停写查证。
+
+交付 C0..C2 后若目标回退到 C0，即使改名并更新绑定，C0..C3 也在预检时拒绝。核对并恢复 C2 后，可另行核准 C2..C3。真正独立的目标须另行授权和预检。操作包测试 `test_direct_target_move` 与 `test_isolated_target_move` 分别核对原路径替换、原对象改名、独立目标和恢复后追加。
 
 用下节两组命令验证。组件的 `test_sync_shares_installed_entry_and_cannot_substitute_for_card` 覆盖真实入口、双卡、入口变更、独占和区间交付。`test_direct_resource_id_and_trailing_separator` 检查直绑换资源及路径兼容。操作包的 `test_rollback_cannot_be_replayed_by_extending_range` 检验回退及合法追加。另验取回和快进后换资源，前者保留现场，后者原绑定恢复后只核销。
 

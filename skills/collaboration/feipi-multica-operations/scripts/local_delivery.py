@@ -221,19 +221,32 @@ def manifest(repo, config, base, head, files=None):
     return names
 
 
+def distinct_target(prior, location, identity):
+    # 旧回执可能只有路径或组合摘要。缺证不能排除改名，也不按现状补签。
+    recorded = prior.get('target_object')
+    if not isinstance(recorded, dict):
+        return False
+    pairs = [(prior.get('target'), location), (recorded.get('root'), identity['root']),
+             (recorded.get('git'), identity['git'])]
+    return all(isinstance(old, str) and re.fullmatch('[a-f0-9]{64}', old) and old != new
+               for old, new in pairs)
+
+
 def check_delivered(repo, config, current):
     """回执只限制重放。更换区间或原卡不能撤销同一目标分支已交付的历史。"""
     target = Path(config['target'])
     location = sha(str(target).encode())
     reason = '目标已回退或已交付历史无法确认，保留回执，禁止扩大区间重发'
+    identity = local_identity(target)
+    require(identity and identity['root'] and identity['git'], reason)
     tips = set()
     for saved in repo.parent.glob('delivery-*.json'):
         prior = private(saved)
         require(prior.get('project') == config['project'] and prior.get('branch'), reason)
-        # 旧版没有目标路径摘要。不能排除同一目标时按已交付处理，绝不补签。
-        if prior['branch'] == config['branch'] and prior.get('target', location) == location:
-            require(re.fullmatch('[a-f0-9]{40}|[a-f0-9]{64}', prior.get('head', '')), reason)
-            tips.add(prior['head'])
+        if prior['branch'] != config['branch'] or distinct_target(prior, location, identity):
+            continue
+        require(re.fullmatch('[a-f0-9]{40}|[a-f0-9]{64}', prior.get('head', '')), reason)
+        tips.add(prior['head'])
     if tips:
         require(not os.path.lexists(target / '.git/info/grafts')
                 and value(target, 'rev-parse', '--is-shallow-repository') == 'false', reason)
@@ -410,12 +423,15 @@ def evidence(config, card, base, head, files):
         target = Path(config['target'])
         destination = push_destination(repo)
         ids = [local_identity(folder) for folder in (repo, target)]
-        require(ids[0] and ids[1] and ids[1]['git'] != destination[1].get('git'),
+        require(ids[0] and ids[1] and ids[1]['root'] and ids[1]['git']
+                and ids[1]['git'] != destination[1].get('git'),
                 '本地目标须独立于推送端')
         resource = card['resource'] if card['status'] == 'sync' else card['delivery_resource']
         require(resource, '缺少本次资源标识')
-        version = dict(history_version=2, target=sha(str(target).encode()), checkout=sha(json.dumps(
-            [installation(repo), resource, ids, destination], sort_keys=True).encode()))
+        # 只用独立的目标摘要判断历史连续性。计划、恢复和结卡仍校验完整绑定。
+        version = dict(history_version=2, target=sha(str(target).encode()), target_object=ids[1],
+                       checkout=sha(json.dumps([installation(repo), resource, ids, destination],
+                                               sort_keys=True).encode()))
     return dict(**version, project=config['project'], issue=card['id'],
                 revision=card['revision'], stage=card.get('status'),
                 scope=sha(json.dumps({k: v for k, v in card.items() if k not in (

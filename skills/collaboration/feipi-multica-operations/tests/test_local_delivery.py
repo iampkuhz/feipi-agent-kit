@@ -492,8 +492,8 @@ print(json.dumps(item))
         refused()
         self.assertNotEqual(json.loads(invoke('plan', '--sync').stdout)['plan'], plan)
 
-    def test_rollback_cannot_be_replayed_by_extending_range(self):
-        invoke = self.sync_fixture(True)
+    def rolled_back(self, isolated):
+        invoke = self.sync_fixture(isolated)
         first = json.loads(invoke('plan', '--sync').stdout)['plan']
         proof = json.loads(invoke('sync', '--plan', first).stdout)
         saved = self.repo.with_name('delivery-' + proof['issue'] + '.json')
@@ -504,6 +504,10 @@ print(json.dumps(item))
         git(self.target, 'switch', '--detach', self.base)
         git(self.target, 'branch', '-f', 'main', self.base)
         git(self.target, 'switch', 'main')
+        return invoke, first, saved, original, delivered
+
+    def test_rollback_cannot_be_replayed_by_extending_range(self):
+        invoke, first, saved, original, delivered = self.rolled_back(True)
         for result in (invoke('plan', '--sync'), invoke('sync', '--plan', first)):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn('回退', result.stderr)
@@ -518,6 +522,76 @@ print(json.dumps(item))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
         self.assertEqual(saved.read_bytes(), original)
+
+    def moved_target(self, isolated):
+        invoke, first, saved, original, delivered = self.rolled_back(isolated)
+        old = self.target
+        moved = self.root / 'moved'
+        old.rename(moved)
+        # 保留原路径但替换两级目录，对照只改名和真正独立的目标。
+        shutil.copytree(moved, old)
+        independent = self.root / 'independent'
+        shutil.copytree(moved, independent)
+        recorded = json.loads(original)['target_object']
+        self.assertEqual(local.local_identity(moved), recorded)
+        for path in (old, independent):
+            identity = local.local_identity(path)
+            self.assertTrue(all(recorded[key] != identity[key] for key in ('root', 'git')))
+        for target in (old, moved):
+            self.config['target'] = str(target)
+            self.bind()
+            for result in (invoke('plan', '--sync'), invoke('sync', '--plan', first)):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('回退', result.stderr)
+            self.assertEqual(git(target, 'rev-parse', 'HEAD'), self.base)
+            self.assertNotIn(self.head, git(target, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)'))
+            self.assertEqual(list(self.repo.parent.glob('delivery-*')), [saved])
+        # 独立目标重新核准完整区间。原目标恢复到已交付点后只能追加一笔。
+        for target, count in ((independent, '3'), (moved, '1')):
+            self.config['target'] = str(target)
+            self.bind()
+            if target == moved:
+                git(moved, 'merge', '--ff-only', delivered)
+                self.base = delivered
+            self.assertNotEqual(invoke('sync', '--plan', first).returncode, 0)
+            plan = json.loads(invoke('plan', '--sync').stdout)['plan']
+            result = invoke('sync', '--plan', plan)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout)['target_object'], local.local_identity(target))
+            self.assertEqual(git(target, 'rev-list', '--count', self.base + '..HEAD'), count)
+            self.assertEqual(git(target, 'rev-parse', 'HEAD'), self.head)
+            self.assertEqual((target / 'src/run.py').read_bytes(), (self.repo / 'src/run.py').read_bytes())
+            self.assertEqual(saved.read_bytes(), original)
+
+    def test_direct_target_move(self):
+        self.moved_target(False)
+
+    def test_isolated_target_move(self):
+        self.moved_target(True)
+
+    def test_partial_or_legacy_target_evidence_cannot_exclude_history(self):
+        location = local.sha(b'new')
+        identity = local.local_identity(self.target)
+        previous = dict(root=local.sha(b'old-root'), git=local.sha(b'old-git'))
+        prior = dict(target=local.sha(b'old'), target_object=previous)
+        self.assertTrue(local.distinct_target(prior, location, identity))
+        for key in ('root', 'git'):
+            for value in (identity[key], None, 'invalid'):
+                row = dict(prior, target_object={**previous, key: value})
+                self.assertFalse(local.distinct_target(row, location, identity))
+        self.assertFalse(local.distinct_target(dict(target_object=previous), location, identity))
+        invoke, _, saved, original, _ = self.rolled_back(True)
+        legacy = json.loads(original)
+        del legacy['target_object']
+        saved.write_text(json.dumps(legacy))
+        moved = self.root / 'moved'
+        self.target.rename(moved)
+        self.config['target'] = str(moved)
+        self.bind()
+        result = invoke('plan', '--sync')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('回退', result.stderr)
+        self.assertEqual(json.loads(saved.read_text()), legacy)
 
     def test_sync_refuses_old_proof_and_target_advance(self):
         invoke = self.sync_fixture(True)
