@@ -174,7 +174,7 @@ def promotion(row, tag):
             and row.get('display_title') == '正式发行晋升 · ' + tag and number(row.get('workflow_id')))
 
 
-def waiting_run(get, target):
+def waiting_run(get, target, observe_attempt=None):
     repo, tag, sha = target['repository'], target['tag'], target['target_sha']
     base = '/repos/' + repo
     require(target['release_environment'] != 'release-internal', '私有准备或预检不属于正式发布')
@@ -219,27 +219,37 @@ def waiting_run(get, target):
                 and item['repository']['id'] == target['repository_id'], '关联 PR 未匹配同仓库的手动晋升')
     require(number(item['id']) and number(item['run_attempt']) and item['status'] == 'waiting'
             and item['conclusion'] is None, '运行未处在审批等待阶段')
+
+    def note_attempt(row):
+        # 列表和详情是两次独立读取。只将同仓同运行的尝试号用于否决回退。
+        require(number(row['id']) and row['id'] == item['id'] and number(row['run_attempt'])
+                and number(item['repository']['id'])
+                and all(number(row[k]['id']) and row[k]['id'] == item['repository']['id']
+                        and row[k]['full_name'] == repo for k in ('repository', 'head_repository')),
+                '仓库或运行尝试不符')
+        if observe_attempt is not None:
+            observe_attempt(row['repository']['id'], row['id'], row['run_attempt'])
+
+    note_attempt(item)
     path += '/' + str(item['id'])
     run = get(path)
+    note_attempt(run)
     if item['event'] == 'workflow_dispatch':
         require(promotion(run, run['head_branch']) and run['workflow_id'] == item['workflow_id'],
                 '正式晋升工作流已变化')
     require(all(run[k] == item[k] for k in ('id', 'run_attempt', 'head_sha', 'head_branch', 'event',
                                              'status', 'conclusion'))
             and all(run.get(k) == item.get(k) for k in ('path', 'workflow_id'))
-            and all('workflow_id' not in row or number(row['workflow_id']) for row in (item, run))
-            and number(run['id']) and number(run['run_attempt'])
-            and all(number(r[k]['id']) and r[k]['id'] == run['repository']['id'] and r[k]['full_name'] == repo
-                    for r in (item, run) for k in ('repository', 'head_repository')),
+            and all('workflow_id' not in row or number(row['workflow_id']) for row in (item, run)),
             '仓库、候选或运行尝试已变化')
     return path, run
 
 
-def pending(get, target, profile, checks):
+def pending(get, target, profile, checks, observe_attempt=None):
     uid = github_user(get, profile, checks)
     checks['stage'] = 'github'
     # 即使尚未关联两端身份，也可以独立核查已授权仓库，不输出动作链接。
-    path, run = waiting_run(get, target)
+    path, run = waiting_run(get, target, observe_attempt)
     checks['waiting_run'] = True
     deployments = get(path + '/pending_deployments')
     require(isinstance(deployments, list), '待部署响应不完整')
@@ -280,7 +290,7 @@ def presentation(read, card):
     return dict(author_id=latest['author_id'], comment_id=latest['id'], comment_revision=latest['revision'])
 
 
-def verify(read, get, workspace, view_id, issue, client, checks):
+def verify(read, get, workspace, view_id, issue, client, checks, observe_attempt=None):
     checks.clear()
     checks['stage'] = 'scope'
     profile, projects = subject(read, view_id, workspace)
@@ -332,7 +342,7 @@ def verify(read, get, workspace, view_id, issue, client, checks):
             target['tag'], = tags
         require(not tags or tags == {target['tag']}, '首屏发行标签不符或不唯一')
     try:
-        run = pending(get, target, profile, checks)
+        run = pending(get, target, profile, checks, observe_attempt)
     except Exception:
         # 允许原系统独立诊断，但身份缺口不能被后续的空列表覆盖。
         if not checks['profile_link'] or checks.get('same_user') is False:
@@ -359,12 +369,12 @@ def verify(read, get, workspace, view_id, issue, client, checks):
     return card, record
 
 
-def checked_preview(read, get, workspace, view_id, issue, scratch, checks):
+def checked_preview(read, get, workspace, view_id, issue, scratch, checks, observe_attempt=None):
     spec = importlib.util.spec_from_file_location('preview_client', Path(__file__).with_name('task-notifications.py'))
     client = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(client)
     client.cli = lambda config, *args: (read(*args), '')
-    card, record = verify(read, get, workspace, view_id, issue, client, checks)
+    card, record = verify(read, get, workspace, view_id, issue, client, checks, observe_attempt)
     config = dict(workspace_id=workspace, workspace_slug='preview', web_url='https://multica.ai',
                   decision_source=str(scratch / 'verified.json'), decision_owner_id=record['decider_id'],
                   telegram_chat_id='preview-only', github_user_id=record['run']['user_id'])
@@ -377,7 +387,7 @@ def checked_preview(read, get, workspace, view_id, issue, scratch, checks):
 
     def capture(_, message):
         # 只保存动作入口。再次向两端求证，绝不调用正式发送器。
-        fresh, proof = verify(read, get, workspace, view_id, issue, client, checks)
+        fresh, proof = verify(read, get, workspace, view_id, issue, client, checks, observe_attempt)
         require(fresh == card and proof.keys() == record.keys()
                 and all(v == proof[k] for k, v in record.items() if k not in ('checked_at', 'expires_at'))
                 and client.eligible(config, issue, fresh, record, time.time())
@@ -410,13 +420,14 @@ def diagnostic(exc, checks, scope):
     return result
 
 
-def probe(read, get, workspace, view_id, issue, root, *, binding=None):
+def probe(read, get, workspace, view_id, issue, root, *, binding=None, observe_attempt=None):
     """单卡快照。确认无待办才删除，接入故障用无动作的标记替换旧项。"""
     checks = {}
     try:
         require(root and os.path.isabs(root) and workspace, '缺少项目隔离目录或工作区身份')
         with tempfile.TemporaryDirectory(dir=root) as directory:
-            result, record = checked_preview(read, get, workspace, view_id, issue, Path(directory), checks)
+            result, record = checked_preview(read, get, workspace, view_id, issue, Path(directory), checks,
+                                             observe_attempt)
         if binding is None:
             return result, {}
         require(binding['workspace_id'] == workspace and binding['decision_owner_id'] == record['decider_id']

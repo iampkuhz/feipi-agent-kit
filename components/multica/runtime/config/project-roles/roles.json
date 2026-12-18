@@ -3,7 +3,7 @@
     "name": "Multica 运维维护员",
     "version": 2,
     "resource": "github_repo",
-    "max_concurrent_tasks": 1,
+    "max_concurrent_tasks": 3,
     "candidate_checks": 2
   }
 }

@@ -20,7 +20,7 @@ from lib.projects import general_problems
 class Operator(unittest.TestCase):
     def test_no_dispatch_or_write_even_in_idle_window(self):
         agent = dict(description='[workbench agent key: multica-operator-p version: 2]',
-                     workspace_id='w', id='a', max_concurrent_tasks=1, runtime_bound=True)
+                     workspace_id='w', id='a', max_concurrent_tasks=3, runtime_bound=True)
         row = dict(id='r', workspace_id='w', agent_id='a')
         for status, expected in [('queued', 'busy'), ('running', 'busy'), ('dispatched', 'busy'),
                                  ('waiting_local_directory', 'busy'), ('retrying', 'busy'),
@@ -28,19 +28,29 @@ class Operator(unittest.TestCase):
             result = candidates.window(agent, [dict(row, status=status)])
             self.assertEqual(result['window'], expected)
             self.assertFalse(result['dispatch'] or result['write'])
+        page = [dict(row, id=str(i), status='running' if i < 3 else 'queued') for i in range(4)]
+        result = candidates.window(agent, page)
+        self.assertEqual((result['running'], result['queued'], result['candidate_checks']), (3, 1, 2))
+        self.assertTrue(result['complete'])
+        for value in (1, 2, 4, True, '3', 3.0, None):
+            with self.assertRaises(ValueError):
+                candidates.window(dict(agent, max_concurrent_tasks=value), page)
         page = [dict(row, id=str(i), status='completed') for i in range(200)]
         self.assertEqual(candidates.window(agent, page)['window'], 'unknown')
         with self.assertRaises(ValueError):
             candidates.window(agent, [dict(row, agent_id='other', status='completed')])
 
     def test_limits(self):
-        self.assertEqual(operator_limits({}), (1, 1))
-        self.assertEqual(operator_limits(declarations()[0][OPERATOR]), (1, 2))
-        for key, values in [('max_concurrent_tasks', [0, 2, None, True, '1']),
+        with self.assertRaises(ValueError):
+            operator_limits({})
+        role = declarations()[0][OPERATOR]
+        self.assertEqual(operator_limits(role), (3, 2))
+        self.assertEqual(operator_limits(dict(max_concurrent_tasks=3)), (3, 1))
+        for key, values in [('max_concurrent_tasks', [0, 1, 2, 4, None, True, '3', 3.0]),
                             ('candidate_checks', [0, 3, None, True, '2'])]:
             for value in values:
                 with self.subTest(key=key, value=value), self.assertRaises(ValueError):
-                    operator_limits({key: value})
+                    operator_limits({**role, key: value})
 
     def test_both_checks_still_reject_two_tasks_and_foreign_device(self):
         role = declarations()[0][OPERATOR]
@@ -58,7 +68,7 @@ class Operator(unittest.TestCase):
         def problems():
             return general_problems(checks, agent, resources, OPERATOR + '-p', ('s', None), role)
 
-        agent['max_concurrent_tasks'] = 1
+        agent['max_concurrent_tasks'] = 3
         self.assertEqual(identity(project, agent, resources, role)['agent'], 'a')
         self.assertFalse(problems())
         with patch.dict(runtime, daemon_id='other'):
@@ -218,6 +228,38 @@ class Candidates(unittest.TestCase):
             with patch.object(candidates, 'git', side_effect=[url, changed]), self.assertRaises(ValueError):
                 candidates.remote(self.root, refs)
 
+    def test_merge_check_requires_strict_remote_gate_and_reviewed_tree(self):
+        head = self.items[0]['head']
+        tree = self.git('rev-parse', head + '^{tree}')
+        inputs = dict(pr=1, base=self.base, head=head, tree=tree)
+        repo = dict(full_name='iampkuhz/feipi-agent-kit')
+        pr = dict(state='open', draft=False, auto_merge=None, mergeable_state='clean',
+                  base=dict(sha=self.base, ref='main', repo=repo), head=dict(sha=head, ref='a', repo=repo),
+                  merge_commit_sha='trial')
+        trial = dict(parents=[dict(sha=self.base), dict(sha=head)], tree=dict(sha=tree))
+        params = dict(strict_required_status_checks_policy=True,
+                      required_status_checks=[dict(context='Kit verification', integration_id=15368)])
+        rules = [dict(type='required_status_checks', parameters=params, ruleset_id=1)]
+        rule = dict(enforcement='active', bypass_actors=[])
+        check = dict(name='Kit verification', state='SUCCESS')
+
+        def verify():
+            with patch.object(candidates, 'run_json', side_effect=[pr, trial, rules, rule, [check]]), \
+                    patch.object(candidates, 'remote', self.observe):
+                return candidates.merge_check(self.root, inputs)
+
+        self.assertFalse(verify()['write'])
+        for target, diff in [(pr, dict(state='closed')), (pr, dict(auto_merge={})),
+                             (pr['base'], dict(sha=head)), (pr['head'], dict(sha=self.base)),
+                             (inputs, dict(tree=self.base)), (trial, dict(parents=[])),
+                             (params, dict(strict_required_status_checks_policy=False)),
+                             (rule, dict(bypass_actors=[{}])), (check, dict(state='PENDING'))]:
+            with self.subTest(change=diff), patch.dict(target, diff), self.assertRaises(ValueError):
+                verify()
+        self.git('update-ref', 'refs/heads/main', self.items[1]['head'], self.base)
+        with self.assertRaisesRegex(ValueError, '远端变化'):
+            verify()
+
     def test_same_ref_only_one_writer_from_same_base(self):
         # 仅验 Git 的单引用旧值比较。GitHub 合入接口不接受 expected base。
         for branch in ['main', 'a']:
@@ -237,6 +279,28 @@ class Candidates(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=2) as pool:
                 winners = list(filter(None, pool.map(compete, heads)))
             self.assertEqual(winners, [self.git('rev-parse', ref)])
+
+    def test_two_checkouts_racing_one_branch_and_recovering_by_readback(self):
+        ref = 'refs/heads/candidate'
+        self.git('update-ref', ref, self.base)
+        both = Barrier(2, timeout=10)
+
+        def push(item):
+            path = self.temp / item['branch']
+            self.git('clone', '--quiet', '--no-local', '--bare', str(self.root), str(path))
+            both.wait()
+            try:
+                self.git('-C', str(path), 'push', 'origin', item['head'] + ':' + ref)
+                return item['head']
+            except subprocess.CalledProcessError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            winners = list(filter(None, pool.map(push, self.items)))
+        # 模拟丢失 push 输出，两个独立副本均只回读同一结果。
+        for item in self.items:
+            actual = self.git('-C', str(self.temp / item['branch']), 'ls-remote', 'origin', ref)
+            self.assertEqual(winners, [actual.split()[0]])
 
     def test_real_remote_rejects_untrusted_source(self):
         self.git('remote', 'add', 'origin', str(self.temp))

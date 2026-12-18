@@ -2,6 +2,7 @@
 """仅向已核对的本人提醒可执行的待决请求。普通验收摘要保留显式预览。"""
 import argparse
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 import fcntl
 import hashlib
@@ -247,23 +248,140 @@ def comments_since(config, key, floor):
     return sorted(comments, key=lambda row: (instant(row['created_at']), row['id']))
 
 
+def private_json(path):
+    try:
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1):
+                raise Unavailable('待决文件的类型、所有者或权限不符')
+            value = json.load(stream)
+    except (OSError, ValueError):
+        raise Unavailable('待决文件不可读') from None
+    if not isinstance(value, dict):
+        raise Unavailable('待决文件格式错误')
+    return value
+
+
+def private_directory(directory):
+    # 可信服务账户独占，祖先也不能被普通任务改名替换。允许系统的粘滞临时目录。
+    if not directory.is_absolute() or directory.resolve(strict=True) != directory:
+        raise Unavailable('须使用无链接的私有目录绝对路径')
+    for parent in (directory, *directory.parents):
+        info = parent.stat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid not in (0, os.getuid())
+                or info.st_mode & 0o022 and not (info.st_uid == 0 and info.st_mode & stat.S_ISVTX)):
+            raise Unavailable('待决目录存在不受控的上级路径')
+    info = directory.stat()
+    if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise Unavailable('待决目录须由服务账户独占')
+
+
+def task_owner(root):
+    # 由服务端绑定到实际任务根，不接受来件自报的 UID。任务内永远不能运行受管写入端。
+    if os.environ.get('MULTICA_AGENT_ID') or os.environ.get('MULTICA_TASK_ID'):
+        raise Unavailable('任务内只允许隔离预览，不可使用受管来源')
+    if not isinstance(root, str) or not os.path.isabs(root):
+        raise Unavailable('缺少受管任务根')
+    path = Path(root)
+    if path.resolve(strict=True) != path or not path.is_dir():
+        raise Unavailable('任务根不可核实')
+    return path.stat().st_uid
+
+
+class DecisionStore:
+    """仅供隔离管理端和同版订阅者共用。身份和任务根必须来自受控配置。"""
+
+    SCHEMA = 'kit.deployment-source.v1'
+
+    def __init__(self, config):
+        scope = config.get('decision_scope')
+        if not isinstance(scope, dict) or config.get('enabled') is not True:
+            raise Unavailable('尚未启用隔离待决来源')
+        uid = task_owner(scope.get('task_root'))
+        if not positive(uid) or uid in (os.getuid(), os.geteuid()) or os.geteuid() != os.getuid():
+            raise Unavailable('无法确认任务与通知服务的账户隔离')
+        fields = ('workspace_id', 'decision_owner_id', 'github_user_id', 'telegram_chat_id')
+        binding = {k: config.get(k) for k in fields}
+        projects = scope.get('projects')
+        if (not isinstance(projects, list) or not projects
+                or not all(isinstance(k, str) and k.strip() for k in
+                           [*projects, scope.get('view_id'), binding['workspace_id'], binding['decision_owner_id']])
+                or len(set(projects)) != len(projects) or not positive(binding['github_user_id'])
+                or not isinstance(binding['telegram_chat_id'], str)
+                or not re.fullmatch('[1-9][0-9]*', binding['telegram_chat_id'])):
+            raise Unavailable('待决范围或接收绑定不完整')
+        defaults, overrides = policies(config)
+        if any('decision' not in overrides.get(k, defaults)['events'] for k in projects):
+            raise Unavailable('受管项目未开启待决提醒')
+        self.path = Path(config.get('decision_source') or '')
+        if self.path.name != 'deployments.json':
+            raise Unavailable('须指定独立的 deployments.json 来源')
+        private_directory(self.path.parent)
+        self.state = self.path.with_name('receipts.json')
+        self.binding = binding
+        self.scope = scope
+        self.config = config
+        self.identity = hashlib.sha256(json.dumps(
+            [self.SCHEMA, binding, scope, uid, str(self.path)], sort_keys=True).encode()).hexdigest()
+
+    @contextmanager
+    def locked(self):
+        # 锁住稳定目录，不能锁会被原子替换的文件。投递和刷新使用同一个互斥区。
+        fd = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if not os.path.samestat(os.fstat(fd), self.path.parent.stat()):
+                raise Unavailable('待决目录已变化')
+            yield
+        finally:
+            os.close(fd)
+
+    def load(self):
+        data = private_json(self.path)
+        if (data.get('schema') != self.SCHEMA or data.get('identity') != self.identity
+                or not isinstance(data.get('records'), dict) or not isinstance(data.get('history'), dict)
+                or not isinstance(data.get('inactive'), dict) or data['records'].keys() & data['inactive'].keys()):
+            raise Unavailable('待决来源版本、范围或接收绑定已变化')
+        for key, row in data['records'].items():
+            if (not isinstance(row, dict) or row.get('workspace_id') != self.binding['workspace_id']
+                    or row.get('issue_id') != key):
+                raise Unavailable('待决记录归属不符')
+            if row.get('state') == 'unverified':
+                if set(row) != {'issue_id', 'workspace_id', 'state', 'checked_at'}:
+                    raise Unavailable('故障记录不能携带动作')
+            elif (row.get('state') != 'pending' or row.get('project_id') not in self.scope['projects']
+                  or not same_source_scope(self.config, key, row)
+                  or row.get('action') != 'github_deployment'
+                  or not row.get('entry') or row['entry'] != action_entry(self.config, key, row)):
+                raise Unavailable('待决记录与受管通道不匹配')
+        return data
+
+    @staticmethod
+    def recent_empty(data):
+        now = time.time()
+        return {key: row for key, row in data['inactive'].items()
+                if 0 <= now - instant(row['checked_at']).timestamp() < MAX_EVIDENCE_AGE}
+
+    def receipts(self):
+        state = private_json(self.state)
+        if state.get('decision_identity') != self.identity:
+            raise Unavailable('接收回执与来源不匹配')
+        return state
+
+
 def decision_records(config):
     """只认独立核验端的私有记录。工单、标签和评论不能指定来源或接收人。"""
+    if 'decision_scope' in config:
+        return DecisionStore(config).load()['records']
     path = config.get('decision_source')
     if not path:
         return {}
     if not isinstance(path, str) or not os.path.isabs(path):
         raise Unavailable('待决来源须为受管的绝对路径')
-    try:
-        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
-            info = os.fstat(stream.fileno())
-            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-                raise Unavailable('待决来源的所有者或权限不符')
-            records = json.load(stream)
-    except (OSError, ValueError):
-        raise Unavailable('待决来源不可读') from None
-    if not isinstance(records, dict):
-        raise Unavailable('待决来源格式错误')
+    records = private_json(path)
+    if 'schema' in records:
+        raise Unavailable('受管快照缺少对应的私有范围配置')
     return records
 
 
@@ -944,11 +1062,11 @@ class Observations:
             self.remember(self.closed, scope, revision)
         return self.remember(self.comments, scope, revision) and revision > self.closed.get(scope, 0)
 
-    def retire(self, key):
+    def retire(self, key, revision=0):
         previous = self.active.pop(key, None) or self.suspended.pop(key, None)
         if previous:
             self.changed = True
-            self.remember(self.withdrawn, previous['token'], previous['revision'])
+            self.remember(self.withdrawn, previous['token'], max(revision, previous['revision']))
 
     def current_attempt(self, record):
         """同一仓库的运行号跨重试不变。即使首次、退避或撤回也记住尝试号。"""
@@ -1002,7 +1120,7 @@ class Observations:
                 return
             previous = self.active.get(key) or self.suspended.get(key)
             if previous and previous['token'] != token:
-                self.retire(key)
+                self.retire(key, revision)
             self.suspended.pop(key, None)
             request = {'token': token, 'revision': revision}
             if self.active.get(key) != request:
@@ -1041,7 +1159,9 @@ class Observations:
 
 def coverage(config, issues, records, defaults, projects):
     """仅报告可观察的接入缺口。没有记录的卡可能是机器等待，不据此请求人工处理。"""
+    managed = 'decision_scope' in config
     blocked = [key for key, row in issues.items() if row.get('status') == 'blocked'
+               and (not managed or row.get('project_id') in config['decision_scope']['projects'])
                and 'decision' in projects.get(row.get('project_id'), defaults)['events']
                and not re.match(r'^\[KIT-SYNTHETIC:[0-9a-f]{12}\] ', row.get('title') or '')]
     if not blocked:
@@ -1055,6 +1175,19 @@ def coverage(config, issues, records, defaults, projects):
     elif not positive(config.get('github_user_id')) and any(
             isinstance(records.get(k), dict) and records[k].get('action') == 'github_deployment' for k in blocked):
         reason, recovery = '缺少 GitHub 接收人绑定', '用 --check-access 核实身份后核对受管 github_user_id'
+    elif managed:
+        store = DecisionStore(config)
+        empty = store.recent_empty(store.load())
+        now = time.time()
+        for key in blocked:
+            evidence = records.get(key) or empty.get(key)
+            if (not evidence or evidence.get('project_id') != issues[key]['project_id']
+                    or not positive(evidence.get('revision')) or evidence['revision'] != issues[key].get('revision')
+                    or key in records and not eligible(config, key, issues[key], evidence, now)):
+                reason, recovery = '尚无同版有效核验结果', '按受管项目范围重核原卡和当前请求'
+                break
+        else:
+            return None
     elif not records:
         reason, recovery = '空快照无法证明审核覆盖', '核对受管核验端最近一次单卡结果和采集时间'
     else:
@@ -1064,7 +1197,19 @@ def coverage(config, issues, records, defaults, projects):
 
 
 def tick(config, state_path, collect=snapshot, deliver=send):
+    if 'decision_scope' in config:
+        store = DecisionStore(config)
+        if state_path != store.state:
+            raise Unavailable('受管订阅须使用同目录的固定回执')
+        with store.locked():
+            return consume(config, state_path, store.receipts(), collect, deliver)
     state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    if 'decision_identity' in state:
+        raise Unavailable('不能用旧订阅处理受管回执')
+    return consume(config, state_path, state, collect, deliver)
+
+
+def consume(config, state_path, state, collect, deliver):
     workspace = config['workspace_id']
     if state.get('workspace_id', workspace) != workspace:
         raise Unavailable('Notification state belongs to a different workspace')
@@ -1265,19 +1410,27 @@ def main():
         return
     if not re.fullmatch(r'[1-9][0-9]*', config['telegram_chat_id']):
         raise Unavailable('Only the verified private Telegram destination is supported')
+    if 'decision_scope' in config:
+        private_directory(args.config.parent)
+        if private_json(args.config) != config:
+            raise Unavailable('受管配置已变化')
+        DecisionStore(config)
     if args.preview_issue:
         preview(config, args.preview_issue, args.preview_summary_file, args.send_preview)
         return
-    args.state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    with args.state.with_suffix('.lock').open('a') as lock:
-        os.chmod(lock.name, 0o600)
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
+    if 'decision_scope' in config:
         result = tick(config, args.state)
-        if result.get('delivered') or result.get('initialized') or result.get('operations'):
-            print(json.dumps(result, ensure_ascii=False))
+    else:
+        args.state.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with args.state.with_suffix('.lock').open('a') as lock:
+            os.chmod(lock.name, 0o600)
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            result = tick(config, args.state)
+    if result.get('delivered') or result.get('initialized') or result.get('operations'):
+        print(json.dumps(result, ensure_ascii=False))
 
 
 if __name__ == '__main__':

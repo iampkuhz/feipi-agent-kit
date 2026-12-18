@@ -1,5 +1,5 @@
 """General 的 Workbench 入口。平台读取沿用注入 CLI，受管任务按独立复核范围执行。"""
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 from fcntl import LOCK_EX, LOCK_NB, flock
 import json
 import os
@@ -12,7 +12,7 @@ from lib.bindings import require
 from lib.cli import CommandError, Multica, in_task_context, run_json
 from lib.config import load_json
 from lib.maintenance_checks import advance
-from lib.maintenance_delivery import deliver
+from lib.maintenance_delivery import admin_publication, deliver, operator_ledger
 from lib.maintenance_recovery import changed, evaluate, fingerprint
 from lib.maintenance_release import (definition, execute, index, issues, lead_for, preview,
                                      validate_flow, verify_checkout)
@@ -62,7 +62,7 @@ class Reader:
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')
-                or args[:2] == ('issue', 'timeline')
+                or args[:2] == ('issue', 'timeline') or args == ('daemon', 'status')
                 or args[:3] in (('issue', 'comment', 'list'), ('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
                                 ('project', 'workflow', 'get'),
                                 ('project', 'resource', 'list'), ('squad', 'member', 'list'))
@@ -166,8 +166,9 @@ def _run(args):
         if args.mode == 'apply':
             from lib.routes import apply_review
             require(not in_task_context(), '调度发布仅限已核对的管理终端')
-            with release_lock(client):
-                result = apply_review(client, load_json(args.request))
+            request = load_json(args.request)
+            with release_lock(client), admin_publication(client, task, request) as journal:
+                result = apply_review(client, request, journal=journal)
         else:
             result = monitor(client, args.mode, load_json(args.request), int(now))
     elif task == 'retire-switch':
@@ -191,28 +192,28 @@ def _run(args):
                 and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
                 '须为当前运维任务的私有发布请求')
         client = Reader()
-        data = Path(os.environ.get('FEIPI_DATA_DIR') or
-                    Path.home() / '.local/share/multica/projects/multica-ops/data')
-        require(data.is_absolute() and data.is_dir() and not data.is_symlink()
-                and data.stat().st_uid == os.getuid(), '运维项目数据目录不可用')
-        result = deliver(client, load_json(args.request), data / f'maintenance-{client.workspace}.sqlite3')
+        result = deliver(client, load_json(args.request), operator_ledger(client.workspace))
     elif task == 'routes':
         from lib.routes import route
         client = Multica(purpose='核对 General 项目和自动化')
         require(args.request.is_file() and not args.request.is_symlink()
                 and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
                 '路由回执须为当前用户的私有文件')
-        with release_lock(client):
-            result = route(client, load_json(args.request), args.mode)
+        write = args.mode in ('apply', 'rollback')
+        request = load_json(args.request)
+        publication = admin_publication(client, (task, args.mode), request) if write else nullcontext()
+        with release_lock(client), publication as journal:
+            result = route(client, request, args.mode, journal=journal)
     elif task == 'release':
         client = Multica(purpose='逐项目发布General')
         require(not args.approval.is_symlink() and not args.approval.stat().st_mode & 0o077,
                 '复核记录须为私有文件')
-        with release_lock(client):
-            approval = load_json(args.approval)
+        approval = load_json(args.approval)
+        scope_key = (task, args.project, args.rollback)
+        with release_lock(client), admin_publication(client, scope_key, approval) as journal:
             verify_checkout(approval)
-            plan = preview(client, args.project, args.rollback)
-            result = execute(client, plan, approval)
+            plan = journal.saved or preview(client, args.project, args.rollback)
+            result = execute(client, plan, approval, journal=journal)
     else:
         client = Reader() if in_task_context() else Multica(purpose='核对General')
         if task == 'plan':
