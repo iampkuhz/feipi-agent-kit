@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """查询 Multica 项目与任务，定位并显式启用仓库协作。"""
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -296,7 +297,132 @@ def find(config, ctx, query, limit, offset):
             'notice': '标题匹配只用于找候选；分页未读完不能认定不存在，候选需 read 核对范围。'}
 
 
-def handoff(config, ctx, issue):
+PR_EVENTS = ('checks', 'merged', 'conflicts')
+ISSUE_STATES = ('done', 'ended', 'in_review', 'blocked')
+
+
+def wakeup_deadline(value):
+    if isinstance(value, str) and re.fullmatch(
+            r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)', value):
+        try:
+            return datetime.fromisoformat(value.replace('Z', '+00:00'))
+        except ValueError:
+            pass
+    return None
+
+
+def wakeup_validity(rule, condition, deadline, now):
+    if rule.get('timed_out_at') or rule.get('disabled_at') or (deadline and deadline <= now):
+        return 'expired'
+    if rule.get('last_error') or rule.get('paused_reason'):
+        return 'unavailable'
+    if condition['type'] not in ('pull_request', 'other_issue'):
+        return 'unknown'
+    # 条件事件的 next_fire_at 是平台下次求值时间，不能与定时规则的输入混淆。
+    incompatible = ('filter_task_id', 'filter_agent_id', 'filter_actor_id', 'filter_actor_type',
+                    'interval_seconds', 'cron_expression', 'at', 'after_seconds')
+    if (not deadline or rule.get('kind') != 'event' or rule.get('on_timeout') not in ('wake', 'end')
+            or rule.get('event_types') not in (None, [])
+            or any(rule.get(k) is not None for k in incompatible)):
+        return 'invalid'
+    mode, limit = rule.get('mode'), rule.get('max_fires')
+    if mode == 'once':
+        if limit is not None:
+            return 'invalid'
+        limit = 1
+    elif mode != 'continuous' or type(limit) is not int or not 1 <= limit <= 1000:
+        return 'invalid'
+    raw = rule['condition']
+    if condition['type'] == 'pull_request':
+        if not condition['event'] or raw.keys() - {'type', 'event'}:
+            return 'invalid'
+    elif (not condition['state'] or not condition['issue_id'] or condition['issue_id'] == rule['issue_id']
+          or raw.keys() - {'type', 'issue_id', 'state', 'identifier'}):
+        return 'invalid'
+    count = rule.get('fire_count')
+    if count is None:
+        return 'unknown'
+    return 'current' if type(count) is int and 0 <= count < limit else 'invalid'
+
+
+def wakeup_uuid(value):
+    """只投影平台的完整 UUID，不回显任意文本或嵌套字段。"""
+    if not isinstance(value, str) or len(value) != 36:
+        return None
+    try:
+        parsed = uuid.UUID(value)
+    except ValueError:
+        return None
+    return str(parsed) if parsed.int and str(parsed) == value.lower() else None
+
+
+def wakeup_summary(rule, now):
+    """只投影接手证据。有效期和条件结构不能证明事件已发生。"""
+    def choice(value, options):
+        return value if value in options else None
+
+    raw = rule.get('condition')
+    raw = raw if isinstance(raw, dict) else {}
+    kind = choice(raw.get('type'), ('pull_request', 'other_issue', 'children_done', 'issue_field', 'blockers_done'))
+    condition = dict(type=kind, issue_id=None, state=None, event=None)
+    if kind == 'pull_request':
+        condition['event'] = choice(raw.get('event'), (*PR_EVENTS, 'checks_finished'))
+    elif kind == 'other_issue':
+        condition['state'] = choice(raw.get('state'), ISSUE_STATES)
+        condition['issue_id'] = wakeup_uuid(raw.get('issue_id'))
+    deadline = wakeup_deadline(rule.get('expires_at'))
+    events = rule.get('event_types')
+    if isinstance(events, list):
+        events = [e for e in events if isinstance(e, str) and len(e) <= 128 and re.fullmatch(
+            r'(task|issue|comment|attachment|reaction)\.[a-z_]+', e)]
+    else:
+        events = None
+    evidence = {k: wakeup_uuid(rule.get(k)) for k in ('id', 'agent_id', 'filter_task_id', 'source_task_id')}
+    validity = wakeup_validity(rule, condition, deadline, now)
+    return dict(evidence, kind=choice(rule.get('kind'), ('event', 'at', 'every', 'cron')),
+                mode=choice(rule.get('mode'), ('once', 'continuous')), event_types=events,
+                expires_at=rule['expires_at'] if deadline else None,
+                on_timeout=choice(rule.get('on_timeout'), ('wake', 'end')), condition=condition,
+                validity=validity if evidence['id'] and evidence['agent_id'] else 'invalid')
+
+
+def wait_route(result, expect_issue, expect_pr, receiver):
+    """仅核对入口，不能判断上游交付、特定 PR 或授权。"""
+    if (not result['relations_complete'] or result['status'] in ('done', 'cancelled')
+            or result['status_category'] in ('done', 'closed')):
+        return 'unknown'
+    if expect_issue and result['status'] != 'backlog' and any(
+            b['id'] == expect_issue[0] for b in result['waiting_for']):
+        result['checks'].append('已有同一上游的原生前置，不叠加唤醒，解阻后另验交付')
+        if not result['assignee_id'] or result['assignee_type'] not in ('agent', 'squad'):
+            return 'unknown'
+        if receiver and (result['assignee_type'] != 'agent' or receiver != result['assignee_id']):
+            return 'mismatch'
+        return 'native' if expect_issue[1] in ('done', 'ended') else 'mismatch'
+    if not receiver and result['assignee_type'] == 'agent':
+        receiver = result['assignee_id']
+    matches = []
+    for rule in result['wakeups']:
+        if rule['validity'] != 'current':
+            continue
+        condition = rule['condition']
+        if expect_issue:
+            same = (condition['type'] == 'other_issue'
+                    and (condition['issue_id'], condition['state']) == tuple(expect_issue))
+        else:
+            event = condition['event']
+            same = (condition['type'] == 'pull_request'
+                    and ('checks' if event == 'checks_finished' else event) == expect_pr)
+        if same:
+            matches.append(rule)
+    if len(matches) > 1:
+        return 'ambiguous'
+    if matches and matches[0]['agent_id'] == receiver:
+        return 'condition'
+    return 'mismatch'
+
+
+def handoff(config, ctx, issue, *, expect_issue=None, expect_pr=None, receiver=None):
     """只查本卡的原生关系与接手证据，不派发、不自动推定验收成功。"""
     item = cli(config, 'issue', 'get', issue)
     result = issue_summary(ctx, item)
@@ -312,27 +438,27 @@ def handoff(config, ctx, issue):
             raise ContextError('无法确认执行或唤醒记录归属。')
         return data
 
-    blockers = item.get('blocked_by') or []
+    blockers = item.get('blocked_by', [])
     if not isinstance(blockers, list) or not all(isinstance(b, dict) for b in blockers):
         raise ContextError('阻塞关系格式异常。')
     pending = [b for b in blockers if b.get('closed') is not True]
-    complete = (all(b.get('id') and b.get('closed') is False for b in pending)
+    complete = ('blocked_by' in item and type(item.get('blocked_count')) is int
+                and all(isinstance(b.get('id'), str) and b['id'] and b.get('closed') is False
+                        and b.get('via') in ('manual', 'stage') for b in pending)
                 and len({b['id'] for b in pending}) == item.get('blocked_count'))
     active = rows('runs', key, '--active')
     rules = rows('wakeup', 'list', key)
     history = [] if active else rows('runs', key)
     last = history[0] if history else {}
+    now = datetime.now(timezone.utc)
     result.update(assignee_type=item.get('assignee_type'), revision=item.get('revision'),
+                  status_category=item.get('status_category'),
                   blocked_count=item.get('blocked_count'), relations_complete=complete,
                   waiting_for=[{k: b.get(k) for k in ('id', 'identifier', 'via', 'status')} for b in pending],
                   active_runs=[{k: r.get(k) for k in ('id', 'agent_id', 'status')} for r in active],
                   last_run={k: last.get(k) for k in ('id', 'agent_id', 'status', 'attempt',
                                                      'max_attempts', 'failure_reason')} if last else None,
-                  wakeups=[{k: r.get(k) for k in ('id', 'agent_id', 'kind', 'event_types', 'filter_task_id',
-                                                 'expires_at', 'on_timeout', 'source_task_id')}
-                           | {'condition': {k: (r.get('condition') or {}).get(k)
-                                            for k in ('type', 'issue_id', 'state')}}
-                           for r in rules if r.get('enabled')])
+                  wakeups=[wakeup_summary(r, now) for r in rules if r.get('enabled') is True])
     checks = []
     if active:
         checks.append('已有在途 Run，核对本轮身份，不重复派发')
@@ -354,6 +480,8 @@ def handoff(config, ctx, issue):
         else:
             checks.append('核对平台重试与后继，不自动补发')
     result['checks'] = checks
+    if expect_issue or expect_pr:
+        result['wait_route'] = wait_route(result, expect_issue, expect_pr, receiver)
     return result
 
 
@@ -492,6 +620,12 @@ def main():
             p.add_argument('--offset', type=int, default=0)
         if action in ('read', 'handoff'):
             p.add_argument('issue')
+        if action == 'handoff':
+            expected = p.add_mutually_exclusive_group()
+            expected.add_argument('--expect-issue', nargs=2, metavar=('UUID', 'STATE'),
+                                  help='核对上游原生依赖或指定工单状态，状态取 ' + '/'.join(ISSUE_STATES))
+            expected.add_argument('--expect-pr', choices=PR_EVENTS, help='只核对本卡任一直接关联 PR 的事件')
+            p.add_argument('--expect-agent', type=full_uuid, help='指定唤醒接收人，默认本卡受派 Agent')
         if action == 'read':
             p.add_argument('--thread', help='需要展开的评论线程 ID')
             p.add_argument('--limit', type=int, default=5, choices=range(1, 21), metavar='1..20')
@@ -533,7 +667,17 @@ def main():
         elif a.action == 'find':
             result = find(config, ctx, a.query, a.limit, a.offset)
         elif a.action == 'handoff':
-            result = handoff(config, ctx, a.issue)
+            if a.expect_issue:
+                try:
+                    a.expect_issue[0] = full_uuid(a.expect_issue[0])
+                except argparse.ArgumentTypeError as exc:
+                    parser.error(str(exc))
+                if a.expect_issue[1] not in ISSUE_STATES:
+                    parser.error('未知的上游状态')
+            if a.expect_agent and not (a.expect_issue or a.expect_pr):
+                parser.error('请同时给出期望的工单条件或 PR 事件')
+            result = handoff(config, ctx, a.issue, expect_issue=a.expect_issue,
+                             expect_pr=a.expect_pr, receiver=a.expect_agent)
         elif a.action == 'read':
             result = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, a.runs)
         else:

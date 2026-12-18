@@ -20,7 +20,7 @@ KIT = CONFIG.parents[3]
 REQUIREMENTS = 'feipi-multica-manage-requirements'
 # 仅允许已部署的完整 v2 包（Kit 18b2fc19）升级到核定组合包。两端均由 stage_skill 生成。
 REQUIREMENTS_PAIR = ('aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814',
-                     'e27732862eb31802481f03b4cbb7545494c86cdc7f18c10eb78454b14a98e693')
+                     '0577bef74ab1b65bcadd61651a85b1aa752401f5220c23da40a458da2d1b98b1')
 VERSION_PATH = 'agents/openai.yaml'
 VERSION_PATTERN = re.compile(r'^version:[ \t]*([0-9]+)[ \t]*$', re.M)
 

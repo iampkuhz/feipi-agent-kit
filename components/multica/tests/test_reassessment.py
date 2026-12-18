@@ -1,6 +1,7 @@
 """用合成数据验证重评、单次接回与发布边界。"""
 from copy import deepcopy
 from pathlib import Path
+import json
 import sqlite3
 import sys
 from tempfile import TemporaryDirectory
@@ -308,6 +309,94 @@ class Reassessment(unittest.TestCase):
         later['completed_at'] = '2026-01-01T00:02:31Z'
         with self.assertRaises(ValueError):
             self.save(ready, 'reserved')
+
+    def test_gap_preserves_terminal_runs_until_independent_takeover(self):
+        for engineering in (False, True):
+            for event in ('i', None):
+                for change in (dict(agent_id='helper'), dict(status='cancelled'), dict(attempt=2),
+                               dict(completed_at='2026-01-01T00:02:30.001Z'), {}):
+                    with self.subTest(engineering=engineering, event=event, change=change), TemporaryDirectory() as tmp:
+                        self.check_gap(Path(tmp) / 'reviews.db', engineering, event, change)
+
+    def check_gap(self, path, engineering, event, change):
+        self.api = Sample()
+        _, failed = self.crossed_stage(engineering)
+        later = self.new_owner_run(failed)
+
+        def observe(step, runs):
+            self.db.close()
+            self.db = engine['initialize'](sqlite3.connect(path))
+            self.api.runs = runs
+            if event and step:
+                self.api.comments = [dict(id='msg', revision=step, author_type='member',
+                                          created_at='2026-01-02T00:00:00Z', reply_count=0)]
+            return self.scan(NOW + step * (1 if event else DAY), event)
+
+        try:
+            self.save(observe(0, [failed]), 'diagnosis')
+            gap = observe(1, [dict(later, **change)])
+            self.assertTrue(gap['candidates'][0]['exhaustion_conflict'])
+            self.save(gap, 'diagnosis')
+            restored = observe(2, [failed, dict(later, created_at='2026-01-01T08:02:06+08:00')])
+            if change:
+                self.assertTrue(restored['candidates'][0]['exhaustion_conflict'])
+                with self.assertRaisesRegex(ValueError, '只能诊断'):
+                    self.save(restored, 'reserved')
+                self.save(restored, 'diagnosis')
+                self.save(observe(3, [failed]), 'diagnosis')
+                with self.assertRaisesRegex(ValueError, '只能诊断'):
+                    self.save(observe(4, [failed, later]), 'reserved')
+                fresh = dict(later, id='fresh', created_at='2026-01-01T00:03:00Z',
+                             started_at='2026-01-01T00:03:01Z', completed_at='2026-01-01T00:03:02Z')
+                restored = observe(5, [failed, later, fresh])
+            self.assertEqual(self.save(restored, 'reserved')['result'], 'reserved')
+        finally:
+            self.db.close()
+
+    def test_contradiction_during_gap_survives_return_to_first_report(self):
+        _, failed = self.crossed_stage()
+        self.save(self.scan(), 'diagnosis')
+        later = self.new_owner_run(failed)
+        for step, report in enumerate((later, dict(later, status='cancelled'), later), 1):
+            self.api.runs = [report]
+            self.save(self.scan(NOW + step * DAY), 'diagnosis')
+        self.api.runs = [failed, later]
+        with self.assertRaisesRegex(ValueError, '只能诊断'):
+            self.save(self.scan(NOW + 4 * DAY), 'reserved')
+
+    def test_duplicate_id_across_agents_cannot_prove_takeover(self):
+        _, failed = self.crossed_stage()
+        self.save(self.scan(), 'diagnosis')
+        later = self.new_owner_run(failed)
+        peer = dict(later, agent_id='helper')
+        for runs in ([failed, later, peer], [peer, later, failed]):
+            self.api.runs = runs
+            batch = engine['scan'](self.api, self.scope, self.db, NOW + DAY, 'schedule')
+            self.assertEqual(batch['conflicts'], ['i'])
+            self.assertFalse(batch['candidates'] or batch['dispatch'])
+
+    def test_gap_snapshot_detects_same_id_drift_before_record(self):
+        _, failed = self.crossed_stage()
+        self.save(self.scan(), 'diagnosis')
+        later = self.new_owner_run(failed)
+        self.api.runs = [dict(later, status='cancelled')]
+        gap = self.scan(NOW + DAY)
+        self.api.runs = [later]
+        with self.assertRaisesRegex(ValueError, '已变化'):
+            self.save(gap, 'diagnosis')
+
+    def test_legacy_seen_ids_cannot_prove_new_takeover(self):
+        _, failed = self.crossed_stage()
+        self.save(self.scan(), 'diagnosis')
+        proof = json.loads(self.db.execute('SELECT proof FROM review_exhaustions').fetchone()[0])
+        proof['seen'] = [engine['digest']('next')]
+        with self.db:
+            self.db.execute('UPDATE review_exhaustions SET proof=?', (json.dumps(proof),))
+        self.api.runs = [failed, self.new_owner_run(failed)]
+        with self.assertRaisesRegex(ValueError, '只能诊断'):
+            self.save(self.scan(NOW + DAY), 'reserved')
+        self.api.runs = [failed, self.new_owner_run(failed, 'fresh')]
+        self.assertEqual(self.save(self.scan(NOW + DAY), 'reserved')['result'], 'reserved')
 
     def test_legacy_review_requires_reconstructible_signal(self):
         _, failed = self.crossed_stage()

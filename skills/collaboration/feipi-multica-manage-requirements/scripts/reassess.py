@@ -186,14 +186,26 @@ def exhausted_run(runs, anchor, target, now):
                  (entered, created, instant(run['started_at']), ended)]
         if run['status'] in ('completed', 'succeeded'):
             failure = None
-            completion = [digest(run['id']), times, run['status'], run.get('attempt'), run.get('max_attempts')]
+            completion = digest(run['id'])
         elif run['id'] in failure_ids:
             failure, completion = run['id'], None
             proofs[failure] = digest([target, failure, times, run['attempt'], run['max_attempts']])
     return failure, proofs, completion
 
 
-def check_exhaustion(prior, context, failure, proofs, completion, runs):
+def run_marks(runs):
+    # 缺少原耗尽记录时仍可看到后续运行。按标识核对终态，不依赖列表顺序。
+    marks = {}
+    for run in runs:
+        key = digest(run['id'])
+        check(run['id'] and key not in marks, '运行标识缺失或重复')
+        times = [instant(run[k]).astimezone(timezone.utc).isoformat() if run.get(k) else None
+                 for k in ('created_at', 'started_at', 'completed_at')]
+        marks[key] = digest([run.get('agent_id'), run['status'], times, run.get('attempt'), run.get('max_attempts')])
+    return marks
+
+
+def check_exhaustion(prior, context, failure, proofs, completion, marks):
     # 只用本机上轮原证和本轮重新核实的运行。批次文件不能提供或撤销耗尽依据。
     saved = json.loads(prior['proof']) if prior and prior['proof'] is not None else {}
     pending = saved.get('pending', {})
@@ -210,15 +222,17 @@ def check_exhaustion(prior, context, failure, proofs, completion, runs):
                 break
 
     conflict = bool(legacy) or any(proofs.get(uid) != mark for uid, mark in pending.items())
-    # 已见的旁席、取消或旧阶段执行改报完成，不是新接手。
-    seen = set(saved.get('seen', []))
-    if completion and completion[0] in seen:
+    # 每轮都合并，包括缺证轮。旧账本只有标识，或同号出现过矛盾终态时，
+    # 该标识不能再证明接手。原证恢复后仍可核实其他独立完成的运行。
+    seen = saved.get('seen', {})
+    if isinstance(seen, list):
+        seen = dict.fromkeys(seen)
+    for key, mark in marks.items():
+        seen[key] = mark if seen.get(key, mark) == mark else None
+    if completion and seen[completion] is None:
         conflict = True
     if failure or conflict:
-        if failure and not conflict:
-            seen.update(digest(r['id']) for r in runs)
-        # 原证优先。缺证期间继续诊断也不能让新结果覆盖旧证。
-        return conflict, dict(pending={**proofs, **pending}, legacy=legacy, seen=sorted(seen))
+        return conflict, dict(pending={**proofs, **pending}, legacy=legacy, seen=seen)
     return False, {}
 
 
@@ -270,7 +284,8 @@ def observe(read, scope, project, flow, card, now, db, task=None):
     members, member_update = member_signal(read, uid, entered)
     context = [binding, row['description_revision'], row['title'], row['properties'], target, members]
     prior = last(db, operation)
-    conflict, proof = check_exhaustion(prior, context, failure, proofs, completion, runs)
+    marks = run_marks(runs)
+    conflict, proof = check_exhaustion(prior, context, failure, proofs, completion, marks)
     signal = digest([*context, failure, proof['pending'], conflict]) if proof else digest([*context, failure])
     # operation 与机器人评论、重评批次、设备和修订无关。换版只重审，不重发。
     obs = dict(issue=uid, project=project['id'], stage=stage, owner=target, entered=entered, progress=progress,
@@ -278,7 +293,7 @@ def observe(read, scope, project, flow, card, now, db, task=None):
                updated=member_update or progress > entered, signal=signal, operation=operation,
                revision=row['revision'], description_revision=row['description_revision'],
                snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'], proofs, completion,
-                                sorted(r['id'] for r in runs), sorted(w['id'] for w in wakes)]))
+                                marks, sorted(w['id'] for w in wakes)]))
     return obs, prior, proof
 
 
