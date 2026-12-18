@@ -9,7 +9,7 @@ import sys
 
 from test_project_handoff import WRITE
 from test_project_run import ProjectFixture
-from lib.maintenance_checks import SKILL
+from lib.maintenance_checks import SKILL, local_gate
 from lib.project_run import directory_id, push_identity
 
 
@@ -74,6 +74,45 @@ print(json.dumps(row))
                                '--batch-check=%(objectname)').splitlines()
             self.assertNotIn(head.encode(), objects)
         self.assertFalse(self.count.exists())
+
+    def test_direct_resource_id_and_trailing_separator(self):
+        self.cli.write_text(self.cli.read_text().replace('print(json.dumps(row))', """
+if cmd == ['project', 'resource']:
+    row[0]['resource_ref']['local_path'] += '/'
+    row[0]['id'] = os.getenv('RID', 'resource')
+if cmd == ['issue', 'runs']:
+    row[0]['work_dir'] += '/'
+print(json.dumps(row))
+"""))
+        self.step('A', change('a', '甲'))
+        self.deliver('A', self.base, False, RID='replaced')
+        self.unchanged(self.head())
+        self.deliver('A', self.base)
+        self.assertEqual(self.head(self.target), self.head())
+        verify = [sys.executable, '-I', str(SKILL / 'scripts/local_delivery.py'), 'verify', 'A']
+        self.step('A', verify, False, RID='replaced')
+        self.step('A', verify)
+        proof = json.loads(self.repo.with_name('delivery-A.json').read_text())
+        card = dict(id='A', project_id='alpha', workspace_id='ws', assignee_id='a', assignee_type='agent',
+                    status='in_review', revision=3, description_revision=0, blocked_count=0)
+        record = dict(scope='implement', delivery='local', artifact=proof['head'])
+        resource = self.client.resources['alpha'][0]
+        resource['id'] = 'resource'
+        resource['resource_ref']['local_path'] += '/'
+
+        def client(*args):
+            if args == ('issue', 'runs', 'A', '--active'):
+                return [dict(id='A', status='running', agent_id='a', issue_id='A', workspace_id='ws',
+                             work_dir=str(self.repo) + '/')]
+            if args == ('issue', 'comment', 'list', 'A'):
+                return [dict(issue_id='A', source_task_id='A', author_id='a', author_type='agent',
+                             revision=1, content=proof['head'] + ' ' + proof['receipt'])]
+            return self.client(*args)
+
+        local_gate(client, card, 'A', record)
+        resource['id'] = 'replaced'
+        with self.assertRaisesRegex(ValueError, '回执'):
+            local_gate(client, card, 'A', record)
 
     def test_cross_card_and_nested_transport(self):
         self.step('A', change('a', '甲'))
