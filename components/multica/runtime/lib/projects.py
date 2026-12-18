@@ -80,7 +80,7 @@ def general_problems(checks, agent, resources, key, package, operator=None):
     return problems
 
 
-def maintenance_route(client, p, flow, agents, checks, templates, definition, package):
+def maintenance_route(client, p, flow, agents, checks, templates, definition, package, *, resources=None):
     roles = checks.roles
     skill_id, _ = package
     pid = p['id']
@@ -95,7 +95,8 @@ def maintenance_route(client, p, flow, agents, checks, templates, definition, pa
     key, version = agent_identity(agent)
     if key not in (MAINTAINER, f'{OPERATOR}-{pid}', 'general-task-executor'):
         return None, None
-    resources = client('project', 'resource', 'list', pid)
+    if resources is None:
+        resources = client('project', 'resource', 'list', pid)
     problems = general_problems(checks, agent, resources, key, package, templates[OPERATOR])
     require(not problems, '；'.join(problems))
     if key == 'general-task-executor':

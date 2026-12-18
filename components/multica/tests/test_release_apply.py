@@ -213,7 +213,8 @@ class Apply(unittest.TestCase):
         job = Mock(errors=[], steps=[('updated', None, ())], packages={}, before=state.Window({}, {}, {}, ''))
         job.facts = dict(archive={}, entries={})
         job.projects = job.live_agents = {}
-        with patch('lib.release_plan.plan_identity', return_value='key'), self.assertRaises(CommandError):
+        with patch('lib.release_plan.plan_identity', return_value='key'), patch('lib.release_plan.display'), \
+                self.assertRaisesRegex(CommandError, '最终复盘仍有差异'):
             app.report(job, 'sha', final=True)
 
     def test_step_commands_are_independent(self):
@@ -223,8 +224,12 @@ class Apply(unittest.TestCase):
             for args in (['plan'], ['plan', '--final'], ['verify'], ['test']):
                 with patch.object(sys, 'argv', ['main.py', *args]):
                     self.assertEqual(main.main(), 0)
-                self.assertEqual(stage.call_args.kwargs, dict(test=args[0] == 'test', verify=args[0] == 'verify',
-                                                             final='--final' in args))
+                if args[0] == 'plan':
+                    options = stage.call_args.kwargs.copy()
+                    self.assertGreater(options.pop('started'), 0)
+                    self.assertEqual(options, dict(final='--final' in args, timing=False, verbose=False))
+                else:
+                    self.assertEqual(stage.call_args.kwargs, dict(test=args[0] == 'test', verify=args[0] == 'verify'))
             deploy.assert_not_called()
 
     def test_readonly_plan_bound_to_run_and_main(self):

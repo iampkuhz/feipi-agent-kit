@@ -30,10 +30,14 @@ def agent_differences(row, key, role):
 
 def verify_squad(client, spec, ids):
     row = resolve_squad(client, spec)
+    check_squad(row, squad_members(client, row['id']) if row else {}, spec, ids)
+
+
+def check_squad(row, members, spec, ids):
     require(row and squad_identity(row) == (spec['key'], spec['version'])
             and all(row[field] == spec[field] for field in ('name', 'instructions', 'handoff_mode'))
             and row['leader_id'] == ids[spec['leader']]
-            and squad_members(client, row['id']) == {('agent', ids[k]): v for k, v in spec['members'].items()},
+            and members == {('agent', ids[k]): v for k, v in spec['members'].items()},
             '工程协作小队、角色或分工不符')
 
 

@@ -135,6 +135,22 @@ GitHub 按仓库设置回收合入后的远端源分支。分支消失不能证�
 
 Kit 项目共用的 Codex MCP 配置在 `.codex/config.toml`。项目维护来源、版本、暴露工具和更新后的验证方法。Playwright 默认关闭，网页验收时在 Codex CLI 按需启用。个人连接和凭据在本机管理。安装、检查和升级见 [Playwright MCP](../tools/browser/playwright-mcp/README.md)。
 
+## 共用进度和计时
+
+新脚本可复用 [progress.py](../tools/runtime/progress.py)，无需安装第三方包。在仓库根运行 Shell 命令时使用 `python3 tools/runtime/progress.py 核对 -- git diff --check`。工具透传子命令的标准输出和退出码，把进度写到标准错误。需要多阶段计时的 Python 脚本从脚本所在路径定位 `tools/runtime`，导入 `Progress`。
+
+```python
+with Progress() as progress:
+    with progress.stage('读取', len(items)) as bar:
+        for item in items:
+            inspect(item)
+            bar.advance()
+            progress.count('items')
+stats = progress.record()
+```
+
+阶段可并行，计数可在线程中更新。总耗时使用单调时钟，阶段耗时分别计量。完成后按需用 `save_record(directory, stats)` 和 `history(directory)` 存取本机最近 20 条摘要。调用者指定专用目录和非敏感字段。首次接入见 [Multica 计划](../components/multica/README.md#阅读计划)。
+
 ## 命令与参数
 
 尖括号表示必填，方括号表示可省略。各层命令支持 `--help`，例如 `./workbench service litellm logs --help`。

@@ -27,11 +27,11 @@ finally:
 
 class ReleaseClient:
     """短暂断线只重读明确列出的查询。任何写操作只提交一次。"""
-    def __init__(self, client):
-        self.client = client
+    def __init__(self, client, progress=None):
+        self.client, self.progress = client, progress
 
     def __copy__(self):
-        return ReleaseClient(copy(self.client))
+        return ReleaseClient(copy(self.client), self.progress)
 
     def __getattr__(self, key):
         return getattr(self.client, key)
@@ -47,17 +47,22 @@ class ReleaseClient:
             ('issue', 'wakeup', 'list'), ('issue', 'comment', 'list'), ('project', 'resource', 'list'),
             ('project', 'workflow', 'get'), ('squad', 'member', 'list')
         }
+        if self.progress:
+            self.progress.count('cli')
         if read:
             for delay in (1, 3):
                 try:
                     return self.client(*args, **kwargs)
                 except (CommandError, subprocess.TimeoutExpired):
+                    if self.progress:
+                        self.progress.count('retries')
+                        self.progress.count('cli')
                     sleep(delay)
         return self.client(*args, **kwargs)
 
 
-def parallel(function, inputs):
-    with ThreadPoolExecutor(max_workers=4) as workers:
+def parallel(function, inputs, *, limit=4):
+    with ThreadPoolExecutor(max_workers=limit) as workers:
         return list(workers.map(function, inputs))
 
 
@@ -100,7 +105,28 @@ def active(client, uid):
     return running, {r['id']: wake_signature(r) for r in enabled}
 
 
-def waiting_proof(client, row, flow, state):
+def general_reads(client, card, record, pool):
+    """只为这张已确认等待的卡并发获取第一组原件。每项只取一次，复读直达 CLI。"""
+    uid = card['id']
+    queries = [
+        ('issue', 'runs', uid),
+        ('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed,project_changed',
+         '--tail', '4000'),
+        ('project', 'get', card['project_id']),
+        ('issue', 'runs', uid, '--active'),
+        ('issue', 'wakeup', 'list', uid),
+        ('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed', '--tail', '3'),
+        ('issue', 'comment', 'list', uid, '--thread', record['source'], '--full'),
+    ]
+    first = {args: pool.submit(client, *args) for args in queries}
+
+    def read(*args):
+        future = first.pop(args, None)
+        return future.result() if future else client(*args)
+    return read
+
+
+def waiting_proof(client, row, flow, state, pool=None):
     uid = row['id']
     card = client('issue', 'get', uid)
     require(all(card[k] == row[k] for k in row), '原卡在盘点中有变化')
@@ -115,7 +141,8 @@ def waiting_proof(client, row, flow, state):
         if (workflow_version(flow) != 1 and key != WAIT_HISTORY['KEY']
                 and record['digest'] == WAIT_HISTORY['wait_digest'](current, record)):
             return ('current', record['digest'])
-        proof = general_wait.preview(client, card, flow, thread_proof)
+        read = general_reads(client, card, record, pool) if pool else client
+        proof = general_wait.preview(read, card, flow, thread_proof)
         require(not proof['dispatch'] and proof['installed'] == (workflow_version(flow) == 2),
                 'General 接管凭据不符')
         return ('general', proof['marker'])
@@ -155,32 +182,45 @@ class Window:
         parallel(confirm, self.states)
 
 
-def window(client, flows):
+def window(client, flows, bar=None):
     cards = inventory(client)
     opened = [r for r in cards.values() if r['status'] not in ('done', 'cancelled')]
-    states = dict(zip([r['id'] for r in opened], parallel(lambda r: active(client, r['id']), opened)))
     table = {}
     for flow in flows.values():
         for pid in visible_projects(flow):
             require(pid not in table, '项目同时引用多个流程')
             table[pid] = flow
-    waits = {}
-    for row in opened:
-        if any(k == 'kit_external_wait' or k.startswith(('kit_external_wait.', 'kit_wait.'))
-               for k in row['metadata']):
-            uid = row['id']
-            proof = waiting_proof(client, row, table.get(row['project_id']), states[uid])
-            if proof:
-                waits[uid] = proof
+
+    # 优先处理有等待登记的卡片，原件与确认分开读取，不跨轮缓存。
+    if bar:
+        bar.total = len(opened)
+
+    def registered(row):
+        return any(k == 'kit_external_wait' or k.startswith(('kit_external_wait.', 'kit_wait.'))
+                   for k in row['metadata'])
+
+    def inspect(row):
+        state = active(client, row['id'])
+        proof = None
+        if registered(row):
+            proof = waiting_proof(client, row, table.get(row['project_id']), state, pool if bar else None)
+        if bar:
+            bar.advance()
+        return row['id'], state, proof
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = parallel(inspect, sorted(opened, key=registered, reverse=True), limit=12 if bar else 4)
+    states = {uid: state for uid, state, _ in results}
+    waits = {uid: proof for uid, _, proof in results if proof}
     pilots = client('autopilot', 'list')
     require(len(pilots['autopilots']) == pilots['total'], '调度清单不完整')
     return Window(cards, states, waits, digest(index(client, pilots['autopilots'])))
 
 
 def check_scope(client, projects, flows):
-    current = index(client, client('project', 'list'))
+    current, observed = parallel(lambda kind: index(client, client(kind, 'list')), ['project', 'workflow'])
     require(project_identity(current) == project_identity(projects)
-            and index(client, client('workflow', 'list')) == flows, '项目范围或流程配置已变化')
+            and observed == flows, '项目范围或流程配置已变化')
 
 
 def functional(client, projects, flows, seat_ids):

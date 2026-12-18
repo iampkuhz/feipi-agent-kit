@@ -1,0 +1,152 @@
+"""离线验证计划的查询次数、独立回读、终端和计时记录。"""
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import redirect_stdout
+from io import StringIO
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
+from lib import release_display as display, release_state as state
+from lib.cli import CommandError
+from lib.release_apply import Rollout
+from lib.terminal import cells, table
+import main
+import progress
+
+
+class PlanReads(unittest.TestCase):
+    def test_one_resource_query_per_project_ordered_merge(self):
+        job = Rollout.__new__(Rollout)
+        job.projects = {k: dict(title=k) for k in ('a', 'b')}
+        barrier = Barrier(2)
+        def read(*args):
+            if args == ('daemon', 'status'):
+                return {'daemon_id': 'machine'}
+            if args[:3] == ('project', 'workflow', 'get'):
+                barrier.wait(timeout=5)
+                return args[-1]
+            self.assertEqual(args[:3], ('project', 'resource', 'list'))
+            return [args[-1]]
+
+        job.client = Mock(side_effect=read)
+        job.project_plan = Mock()
+        job.scan_projects(Mock())
+        self.assertEqual(job.client.call_count, 5)
+        self.assertEqual([c.args[-2:] for c in job.project_plan.call_args_list], [('a', ['a']), ('b', ['b'])])
+
+    def test_every_open_card_rechecked_each_time(self):
+        items = {uid: dict(id=uid, status='blocked', metadata={}) for uid in ('a', 'b')}
+        items['done'] = dict(id='done', status='done')
+        calls = Counter()
+
+        def client(*args):
+            calls[args] += 1
+            if args == ('autopilot', 'list'):
+                return dict(autopilots=[], total=0)
+            if args == ('issue', 'wakeup', 'list', 'a') and calls[args] == 2:
+                return [dict(id='wake', issue_id='a', enabled=True)]
+            return []
+
+        with patch.object(state, 'inventory', return_value=items):
+            before = state.window(client, {}, Mock())
+            after = state.window(client, {}, Mock())
+        self.assertNotEqual(before, after)
+        for uid in ('a', 'b'):
+            self.assertEqual(calls['issue', 'runs', uid, '--active'], 2)
+            self.assertEqual(calls['issue', 'wakeup', 'list', uid], 2)
+        self.assertEqual(sum(calls.values()), 10)
+
+    def test_general_first_reads_never_supply_confirmation(self):
+        args = ('issue', 'comment', 'list', 'i', '--thread', 'c', '--full')
+        def client(*query):
+            if query == args:
+                return next(posts)
+            if query == ('issue', 'get', 'i'):
+                raise CommandError('原卡不可读')
+            return []
+        posts = iter(['原帖', '编辑后'])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            read = state.general_reads(client, dict(id='i', project_id='p'), dict(source='c'), pool)
+            self.assertEqual(read(*args), '原帖')
+            self.assertEqual(read(*args), '编辑后')
+            with self.assertRaisesRegex(CommandError, '原卡不可读'):
+                read('issue', 'get', 'i')
+
+    def test_read_retry_counts_and_no_replay_of_write(self):
+        native = Mock(side_effect=[CommandError('断线'), [], CommandError('断线')])
+        p = progress.Progress()
+        client = state.ReleaseClient(native, p)
+        with patch.object(state, 'sleep'):
+            client('issue', 'get', 'i')
+            with self.assertRaises(CommandError):
+                client('agent', 'update', 'a')
+        self.assertEqual(native.call_count, 3)
+        self.assertEqual(p.counts, {'cli': 3, 'retries': 1})
+
+
+class Presentation(unittest.TestCase):
+    def test_progress_overlap_nonterminal_and_shell(self):
+        stream = StringIO()
+        with progress.Progress(stream=stream) as p:
+            with p.stage('核对', 10) as bar, p.stage('读取'):
+                state.parallel(lambda _: bar.advance(), range(10))
+        record = p.record()
+        self.assertEqual(record['stages'][-1]['done'], 10)
+        self.assertFalse(p.worker.is_alive())
+        self.assertNotIn('\033', stream.getvalue())
+        result = subprocess.run([sys.executable, progress.__file__, '核对', '--', sys.executable,
+                                 '-c', 'print(42); raise SystemExit(7)'], capture_output=True, text=True)
+        self.assertEqual((result.returncode, result.stdout), (7, '42\n'))
+
+    def test_color_and_narrow_table(self):
+        stream = StringIO()
+        stream.isatty = lambda: True
+        with patch.dict(os.environ, {'TERM': 'xterm'}, clear=True):
+            self.assertIn('\033[90m', progress.color('不变', 90, stream))
+            self.assertNotEqual(display.PALETTE['↑ 升级'], display.PALETTE['↻ 同版更新'])
+            os.environ['NO_COLOR'] = '1'
+            self.assertEqual(progress.color('行', 33, stream), '行')
+        with redirect_stdout(stream), patch('lib.terminal.get_terminal_size', return_value=os.terminal_size((20, 8))):
+            table(('类型', '对象', '版本', '计划'), [('Skill', '含中文的长对象' * 4, 'v1', '不变')],
+                  style=lambda i, line: line)
+        self.assertLessEqual(max(map(cells, stream.getvalue().splitlines())), 20)
+
+    def test_compact_and_history_do_not_contact_workspace(self):
+        seats = ['甲', '乙', '丙', '丁']
+        rows = [display.version_row('Agent', n, 7, 8, True) for n in seats]
+        self.assertEqual(list(display.compact(rows, seats)), [('Agent', '工程四席 × 4', 'v7 → v8', '↑ 升级')])
+        rows[0] = display.version_row('Agent', '甲', 8, 8, True)
+        self.assertEqual(list(display.compact(rows, seats)), rows)
+        self.assertEqual(rows[0][2:], ('v8', '↻ 同版更新'))
+        rows.append(display.version_row('Skill', '包', 1, 1, False))
+        with TemporaryDirectory() as root, patch.object(display, 'history_dir', return_value=Path(root)), \
+                patch.object(display, 'rows_for', return_value=rows), patch.object(main, 'Multica') as cli:
+            with progress.Progress(stream=StringIO()) as p:
+                p.count('cli', 5)
+            job = SimpleNamespace(steps=[None] * 4, squad={'members': seats}, roles={k: dict(name=k) for k in seats},
+                                  client=SimpleNamespace(workspace_label='工作区'), projects={'p': {}}, verbose=False,
+                                  facts={'archive': {}}, live_agents={}, packages={}, entries={}, timing=False,
+                                  progress=p, before=state.Window({}, {}, {}, ''))
+            output = StringIO()
+            with redirect_stdout(output):
+                display.display(job, 'a' * 40, 'b' * 64, False)
+            self.assertIn('待更新 4 项 · 升级 3 · 同版 1', output.getvalue())
+            self.assertIn('未写入 Multica', output.getvalue())
+            self.assertNotIn('不变', output.getvalue())
+            with patch.object(sys, 'argv', ['main.py', 'plan', '--history', '--timing', '--verbose']), \
+                    redirect_stdout(output):
+                self.assertEqual(main.main(), 0)
+            cli.assert_not_called()
+            self.assertIn('b' * 64, output.getvalue())
+            self.assertIn('工作区 CLI 5 次', output.getvalue())
+            progress.save_record(root, {'test': 1}, limit=1)
+            self.assertEqual(list(progress.history(root)), [{'test': 1}])
+            self.assertEqual(next(Path(root).iterdir()).stat().st_mode & 0o777, 0o600)

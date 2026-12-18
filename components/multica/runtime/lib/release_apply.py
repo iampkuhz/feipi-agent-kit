@@ -1,4 +1,5 @@
 """在用项目单次发布。绑定、执行机和业务对象不是装配目标。"""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
 import json
@@ -19,9 +20,10 @@ from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
 from lib.plan import Change
 from lib.projects import projects as verify_projects
+from lib.release_display import Progress, color
 from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
 from lib.release_state import ReleaseClient, check_scope, functional, general_wait, parallel, window
-from lib.release_verify import agent_differences, verify_squad
+from lib.release_verify import agent_differences, check_squad, verify_squad
 from lib.skills import (KIT, PLATFORM, REQUIREMENTS, SCOPE, TransferCheck, apply_skills, catalog_skill,
                         check_platform_package, local_package, plan_skill, read_package, skill_receipts)
 from lib.squads import apply_squad, resolve_squad, squad_identity
@@ -180,16 +182,17 @@ class Rollout:
     def __init__(self, client, roles, sources, versions, squad, engineering):
         self.client, self.roles, self.sources, self.versions = client, roles, sources, versions
         self.squad, self.engineering = squad, engineering
-        self.projects = index(client, client('project', 'list'))
+        projects, flows, self.agents = parallel(lambda args: client(*args), [
+            ('project', 'list'), ('workflow', 'list'), ('agent', 'list', '--include-archived')])
+        self.projects = index(client, projects)
         require(self.projects, '没有可核实的在用项目')
-        self.flows = index(client, client('workflow', 'list'))
-        self.agents = client('agent', 'list', '--include-archived')
+        self.flows = index(client, flows)
         self.path, self.receipts = skill_receipts(client)
         self.packages, self.actors, self.ids = {}, {}, {}
         self.steps, self.errors = [], []
         self.changed = 0
         self.before = self.journal = None
-        self.entries = {}
+        self.entries, self.flow_versions = {}, []
         self.checks = EngineeringCheck(client, roles, engineering, versions)
         self.live_agents = index(client, [row for row in self.agents if not row.get('archived_at')])
         self.facts = dict(resources={}, entries={}, roles={k: role_signature(v) for k, v in self.live_agents.items()})
@@ -199,29 +202,63 @@ class Rollout:
             return fn(*args, **kwargs)
         except READ_ERRORS + (IndexError,) as error:
             self.errors.append(label)
-            print(f'受阻 · {label} · {error}', flush=True)
+            print(color(f'受阻 · {label} · {error}', 31), flush=True)
 
     def add(self, label, fn, *args):
         self.steps.append((label, fn, args))
-        print('计划 · ' + label, flush=True)
 
-    def plan(self):
+    def scan_packages(self, bar):
         c = self.client
-        print(f'盘点 {len(self.projects)} 个在用项目，逐文件比较 {len(self.sources)} 个工作区包。', flush=True)
         catalog = c('skill', 'list')
         require(not self.receipts['pending'].keys() - self.sources.keys(), '有未知包的导入结果待核实')
         names = sorted(self.sources, key=lambda k: (k != PLATFORM, k))
 
         def inspect(name):
-            return self.attempt(name, plan_package, c, catalog, name, self.sources[name],
-                                self.versions[name], self.receipts)
+            result = self.attempt(name, plan_package, c, catalog, name, self.sources[name],
+                                  self.versions[name], self.receipts)
+            bar.advance()
+            return result
 
-        for name, change in zip(names, parallel(inspect, names)):
+        for name, change in zip(names, parallel(inspect, names, limit=8)):
             if change:
                 self.packages[name] = change
                 if change.selected:
                     self.add(f'{change.action} {name} {change.version_label()} · {change.package_plan.target[:12]}',
                              self.package, name)
+
+    def scan_window(self, label):
+        with self.client.progress.stage(label) as bar:
+            return window(self.client, self.flows, bar)
+
+    def scan_projects(self, bar):
+        daemon = self.client('daemon', 'status')['daemon_id']
+
+        def fetch(pid):
+            binding = self.client('project', 'workflow', 'get', pid)
+            resources = self.client('project', 'resource', 'list', pid)
+            bar.advance()
+            return binding, resources
+
+        def inspect(pid):
+            return self.attempt(self.projects[pid]['title'], fetch, pid)
+
+        # 只并行取件，共享的设备核对缓存和计划均由主线程处理。
+        for pid, result in zip(self.projects, parallel(inspect, self.projects, limit=8)):
+            if result:
+                project = self.projects[pid]
+                self.attempt(project['title'], self.project_plan, pid, project, daemon, *result)
+
+    def check_change(self, item):
+        label, fn, args = item
+        if fn == self.role:
+            key, patch = args
+            self.attempt(label, check_role, self.client, key, self.roles[key], self.actors[key], patch, self.before)
+        if fn == self.package:
+            self.attempt(label, self.check_package, *args)
+
+    def plan(self):
+        c = self.client
+        progress = c.progress
         for key, role in self.roles.items():
             row = self.attempt(key, resolve_agent, c, self.agents, key, role)
             if row:
@@ -231,35 +268,38 @@ class Rollout:
                     self.add(f'{key} v{role["version"]} · {", ".join(patch)}', self.role, key, patch)
             else:
                 self.errors.append(key)
-                print(f'受阻 · {key} 需要核实原角色，未创建或重绑')
-        print('核对原卡、运行中的任务、调度和等待原帖。', flush=True)
-        self.before = self.attempt('执行与等待', window, c, self.flows)
+                print(color(f'受阻 · {key} 需要核实原角色，未创建或重绑', 31))
+        # 初查覆盖独立的配置读取。主线程按声明顺序收集动作，绝不并发写入。
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            snapshot = pool.submit(self.attempt, '执行与等待', self.scan_window, '运行与等待初查')
+            system = pool.submit(self.attempt, '状态与绑定', system_state, self)
+            with progress.stage('核对 Skill', len(self.sources)) as bar:
+                self.scan_packages(bar)
+            with progress.stage('执行机与权限'):
+                self.attempt('执行机、权限与角色挂载', shared_roles, self)
+                system.result()
+            with progress.stage('项目与本机入口', len(self.projects)) as bar:
+                self.scan_projects(bar)
+            self.before = snapshot.result()
+
         if self.before:
-            for spec in [declarations()[1], self.engineering]:
-                self.attempt(spec['name'], self.flow_plan, spec)
-            self.attempt(self.squad['name'], self.squad_plan)
-            for label, fn, args in self.steps:
-                if fn == self.role:
-                    key, patch = args
-                    self.attempt(label, check_role, c, key, self.roles[key], self.actors[key], patch, self.before)
-                if fn == self.package:
-                    self.attempt(label, self.check_package, *args)
-        self.attempt('状态与绑定', system_state, self)
-        self.attempt('执行机、权限与角色挂载', shared_roles, self)
-        daemon = c('daemon', 'status')['daemon_id']
-        for pid, project in self.projects.items():
-            self.attempt(project['title'], self.project_plan, pid, project, daemon)
+            with progress.stage('流程与角色'):
+                self.attempt(self.squad['name'], self.squad_plan)
+                with ThreadPoolExecutor(max_workers=8) as pool:
+                    checks = [pool.submit(self.check_change, step) for step in self.steps]
+                    for spec in [declarations()[1], self.engineering]:
+                        self.attempt(spec['name'], self.flow_plan, spec)
+                    for check in checks:
+                        check.result()
         order = (self.package, self.general, self.role, self.engineering_flow, self.team, self.entry)
         self.steps.sort(key=lambda row: order.index(row[1]))
-        print(f'共 {len(self.steps)} 批变更，{len(self.errors)} 项待核实。', flush=True)
 
-    def project_plan(self, pid, project, daemon):
+    def project_plan(self, pid, project, daemon, binding, resources):
         flow = self.flows[project['workflow_id']]
-        binding = self.client('project', 'workflow', 'get', pid)
         require(project['status'] in ('planned', 'in_progress') and not project.get('archived_at')
                 and not binding['uses_default'] and binding['project_id'] == pid and binding['workflow'] == flow
                 and pid in flow['project_ids'], '项目未明确关联原流程')
-        resources = project_state(self, project, flow)
+        project_state(self, project, flow, resources)
         if last_description_line(flow) == '[workbench workflow key: kit-general]':
             if project.get('lead_id') == self.ids.get(MAINTAINER) and MAINTAINER in self.ids:
                 require(project['lead_type'] == 'agent', '本机项目负责人不符')
@@ -277,6 +317,7 @@ class Rollout:
         require(flow and workflow_version(flow) and workflow_version(flow) <= spec['version'],
                 '工作流缺失、未登记或版本更新')
         check_projects(flow, list(self.flows.values()))
+        self.flow_versions.append((flow, spec))
         if spec['key'] == 'kit-general':
             target = general_target(flow, spec, self.before)
             if target != flow:
@@ -295,30 +336,33 @@ class Rollout:
                 require(step_settings(steps) == step_settings(flow['steps']), '工程同版步骤有现场差异')
 
     def squad_plan(self):
-        row = resolve_squad(self.client, self.squad)
+        row, members = self.facts['squad']
         key, version = squad_identity(row or {})
         require(row and key == self.squad['key'] and version and version <= self.squad['version'],
                 '工程小队身份或版本不符')
         if version != self.squad['version']:
             self.add(f'{self.squad["name"]} v{self.squad["version"]}', self.team, row)
         else:
-            verify_squad(self.client, self.squad, self.ids)
+            check_squad(row, dict(members), self.squad, self.ids)
 
     def check(self, full=False):
         c = self.client
         require(self.before, '没有可信的运行快照')
-        check_scope(c, self.projects, self.flows)
+        planning = isinstance(c.progress, Progress)
+        with c.progress.stage('复核项目范围') if planning else nullcontext():
+            check_scope(c, self.projects, self.flows)
         if full:
-            require(window(c, self.flows) == self.before, '原卡、任务、等待或调度变化')
+            current = self.scan_window('运行与等待复查') if planning else window(c, self.flows)
+            require(current == self.before, '原卡、任务、等待或调度变化')
         else:
             self.before.recheck(c)
 
     def confirm_plan(self):
         # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及完整执行窗口。
         c = self.client
-        agents = {row['id']: role_signature(row) for row in c('agent', 'list') if not row.get('archived_at')}
+        rows, catalog = parallel(lambda name: c(name, 'list'), ['agent', 'skill'])
+        agents = {row['id']: role_signature(row) for row in rows if not row.get('archived_at')}
         require(agents == self.facts['roles'], '盘点期间角色发生变化')
-        catalog = c('skill', 'list')
         require(all(catalog_skill(c, catalog, name) == ch.current for name, ch in self.packages.items())
                 and skill_receipts(c) == (self.path, self.receipts), '盘点期间受管包或回执变化')
         require(all(read_entry(p.path) == p.current for p in self.entries.values()), '盘点期间本机入口变化')
@@ -451,24 +495,31 @@ class Rollout:
 
 
 def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, preview=False,
-                 original=None):
-    revision = None if preview else main_revision()
-    print('5/5 Plan · 独立复盘' if final else '1/5 Plan · 发布前检查', flush=True)
-    job = Rollout(client, roles, sources, versions, squad, engineering)
-    job.plan()
-    if job.before:
-        job.check(full=True)
-        if not job.errors:
-            job.confirm_plan()
-    if original is not None:
-        require(original.before == job.before and original.flows == job.flows
-                and original.projects.keys() == job.projects.keys(), '最终盘点与首轮的原卡、执行或范围不符')
-    require(preview or main_revision() == revision, '盘点期间主干发生变化')
+                 original=None, started=None, timing=False, verbose=False):
+    with Progress(started=started) as progress:
+        if client:
+            client.progress = progress
+        with progress.stage('读取工作区'):
+            revision = None if preview else main_revision()
+            job = Rollout(client, roles, sources, versions, squad, engineering)
+        job.plan()
+        if job.before:
+            job.check(full=True)
+        with progress.stage('复核配置与主干'):
+            if job.before and not job.errors:
+                job.confirm_plan()
+            if original is not None:
+                require(original.before == job.before and original.flows == job.flows
+                        and original.projects.keys() == job.projects.keys(), '最终盘点与首轮的原卡、执行或范围不符')
+            require(preview or main_revision() == revision, '盘点期间主干发生变化')
+    if client:
+        client.progress = None
+    job.progress, job.timing, job.verbose = progress, timing, verbose
     key = report(job, revision or '只读预览', final)
     return job, revision, key
 
 
-def stage(client, roles, sources, versions, squad, engineering, *, test=False, final=False, verify=False):
+def stage(client, roles, sources, versions, squad, engineering, *, test=False, final=False, verify=False, **options):
     client = ReleaseClient(client)
     if verify:
         revision = main_revision()
@@ -492,7 +543,7 @@ def stage(client, roles, sources, versions, squad, engineering, *, test=False, f
         job.check(full=True)
         require(main_revision() == revision, '测试期间主干变化')
     else:
-        job, _, _ = inspect_plan(client, roles, sources, versions, squad, engineering, final=final)
+        job, _, _ = inspect_plan(client, roles, sources, versions, squad, engineering, final=final, **options)
         require(not job.errors, '发布计划有阻断。' + '、'.join(job.errors))
     return 0
 

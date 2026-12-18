@@ -40,10 +40,13 @@ def lines(value, width):
     yield line
 
 
-def table(headers, rows, *, group=None):
+def table(headers, rows, *, group=None, style=None):
     """按终端显示宽度对齐，先缩长列，极窄时改用逐项显示。"""
     if not rows:
         return
+    def emit(i, line):
+        print(style(i - 1, line) if i and style else line)
+
     width = get_terminal_size((120, 24)).columns
     data = [headers, *[tuple(' '.join(str(v).split()) for v in row) for row in rows]]
     sizes = [max(map(cells, values)) for values in zip(*data)]
@@ -64,7 +67,8 @@ def table(headers, rows, *, group=None):
             if i in groups:
                 print(*lines(groups[i], max(2, width)), sep='\n')
             for h, v in zip(headers, row):
-                print(*lines(f'{h}  {v}', max(2, width)), sep='\n')
+                for line in lines(f'{h}  {v}', max(2, width)):
+                    emit(i, line)
             print()
         return
     while sum(sizes) > budget:
@@ -76,6 +80,6 @@ def table(headers, rows, *, group=None):
         wrapped = [list(lines(v, n)) for v, n in zip(row, sizes)]
         for j in range(max(map(len, wrapped))):
             values = [parts[j] if j < len(parts) else '' for parts in wrapped]
-            print(' │ '.join(v + ' ' * (n - cells(v)) for v, n in zip(values, sizes)).rstrip())
+            emit(i, ' │ '.join(v + ' ' * (n - cells(v)) for v, n in zip(values, sizes)).rstrip())
         if not i:
             print('─┼─'.join('─' * n for n in sizes))
