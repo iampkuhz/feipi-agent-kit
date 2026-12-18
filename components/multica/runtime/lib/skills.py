@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from typing import Callable
 from zipfile import ZipFile, ZIP_DEFLATED
 
 from lib.bindings import SKILL as PLATFORM, digest as manifest, require
@@ -231,6 +232,12 @@ def recheck_skill(client, change, rows, path, state):
     return actual
 
 
+@dataclass(frozen=True)
+class TransferCheck:
+    digest: str
+    verify: Callable[[dict], None]
+
+
 def check_wait_package(client, change, source, receipt):
     """接管时在确认回执前按原 ID 再读实际内容，防止发布后或同版包漂移。"""
     row = catalog_skill(client, client('skill', 'list'), PLATFORM)
@@ -240,7 +247,7 @@ def check_wait_package(client, change, source, receipt):
             '原席未安装同版接管入口，保留原流程')
 
 
-def import_skill(client, change, contents, path, state, verify_transfer):
+def import_skill(client, change, contents, path, state, transfer):
     name = change.key
     expected = change.package_plan.target
     old_id = change.current['id'] if change.current else None
@@ -252,6 +259,9 @@ def import_skill(client, change, contents, path, state, verify_transfer):
         # 先废止旧回执。即使进程在 import 返回前退出，下次也只能查回。
         state['skills'].pop(name, None)
         attempt = state['pending'][name] = dict(id=old_id, target=expected)
+        if transfer:
+            # 仅保存摘要。即使响应丢失后项目解绑，也不能把原接管降为普通查回。
+            attempt['transfer'] = transfer.digest
         save_skill_receipts(client, path, state)
         phase = '导入结果未知'
         try:
@@ -269,9 +279,9 @@ def import_skill(client, change, contents, path, state, verify_transfer):
             receipt, remote = read_package(client, published)
             require(remote == contents and receipt['manifest'] == expected and receipt['version'] == change.version,
                     '回读清单不符')
-            if verify_transfer:
+            if transfer:
                 phase = '接管复核未确认'
-                verify_transfer(receipt)
+                transfer.verify(receipt)
             phase = '内容已确认，保存回执失败'
             del state['pending'][name]
             state['skills'][name] = receipt
@@ -283,12 +293,16 @@ def import_skill(client, change, contents, path, state, verify_transfer):
     return receipt
 
 
-def apply_skills(client, changes, sources, path, state, *, verify_transfer=None):
+def apply_skills(client, changes, sources, path, state, *, transfer=None):
     """批次写前核对所有输入，逐包留证。只把已核实的 ID 交给绑定步骤。"""
     rows = client('skill', 'list')
     prepared = {}
     for name, change in changes.items():
         plan = change.package_plan
+        pending = state['pending'].get(name, {})
+        if 'transfer' in pending:
+            require(transfer and transfer.digest == pending['transfer'],
+                    '原接管条件已变化，保留待查记录，勿重发')
         require(plan and change.action != '受阻', f'工作区 Skill 未核实：{name}')
         contents = local_package(change, sources[name])
         require(manifest(contents) == plan.target, f'{name} 在确认后发生变化，请重新预览')
@@ -302,7 +316,7 @@ def apply_skills(client, changes, sources, path, state, *, verify_transfer=None)
         change = changes[name]
         if change.current:
             recheck_skill(client, change, rows, path, state)
-        confirmed[name] = import_skill(client, change, contents, path, state, verify_transfer)
+        confirmed[name] = import_skill(client, change, contents, path, state, transfer)
 
     # 本批其他导入可能使预检快照失效。所有写入完成后再查回，且不依赖是否选了 Agent。
     recoveries = [c for c in changes.values() if c.action == '查回']
@@ -311,8 +325,8 @@ def apply_skills(client, changes, sources, path, state, *, verify_transfer=None)
         for change in recoveries:
             name = change.key
             receipt = recheck_skill(client, change, rows, path, state)
-            if verify_transfer:
-                verify_transfer(receipt)
+            if transfer:
+                transfer.verify(receipt)
             del state['pending'][name]
             state['skills'][name] = confirmed[name] = receipt
             save_skill_receipts(client, path, state)

@@ -7,18 +7,18 @@ import subprocess
 import sys
 
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
-from lib.bindings import declarations
+from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
 from lib.maintenance import add_commands, maintenance, release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (PLATFORM, apply_skills, binding_ids, check_wait_package, skill_receipts,
-                        skill_versions, workspace_skill_sources)
+from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_wait_package,
+                        skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
-                          resolve_workflow, workflow_steps)
+                          read_transfer_flows, resolve_workflow, visible_projects, workflow_steps)
 
 
 def apply_fields(client):
@@ -171,17 +171,29 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
                 skill_refs[PLATFORM] = platform
 
     def verify_transfer(receipt):
-        check_wait_package(client, skills[PLATFORM], sources[PLATFORM], receipt)
-        if check_release_window(client, protected) != transfers:
-            raise CommandError('操作包发布后等待接管清单不符，停止后续写入')
+        try:
+            current = read_transfer_flows(client, protected)
+            if check_release_window(client, current) != transfers:
+                raise CommandError('接管条件已变化')
+            # 原帖和运行记录需要多次查询，结束时再确认期间包和流程没有改变。
+            check_wait_package(client, skills[PLATFORM], sources[PLATFORM], receipt)
+            if read_transfer_flows(client, current) != current:
+                raise CommandError('复核期间流程已变化')
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration,
+                OSError, subprocess.SubprocessError):
+            raise CommandError('接管清单未能确认，保留待查记录，勿重发') from None
+
+    transfer = None
+    if shared and transfers:
+        projects = {flow['id']: visible_projects(flow) for flow in protected}
+        transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
 
     with release_lock(publisher) if skill_refs else nullcontext():
         confirmed = {}
         if skill_refs:
             if skill_receipts(publisher) != (path, previous):
                 raise CommandError('Skill 回执已变化，请重新预览')
-            confirmed = apply_skills(client, skill_refs, sources, path, previous,
-                                     verify_transfer=verify_transfer if shared and transfers else None)
+            confirmed = apply_skills(client, skill_refs, sources, path, previous, transfer=transfer)
         if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
             apply_fields(client)
         if agent_refs and skill_changes:
