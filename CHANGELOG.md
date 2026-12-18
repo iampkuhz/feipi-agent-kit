@@ -2,7 +2,7 @@
 
 ## 2026-12-18
 
-- feipi-multica-operations v16：核验提交归属，隔离目录按授权区间补交
+- feipi-multica-operations v16：核验提交归属、资源与完整入口，隔离目录按授权区间补交，目标回退后拒绝重发
 
 ## 2026-12-17
 

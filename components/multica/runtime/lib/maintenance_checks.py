@@ -106,12 +106,12 @@ def local_gate(client, card, run, record):
     bound = [item for item in local
              if os.path.lexists(Path(item['resource_ref']['local_path']).parent / 'local-delivery.json')]
     if bound or record.get('delivery') == 'local':
-        require(len(bound) == len(local) == 1, '缺少唯一的本地交付绑定')
+        require(len(bound) == len(local) == 1 and bound[0].get('id'), '缺少唯一的本地交付绑定')
         repo = checkout_path(bound[0])
         delivery = run_path(str(SKILL / 'scripts/local_delivery.py'))
         identity = delivery['project_identity'](repo)
         require(identity.get('launch') == launch_id(repo, bound[0]), '交付副本与运行目录不符')
-        proof = delivery['gate'](repo, card, run, client)
+        proof = delivery['gate'](repo, dict(card, delivery_resource=bound[0]['id']), run, client)
         require(proof['head'] == record['artifact'], '验收候选与本地交付不符')
         active = client('issue', 'runs', card['id'], '--active')
         require(len(active) == 1 and active[0]['id'] == run and active[0]['status'] == 'running'

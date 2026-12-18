@@ -1,5 +1,6 @@
 """模拟 Codex 注入和退出。使用实际安装的入口、Git 及本地交付工具。"""
 from contextlib import redirect_stdout
+import hashlib
 from io import StringIO
 import json
 import os
@@ -150,6 +151,23 @@ print(json.dumps(row))
 
         plan = terminal('plan', '--sync')
         self.assertEqual(plan['paths'], ['from_A.txt'])
+        entry = self.repo.with_name('project-run')
+        raw = entry.read_bytes()
+        for data, mode in [(raw.splitlines(keepends=True)[0], 0o700), (raw + b'#', 0o700), (raw, 0o600)]:
+            entry.write_bytes(data)
+            entry.chmod(mode)
+            terminal('plan', '--sync', ok=False)
+            terminal('sync', '--plan', plan['plan'], ok=False)
+        # 即使替换为同头部、完整性标记正确的另一版本，也不能消费旧预检。
+        body = raw.rpartition(b'\n# FeiPi sha256 ')[0] + b'\n# changed\n'
+        entry.write_bytes(body + b'\n# FeiPi sha256 ' + hashlib.sha256(body).hexdigest().encode() + b'\n')
+        entry.chmod(0o700)
+        self.assertNotEqual(terminal('plan', '--sync')['plan'], plan['plan'])
+        terminal('sync', '--plan', plan['plan'], ok=False)
+        self.assertEqual(git('rev-parse', 'HEAD').decode().strip(), base)
+        self.assertNotIn(head.encode(), git('cat-file', '--batch-all-objects', '--batch-check=%(objectname)'))
+        self.assertEqual(self.receipt.read_bytes(), original)
+        entry.write_bytes(raw)
         # 真实入口的进程占用目录，另一个终端不得在相同目录并发交付。
         child = self.launch('B', fixture.WRITE, cwd=self.work)
         self.until((self.repo.parent / 'tmp/B').exists)
@@ -168,7 +186,8 @@ print(json.dumps(row))
         self.assertFalse(self.repo.with_name('delivery-B.json').exists())
 
     def assert_delivery(self, base, head, tool, git, target):
-        card = dict(project_id='alpha', workspace_id='ws', id='A', status='in_review', assignee_id='a', revision=1, description_revision=0)
+        card = dict(project_id='alpha', workspace_id='ws', id='A', status='in_review', assignee_id='a',
+                    revision=1, description_revision=0, delivery_resource='resource')
         # 在隔离合成平台中走实际交付端，核实可达提交和同轮结果门禁。
         script = f"""from runpy import run_path
 from pathlib import Path

@@ -47,12 +47,19 @@ class LocalDelivery(unittest.TestCase):
         (repo / 'src/old').unlink()
         (repo / 'src/模块.py').write_text('assert not __import__("os").path.exists("archive")')
         self.head = self.commit(repo)
-        self.card = dict(id='card', status='in_review', revision=1, workspace_id='w', project_id='p', assignee_id='lead')
+        self.card = dict(id='card', status='in_review', revision=1, workspace_id='w', project_id='p',
+                         assignee_id='lead', delivery_resource='isolated')
         identity = dict(workspace='w', project='p', daemon='local', origin=local.sha(origin.encode()))
-        (root / 'project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
+        self.install(identity)
         self.config = dict(workspace='w', project='p', source=str(repo), target=str(target),
                            branch='main', paths=['src'], check=[sys.executable, 'src/run.py'])
         self.bind()
+
+    def install(self, identity, version='v1'):
+        entry = self.repo.with_name('project-run')
+        source = (f'# FeiPi project-run {version} ' + json.dumps(identity) + '\npass\n').encode()
+        entry.write_bytes(source + b'\n# FeiPi sha256 ' + local.sha(source).encode() + b'\n')
+        entry.chmod(0o700)
 
     def bind(self):
         path = self.repo.parent / 'local-delivery.json'
@@ -68,7 +75,8 @@ class LocalDelivery(unittest.TestCase):
         # 合成受管入口的待执行记录。实际写入和跨卡反例见组件的 test_project_history。
         ids = [(p.stat().st_dev, p.stat().st_ino) for p in (self.repo, self.repo / '.git')]
         scope = [local.project_identity(self.repo), card['assignee_id'], card['revision'], card.get('description'), ids]
-        owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()))
+        owner = dict(issue=card['id'], scope=local.sha(json.dumps(scope, sort_keys=True).encode()),
+                     resource=self.card['delivery_resource'])
         policy = local.sha(self.repo.with_name('local-delivery.json').read_bytes())
         url, endpoint = local.push_destination(self.repo)
         targets = dict(local=policy, target=local.local_identity(self.target),
@@ -203,8 +211,9 @@ class LocalDelivery(unittest.TestCase):
     def task_delivery(self, *, isolated):
         cli = self.root / 'multica'
         state = self.root / 'card'
-        state.write_text(json.dumps(dict(self.card, status='in_review', assignee_type='agent',
-                                         description='demo', blocked_count=0)))
+        row = dict(self.card, status='in_review', assignee_type='agent', description='demo', blocked_count=0)
+        del row['delivery_resource']
+        state.write_text(json.dumps(row))
         cli.write_text('''#!/usr/bin/env python3
 from pathlib import Path
 import json, sys
@@ -215,8 +224,10 @@ work = state.parent / 'project/run'
 if not work.exists():
     work = state.parent / 'project/repo'
 if sys.argv[1:4] == ['project', 'resource', 'list']:
-    result = [dict(id='isolated', workspace_id='w', project_id='p', resource_type='local_directory',
-                   resource_ref=dict(daemon_id='local', execution_mode='in_place', local_path=str(work)))]
+    resource = 'other' if (state.parent / 'replaced').exists() else 'isolated'
+    location = str(work) + ('/' if work.name == 'repo' else '')
+    result = [dict(id=resource, workspace_id='w', project_id='p', resource_type='local_directory',
+                   resource_ref=dict(daemon_id='local', execution_mode='in_place', local_path=location))]
 elif action == 'get':
     result = card
 elif action == 'runs':
@@ -245,11 +256,10 @@ print(json.dumps(result))
             identity = local.project_identity(self.repo)
             ids = [(p.stat().st_dev, p.stat().st_ino) for p in (work, self.repo, self.repo / '.git')]
             identity['launch'] = local.sha(json.dumps(['isolated', *ids[0], ids[1:]]).encode())
-            entry = self.repo.with_name('project-run')
-            entry.write_text('# FeiPi project-run v1 ' + json.dumps(identity))
+            self.install(identity)
             with self.assertRaisesRegex(ValueError, '入口版本'):
                 local.project_identity(self.repo)
-            entry.write_text('# FeiPi project-run v2 ' + json.dumps(identity))
+            self.install(identity, 'v2')
         turn = self.root / 'turn'
         turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID='run'))))
         turn.chmod(0o600)
@@ -264,11 +274,20 @@ print(json.dumps(result))
         self.assertNotEqual(run('apply', 'card', self.base, self.head).returncode, 0)
         self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
         self.authorize(json.loads(state.read_text()))
+        changed = self.root / 'replaced'
+        changed.touch()
+        self.assertNotEqual(run('apply', 'card', self.base, self.head).returncode, 0)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        changed.unlink()
         result = run('apply', 'card', self.base, self.head)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotEqual(run('finish', 'card').returncode, 0)
         self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
         received = json.loads(result.stdout)
+        self.assertEqual(run('verify', 'card').returncode, 0)
+        changed.touch()
+        self.assertNotEqual(run('verify', 'card').returncode, 0)
+        changed.unlink()
         delivered = self.root / 'confirmed'
         self.target.rename(delivered)
         shutil.copytree(delivered, self.target)
@@ -280,6 +299,10 @@ print(json.dumps(result))
         self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
         self.target.rename(self.root / 'replacement')
         delivered.rename(self.target)
+        changed.touch()
+        self.assertNotEqual(run('finish', 'card').returncode, 0)
+        self.assertEqual(json.loads(state.read_text())['status'], 'in_review')
+        changed.unlink()
         if isolated:
             drift = self.root / 'drift'
             for old in ('', str(self.repo)):
@@ -295,7 +318,7 @@ print(json.dumps(result))
         self.assertEqual(result.returncode, 0, result.stderr)
         after = json.loads(state.read_text())
         self.assertEqual(after['status'], 'done')
-        self.assertEqual(local.verify(self.repo, after)['head'], self.head)
+        self.assertEqual(local.verify(self.repo, dict(after, delivery_resource='isolated'))['head'], self.head)
 
     def test_reuse_binding_with_new_paths_and_renames(self):
         self.config.update(patterns=['modules/**/src/**'], exclude=['**/archive/**', '**/records/**'])
@@ -359,7 +382,7 @@ assert all(Path(n).exists() for n in names if n not in ("src/old", "src/run.py")
             ids = [(p.stat().st_dev, p.stat().st_ino) for p in (work, self.repo, self.repo / '.git')]
             identity = local.project_identity(self.repo)
             identity['launch'] = local.sha(json.dumps(['resource', *ids[0], ids[1:]]).encode())
-            self.repo.with_name('project-run').write_text('# FeiPi project-run v2 ' + json.dumps(identity))
+            self.install(identity, 'v2')
         cli = self.root / 'multica'
         cli.write_text('''#!/usr/bin/env python3
 import json, os, sys
@@ -469,6 +492,33 @@ print(json.dumps(item))
         refused()
         self.assertNotEqual(json.loads(invoke('plan', '--sync').stdout)['plan'], plan)
 
+    def test_rollback_cannot_be_replayed_by_extending_range(self):
+        invoke = self.sync_fixture(True)
+        first = json.loads(invoke('plan', '--sync').stdout)['plan']
+        proof = json.loads(invoke('sync', '--plan', first).stdout)
+        saved = self.repo.with_name('delivery-' + proof['issue'] + '.json')
+        original = saved.read_bytes()
+        delivered = self.head
+        (self.repo / 'src/run.py').write_text('import 模块\n# 追加\n')
+        self.head = self.commit(self.repo)
+        git(self.target, 'switch', '--detach', self.base)
+        git(self.target, 'branch', '-f', 'main', self.base)
+        git(self.target, 'switch', 'main')
+        for result in (invoke('plan', '--sync'), invoke('sync', '--plan', first)):
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('回退', result.stderr)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        self.assertNotIn(self.head, git(self.target, 'cat-file', '--batch-all-objects', '--batch-check=%(objectname)'))
+        self.assertEqual(list(self.repo.parent.glob('delivery-*')), [saved])
+        # 在合成目标恢复原已交付版本，另取紧接它的新区间。
+        git(self.target, 'merge', '--ff-only', delivered)
+        self.base = delivered
+        next_plan = json.loads(invoke('plan', '--sync').stdout)['plan']
+        result = invoke('sync', '--plan', next_plan)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+        self.assertEqual(saved.read_bytes(), original)
+
     def test_sync_refuses_old_proof_and_target_advance(self):
         invoke = self.sync_fixture(True)
         plan = json.loads(invoke('plan', '--sync').stdout)['plan']
@@ -552,7 +602,7 @@ if sys.argv[1] == 'issue':
         self.assertNotEqual(invoke('plan', '--sync', MULTICA_AGENT_ID='a').returncode, 0)
         identity = local.project_identity(self.repo)
         del identity['launch']
-        self.repo.with_name('project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
+        self.install(identity)
         self.assertNotEqual(invoke('plan', '--sync').returncode, 0)
         proof = json.loads(recover().stdout)
         self.assertEqual(proof['stage'], 'done')

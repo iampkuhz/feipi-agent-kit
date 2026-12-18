@@ -25,10 +25,14 @@ Kit `69b99bde`、官方 CLI 0.15.0 的合成项目响应、Python 3.11、Git 2.5
 
 按 [LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 在重试时重读外部状态。同步的预检摘要覆盖项目、设备、资源、入口、源与目标目录对象、推送端、私有绑定、区间与路径。取回前写入待核记录，快进前和落正式回执前复查。仅凭 [Git 快进](https://git-scm.com/docs/git-merge#Documentation/git-merge.txt---ff-only) 不能证明区间授权或上次是否已写。框架没有提供跨平台事务。目录锁只约束遵守同一锁的本机进程，最后一次读取后仍可能有外部改动。须保持独占和完整记录。
 
-用下节两组命令验证。组件的 `test_sync_shares_installed_entry_and_cannot_substitute_for_card` 用实际安装的隔离入口和同路径双卡，先确认单卡连对象都不能带出，再核实独占、区间交付和原交接不变。操作包的 `test_sync_drift_before_merge_stays_pending` 与 `test_sync_drift_after_merge_only_reconciles` 分别在取回和快进后换资源，前者保留现场，后者原绑定恢复后只核销。另验直绑、旧证、目录替换、目标前进、错误设备、路径和分支。
+在 `5f04aaa4` 复验发现直绑路径带尾斜杠被拒，资源 ID 变化后仍可结卡。直绑沿用入口的 [Path 比较](https://docs.python.org/3.11/library/pathlib.html#pure-paths)，接受 `repo/`，不展开 `..` 或链接。运行时把实际资源 ID 写入提交归属，交付和两条结卡路径重新核对。隔离入口仍逐字检查 `run`。两种模式都检查入口属主、独立文件、0700 权限和全文校验值，预检与回执另绑定整份入口摘要。校验值能发现截断和意外改动，不能证明来源，安装仍需与受管版本逐字节比对。
+
+同一目标分支的历史回执按 [Git 祖先关系](https://git-scm.com/docs/git-merge-base#Documentation/git-merge-base.txt---is-ancestor)核对。交付 C0..C2 后若目标回退到 C0，C0..C3 也在预检时拒绝，不能换区间键重发。旧回执没有目标路径摘要时保守核查同项目同分支。核对并恢复 C2 后，可另行核准 C2..C3。回执丢失或遭篡改时无法据此还原现场，须停写查证。
+
+用下节两组命令验证。组件的 `test_sync_shares_installed_entry_and_cannot_substitute_for_card` 覆盖真实入口、双卡、入口变更、独占和区间交付。`test_direct_resource_id_and_trailing_separator` 检查直绑换资源及路径兼容。操作包的 `test_rollback_cannot_be_replayed_by_extending_range` 检验回退及合法追加。另验取回和快进后换资源，前者保留现场，后者原绑定恢复后只核销。
 
 ## 升级和回退
 
 1. **先离线验收。** 在 Kit 根运行 `python3 -m unittest discover -s components/multica/tests -p 'test_project*.py'` 和 `bash skills/collaboration/feipi-multica-operations/tests/run.sh`。临时裸仓和独立本地目标核对实际可达提交、对象、钩子调用及重试次数。合成回归不代表线上已生效。
-2. **另行授权后成套升级。** 先核对所有引用、在途任务、身份、授权、目录及目标，停写并保存脱敏前态、现有入口和私有回执。按受管流程先发布已验操作包，再逐项目预览并执行 `./workbench multica projects --prepare "项目全名"`。入口头部 v1/v2 仍标识目录模式，不能证明历史保护已安装。按完整源码摘要回读两侧，不允许混用旧工具。项目、资源、权限和路由保持原状。旧版交接记录只用于保护工作区，已有领先历史不自动认领。
+2. **另行授权后成套升级。** 先核对所有引用、在途任务、身份、授权、目录及目标，停写并保存脱敏前态、现有入口和私有回执。先在原版本核清未决写入、尚未交付的提交及待结卡结果。旧证缺资源 ID 或入口摘要时禁止补签。按受管流程先发布已验操作包，再逐项目预览并执行 `./workbench multica projects --prepare "项目全名"`。入口头部 v1/v2 仍标识目录模式，不能证明历史保护已安装。按完整源码摘要和权限回读两侧，旧入口缺少校验值时两种模式均停写。项目、资源、权限和路由保持原状。旧版交接记录只用于保护工作区，已有领先历史不自动认领。
 3. **复核后恢复使用。** 同一项目在独立合成环境验证换卡拒绝、同卡续做和实际目标，核实未涉及对象及无重复派发。失败立即停批。仅在无在途、无漂移、无待核交付且可安全恢复时按原快照成套恢复入口和操作包。保留新旧证据。旧版不能读取新交接记录，也缺少历史保护，暂停写入直至核实，不降级记录绕过检查。

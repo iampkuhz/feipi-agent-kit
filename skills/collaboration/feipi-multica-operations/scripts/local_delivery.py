@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 from runpy import run_path
 import secrets
+import stat
 import subprocess
 import tempfile
 import unicodedata
@@ -81,20 +82,41 @@ def private(path):
     return json.loads(path.read_text())
 
 
-def project_identity(repo):
+def installation(repo):
     root = repo.parent
-    require(not (root / 'project-run').is_symlink() and root.stat().st_uid == os.getuid()
+    path = root / 'project-run'
+    require(root.stat().st_uid == os.getuid()
             and not root.stat().st_mode & 0o022, '项目目录权限异常')
-    with (root / 'project-run').open() as script:
-        line = script.readline()
-        prefix = '# FeiPi project-run '
-        require(line.startswith(prefix), '缺少项目入口')
-        version, _, data = line[len(prefix):].partition(' ')
-        identity = json.loads(data)
-        require((version == 'v1' and 'launch' not in identity)
-                or (version == 'v2' and re.fullmatch('[a-f0-9]{64}', identity.get('launch', ''))),
-                '项目入口版本与隔离绑定不符')
-        return identity
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as script:
+        info = os.fstat(script.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_uid == os.getuid()
+                and stat.S_IMODE(info.st_mode) == 0o700, '项目入口须为当前属主的独立 0700 文件')
+        raw = script.read()
+        require(os.path.samestat(info, path.lstat()), '读取期间入口已替换')
+    content, marker, checksum = raw.rpartition(b'\n# FeiPi sha256 ')
+    line, _, body = content.partition(b'\n')
+    require(marker and body.strip() and checksum == sha(content).encode() + b'\n',
+            '项目入口不完整或版本不符，须核对受管安装')
+    prefix = b'# FeiPi project-run '
+    require(line.startswith(prefix), '缺少项目入口')
+    version, _, data = line[len(prefix):].partition(b' ')
+    identity = json.loads(data)
+    require((version == b'v1' and 'launch' not in identity)
+            or (version == b'v2' and re.fullmatch('[a-f0-9]{64}', identity.get('launch', ''))),
+            '项目入口版本与隔离绑定不符')
+    return identity, sha(raw)
+
+
+def project_identity(repo):
+    return installation(repo)[0]
+
+
+def matches_workdir(repo, installed, raw):
+    if 'launch' in installed:
+        return raw == str(repo.with_name('run'))
+    # 同 project-run.checkout_path。直绑允许尾斜杠，不解析 .. 或链接别名。
+    return (isinstance(raw, str) and Path(raw) == repo and repo.is_absolute()
+            and repo.resolve(strict=True) == repo)
 
 
 def check_resource(repo, installed, query):
@@ -103,15 +125,15 @@ def check_resource(repo, installed, query):
     require(len(resources) == 1 and resources[0].get('id'), '须核对唯一项目资源')
     resource = resources[0]
     ref = resource['resource_ref']
-    work = repo.with_name('run') if 'launch' in installed else repo
     require(installed['daemon'] and resource['workspace_id'] == installed['workspace']
             and resource['project_id'] == installed['project']
             and resource['resource_type'] == 'local_directory' and ref['execution_mode'] == 'in_place'
-            and ref['daemon_id'] == installed['daemon'] and ref['local_path'] == str(work)
+            and ref['daemon_id'] == installed['daemon'] and matches_workdir(repo, installed, ref['local_path'])
             and project_identity(repo) == installed,
             '交付运行目录、资源或固定副本已变化')
     if 'launch' in installed:
         # 与独立安装的 project-run v2 的 launch_id 使用同一摘要格式。
+        work = repo.with_name('run')
         info = work.lstat()
         ids = [(s.st_dev, s.st_ino) for s in (repo.stat(), (repo / '.git').lstat())]
         expected = sha(json.dumps([resource['id'], info.st_dev, info.st_ino, ids]).encode())
@@ -123,8 +145,8 @@ def check_resource(repo, installed, query):
 
 def check_launch(repo, installed, active, query):
     """任务内额外核对本轮实际工作目录，独立终端不构造 Run。"""
-    work = repo.with_name('run') if 'launch' in installed else repo
-    require(active.get('workspace_id') == installed['workspace'] and active.get('work_dir') == str(work),
+    require(active.get('workspace_id') == installed['workspace']
+            and matches_workdir(repo, installed, active.get('work_dir')),
             '交付运行的实际目录不符')
     return check_resource(repo, installed, query)
 
@@ -199,6 +221,29 @@ def manifest(repo, config, base, head, files=None):
     return names
 
 
+def check_delivered(repo, config, current):
+    """回执只限制重放。更换区间或原卡不能撤销同一目标分支已交付的历史。"""
+    target = Path(config['target'])
+    location = sha(str(target).encode())
+    reason = '目标已回退或已交付历史无法确认，保留回执，禁止扩大区间重发'
+    tips = set()
+    for saved in repo.parent.glob('delivery-*.json'):
+        prior = private(saved)
+        require(prior.get('project') == config['project'] and prior.get('branch'), reason)
+        # 旧版没有目标路径摘要。不能排除同一目标时按已交付处理，绝不补签。
+        if prior['branch'] == config['branch'] and prior.get('target', location) == location:
+            require(re.fullmatch('[a-f0-9]{40}|[a-f0-9]{64}', prior.get('head', '')), reason)
+            tips.add(prior['head'])
+    if tips:
+        require(not os.path.lexists(target / '.git/info/grafts')
+                and value(target, 'rev-parse', '--is-shallow-repository') == 'false', reason)
+        for tip in tips - {current}:
+            try:
+                git(target, 'merge-base', '--is-ancestor', tip, current)
+            except ValueError:
+                raise ValueError(reason) from None
+
+
 def inspect(repo, config, base, head, files):
     names = manifest(repo, config, base, head, files)
     # 独立仓库及其关联工作树都能提供候选，拒绝漏交的源码。
@@ -215,6 +260,7 @@ def inspect(repo, config, base, head, files):
     target = Path(config['target'])
     current = value(target, 'rev-parse', 'HEAD')
     require(current in (base, head), '目标主干已变化，需整合并重新验证')
+    check_delivered(repo, config, current)
     for marker in ('MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply', 'index.lock'):
         require(not (target / '.git' / marker).exists(), '目标仓库有进行中的 Git 操作')
     compare(target, current, names)
@@ -319,7 +365,8 @@ def check_history(repo, card, base, head, current, *, reserve=False, reserved=No
     ids = [(info.st_dev, info.st_ino) for info in (repo.stat(), (repo / '.git').lstat())]
     revision = card.get('description_revision', card.get('revision'))
     scope = [project_identity(repo), card['assignee_id'], revision, card.get('description'), ids]
-    owner = dict(issue=card['id'], scope=sha(json.dumps(scope, sort_keys=True).encode()))
+    owner = dict(issue=card['id'], scope=sha(json.dumps(scope, sort_keys=True).encode()),
+                 resource=card['delivery_resource'])
     require(record['version'] == 2 and checksum == sha(json.dumps(record, sort_keys=True).encode())
             and path.stat().st_nlink == 1 and record['pending'] is True and record['sending'] is False
             and record['owner'] == owner and history and history['owner'] == owner
@@ -365,8 +412,10 @@ def evidence(config, card, base, head, files):
         ids = [local_identity(folder) for folder in (repo, target)]
         require(ids[0] and ids[1] and ids[1]['git'] != destination[1].get('git'),
                 '本地目标须独立于推送端')
-        version = dict(history_version=2, checkout=sha(json.dumps(
-            [project_identity(repo), ids, destination], sort_keys=True).encode()))
+        resource = card['resource'] if card['status'] == 'sync' else card['delivery_resource']
+        require(resource, '缺少本次资源标识')
+        version = dict(history_version=2, target=sha(str(target).encode()), checkout=sha(json.dumps(
+            [installation(repo), resource, ids, destination], sort_keys=True).encode()))
     return dict(**version, project=config['project'], issue=card['id'],
                 revision=card['revision'], stage=card.get('status'),
                 scope=sha(json.dumps({k: v for k, v in card.items() if k not in (
@@ -397,6 +446,7 @@ def verify(repo, card, *, posted=False):
             '回执、绑定或原卡修订已变化')
     target = Path(config['target'])
     require(value(target, 'rev-parse', 'HEAD') == proof['head'], '目标主干尚未交付或已变化')
+    check_delivered(repo, config, proof['head'])
     manifest(target, config, proof['base'], proof['head'], proof['files'])
     compare(target, proof['head'], proof['files'])
     return proof
@@ -628,7 +678,7 @@ def main():
         require(not result.returncode, '平台调用失败，先核实原卡和已生效动作，禁止盲重发')
         return json.loads(result.stdout)
 
-    installed = project_identity(repo)
+    installed, entry = installation(repo)
     if syncing:
         return sync_history(repo, config, installed, query, args)
 
@@ -657,9 +707,10 @@ def main():
             require(args.action in ('recover', 'verify') and card['status'] == 'done' and runs == [],
                     '仅允许在受权终端补交或核对无在途运行的历史完成卡')
             current = check_resource(repo, installed, query)
-        require(resource_id is None or current == resource_id, '项目资源已切换')
+        require((resource_id is None or current == resource_id) and installation(repo) == (installed, entry),
+                '项目资源或入口已切换')
         resource_id = current
-        return card
+        return dict(card, delivery_resource=current)
 
     card = read()
     if args.action == 'verify':
