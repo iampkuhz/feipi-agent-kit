@@ -12,7 +12,7 @@ from lib.cli import select
 from lib.maintenance import release_lock
 from lib.maintenance_release import validate_flow
 from lib.plan import Change
-from lib.skills import stage_skill
+from lib.skills import catalog_skill, read_package, stage_skill
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_version
 
 
@@ -52,6 +52,16 @@ def device(client, roles, sources, engineering, *, include_engineering=False, ap
         provision(client, roles, sources, engineering, runtime, include_engineering, apply)
 
 
+def device_package(client, rows, skill_id, source):
+    row = catalog_skill(client, rows, SKILL)
+    require(row and row['id'] == skill_id, '工作区操作包已变化，请重新预览')
+    receipt, package = read_package(client, row)
+    with TemporaryDirectory() as temp:
+        require(stage_skill(source, Path(temp) / SKILL) == package,
+                '当前 Kit 和已发布操作包不一致，请先核对主干与工作区')
+    return receipt
+
+
 def provision(client, roles, sources, engineering, runtime, include_engineering, apply):
     tag = device_tag(runtime)
     general = declarations()[1]
@@ -65,13 +75,12 @@ def provision(client, roles, sources, engineering, runtime, include_engineering,
         keys += [s['handler']['id'] for s in engineering['steps'] if s.get('handler')]
     for name in {s for k in keys for s in roles[k]['workspace_skills']}:
         skills[name] = select(rows, name, ('name',), '工作区 Skill')['id']
-    saved = client('skill', 'get', skills[SKILL], '--with-content')
-    package = {f['path']: f['content'] for f in saved['files']}
-    package['SKILL.md'] = saved['content']
-    with TemporaryDirectory() as temp:
-        require(saved['workspace_id'] == client.workspace and saved['id'] == skills[SKILL]
-                and stage_skill(sources[SKILL], Path(temp) / SKILL) == package,
-                '当前 Kit 和已发布操作包不一致，请先核对主干与工作区')
+    baseline = device_package(client, rows, skills[SKILL], sources[SKILL])
+
+    def verify_package():
+        current = device_package(client, client('skill', 'list'), skills[SKILL], sources[SKILL])
+        require(current == baseline, '操作包修订已变化，请重新预览设备流程')
+
     agents = client('agent', 'list', '--include-archived')
     originals = {}
     for key in keys:
@@ -146,6 +155,6 @@ def provision(client, roles, sources, engineering, runtime, include_engineering,
     if include_engineering:
         require(resolve_workflow(client, engineering) == current, '设备工程流程已变化')
         if not current or workflow_version(current) != engineering['version']:
-            apply_workflow(client, ids, engineering, current)
+            apply_workflow(client, ids, engineering, current, verify_package=verify_package)
         check_flow(resolve_workflow(client, engineering), engineering, ids)
     print(f'试跑时将新项目负责人设为 General Task Executor · {tag}，选择 General。未切换任何项目。')
