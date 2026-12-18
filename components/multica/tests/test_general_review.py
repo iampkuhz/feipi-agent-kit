@@ -2,6 +2,7 @@
 from copy import deepcopy
 import json
 import os
+import subprocess
 from pathlib import Path
 from runpy import run_path
 import sys
@@ -84,6 +85,8 @@ class General(unittest.TestCase):
         if args[:3] == ('issue', 'comment', 'add'):
             return self.post(args)
         if args[:3] == ('issue', 'comment', 'list'):
+            if len(args) == 4:
+                return deepcopy(self.comments)  # local_delivery.gate 查当前 Run 的结果
             if '--roots-only' in args:
                 return [dict(c, reply_count=len(self.thread(c['id'])) - 1)
                         for c in self.comments if not c.get('parent_id')]
@@ -96,7 +99,7 @@ class General(unittest.TestCase):
                                (('issue', 'runs'), self.runs[:1] if '--active' in args else self.runs),
                                (('project', 'workflow'), self.flow), (('agent', 'list'), self.agents),
                                (('agent', 'get'), self.agents[0]),
-                               (('runtime', 'list'), [self.runtime]), (('project', 'resource'), [])]:
+                               (('runtime', 'list'), [self.runtime]), (('project', 'resource'), getattr(self, 'resources', []))]:
             if args[:len(prefix)] == prefix:
                 return deepcopy(result)
         self.fail(args)
@@ -209,6 +212,122 @@ class General(unittest.TestCase):
                 self.arrival()
                 self.assertTrue(invoke('receive')['passed'])
                 self.assertEqual(len(self.writes), 2)
+
+    def local_result(self, *, isolated, reply):
+        """仅模拟平台查询。复用操作包的临时 Git 仓，实际执行 apply、verify 和换列前的两项检查。"""
+        with patch.object(sys, 'path', sys.path.copy()):
+            fixture = run_path(str(SKILL / 'tests/test_local_delivery.py'))
+        delivery = fixture['local']
+        local = fixture['LocalDelivery']()
+        self.addCleanup(local.doCleanups)
+        local.setUp()
+        if isolated:
+            project = local.root / '.local/share/multica/projects/alpha'
+            project.parent.mkdir(parents=True)
+            local.repo.parent.rename(project)
+            local.repo = project / 'repo'
+        work = local.repo.with_name('run') if isolated else local.repo
+        if isolated:
+            work.mkdir(mode=0o700)
+        rid = local.card['delivery_resource']
+        resource = dict(id=rid, project_id=self.project['id'], workspace_id=self.workspace,
+                        resource_type='local_directory', resource_ref=dict(
+                            daemon_id='local', execution_mode='in_place', local_path=str(work)))
+        self.resources = [resource]
+        identity = dict(delivery.project_identity(local.repo), workspace=self.workspace, project=self.project['id'])
+        if isolated:
+            identity['launch'] = checks.launch_id(local.repo, resource)
+        local.install(identity, 'v2' if isolated else 'v1')
+        local.config.update(project=self.project['id'], workspace=self.workspace, source=str(local.repo))
+        local.bind()
+        self.record.update(artifact=local.head, delivery='local')
+        self.sources[1]['decisions'][0]['artifact'] = self.record['origins'][1]['artifact'] = local.head
+        self.returned()
+        self.assertEqual(self.card['revision'], 8)
+        self.runs[0]['work_dir'] = str(work)
+        # 入口对有 description_revision 的卡按正文修订绑定提交归属。
+        local.authorize(dict(self.card, revision=self.card['description_revision']))
+        cli, turn = local.root / 'query', local.root / 'turn'
+        cli.write_text("""#!/usr/bin/env python3
+import json, sys
+from pathlib import Path
+state = json.loads(Path(__file__).with_name('state').read_text())
+print(json.dumps(state[' '.join(sys.argv[1:3])]))
+""")
+        cli.chmod(0o700)
+        state = {'issue get': self.card, 'issue runs': [self.runs[0]], 'project resource': self.resources}
+        (local.root / 'state').write_text(json.dumps(state))
+        turn.write_text(json.dumps(dict(active=True, env=dict(MULTICA_TASK_ID=self.runs[0]['id']))))
+        turn.chmod(0o600)
+
+        def invoke(action, *args):
+            env = dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli), MULTICA_TASK_ENV_FILE=str(turn),
+                       MULTICA_AGENT_ID=self.owner, MULTICA_WORKSPACE_ID=self.workspace,
+                       FEIPI_PROJECT_REPO=str(local.repo), GIT_ALLOW_PROTOCOL='file', TMPDIR=str(local.root))
+            cmd = [sys.executable, '-I', delivery.__file__, action, self.card['id'], *args]
+            result = subprocess.run(cmd, cwd=local.repo, env=env, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return json.loads(result.stdout)
+
+        proof = invoke('apply', local.base, local.head)
+        self.assertEqual(proof, invoke('verify'))
+        self.assertEqual(fixture['git'](local.target, 'rev-parse', 'HEAD'), local.head)
+        self.assertEqual(proof['revision'], 8)
+        with self.assertRaises(ValueError):
+            self.advance()  # 还没回写，不能结卡
+        self.comments.append(dict(id=uid(), issue_id=self.card['id'], author_type='agent', author_id=self.owner,
+                                  source_task_id=self.runs[0]['id'], revision=1,
+                                  parent_id=self.comments[-1]['id'] if reply else None,
+                                  content=f"/note\n\n交付 {local.head}，回执 {proof['receipt']}"))
+        self.card['revision'] += 1
+        self.record['revision'] = self.card['revision']
+        return proof
+
+    def test_direct_delivery_result_root_after_pass(self):
+        self.local_result(isolated=False, reply=False)
+        self.assertEqual(self.advance()['target'], 'done')
+        self.assertEqual((len(self.writes), self.card['revision']), (3, 10))
+
+    def test_isolated_delivery_result_reply_after_pass(self):
+        self.local_result(isolated=True, reply=True)
+        self.assertEqual(self.advance()['target'], 'done')
+        self.assertEqual((len(self.writes), self.card['revision']), (3, 10))
+
+    def test_local_result_cannot_cover_another_change(self):
+        proof = self.local_result(isolated=False, reply=True)
+        request, verdict, result = self.comments[-3:]
+        # 回执只能从现场读回，普通接回不能使用检查点里的修订偏移。
+        with patch.dict(self.record, delivery_proof=proof, delivery='non_code'), self.assertRaises(ValueError):
+            self.advance()
+        with patch.dict(self.card, revision=10), patch.dict(self.record, revision=10), \
+                patch.object(self, 'comments', self.comments + [dict(result, id=uid(), source_task_id=uid())]), \
+                self.assertRaisesRegex(ValueError, '修订'):
+            self.advance()
+        with patch.object(self, 'comments', self.comments + [dict(result, id=uid())]), \
+                self.assertRaisesRegex(ValueError, '唯一的本地交付结果'):
+            self.advance()
+        for row, change in ((result, dict(revision=2)), (result, dict(source_task_id=uid())),
+                            (result, dict(author_id=uid())), (result, dict(content=proof['head'])),
+                            (result, dict(content=proof['receipt'])), (result, dict(parent_id=self.comments[0]['id'])),
+                            (request, dict(revision=2)), (verdict, dict(revision=2)),
+                            (self.runs[1], dict(agent_id=uid())), (self.project, dict(lead_id=uid())),
+                            (self.resources[0], dict(id=uid())), (self.record['review'], dict(evidence=uid()))):
+            with self.subTest(change=change), patch.dict(row, change), self.assertRaises(ValueError):
+                self.advance()
+        self.assertEqual((self.card['status'], len(self.writes)), ('in_review', 2))
+
+    def test_recheck_resource_after_independent_return(self):
+        self.local_result(isolated=True, reply=False)
+        verify = checks.independent_return
+
+        def changed(*args, **kwargs):
+            receipt = verify(*args, **kwargs)
+            self.resources[0]['id'] = uid()
+            return receipt
+
+        with patch.object(checks, 'independent_return', changed), self.assertRaisesRegex(ValueError, '交付副本'):
+            self.advance()
+        self.assertEqual((self.card['status'], len(self.writes)), ('in_review', 2))
 
     def test_live_return_precedes_completion(self):
         self.returned()

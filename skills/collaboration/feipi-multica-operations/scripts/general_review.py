@@ -378,11 +378,30 @@ def revision_history(read, ctx, scope, rows=None):
     return evidence
 
 
-def verify_return(read, identity, record, reviewer):
+def before_delivery(ctx, rows, record, proof):
+    """只还原本轮唯一交付结果之前的接回修订。proof 来自 local_gate 的现场核验。"""
+    reason = '须核实接回后同卡、本轮唯一的本地交付结果，保留原卡'
+    require(record['scope'] == 'implement' and proof['stage'] == 'in_review'
+            and proof['issue'] == ctx['key'] and proof['project'] == record['project']
+            and proof['head'] == record['artifact'] and proof['revision'] == ctx['revision'] - 1, reason)
+    post = one((row for row in rows if row.get('source_task_id') == ctx['run']['id']), reason)
+    body = post['content']
+    require(post['author_type'] == 'agent' and post['author_id'] == ctx['owner'] and post['revision'] == 1
+            and post.get('parent_id') in (None, ctx['anchor']) and not review_action(body)
+            and not re.search(r'mention://(?!issue/|project/)', body, re.I)
+            and proof['head'] in body and proof['receipt'] in body, reason)
+    return dict(ctx, revision=proof['revision'])
+
+
+def verify_return(read, identity, record, reviewer, *, delivery=None):
     ctx = context(read, identity, record, reviewer)
     require(identity[1] == ctx['owner'], '仅原负责人能接回')
-    result = receive(read, ctx)
-    evidence = revision_history(read, ctx, record['scope'])
+    rows = list(discussion(read, ctx['key']))
+    # 当前卡、Run 和全量历史仍以现场修订为准。普通 receive 不接受修订偏移。
+    original_ctx = ctx if delivery is None else before_delivery(ctx, rows, record, delivery)
+    result = receive(read, original_ctx)
+    require(delivery is None or result['action'] == 'pass', '仅通过复核后可回写本地交付结果')
+    evidence = revision_history(read, ctx, record['scope'], rows)
     if result['action'] == 'revise':
         require(evidence.get(result['request']) == ctx['anchor'], '退修历史缺少本次回传')
         result['independent_evidence'] = evidence

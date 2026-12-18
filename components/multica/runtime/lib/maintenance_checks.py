@@ -114,9 +114,10 @@ def local_gate(client, card, run, record):
                 and active[0]['workspace_id'] == card['workspace_id'], '交付运行不符')
         require(delivery['check_launch'](repo, identity, active[0], client) == bound[0]['id'],
                 '交付资源已切换')
+        return proof
 
 
-def independent_return(client, card, run, record, sources):
+def independent_return(client, card, run, record, sources, *, delivery=None):
     """仅允许原卡实际回传推进验收，离线 review 字段不能单独放行。"""
     gate = run_path(str(SKILL / 'scripts/general_review.py'))
     lead = card['assignee_id']
@@ -124,7 +125,8 @@ def independent_return(client, card, run, record, sources):
     try:
         gate['authorize'](DECISIONS, record, sources, record['reviewer'])
         expected = dict(record, issue=card['id'], project=card['project_id'], revision=card['revision'])
-        receipt = gate['verify_return'](client, (client.workspace, lead, run), expected, record['reviewer'])
+        receipt = gate['verify_return'](client, (client.workspace, lead, run), expected, record['reviewer'],
+                                        delivery=delivery)
     except (ValueError, KeyError, TypeError) as exc:
         raise CommandError(f'独立回传未证实，保留原卡。{exc}') from exc
     require(receipt == record.get('review'), '原线程证据与检查点不符')
@@ -294,17 +296,19 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
             if register:
                 save_intent(journal, dict(intent, state='expired_before_status'))
             raise CommandError('写入前凭证已过期，未提交换列')
-    if target == 'done':
-        local_gate(client, card, run, record)
+    # 仅使用现场核实的本地回执。检查点不能指定回写前的修订。
+    delivery = local_gate(client, card, run, record) if target == 'done' else None
     if independent and decision['reason'] != 'revise':
         expected = 'revise' if decision['reason'] == 'independent_revision' else 'pass'
-        receipt = independent_return(client, card, run, record, sources)
+        receipt = independent_return(client, card, run, record, sources, delivery=delivery)
         require(receipt['action'] == expected, '原线程复核结论不支持本次换列')
         if expected == 'revise':
             count = len(receipt['independent_evidence'])
             require(count <= MAX_RETURNS, f"独立退修已达上限 {MAX_RETURNS}，原席保留 In Review，"
                     f"核对回帖 {receipt['evidence']}、范围及修订依据后再继续，不新增人审")
             decision['independent_returns'] = count
+        if delivery is not None:
+            require(local_gate(client, card, run, record) == delivery, '接回时本地交付发生变化')
         require(submission_key(sole_run()[0]) == submission and read() == card, '接回时原卡或触发变化')
     try:
         write(client, 'status', key, target, '--no-start')

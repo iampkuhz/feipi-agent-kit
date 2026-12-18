@@ -24,6 +24,8 @@ General 的 In Review 没有处理席。Todo 已要求读取操作包的 General
 
 送验和接回都核对同卡历史。按 Run 的 delegated_from_task_id、trigger_comment_id 及直接回复的 parent_id 定位原帖，再核对 source_task_id、实际投递、候选和完整原文。查找历史时不按现任席位过滤。交接帖编辑、换负责人、换验证席或两席一起更换时，预览和接回均须指出旧帖或 Run，保留 In Review。只对同范围已核实的独立退修按原委派去重。按 `recovery-policy.json` 的 max_returns 最多自动退修两次，结果中的 independent_returns 不含本地自查和成员决定。原帖只保存修订摘要，核对时在原卡修订区间内复算。历史不全、原帖或角色变化、超过上限时按原帖定位问题，由原席复查范围和证据。次数不触发人工审批。
 
+同时有本地源码交付和原卡独立复核时，按[两项验收的顺序](../../../skills/collaboration/feipi-multica-operations/references/general-review.md#同时要求本地交付和独立复核)执行。保留接回时的完整 review，交付结果回写后刷新 binding。仅在本地回执、当前目标、资源和唯一结果均通过现场校验时，用回执中的交付修订核实原委派和通过回帖。独立复验后再只读核对交付，变更即停。没有本地回执时不能用检查点指定修订偏移。
+
 ### 依据与复验
 
 [OpenAI Agents SDK 编排模式](https://openai.github.io/openai-agents-python/multi_agent/#core-sdk-patterns)说明由负责人调用专项角色并保留最终责任。这里用显式评论交给已获准的验证席，不切换项目负责人。[A2A 协议的幂等约定](https://a2a-protocol.org/latest/specification/#331-idempotency)允许按消息标识去重，未保证每次发送都幂等。[LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)强调恢复时避免重复副作用。本实现按阶段复用同一请求键，回传绑定原请求，异常先查证。框架不能替代实际权限或保证跨系统原子性。
