@@ -13,7 +13,7 @@ from lib.cli import CommandError
 from lib.config import agent_configs
 from lib.maintenance_recovery import SKILL
 from lib.maintenance_release import pinned, validate_flow
-from lib.release_verify import agent_differences, verify_packages, verify_release
+from lib.release_verify import agent_differences, verify_packages, verify_release, verify_waits
 from lib.workflow import workflow_description
 sys.path[:0] = [str(SKILL / 'scripts'), str(SKILL / 'tests')]
 import general_wait
@@ -106,9 +106,10 @@ class GeneralBridge(unittest.TestCase):
 
     def transfer(self, nested):
         w = self.w
+        w.root.update(source_task_id='first')
         if nested:
             w.trigger.update(kind='comment', trigger_comment_id='request')
-            w.root.update(parent_id='request', source_task_id='first')
+            w.root.update(parent_id='request')
         w.start()
         w.trigger.update(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
         card = self.read('issue', 'get', 'issue')
@@ -139,8 +140,32 @@ class GeneralBridge(unittest.TestCase):
         self.assertTrue(wait.handle(w.args)['read_only'])
         self.assertEqual(w.writes.count('in_review'), 1)
 
+    def test_live_wait_marker_and_origin(self):
+        marker = self.transfer(False)
+        def read(*args):
+            if args[:2] == ('issue', 'list'):
+                return dict(issues=[self.read('issue', 'get', 'issue')], total=1, offset=0, has_more=False)
+            if args[:2] == ('issue', 'runs'):
+                return []
+            return self.read(*args)
+        read.workspace = 'ws'
+        key, = self.w.value
+        row = json.loads(self.w.value[key])
+        projects = {'project': self.flow}
+        with patch.dict('lib.release_verify.WAIT_HISTORY', pending=lambda *_: (key, row)):
+            verify_waits(read, projects)
+            for invalid in ['', '[g1:' + 'C' * 43 + ']']:
+                with patch.dict(self.flow, description=self.flow['description'].replace(marker, invalid)):
+                    with self.assertRaises(CommandError):
+                        verify_waits(read, projects)
+            with patch.dict(self.w.root, source_task_id='wrong'), self.assertRaises(CommandError):
+                verify_waits(read, projects)
+
     def test_direct_reply_and_duplicate_marker(self):
         marker = self.transfer(False)
+        for origin in ('wrong', None):
+            with patch.dict(self.w.root, source_task_id=origin):
+                self.w.reject()
         with patch.dict(self.flow, description=marker + '\n' + self.flow['description']):
             with self.assertRaises(CommandError):
                 validate_flow(self.flow, declarations()[1])
@@ -149,3 +174,5 @@ class GeneralBridge(unittest.TestCase):
             with self.assertRaises((ValueError, KeyError)):
                 general_wait.marker(self.read('issue', 'get', 'issue'), self.flow, next(iter(self.w.value)))
         self.assertFalse(wait.handle(self.w.args)['read_only'])
+        with patch.dict(self.w.root, source_task_id='wrong'):
+            self.w.reject()

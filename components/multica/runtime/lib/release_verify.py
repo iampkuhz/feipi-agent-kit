@@ -1,8 +1,13 @@
 """只读全量验收。在用项目、共享声明和实际发布内容必须同时一致。"""
+from runpy import run_path
+from types import SimpleNamespace
+
 from lib.agents import agent_identity, description_with_release, runtime_skill_changes
 from lib.bindings import require
 from lib.config import AGENT_FIELDS
 from lib.engineering_check import runtime_problem
+from lib.maintenance_recovery import SKILL, WAIT_HISTORY
+from lib.maintenance_release import index
 from lib.squads import resolve_squad, squad_identity, squad_members
 
 
@@ -53,12 +58,51 @@ def project_identity(items):
     return {uid: tuple(p[k] for k in fields) for uid, p in items.items()}
 
 
+def verify_wait(client, card, flow):
+    history = SimpleNamespace(**WAIT_HISTORY)
+    uid = card['id']
+    pending = history.pending(client, card, client('issue', 'runs', uid))
+    if pending:
+        key, row = pending
+        if row['digest'] != history.wait_digest(history.context_digests(card, flow)[0], row):
+            bridge = run_path(str(SKILL / 'scripts/general_wait.py'), init_globals={'history': history})
+            posts = client('issue', 'comment', 'list', uid, '--thread', row['source'], '--full')
+            require(bridge['installed'](client, card, flow, key, row) and bridge['original'](posts, uid, row),
+                    'General 接管凭据或原帖来源不符')
+    require(card == client('issue', 'get', uid), '验收期间等待卡已变化')
+
+
+def verify_waits(client, projects):
+    if not projects:
+        return
+    # 流程说明中即使没有指纹也检查，防止凭据被整个删除后仍通过。
+    seen = set()
+    while True:
+        page = client('issue', 'list', '--status', 'blocked', '--limit', '100', '--offset', str(len(seen)),
+                      '--fields', 'id,workspace_id,project_id,status,revision,metadata')
+        batch = index(client, page['issues'] or [])
+        require(page['offset'] == len(seen) and not seen.intersection(batch), '等待分页不一致')
+        for uid, row in batch.items():
+            pid = row['project_id']
+            require(row['status'] == 'blocked', '等待阶段不符')
+            if pid in projects and any(k.startswith('kit_external_wait.') for k in row['metadata']):
+                card = client('issue', 'get', uid)
+                require(all(card[k] == row[k] for k in row), '等待原卡有变化')
+                verify_wait(client, card, projects[pid])
+        seen.update(batch)
+        if not page['has_more']:
+            require(len(seen) == page['total'], '等待清单不完整')
+            return
+        require(batch, '等待清单分页为空')
+
+
 def verify_release(checks, items, agents, flows, rows, squad):
     """复用项目核对本次从 Cloud 获取的文件哈希。缺失、仅展示、未核实均不能通过。"""
     from lib.projects import scoped
     client = checks.client
     require(items and len(rows) == len(items) and all(row[-1] == '一致' for row in rows),
             '在用项目未全部核实，不能通过发布验收')
+    general = {}
     for project in items.values():
         binding = client('project', 'workflow', 'get', project['id'])
         flow = flows[project['workflow_id']]
@@ -66,6 +110,9 @@ def verify_release(checks, items, agents, flows, rows, squad):
                 and binding['workflow'] == flow and project['id'] in flow['project_ids']
                 and not any(step.get('route_by_instructions') or step.get('new_status') for step in flow['steps']),
                 '项目绑定、受管流程或固定路由不一致')
+        if (flow.get('description') or '').endswith('[workbench workflow key: kit-general]'):
+            general[project['id']] = flow
+    verify_waits(client, general)
     devices, runtimes, catalog = checks.inventory
     ids, inventories = {}, {}
     for key, role in checks.roles.items():

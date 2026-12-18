@@ -4,8 +4,11 @@ from copy import deepcopy
 import json
 import re
 
-import wait_history as history
-from wait_history import context_digests, fingerprint, general_owner, require, wait_digest
+if 'history' not in globals():
+    import wait_history as history
+
+context_digests, fingerprint = history.context_digests, history.fingerprint
+general_owner, require, wait_digest = history.general_owner, history.require, history.wait_digest
 
 # 受管 v1 的七列、处理方式和逐字指令。固定 CLI 的实际表示，不能从目标反推授权。
 V1 = '4e4de6606b1388687e4f636c629ac4eea323ff59ed513761ae2d85df2e4804f8'
@@ -46,6 +49,14 @@ def installed(read, card, flow, key, row):
     return (lines[-2] == '[workbench workflow version: 2]' and lines.count(marker(card, flow, key)) == 1)
 
 
+def original(posts, uid, row):
+    roots = [p for p in posts if p['id'] == row['source']]
+    return (len(roots) == 1 and roots[0]['issue_id'] == uid and roots[0]['revision'] == 1
+            and roots[0].get('source_task_id') == row['run'] and not roots[0].get('deleted_at')
+            and roots[0]['author_type'] == 'agent' and roots[0]['author_id'] == row['owner']
+            and roots[0].get('parent_id') == row.get('reply_to'))
+
+
 def preview(read, card, flow, thread_proof):
     """管理员发布前后只读验原件。回复、消费或在途时不得签发。"""
     uid = card['id']
@@ -66,8 +77,7 @@ def preview(read, card, flow, thread_proof):
     args = ('issue', 'comment', 'list', uid, '--thread', row['source'], '--full')
     posts = read(*args)
     require(not history.split_markers(posts) and thread_proof(posts, uid, row) == row['thread']
-            and any(p['id'] == row['source'] and p['revision'] == 1 and p.get('source_task_id') == row['run']
-                    for p in posts)
+            and original(posts, uid, row)
             and not any(p.get('parent_id') == row['source'] and p['author_type'] == 'member' for p in posts),
             '等待原帖变化或已有直接答复')
     require(read('project', 'workflow', 'get', card['project_id'])['workflow'] == flow

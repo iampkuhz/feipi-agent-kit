@@ -1,6 +1,7 @@
 """原卡外部等待。先登记脱敏意图，身份和阶段变化时停止写入。"""
 import argparse
 from contextlib import contextmanager
+from copy import copy
 from datetime import datetime, timezone
 import fcntl
 import json
@@ -313,16 +314,19 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=
                 check_expiry(expires)
         return proof(rule, facts), expires
 
-    row, facts = reply_evidence(uid, wait, run, args.reply)
+    row, facts = reply_evidence(uid, wait, run, args.reply, require_origin=getattr(args, 'general_v1', False))
     if reply_run is not None:
         require(reply_run.get('trigger_comment_revision', 1) == row['revision'],
                 'General 接管答复版本与触发不符')
     return proof(row, facts), None
 
 
-def reply_evidence(uid, wait, run, reply, *, split=False):
+def reply_evidence(uid, wait, run, reply, *, split=False, require_origin=False):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     thread = thread_proof(replies, uid, wait)
+    if require_origin:
+        from general_wait import original
+        require(original(replies, uid, wait), 'General 原帖与登记运行不符')
     if not split:
         require(not split_markers(replies), '已有拆分重审，须核实全部缺项')
     if 'legacy' in wait:
@@ -470,6 +474,11 @@ def resume(args, before, wait):
             and wait['run'] != run['id'] and wait['revision'] < card['revision']
             and (wait['digest'] == wait_digest(digest, wait) or transferred(before, wait)),
             '等待记录已过期或缺少同版凭证，核对原卡')
+    if (general(before[5]) and wait['digest'] != wait_digest(digest, wait)
+            and any(s.startswith('[g1:') for s in (before[5].get('description') or '').splitlines())):
+        # 预演后也可能换源。每次取证、写前重查和只读查回均核对原帖所属运行。
+        args = copy(args)
+        args.general_v1 = True
     if 'dispatch' in wait:
         require(wait.get('consumed'), '缺少消费记录，禁止重发')
         return confirmed_result(args, before, wait, True)
