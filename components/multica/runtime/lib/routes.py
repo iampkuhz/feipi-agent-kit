@@ -217,7 +217,7 @@ def review_package(client, manager):
     return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
 
 
-def review_plan(client, request, *, written=None):
+def review_plan(client, request, *, written=None, target_digest=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
@@ -266,6 +266,9 @@ def review_plan(client, request, *, written=None):
     candidates = [r for r in rows if r['title'] == spec['title'] or
                   (not r.get('project_id') and r['assignee_id'] == manager['id'])]
     require(len(candidates) <= 1, '存在重叠的需求调度，禁止新建')
+    if target_digest is not None:
+        require(candidates and fingerprint(candidates[0]['id']) == target_digest,
+                '原调度已消失或被替换，与原写入回执不符')
     expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
                     title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
     other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
@@ -312,22 +315,50 @@ def review_plan(client, request, *, written=None):
     return dict(**state, expected=fingerprint(state))
 
 
-def apply_review(client, request):
+def apply_review(client, request, *, journal=None):
     """在已验合并提交上一次提交一项原生命令。超时或回读不符时只查回。"""
     approval = request['approval']
     verify_checkout(approval)
-    before = review_plan(client, request)
+    saved = journal.saved if journal else None
+    before = saved or review_plan(client, request)
     action = before['action']
-    require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
-            and approval['expected'] == before['expected'] and approval['action'] == action
+    require(approval['expected'] == before['expected'] and approval['action'] == action
             and approval['workspace'] == client.workspace and approval['operator']
             and approval['review']['reviewer'] and approval['review']['reviewer'] != approval['operator']
             and approval['exclusive_evidence'] and approval['rollback']
             and all(check['head'] == approval['candidate'] and check['passed'] is True and check['evidence']
                     for check in (approval['review'], approval['ci'])),
             '缺少同版复核、写域或回退依据，或发布对象已变化')
-    require(review_plan(client, request) == before, '写入前预览已变化')
-    # release_lock 内先记录意图。超时、进程中断或读回失败都不能重新发送。
+    if saved is not None:
+        record = monitor_receipts.resume(client, saved)
+    else:
+        require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
+                and review_plan(client, request) == before, '写入前预览已变化或调度尚不可用')
+        saved = monitor_receipts.checkpoint(before)
+        if journal:
+            journal.reserve(saved)
+        record = send_review(client, before)
+        if journal:
+            # 两端都保存返回证据后，重入才可继续只读核对。
+            journal.reserve(dict(saved, receipt_digest=fingerprint(record['receipt'])))
+    after = review_plan(client, request, written=record['receipt'], target_digest=saved['target_digest'])
+    require(after['action'] == ('schedule' if action == 'create' else 'verified')
+            and after['count'] == saved['count'] + int(action == 'create')
+            and (action != 'expand' or fingerprint(after['history']) == saved['history_digest'])
+            and after['manager_state'] == 'idle' and after['manager_updated'] == saved['manager_updated']
+            and after['deployed'] and fingerprint(after['scope']) == saved['scope_digest']
+            and after['other'] == saved['other'] and after['package'] == saved['package'],
+            '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
+    if record['state'] == 'pending':
+        monitor_receipts.save(client, dict(record, state='confirmed'))
+    if journal:
+        journal.finish(dict(expected=saved['expected'], after=after['expected']))
+    return dict(action=action, before=before, after=after)
+
+
+def send_review(client, before):
+    # 一次调用至多发送一笔。异常路径只读取证，绝不重试。
+    action = before['action']
     prior = before.get('monitor_receipt')
     pending = dict(state='pending', action=action, expected=before['expected'], prior=prior)
     monitor_receipts.save(client, pending)
@@ -340,14 +371,6 @@ def apply_review(client, request):
             if row['title'] == before['scope']['schedule']['title'] or (prior and row['id'] == prior['autopilot_id']):
                 monitor_receipts.observe(client, row['id'])
         raise
-    monitor_receipts.save(client, dict(pending, receipt=pin))
-    after = review_plan(client, request, written=pin)
-    require(after['action'] == ('schedule' if action == 'create' else 'verified')
-            and after['count'] == before['count'] + int(action == 'create')
-            and (action != 'expand' or after['history'] == before['history'])
-            and after['manager_state'] == 'idle' and after['manager_updated'] == before['manager_updated']
-            and after['deployed'] and after['scope'] == before['scope']
-            and after['other'] == before['other'] and after['package'] == before['package'],
-            '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
-    monitor_receipts.save(client, dict(pending, state='confirmed', receipt=pin))
-    return dict(action=action, before=before, after=after)
+    record = dict(pending, receipt=pin)
+    monitor_receipts.save(client, record)
+    return record

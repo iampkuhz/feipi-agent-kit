@@ -17,15 +17,42 @@ def previous(client, request):
     # 任务只读预览不访问管理终端的目录，也不能替发布方选择另一份回执。
     if not hasattr(client, 'config_path'):
         return request.get('monitor_receipt')
+    record = read_record(client)
+    if record is None:
+        return None
+    require(record.get('state') == 'confirmed' and record['receipt']['autopilot_id'],
+            '调度请求尚未核实，保留现场，禁止重发')
+    return record['receipt']
+
+
+def read_record(client):
     path = receipt_path(client)
     if not path.exists() and not path.is_symlink():
         return None
     require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
             and not path.stat().st_mode & 0o077, '须核对管理员的私有调度回执')
     record = json.loads(path.read_text())
-    require(record['workspace'] == client.workspace and record['state'] == 'confirmed'
-            and record['receipt']['autopilot_id'], '调度请求尚未核实，保留现场，禁止重发')
-    return record['receipt']
+    require(record.get('workspace') == client.workspace, '原发布回执工作区不符')
+    return record
+
+
+def checkpoint(before):
+    # 共享账本不保存指令、命令参数或试点原文。
+    saved = {k: before[k] for k in ('action', 'expected', 'count', 'other', 'package', 'manager_updated')}
+    target = before.get('monitor_receipt')
+    return dict(saved, scope_digest=fingerprint(before['scope']),
+                target_digest=fingerprint(target['autopilot_id']) if target else None,
+                history_digest=fingerprint(before.get('history')))
+
+
+def resume(client, saved):
+    # 只认同一次写入后落盘的原生回执。仅有发送意图时绝不按同名对象补认。
+    record = read_record(client)
+    require(record and record.get('state') in ('pending', 'confirmed')
+            and record.get('action') == saved['action'] and record.get('expected') == saved['expected']
+            and record.get('receipt') and saved.get('receipt_digest') == fingerprint(record['receipt']),
+            '缺少同一请求的原生回执，仅查原请求，禁止重发或接管')
+    return record
 
 
 def save(client, record):

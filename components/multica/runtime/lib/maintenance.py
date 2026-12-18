@@ -163,8 +163,13 @@ def _run(args):
         if args.mode == 'apply':
             from lib.routes import apply_review
             require(not in_task_context(), '调度发布仅限已核对的管理终端')
-            with release_lock(client):
-                result = apply_review(client, load_json(args.request))
+            from lib import maintenance_delivery
+            publication = getattr(maintenance_delivery, 'admin_publication', None)
+            require(callable(publication), '当前版本缺少管理端与任务端共享的发布账本，禁止写入')
+            request = load_json(args.request)
+            with release_lock(client), publication(client, task, request) as journal:
+                require(journal is not None, '无法核实共享调度发布意图')
+                result = apply_review(client, request, journal=journal)
         else:
             result = monitor(client, args.mode, load_json(args.request), int(now))
     elif task == 'preview':

@@ -322,15 +322,21 @@ class MonitorTests(unittest.TestCase):
             return deepcopy(dict(total=len(self.history), runs=self.history))
         self.fail('unexpected read')
 
-    def apply(self, expected=None):
-        from lib.routes import apply_review
+    def approved_request(self, expected=None):
         plan = review_plan(self.client, self.request)
         proof = dict(head='h', passed=True, evidence='checks')
         gate = dict(workspace='w', expected=expected or plan['expected'], action=plan['action'], operator='ops',
                     candidate='h', review=dict(proof, reviewer='v'), ci=proof, rollback='pause',
                     exclusive_evidence='lock')
+        return dict(self.request, approval=gate)
+
+    def apply(self, expected=None):
+        return self.publish(self.approved_request(expected))
+
+    def publish(self, request, journal=None):
+        from lib.routes import apply_review
         with patch('lib.routes.verify_checkout'):
-            return apply_review(self.client, dict(self.request, approval=gate))
+            return apply_review(self.client, request, journal=journal)
 
     def test_plan_and_publish_one_step_at_a_time(self):
         news = deepcopy(self.news)
@@ -647,6 +653,77 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(result['action'], 'verified')
         with patch.dict(self.triggers[0], next_run_at=START):
             self.assert_stopped(2)
+
+    def test_schedule_readback_requires_the_original_autopilot(self):
+        from lib.maintenance_recovery import fingerprint
+        self.apply()
+        self.apply()
+        target = fingerprint(self.rows[-1]['id'])
+        self.assertEqual(review_plan(self.client, self.request, target_digest=target)['action'], 'verified')
+        self.rows[-1]['id'] = 'replacement'
+        with self.assertRaisesRegex(CommandError, '被替换'):
+            review_plan(self.client, self.request, target_digest=target)
+        self.assertEqual(len(self.writes), 2)
+
+    def test_admin_entry_requires_the_shared_publication_ledger(self):
+        from lib import maintenance_delivery
+        from lib.maintenance import _run
+        path = self.client.config_path.with_name('request.json')
+        path.write_text('{}')
+        path.chmod(0o600)
+        args = SimpleNamespace(operation='monitor', mode='apply', request=path)
+        with patch('lib.maintenance.Multica', return_value=self.client), \
+                patch('lib.maintenance.in_task_context', return_value=False), \
+                patch.object(maintenance_delivery, 'admin_publication', None, create=True), \
+                self.assertRaisesRegex(CommandError, '共享'):
+            _run(args)
+        self.assertFalse(self.writes)
+
+    def test_intent_alone_never_adopts_a_matching_object(self):
+        request = self.approved_request()
+        journal = Mock(saved=None)
+        def lost(_):
+            raise TimeoutError()
+        self.change_after_write('create', lost)
+        with self.assertRaises(TimeoutError):
+            self.publish(request, journal)
+        journal.saved = journal.reserve.call_args.args[0]
+        self.assertNotIn('receipt_digest', journal.saved)
+        with self.assertRaisesRegex(CommandError, '原生回执'):
+            self.publish(request, journal)
+        self.assertEqual(len(self.writes), 1)
+        journal.finish.assert_not_called()
+
+    def test_exit_after_reservation_never_sends_on_reentry(self):
+        request = self.approved_request()
+        journal = Mock(saved=None)
+        journal.reserve.side_effect = SystemExit
+        with self.assertRaises(SystemExit):
+            self.publish(request, journal)
+        journal.saved = journal.reserve.call_args.args[0]
+        with self.assertRaisesRegex(CommandError, '原生回执'):
+            self.publish(request, journal)
+        self.assertFalse(self.writes)
+        journal.finish.assert_not_called()
+
+    def test_only_paired_receipts_can_complete_after_interruption(self):
+        for op in ('create', 'schedule'):
+            request = self.approved_request()
+            journal = Mock(saved=None)
+            journal.reserve.side_effect = [None, SystemExit]
+            with self.assertRaises(SystemExit):
+                self.publish(request, journal)
+            journal.saved = journal.reserve.call_args.args[0]
+            self.assertEqual(journal.saved['action'], op)
+            self.assertNotIn('scope', journal.saved)
+            with patch.dict(journal.saved, receipt_digest='bad'), self.assertRaises(CommandError):
+                self.publish(request, journal)
+            with patch.dict(self.rows[-1], id='replacement'), self.assertRaises(CommandError):
+                self.publish(request, journal)
+            journal.finish.assert_not_called()
+            result = self.publish(request, journal)
+            self.assertEqual(result['after'], self.publish(request, journal)['after'])
+        self.assertEqual(self.writes, [('autopilot', 'create'), ('autopilot', 'trigger-add')])
 
     def prepare_replay(self):
         self.apply()

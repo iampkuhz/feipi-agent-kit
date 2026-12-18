@@ -16,6 +16,10 @@ from lib.config import CONFIG, load_json
 from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
+REQUIREMENTS = 'feipi-multica-manage-requirements'
+# 仅允许从 Kit ccb96d43 的完整 v2 包到首次时间校验版。两端均由 stage_skill 生成。
+REQUIREMENTS_PAIR = ('aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814',
+                     '14c849a5f1ab50dc9c82310232fe6f261186a6ed9407524056df49176f986773')
 VERSION_PATH = 'agents/openai.yaml'
 VERSION_PATTERN = re.compile(r'^version:[ \t]*([0-9]+)[ \t]*$', re.M)
 
@@ -167,8 +171,9 @@ def plan_skill(client, rows, change, source, state, refresh):
     local = local_package(change, source)
     target = manifest(local)
     pending = state['pending'].get(name)
-    explicit = refresh and name == PLATFORM
-    previous = {} if explicit or pending else state['skills']
+    explicit = refresh is True and name == PLATFORM
+    requirements = refresh == REQUIREMENTS and name == REQUIREMENTS
+    previous = {} if explicit or requirements or pending else state['skills']
     row, receipt = resolve_skill(client, rows, name, previous, local=local)
     if pending:
         require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,
@@ -176,10 +181,16 @@ def plan_skill(client, rows, change, source, state, refresh):
     difference = receipt.pop('difference', '') if receipt else ''
     change.package_plan = SkillPlan(client.server, client.workspace, receipt, target, len(local))
     change.assess(row, receipt['version'] if receipt else None)
+    if requirements:
+        old, new = REQUIREMENTS_PAIR
+        require(row and change.installed == change.version == 2 and target == new
+                and receipt['manifest'] in (old, new), '需求包版本或清单不在已核定的正向范围')
     if pending:
         change.action, change.reason = '查回', '目标内容一致，仅补本地回执'
     elif difference and change.installed == change.version:
-        if explicit:
+        if requirements:
+            change.action, change.reason = '升级', '同版需求管理包首次时间校验，' + difference
+        elif explicit:
             change.action, change.reason = '升级', '同版平台操作包内容变化，' + difference
         else:
             hint = '请从已验主干使用 --refresh-platform-skill' if name == PLATFORM else '请核对发布版本与来源'
