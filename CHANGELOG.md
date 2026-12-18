@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-19
+
+- workbench multica collection 支持 macOS 本机独立采集，完成或异常时触发原席的一次性唤醒。
+
 ## 2026-12-18
 
 - feipi-requirements-define-scope v2：区分展示与确认，按实包核对升级来源

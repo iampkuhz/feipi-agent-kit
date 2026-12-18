@@ -310,6 +310,7 @@ def main():
     actions.add_parser('test', help='只读检查真实路由并隔离回放功能场景')
     verify = actions.add_parser('verify', help='只读验收全部在用项目、工作区角色和 Skill，有差异时退出非零')
     verify.set_defaults(prepare=False, names=[])
+    actions.add_parser('collection', help='安装本机长时采集入口和终态通知（macOS）')
     add_commands(actions)
     device = actions.add_parser('device', help='在本机独立试跑，不重绑已有 Agent')
     device.add_argument('--engineering', action='store_true', help='同时装配本机工程四席及路由')
@@ -335,6 +336,10 @@ def main():
         if args.action == 'plan' and args.history:
             from lib.release_display import show_history
             return show_history(args.verbose, args.timing)
+        if args.action == 'collection':
+            from lib.collect import install
+            install(Multica(purpose='绑定本机采集终态通知'))
+            return 0
         if args.action == 'maintenance':
             return maintenance(args)
         roles = agent_configs('codex')
