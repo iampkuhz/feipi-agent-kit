@@ -1,5 +1,7 @@
 # Multica 需求管理
 
+研发版本的责任边界在[平台操作包](../../feipi-multica-operations/references/engineering-release.md)。联测用 release、general-release 和 ambiguous 三例区分工作流、版本和授权。入口必须先核实项目绑定，普通审查不挂卡。
+
 消费方为 Kit 的 Multica Requirements Manager。受理委托、定位项目、判断工单动作和交接归本包。内容交给通用需求定义，平台命令与读回归平台操作包。更新三者的依赖时一起核对角色的 skills.toml 和工作区技能清单。
 
 [OpenAI 的反馈分流 Agent](https://openai.com/index/introducing-workspace-agents-in-chatgpt/) 和 [Linear 的共享分诊方法](https://linear.app/docs/linear-agent) 支持独立入口复用处理规则。这里没有新增后台采集或自动审批，按 [Multica 的实际工作流](https://multica.ai/docs/workflows) 接手。仅有权限或相似标题都不足以授权变更。

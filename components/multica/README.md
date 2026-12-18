@@ -27,6 +27,12 @@
 
 撤回入口前，先查实际新增对象、引用和运行。确认可停用时归档本次新增的 Agent。两个新包仅在没有其他消费者且获准删除时清理，保留共用的平台操作包和原卡历史。回退 Git 提交不会改动线上对象。
 
+## 研发版本
+
+需求管理员按实际工程流程和已确认的目标版本归类。仅登记时不会开工。未确定版本的需求先保留在原卡，独立补丁正常交付。General 和其他审查流程即使项目名带「研发」也不启用。
+
+同版复用未指派的 Backlog 父卡和唯一发布子卡。只更新执行子卡。发布席核实必需交付、独立验收、实际发布及安装结果后，在同一轮补齐父卡并关闭。可选项独立保留。登记和验收见[研发版本规约](../../skills/collaboration/feipi-multica-operations/references/engineering-release.md)。受管发布先核对完整包和实际绑定，再按工程流程升级门禁启用。
+
 ## 让多个项目共用一个维护员
 
 仓库项目使用 project-maintainer，运维沿用独立的 multica-operator，日常与资讯复用 General Task Executor。只有 Todo 触发项目负责人。发布 Agent 与工作区技能用 ./workbench multica apply。接管原流程时通过 maintenance plan、release 和 routes 进行预览和单项目切换。
