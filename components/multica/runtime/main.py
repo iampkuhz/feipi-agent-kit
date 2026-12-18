@@ -1,23 +1,24 @@
 """装配当前 Multica 工作区的工程配置。"""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 import subprocess
 import sys
 
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
-from lib.bindings import declarations
+from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
-from lib.maintenance import add_commands, maintenance
+from lib.maintenance import add_commands, maintenance, release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (PLATFORM, apply_skills, check_wait_package, refresh_platform_skill, resolve_skill,
+from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_wait_package,
                         skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
-                          resolve_workflow, workflow_steps)
+                          read_transfer_flows, resolve_workflow, visible_projects, workflow_steps)
 
 
 def apply_fields(client):
@@ -46,15 +47,12 @@ def apply_fields(client):
 
 
 def publish(client, roles, sources, versions, squad, workflow, *, sync=False, refresh=False):
-    path, previous = skill_receipts(client)
+    publisher = client
+    path, previous = (None, {}) if sync else skill_receipts(publisher)
     workflow_rows = client('workflow', 'list')
-    skills, agents, squads, workflows, receipts = inspect_workspace(
-        client, roles, versions, previous, squad, workflow, workflow_rows)
-    if not sync:
-        try:
-            refresh_platform_skill(client, skills, sources, explicit=refresh, receipt=receipts.get(PLATFORM))
-        except CommandError as exc:
-            skills[PLATFORM].block(str(exc))
+    skills, agents, squads, workflows = inspect_workspace(
+        client, roles, versions, previous, squad, workflow, workflow_rows,
+        sources=None if sync else sources, refresh=refresh)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     skipped = []
     if not sync:
@@ -82,9 +80,15 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     skill_changes = [change for change in skills.values() if change.selected]
     squad_change = squads[squad['key']]
     chosen_flows = [(item, workflows[item['key']]) for item in workflow if workflows[item['key']].selected]
-    if skills[PLATFORM].action == '受阻' and (chosen_flows or any(
-            PLATFORM in roles[key]['workspace_skills'] and change.selected for key, change in agent_changes.items())):
-        raise CommandError(f'所选角色或流程依赖未核实的操作包。{skills[PLATFORM].reason}')
+    dependencies = {name for key, change in agent_changes.items() if change.selected
+                    for name in roles[key]['workspace_skills']}
+    if (chosen_flows or squad_change.selected) and skills[PLATFORM].action == '受阻':
+        raise CommandError(f'所选流程或 Squad 依赖未核实的操作包。{skills[PLATFORM].reason}')
+    skill_refs = {key: change for key, change in skills.items() if change.selected or key in dependencies}
+    for key in sorted(dependencies):
+        change = skills[key]
+        if not change.selected and (change.action != '跳过' or change.installed != change.version):
+            raise CommandError(f'所选 Agent 依赖未核实的工作区 Skill，请核对发布选择：{key}')
     if skipped:
         print(f'\n本次已跳过：{"、".join(skipped)}')
     if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
@@ -130,17 +134,6 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         plan_statuses(client, steps, change.current, status_plans[change.key])
     if agent_refs:
         recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
-    skill_refs = {change.key for change in skill_changes}
-    for key, change in agent_changes.items():
-        if change.selected:
-            skill_refs.update(roles[key]['workspace_skills'])
-    if skill_refs:
-        rows = client('skill', 'list')
-        for key in sorted(skill_refs):
-            current, _ = resolve_skill(client, rows, key, receipts)
-            if current != skills[key].current:
-                raise CommandError(f'工作区 Skill 在确认后发生变化，请重新运行 apply：{key}')
-
     shared = any(c.key == PLATFORM and c.current for c in skill_changes)
     seats = any(key.startswith('feitato-') and change.current and change.selected
                 for key, change in agent_changes.items())
@@ -167,24 +160,46 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
                 workflow_targets[change.current['id']] = target
         transfers = check_release_window(client, protected, workflow_targets)
         if transfers:
-            name = PLATFORM
-            if not skills[name].current or (shared and (agent_changes or squad_change.selected
+            if not skills[PLATFORM].current or (shared and (agent_changes or squad_change.selected
                     or chosen_flows or len(skill_changes) != 1)):
                 raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
             if not shared:
-                check_wait_package(client, skills[name].current, sources[name])
-    if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
-        apply_fields(client)
-    skill_ids = {key: change.current['id'] for key, change in skills.items() if change.current}
-    if skill_refs:
-        skill_ids = apply_skills(client, skill_changes, sources, path, receipts, skill_ids)
-    if transfers and shared:
-        check_wait_package(client, skills[name].current, sources[name])
-        if check_release_window(client, protected) != transfers:
-            raise CommandError('操作包发布后等待接管清单不符，停止后续写入')
-    if agent_refs and skill_changes:
-        recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
-    agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
+                # 即使只切流程，也要按原 ID 重新取件，不接受跳过的升级或尚未查回的包。
+                platform = skills[PLATFORM]
+                if platform.action != '跳过' or platform.installed != platform.version:
+                    raise CommandError('原席未安装同版接管入口，保留原流程')
+                skill_refs[PLATFORM] = platform
+
+    def verify_transfer(receipt):
+        try:
+            current = read_transfer_flows(client, protected)
+            if check_release_window(client, current) != transfers:
+                raise CommandError('接管条件已变化')
+            # 原帖和运行记录需要多次查询，结束时再确认期间包和流程没有改变。
+            check_wait_package(client, skills[PLATFORM], sources[PLATFORM], receipt)
+            if read_transfer_flows(client, current) != current:
+                raise CommandError('复核期间流程已变化')
+        except (ValueError, KeyError, TypeError, AttributeError, IndexError, StopIteration,
+                OSError, subprocess.SubprocessError):
+            raise CommandError('接管清单未能确认，保留待查记录，勿重发') from None
+
+    transfer = None
+    if shared and transfers:
+        projects = {flow['id']: visible_projects(flow) for flow in protected}
+        transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
+
+    with release_lock(publisher) if skill_refs else nullcontext():
+        confirmed = {}
+        if skill_refs:
+            if skill_receipts(publisher) != (path, previous):
+                raise CommandError('Skill 回执已变化，请重新预览')
+            confirmed = apply_skills(client, skill_refs, sources, path, previous, transfer=transfer)
+        if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
+            apply_fields(client)
+        if agent_refs and skill_changes:
+            recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
+        skill_ids = binding_ids(client, dependencies, confirmed, path, previous)
+        agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
     if squad_change.selected:
         apply_squad(client, agent_ids, squad, squad_change.current)
         detail = f'{squad_change.name} · {squad_change.version_label()}'

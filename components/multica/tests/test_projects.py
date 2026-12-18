@@ -152,8 +152,7 @@ class ProjectTests(unittest.TestCase):
                     ('agent', 'list', '--include-archived'): [agent]}[cmd]
 
         read.workspace = self.client.workspace
-        with patch('lib.plan.resolve_skill', return_value=(None, None)), \
-                patch('lib.plan.resolve_squad', return_value=None):
+        with patch('lib.plan.resolve_squad', return_value=None):
             planned = inspect_workspace(read, roles, {SKILL: 1}, {}, dict(key='squad', name='s', version=1), [])[1]
         self.assertEqual(planned[MAINTAINER].action, '受阻')
         with self.assertRaisesRegex(CommandError, '并发上限'):
