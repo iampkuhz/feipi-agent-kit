@@ -3,7 +3,6 @@
 import json
 import os
 from pathlib import Path
-from zipfile import ZipFile
 import sys
 
 path = Path(os.environ['MULTICA_FIXTURE'])
@@ -81,6 +80,7 @@ elif command == ('skill', 'get'):
     assert not state.get('forbid_skill_details'), '同版本重复发布应复用 Skill 列表'
     response = state['skills'][args[2]]
 elif command == ('skill', 'import'):
+    from zipfile import ZipFile
     with ZipFile(args[args.index('--file') + 1]) as archive:
         name = Path(archive.filename).stem
         skill_id = name
@@ -229,7 +229,9 @@ elif command in (('workflow', 'create'), ('workflow', 'update')):
     state['writes'].append([command[1] + '-workflow', workflow_id])
 else:
     sys.exit(f'Fixture 不支持命令：{args[:3]}')
-path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
+# 读取包时不反复序列化、覆盖整份模拟工作区。
+if command not in (('skill', 'get'), ('skill', 'list')):
+    path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8')
 if (command == ('workflow', 'get') and 'projects_after_update' in state
         and ['update-workflow', args[2]] in state['writes']):
     response = dict(response, project_ids=state['projects_after_update'])

@@ -752,15 +752,22 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         names = ('feipi-drawio-generate-diagram', 'feipi-mermaid-generate-diagram')
         versions = []
+        sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
+        self.addCleanup(sys.path.pop, 0)
+        from lib.skills import stage_skill
         for number, name in enumerate(names, 1):
             metadata = ROOT / 'skills/diagram' / name / 'agents/openai.yaml'
             version = int(re.search(r'(?m)^version: (\d+)$', metadata.read_text())[1])
             versions.append(version)
             existing = version - 1 if number == 1 else version
             skill_id = f'00000000-0000-4000-8005-{number:012}'
-            initial['skills'][skill_id] = {'id': skill_id, 'name': name, 'workspace_id': WORKSPACE,
-                                           'updated_at': '1', 'files': [
-                                               {'path': 'agents/openai.yaml', 'content': f'version: {existing}\n'}]}
+            package = stage_skill(metadata.parents[1], self.directory / name)
+            if existing != version:
+                package['agents/openai.yaml'] = f'version: {existing}\n'
+            initial['skills'][skill_id] = {
+                'id': skill_id, 'name': name, 'workspace_id': WORKSPACE, 'updated_at': '1',
+                'content': package.pop('SKILL.md'),
+                'files': [dict(path=k, content=v) for k, v in package.items()]}
         self.save(initial)
         output = self.apply('apply', stdin='1\nnone\nnone\nnone\nn\n').stdout
         choices = output.split('工作区 Skill\n', 1)[1].split('选择 工作区 Skill', 1)[0]
