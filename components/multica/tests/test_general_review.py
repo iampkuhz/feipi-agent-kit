@@ -300,7 +300,7 @@ class General(unittest.TestCase):
     def next_candidate(self):
         self.card.update(status='in_review', revision=self.card['revision'] + 1)
         self.record.update(revision=self.card['revision'], artifact=uid(), version=uid(), returns=0)
-        self.record.pop('review')
+        self.record.pop('review', None)
         for row in self.sources:
             for item in row['decisions']:
                 item.update(version=self.record['version'], artifact=self.record['artifact'])
@@ -377,6 +377,91 @@ class General(unittest.TestCase):
                 self.assertRaisesRegex(ValueError, request['id']):
             self.plan()
         self.assertEqual(len(self.writes), 3)
+
+    def change_roles(self, *, owner=True, reviewer=False):
+        """仅更换夹具当前席位。历史评论和各轮 Run 的身份保持不变。"""
+        self.runs[0].update(status='completed', completed_at=self.now)
+        if owner:
+            self.owner = uid()
+            self.project.update(lead_id=self.owner)
+            self.card.update(assignee_id=self.owner, revision=self.card['revision'] + 1)
+            self.agents[0] = dict(self.agents[0], id=self.owner, name='新原席', instructions='新负责人')
+        if reviewer:
+            self.reviewer = uid()
+            self.agents[1] = dict(self.agents[1], id=self.reviewer, name='新验证席')
+            self.sources[1]['decisions'][0].update(reviewer=self.reviewer)
+            self.record['origins'][1].update(reviewer=self.reviewer)
+        flow = self.flow['workflow']
+        self.workflow = fingerprint([self.workspace, self.project['id'], flow['id'], flow['description'], self.steps,
+                                     self.owner, self.agents[0]['instructions'], [], self.project['description']])
+        self.record.update(operator=self.owner, reviewer=self.reviewer, workflow=self.workflow)
+        self.runs.insert(0, dict(self.runs[-1], id=uid(), agent_id=self.owner, status='running', completed_at=None))
+        self.next_candidate()
+        gate['authorize'](DECISIONS, self.record, self.sources, self.reviewer)
+        gate['check_inputs'](self, DECISIONS, self.record, self.sources)
+
+    def two_revisions(self):
+        self.returned('revise')
+        first = self.comments[-2]['id']
+        self.assertEqual(self.advance()['independent_returns'], 1)
+        self.next_candidate()
+        self.returned('revise')
+        second = self.comments[-2]['id']
+        self.assertEqual(self.advance()['independent_returns'], 2)
+        return first + '|' + second
+
+    def test_new_owner_without_prior_delegations_can_get_review(self):
+        self.comments.append(dict(id=uid(), issue_id=self.card['id'], author_type='agent', author_id=self.owner,
+                                  revision=1, content='自查说明中引用 `General/revise/示例`，没有派发'))
+        self.change_roles()
+        self.returned('pass')
+        self.assertEqual(self.advance()['target'], 'done')
+
+    def test_new_owner_cannot_restart_review_history(self):
+        refs = self.two_revisions()
+        self.change_roles()
+        self.runs.reverse()  # 不能依赖列表的时间顺序。
+        with self.assertRaisesRegex(ValueError, refs):
+            gate['prepare'](self, (self.workspace, self.owner, self.runs[-1]['id']),
+                            self.record, self.reviewer, 'request', '新候选')
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 6)
+
+    def test_both_roles_changed_with_edited_or_missing_posts(self):
+        refs = self.two_revisions()
+        self.change_roles(reviewer=True)
+        with self.assertRaisesRegex(ValueError, refs):
+            self.plan()
+        for row in self.comments[2:]:
+            row.update(revision=2, content='改写两帖')
+        with self.assertRaisesRegex(ValueError, refs):
+            self.plan()
+        with patch.object(self, 'comments', self.comments[:2]), self.assertRaisesRegex(ValueError, refs):
+            self.plan()
+        self.assertEqual(len(self.writes), 6)
+
+    def check_return_after_reassignment(self, verdict):
+        refs = self.two_revisions()
+        self.change_roles()
+        # 模拟旧版已送验。接回时须从完整历史独立判断，不能信任旧版生成的单轮回执。
+        earlier_posts, earlier_runs = self.comments[2:], self.runs[1:]
+        self.comments, self.runs = self.comments[:2], self.runs[:1]
+        self.returned(verdict)
+        self.comments[2:2] = earlier_posts
+        self.runs.extend(earlier_runs)
+        fresh = run_path(str(SKILL / 'scripts/general_review.py'))
+        with self.assertRaisesRegex(ValueError, refs):
+            fresh['verify_return'](self, self.identity(), self.record, self.reviewer)
+        with self.assertRaisesRegex(ValueError, refs):
+            self.advance()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 8)
+
+    def test_new_owner_cannot_consume_partial_revision_history(self):
+        self.check_return_after_reassignment('revise')
+
+    def test_new_owner_cannot_accept_with_partial_history(self):
+        self.check_return_after_reassignment('pass')
 
     def test_unrecoverable_history_never_approves_another_candidate(self):
         self.returned('revise')

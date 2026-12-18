@@ -245,39 +245,61 @@ def receive(read, ctx):
     return dict(action=action, request=request, evidence=anchor, conclusion=message)
 
 
-def review_requests(ctx, posts):
-    """从原生委派、接回和直接回复三处取并集。缺一端也要核查，不能靠可编辑标题发现历史。"""
-    tasks = {r['id']: r for r in ctx['runs']}
-    owner, reviewer = ctx['owner'], ctx['reviewer']
-    refs = set()
-    for run in ctx['runs']:
+def review_action(body):
+    # 仅识别脚本的完整末行。引用操作命令或在正文讨论动作不产生交接。
+    marker = re.search(r'\n\n`General/([a-z]+)/[0-9a-f]{64}`\Z', body)
+    return marker.group(1) if marker else None
+
+
+def review_requests(runs, posts):
+    """只按历史投递找原帖。旧 Run 的双方都可能已经离任，不能用现任席位筛选。"""
+    tasks = {r['id']: r for r in runs}
+    delegated = {}
+    for run in runs:
         attr = run.get('attribution') or {}
-        sender = tasks.get(attr.get('delegated_from_task_id'), {})
+        sender = attr.get('delegated_from_task_id')
         trigger = run.get('trigger_comment_id')
         post = posts.get(trigger, {})
-        if run['agent_id'] == reviewer and (sender.get('agent_id') == owner or post.get('author_id') == owner):
-            ref = (attr.get('evidence') or {}).get('ref_id')
-            require(trigger and trigger == ref, f'原席查证委派原帖 {trigger} 与原生归属 {ref}，Run {run["id"]}')
-            refs.add(trigger)
-        if run['agent_id'] == owner and sender:
-            origin = (sender.get('attribution') or {}).get('delegated_from_task_id')
-            if sender['agent_id'] == reviewer or tasks.get(origin, {}).get('agent_id') == owner:
-                ref = sender.get('trigger_comment_id')
-                parent = post.get('parent_id')
-                require(ref and ref == parent, f'原席查证委派原帖 {ref}、回帖 {trigger} 及回复目标 {parent}')
-                refs.add(ref)
-    for reply in posts.values():
-        ref = reply.get('parent_id')
-        if (reply['author_type'] == 'agent' and reply['author_id'] == reviewer
-                and posts.get(ref, {}).get('author_id') == owner):
-            refs.add(ref)
+        if not trigger and run['kind'] != 'comment':
+            continue
+        if not sender and attr.get('source') != 'delegation' and post.get('author_type') != 'agent':
+            continue
+        ref = (attr.get('evidence') or {}).get('ref_id')
+        source = tasks.get(sender, {})
+        prior = source.get('trigger_comment_id')
+        locations = '、'.join(dict.fromkeys(x for x in (trigger, ref, prior, post.get('parent_id')) if x))
+        require(trigger and trigger == ref and post and source and post.get('source_task_id') == sender
+                and post.get('author_type') == 'agent' and post.get('author_id') == source['agent_id']
+                and post.get('revision') == 1 and trigger not in delegated,
+                f'保留 In Review，原席查证历史 Run {run["id"]} 及关联原帖 {locations}')
+        delegated[trigger] = prior
+
+    # 两轮间的新委派也会直接回复上一轮结论。先排除编辑和残缺，再按原帖末尾的动作辨别方向。
+    # 同时从评论端查漏，缺失的 Run 不能使原帖从历史中消失。
+    refs = set()
+    for post in posts.values():
+        if post['author_type'] != 'agent':
+            continue
+        cid, parent = post['id'], post.get('parent_id')
+        action = review_action(post['content'])
+        if action in LABEL:
+            require(cid in delegated, f'原席查证重复或缺失投递的原帖 {cid}、回复目标 {parent}')
+            if action == 'request':
+                refs.add(cid)
+            else:
+                request = delegated[cid]
+                require(request and parent == request, f'原席查证委派 {request}、回传 {cid} 和回复目标 {parent}')
+                refs.add(request)
+        elif cid not in delegated and posts.get(parent, {}).get('author_type') == 'agent':
+            require(post['revision'] == 1 and posts[parent]['revision'] == 1,
+                    f'原席查证已编辑的原帖 {parent} 和回帖 {cid}')
     return refs
 
 
 def historical_verdict(ctx, rows, ref, reply):
     """重建原候选并核对整对原文。只有核验通过后才按结论和范围分类。"""
     body = reply['content']
-    action = body.rpartition('`General/')[2].partition('/')[0]
+    action = review_action(body)
     require(action in ('pass', 'revise', 'unverified'), '历史结论不可还原')
     candidate = body.rpartition('。候选 `')[2].partition('`')[0]
     parts = candidate.split(' / ')
@@ -308,12 +330,15 @@ def revision_history(read, ctx, scope, rows=None):
         rows = list(discussion(read, ctx['key']))
     posts = {row['id']: row for row in rows}
     evidence = {}
-    for ref in sorted(review_requests(ctx, posts)):
+    for ref in sorted(review_requests(ctx['runs'], posts)):
         try:
             require(ref in posts, '委派原帖缺失')
             request = posts[ref]
+            review = one((r for r in ctx['runs'] if r.get('trigger_comment_id') == ref), '验证 Run 缺失或重复')
+            require(request['author_id'] == ctx['owner'] and review['agent_id'] == ctx['reviewer'],
+                    '历史负责人或验证席与当前角色不符')
             reply = one((r for r in rows if r.get('parent_id') == ref and r['author_type'] == 'agent'
-                         and r['author_id'] == ctx['reviewer']), '独立回传缺失或重复')
+                         and r.get('source_task_id') == review['id']), '独立回传缺失或重复')
             require(reply['revision'] == request['revision'] == 1, '历史交接有编辑')
             action, prior_scope = historical_verdict(ctx, rows, ref, reply)
         except (KeyError, TypeError, ValueError) as exc:
