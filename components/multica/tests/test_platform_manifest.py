@@ -1,4 +1,5 @@
 """同版发布以脱敏包演练。线上独有文件、写前漂移及回读差异均停止发布。"""
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -9,7 +10,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.plan import Change
-from lib.skills import PLATFORM, VERSION_PATH, apply_skills, manifest, platform_contents, refresh_platform_skill
+from lib.skills import PLATFORM, VERSION_PATH, apply_skills, manifest, package_contents, plan_skill
 
 
 class Workspace:
@@ -18,11 +19,14 @@ class Workspace:
 
     def __init__(self):
         self.row = dict(id='skill', name=PLATFORM, workspace_id=self.workspace, updated_at='same')
-        self.files = {'SKILL.md': '入口', VERSION_PATH: 'version: 16\n', 'scripts/read.py': 'old'}
+        self.files = {'SKILL.md': f'---\nname: {PLATFORM}\n---\n入口',
+                      VERSION_PATH: 'version: 16\n', 'scripts/read.py': 'old'}
         self.imports = 0
         self.corrupt = False
 
     def __call__(self, *args):
+        if args == ('skill', 'list'):
+            return [self.row]
         if args == ('skill', 'get', 'skill', '--with-content'):
             return dict(self.row, content=self.files['SKILL.md'],
                         files=[dict(path=k, content=v) for k, v in self.files.items() if k != 'SKILL.md'])
@@ -47,16 +51,18 @@ class PlatformManifest(unittest.TestCase):
         self.receipt = Path(tmp.name) / 'saved.json'
         self.enterContext(patch('lib.skills.stage_skill', return_value=self.local))
 
-    def plan(self, explicit=False, installed=16, receipt=None):
+    def plan(self, explicit=False, receipt=None):
         change = Change(PLATFORM, PLATFORM, 16)
-        change.assess(self.cloud.row, installed)
-        refresh_platform_skill(self.cloud, {PLATFORM: change}, self.sources, explicit=explicit, receipt=receipt)
+        previous = {PLATFORM: receipt} if receipt else {}
+        plan_skill(self.cloud, [self.cloud.row], change, self.sources[PLATFORM],
+                   dict(skills=previous, pending={}), explicit)
         return change
 
     def apply(self, change):
-        receipts = {}
-        apply_skills(self.cloud, [change], self.sources, self.receipt, receipts, {})
-        return receipts[PLATFORM]
+        change.selected = True
+        state = dict(skills={}, pending={})
+        apply_skills(self.cloud, {PLATFORM: change}, self.sources, self.receipt, state)
+        return state['skills'][PLATFORM]
 
     def test_default_exposes_same_version_delta_even_with_prior_receipt(self):
         receipt = dict(self.cloud.row, version=16, manifest=manifest(self.cloud.files))
@@ -78,13 +84,13 @@ class PlatformManifest(unittest.TestCase):
         for version in (16, 15):
             self.cloud.files[VERSION_PATH] = f'version: {version}\n'
             with self.subTest(version=version), self.assertRaisesRegex(CommandError, '独有文件'):
-                self.plan(explicit=True, installed=version)
+                self.plan(explicit=True)
         self.assertEqual(self.cloud.imports, 0)
 
     def test_either_manifest_drifting_after_confirmation_prevents_import(self):
         for files in (self.local, self.cloud.files):
             plan = self.plan(explicit=True)
-            with patch.dict(files, {'SKILL.md': 'edited'}), self.assertRaisesRegex(CommandError, '重新预览'):
+            with patch.dict(files, {'SKILL.md': files['SKILL.md'] + ' edited'}), self.assertRaisesRegex(CommandError, '重新预览'):
                 self.apply(plan)
         self.assertEqual(self.cloud.imports, 0)
         self.assertFalse(self.receipt.exists())
@@ -94,11 +100,13 @@ class PlatformManifest(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, '回读清单'):
             self.apply(self.plan(explicit=True))
         self.assertEqual(self.cloud.imports, 1)
-        self.assertFalse(self.receipt.exists())
+        saved = json.loads(self.receipt.read_text())
+        self.assertFalse(saved['skills'])
+        self.assertEqual(saved['pending'][PLATFORM], dict(id='skill', target=manifest(self.local)))
 
     def test_ambiguous_manifest_cannot_be_used(self):
         for path in ('SKILL.md', VERSION_PATH):
             remote = self.cloud('skill', 'get', 'skill', '--with-content')
             remote['files'].append(dict(path=path, content='duplicate'))
             with self.assertRaises(CommandError):
-                platform_contents(remote)
+                package_contents(remote)

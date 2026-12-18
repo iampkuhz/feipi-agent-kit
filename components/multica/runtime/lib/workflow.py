@@ -54,6 +54,24 @@ def check_projects(current, flows, *details):
             raise CommandError('无法确认工程 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
 
 
+def read_transfer_flows(client, protected):
+    """从当前列表和原 ID 的详情重建接管范围，不凭预检时的指纹放行。"""
+    listed = client('workflow', 'list')
+    bound = {row['id'] for row in listed if row.get('project_ids')}
+    if bound != {flow['id'] for flow in protected}:
+        raise CommandError('操作包引用的流程已变化')
+    current = []
+    for flow in protected:
+        saved = client('workflow', 'get', flow['id'])
+        check_projects(flow, listed, saved)
+        row = next(item for item in listed if item['id'] == flow['id'])
+        if (saved['workspace_id'] != client.workspace or not isinstance(saved['steps'], list)
+                or any(row[key] != saved[key] for key in ('description', 'steps', 'is_default') if key in row)):
+            raise CommandError('流程列表与详情不一致')
+        current.append(dict(saved, project_ids=visible_projects(saved)))
+    return current
+
+
 def check_delivery_status(client, current, steps, catalog, row):
     flows = client('workflow', 'list') if current else []
     if current:
