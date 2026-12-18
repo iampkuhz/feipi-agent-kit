@@ -59,7 +59,7 @@
 
 [需求定义包](../../../skills/collaboration/feipi-requirements-define-scope/maintenance/README.md)每次预览发布计划都读回全文。请在已验的完整 Kit 主干上运行 `./workbench multica apply`。低版本仅当线上实包与当前检出沿第一父提交首次引入该版本时的实包一致才可升级。两端使用当前打包规则。历史不全、缺版本、原对象变化或多出附件都须停查。Git 来源不能证明实际发布身份，仍须核实原 ID、创建人权限和需求管理员的启用状态。仅选该包，取消其他选择，核实预览再确认。发布后按原 ID 核实内容、挂载及同版跳过。
 
-按 [LangGraph 重放指引](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)避免在恢复时重复写入。写前复核失败时仅保留原 ID，重新预览仍须取回同一对象的完整内容。导入结果不明时沿用[工作区发布回执](../README.md#核对工作区-skill-和查回导入)查回原包，禁止重发。若需恢复旧行为，确认无并发写、无新增依赖且对象仍为本轮版本，在主干以更高版本恢复已验正文，重新复核并单包升级。保留冲突现场，禁止直接降版覆盖。
+按 [LangGraph 重放指引](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)避免在恢复时重复写入。确认升级后，在批次首次列包前保存原 ID。单独留存的 ID 只约束对象，重新预览仍须取回同一对象的完整内容。导入结果不明时沿用[工作区发布回执](../README.md#核对工作区-skill-和查回导入)查回原包，禁止重发。若需恢复旧行为，确认无并发写、无新增依赖且对象仍为本轮版本，在主干以更高版本恢复已验正文，重新复核并单包升级。保留冲突现场，禁止直接降版覆盖。
 
 平台操作包还要核对文件清单。[Multica 的同名导入说明](https://multica.ai/docs/skills)和 CLI 0.15.0 的 `skill import --on-conflict overwrite` 允许同名覆盖，不会替发布方合并分支。只能从已合入且复核通过的主干发布。相同版本号和文件数都不能证明内容一致。管理终端运行 `./workbench multica apply`，检查文件数、差异数及前后摘要，预演时在确认前退出。发现同版差异时默认拦截，核准清单后用 `./workbench multica apply --refresh-platform-skill` 单独选择操作包。线上有本地缺少的文件时即使显式刷新也停止。每次写前重取双方清单，导入后逐包读回全文核对。回读不符时已有写入，停批并比对私有前态，无竞争且可安全恢复时再回退。清单不能证明同路径修改的来源，也不能替代独立复核、排他窗口及[等待接管核对](reassessment.md)。
 

@@ -184,3 +184,15 @@ class ScopeRelease(unittest.TestCase):
                 self.cloud.packages[SCOPE] = dict(self.cloud.packages.pop('new'), id=SCOPE)
                 self.assertEqual(self.plan(), '升级')
                 self.imports(0)
+
+    def test_identity_survives_failure_of_first_list_after_confirmation(self):
+        self.assertEqual(self.plan(), '升级')
+        self.assertFalse(self.path.exists())  # 预览未确认不写回执
+        with patch.object(publication.Cloud, '__call__', side_effect=TimeoutError):
+            with self.assertRaises(TimeoutError):
+                self.apply()
+        self.cloud.packages['second'] = dict(self.cloud.packages.pop(SCOPE), id='second')
+        self.assertEqual(self.plan(), '受阻')
+        self.assertEqual(self.state['skills'][SCOPE], {'id': SCOPE})
+        self.assertFalse(self.state['pending'])
+        self.imports(0)

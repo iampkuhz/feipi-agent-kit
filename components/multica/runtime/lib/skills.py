@@ -335,6 +335,19 @@ def import_skill(client, change, contents, path, state, transfer):
 
 def apply_skills(client, changes, sources, path, state, *, transfer=None):
     """批次写前核对所有输入，逐包留证。只把已核实的 ID 交给绑定步骤。"""
+    scope = changes.get(SCOPE)
+    if scope and scope.selected and scope.action == '升级' and SCOPE not in state['pending']:
+        # 确认后的首次查询就可能中断。先固定所选对象，不签发成功证明或导入意图。
+        plan = scope.package_plan
+        require(plan and plan.before and (client.server, client.workspace) == (plan.server, plan.workspace)
+                and scope.current and scope.current['id'] == plan.before['id'],
+                f'{SCOPE} 原对象或工作区已变化，请重新预览')
+        prior = state['skills'].get(SCOPE)
+        if not isinstance(prior, dict) or not prior.get('id'):
+            state['skills'][SCOPE] = {'id': plan.before['id']}
+            save_skill_receipts(client, path, state)
+        else:
+            require(prior['id'] == plan.before['id'], f'{SCOPE} 原对象已变化，请重新预览')
     rows = client('skill', 'list')
     prepared = {}
     for name, change in changes.items():
