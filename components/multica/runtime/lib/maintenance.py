@@ -35,6 +35,10 @@ def add_commands(actions):
     routes.add_argument('request', type=Path)
     controlled = tasks.add_parser('deliver', help='运维任务按已复核请求发布、关联或回退')
     controlled.add_argument('request', type=Path)
+    retire = tasks.add_parser('retire-switch', help='原机管理终端核对旧版只读关联意图')
+    retire.add_argument('mode', choices=['plan', 'apply', 'verify', 'rollback'])
+    retire.add_argument('request', type=Path)
+    retire.add_argument('--expected', help='只读预览返回的处置指纹')
     for name, help_text in [('plan', '只读核查目标项目和配置差异'),
                             ('scan', '只读核对 General 项目异常，按变化报告'),
                             ('release', '发布独立定义或执行零迁移关联')]:
@@ -168,6 +172,10 @@ def _run(args):
                 result = apply_review(client, request, journal=journal)
         else:
             result = monitor(client, args.mode, load_json(args.request), int(now))
+    elif task == 'retire-switch':
+        from lib.switch_retirement import recover
+        require(not in_task_context(), '旧意图处置仅限原机管理终端')
+        result = recover(Multica(purpose='核查旧关联意图'), args.request, args.mode, args.expected)
     elif task == 'preview':
         result = definition()
     elif task == 'evaluate':
