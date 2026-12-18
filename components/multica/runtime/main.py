@@ -13,11 +13,12 @@ from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_
 from lib.maintenance import add_commands, maintenance, release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (PLATFORM, apply_skills, binding_ids, skill_receipts, skill_versions,
-                        workspace_skill_sources)
+from lib.skills import (PLATFORM, apply_skills, binding_ids, check_wait_package, skill_receipts,
+                        skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
-from lib.workflow import apply_workflow, check_projects, plan_statuses, resolve_workflow, workflow_steps
+from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
+                          resolve_workflow, workflow_steps)
 
 
 def apply_fields(client):
@@ -113,10 +114,6 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         steps = workflow_steps(definition, agent_ids, planning=True)
         plan = plan_statuses(client, steps, change.current)
         status_plans[change.key] = plan
-        for step in steps:
-            status = step.get('new_status')
-            if status and (row := plan[status['key']]) and row['name'] != status['name']:
-                print(f"  工作区状态改名：{row['name']} → {status['name']}（保留 {row['key']}，Default 如有同一列也会改名）")
     prompt = '确认仅发布以上剩余变更？' if skipped else '确认发布以上变更？'
     if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
@@ -137,12 +134,54 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
         plan_statuses(client, steps, change.current, status_plans[change.key])
     if agent_refs:
         recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
+    shared = any(c.key == PLATFORM and c.current for c in skill_changes)
+    seats = any(key.startswith('feitato-') and change.current and change.selected
+                for key, change in agent_changes.items())
+    if (shared or seats) and engineering.current and not engineering.selected:
+        spec = next(item for item in workflow if item['key'] == 'kit-engineering')
+        plan_statuses(client, workflow_steps(spec, agent_ids, planning=True), engineering.current)
+    protected = [change.current for _, change in chosen_flows if change.current]
+    if seats and engineering.current:
+        protected.append(engineering.current)
+    if shared:
+        listed = client('workflow', 'list')
+        if listed != workflow_rows:
+            raise CommandError('操作包引用的流程或项目在预览后变化')
+        protected.extend(row for row in listed if row.get('project_ids'))
+    transfers = {}
+    if protected:
+        workflow_targets = {}
+        for definition, change in chosen_flows:
+            if change.current:
+                target = workflow_steps(definition, agent_ids, planning=True)
+                for step in target:
+                    if 'new_status' in step:
+                        step['status_key'] = step.pop('new_status')['key']
+                workflow_targets[change.current['id']] = target
+        transfers = check_release_window(client, protected, workflow_targets)
+        if transfers:
+            if not skills[PLATFORM].current or (shared and (agent_changes or squad_change.selected
+                    or chosen_flows or len(skill_changes) != 1)):
+                raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
+            if not shared:
+                # 即使只切流程，也要按原 ID 重新取件，不接受跳过的升级或尚未查回的包。
+                platform = skills[PLATFORM]
+                if platform.action != '跳过' or platform.installed != platform.version:
+                    raise CommandError('原席未安装同版接管入口，保留原流程')
+                skill_refs[PLATFORM] = platform
+
+    def verify_transfer(receipt):
+        check_wait_package(client, skills[PLATFORM], sources[PLATFORM], receipt)
+        if check_release_window(client, protected) != transfers:
+            raise CommandError('操作包发布后等待接管清单不符，停止后续写入')
+
     with release_lock(publisher) if skill_refs else nullcontext():
         confirmed = {}
         if skill_refs:
             if skill_receipts(publisher) != (path, previous):
                 raise CommandError('Skill 回执已变化，请重新预览')
-            confirmed = apply_skills(client, skill_refs, sources, path, previous)
+            confirmed = apply_skills(client, skill_refs, sources, path, previous,
+                                     verify_transfer=verify_transfer if shared and transfers else None)
         if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
             apply_fields(client)
         if agent_refs and skill_changes:
@@ -160,7 +199,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
             saved = client('workflow', 'get', current['id'])
             check_projects(current, client('workflow', 'list'), saved)
         apply_workflow(client, agent_ids, definition, workflow_change.current,
-                       status_plan=status_plans[workflow_change.key])
+                       status_plan=status_plans[workflow_change.key],
+                       transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
         detail = f'{workflow_change.name} · {workflow_change.version_label()}'
         print(f'Workflow  {action_line(workflow_change.action, detail)}')
 

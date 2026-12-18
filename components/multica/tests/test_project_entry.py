@@ -283,7 +283,7 @@ class EntryTests(unittest.TestCase):
         del client.projects['other']
         general = fixture.pinned(fixture.definition(), 'f' * 64)
         client.flow.update(general)
-        client.flow['description'] = (general['description'] + '\n\n[workbench workflow version: 1]\n'
+        client.flow['description'] = (general['description'] + f"\n\n[workbench workflow version: {general['version']}]\n"
                                       + fixture.workflow_marker(general))
         agent = dict(client.agent, id='o', name='独立运维', custom_env_key_count=1, instructions='独立复核')
         client.extra = [agent]

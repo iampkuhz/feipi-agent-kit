@@ -231,7 +231,16 @@ def recheck_skill(client, change, rows, path, state):
     return actual
 
 
-def import_skill(client, change, contents, path, state):
+def check_wait_package(client, change, source, receipt):
+    """接管时在确认回执前按原 ID 再读实际内容，防止发布后或同版包漂移。"""
+    row = catalog_skill(client, client('skill', 'list'), PLATFORM)
+    require(row and row['id'] == change.current['id'], '原席操作包已变化，保留原流程')
+    current, remote = read_package(client, row)
+    require(current == receipt and remote == local_package(change, source),
+            '原席未安装同版接管入口，保留原流程')
+
+
+def import_skill(client, change, contents, path, state, verify_transfer):
     name = change.key
     expected = change.package_plan.target
     old_id = change.current['id'] if change.current else None
@@ -260,6 +269,9 @@ def import_skill(client, change, contents, path, state):
             receipt, remote = read_package(client, published)
             require(remote == contents and receipt['manifest'] == expected and receipt['version'] == change.version,
                     '回读清单不符')
+            if verify_transfer:
+                phase = '接管复核未确认'
+                verify_transfer(receipt)
             phase = '内容已确认，保存回执失败'
             del state['pending'][name]
             state['skills'][name] = receipt
@@ -271,7 +283,7 @@ def import_skill(client, change, contents, path, state):
     return receipt
 
 
-def apply_skills(client, changes, sources, path, state):
+def apply_skills(client, changes, sources, path, state, *, verify_transfer=None):
     """批次写前核对所有输入，逐包留证。只把已核实的 ID 交给绑定步骤。"""
     rows = client('skill', 'list')
     prepared = {}
@@ -290,7 +302,7 @@ def apply_skills(client, changes, sources, path, state):
         change = changes[name]
         if change.current:
             recheck_skill(client, change, rows, path, state)
-        confirmed[name] = import_skill(client, change, contents, path, state)
+        confirmed[name] = import_skill(client, change, contents, path, state, verify_transfer)
 
     # 本批其他导入可能使预检快照失效。所有写入完成后再查回，且不依赖是否选了 Agent。
     recoveries = [c for c in changes.values() if c.action == '查回']
@@ -299,6 +311,8 @@ def apply_skills(client, changes, sources, path, state):
         for change in recoveries:
             name = change.key
             receipt = recheck_skill(client, change, rows, path, state)
+            if verify_transfer:
+                verify_transfer(receipt)
             del state['pending'][name]
             state['skills'][name] = confirmed[name] = receipt
             save_skill_receipts(client, path, state)

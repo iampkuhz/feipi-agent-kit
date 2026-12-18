@@ -25,6 +25,7 @@ class Cloud:
     def __init__(self, root):
         self.config_path = root / 'config.json'
         self.packages = {}
+        self.workflows = []
         self.calls = Counter()
         self.agent = {}
         self.fault = None
@@ -69,7 +70,11 @@ class Cloud:
             if self.fault:
                 self.fault('import', row)
             return {'skill': row}
-        if command in (('workflow', 'list'), ('squad', 'list')):
+        if command == ('workflow', 'list'):
+            return deepcopy(self.workflows)
+        if command == ('workflow', 'get'):
+            return deepcopy(next(w for w in self.workflows if w['id'] == args[2]))
+        if command == ('squad', 'list'):
             return []
         if command == ('agent', 'list'):
             return [deepcopy(self.agent)] if self.agent else []
@@ -115,10 +120,12 @@ class Publication(unittest.TestCase):
         package[VERSION_PATH] = f'version: {version}\n'
         self.cloud.store(name, package)
 
-    def run_apply(self, *, refresh=False, answer='y', select=True, bind=True):
+    def run_apply(self, *, refresh=False, answer='y', select=True, bind=True, flow=False):
         def choose(label, changes, **kw):
             for item in changes.values():
                 if (label == '工作区 Skill' and select) or (label == 'Agent' and bind):
+                    item.selected = item.automatic
+                if label == 'Workflow' and flow and item.key == 'kit-general':
                     item.selected = item.automatic
             return True
 
@@ -274,6 +281,67 @@ class Publication(unittest.TestCase):
         self.run_apply(refresh=True)
         self.counts(1, 0)
         self.assertEqual(self.cloud.packages[PLATFORM]['content'], '他人修改')
+
+    def waiting_workspace(self, version=1):
+        self.sources.clear()
+        self.add(PLATFORM)
+        self.existing(PLATFORM, version)
+        self.cloud.workflows = [dict(id=self.cloud.uid, workspace_id=self.cloud.workspace,
+                                     name='kit-general', project_ids=['project'], steps=[],
+                                     description='[workbench workflow key: kit-general]')]
+        return {self.cloud.uid: ['original']}
+
+    def test_transfer_requires_separate_import_and_rechecks_before_receipt(self):
+        waiting = self.waiting_workspace()
+        with patch('main.check_release_window', return_value=waiting):
+            with self.assertRaisesRegex(CommandError, '单独发布'):
+                self.run_apply()
+        self.counts(0, 0)
+        with patch('main.check_release_window', side_effect=[waiting, {}]) as window:
+            with self.assertRaisesRegex(CommandError, '接管复核'):
+                self.run_apply(bind=False)
+        self.assertEqual(window.call_count, 2)
+        self.counts(1, 0)
+        self.assertNotIn(PLATFORM, self.state['skills'])
+        self.assertIn(PLATFORM, self.state['pending'])
+        with patch('main.check_release_window', side_effect=[waiting, {}]):
+            with self.assertRaisesRegex(CommandError, '接管清单'):
+                self.run_apply(bind=False)
+        self.assertIn(PLATFORM, self.state['pending'])
+        with patch('main.check_release_window', return_value=waiting) as window:
+            self.run_apply(bind=False)
+        self.assertEqual(window.call_count, 2)
+        self.assertFalse(self.state['pending'])
+        self.assertEqual(self.state['skills'][PLATFORM]['manifest'], manifest(self.cloud.upload))
+        self.counts(1, 0)
+
+    def test_transfer_verifies_original_object_again_after_import(self):
+        waiting = self.waiting_workspace()
+
+        def drift(event, row):
+            if event == 'get' and self.cloud.calls['skill', 'import']:
+                # 首次回读已取得快照，接管前内容又变，时间和修订保持不变。
+                self.cloud.packages[PLATFORM]['content'] += ' drift'
+
+        self.cloud.fault = drift
+        with patch('main.check_release_window', return_value=waiting):
+            with self.assertRaisesRegex(CommandError, '接管复核'):
+                self.run_apply(bind=False)
+        self.counts(1, 0)
+        self.assertFalse(self.state['skills'])
+        self.assertIn(PLATFORM, self.state['pending'])
+
+    def test_flow_only_transfer_rechecks_cached_package_before_workflow(self):
+        waiting = self.waiting_workspace()
+        with patch('main.check_release_window', return_value=waiting):
+            self.run_apply(bind=False)
+            self.cloud.packages[PLATFORM]['content'] += ' drift'
+            with patch('main.apply_workflow') as publish:
+                with self.assertRaisesRegex(CommandError, '重新预览'):
+                    self.run_apply(select=False, bind=False, flow=True)
+                publish.assert_not_called()
+        self.assertNotIn(PLATFORM, self.state['skills'])
+        self.counts(1, 0)
 
     def test_cached_dependency_is_reread_even_when_timestamp_unchanged(self):
         self.run_apply(bind=False)

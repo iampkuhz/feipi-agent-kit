@@ -39,7 +39,7 @@ class Workspace:
         _, flow = declarations()
         self.config_path = home / 'config.json'
         self.flow = dict(flow, id='f', workspace_id='ws', is_default=False,
-                         description='[workbench workflow version: 1]\n' + workflow_marker(flow))
+                         description=f"[workbench workflow version: {flow['version']}]\n" + workflow_marker(flow))
         self.agent = dict(id='a', name=role['name'], workspace_id='ws', instructions=role['instructions'],
                           runtime_id='r', visibility='private', permission_mode='private',
                           max_concurrent_tasks=1, runtime_mode='local', runtime_bound=True,
@@ -250,7 +250,7 @@ class ProjectTests(unittest.TestCase):
             self.execute('alpha', prepare=True)
 
     def test_task_cli_is_mandatory_even_when_path_resolves(self):
-        with patch.dict(os.environ, PATH=os.environ['PATH'], MULTICA_CLI_PATH='multica'), \
+        with patch.dict(os.environ, PATH=os.environ['PATH'], MULTICA_CLI_PATH='multica', clear=True), \
                 patch('lib.project_run.output') as output:
             with self.assertRaisesRegex(ValueError, 'PATH'):
                 project_run.query('issue', 'get', 'W-1')
@@ -270,7 +270,7 @@ class ProjectTests(unittest.TestCase):
     def test_manually_selected_general_still_checks_shared_owner_and_entry(self):
         general = pinned(definition(), 'f' * 64)
         self.client.flow.update(general)
-        self.client.flow['description'] = (general['description'] + '\n\n[workbench workflow version: 1]\n'
+        self.client.flow['description'] = (general['description'] + f"\n\n[workbench workflow version: {general['version']}]\n"
                                            + workflow_marker(general))
         self.assertEqual(self.execute('alpha')[0], 1)
         self.execute('alpha', prepare=True)

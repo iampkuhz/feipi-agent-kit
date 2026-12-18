@@ -1,4 +1,5 @@
 """从公开装配入口及 Skill 自带脚本验收 Multica 工程行为。"""
+from copy import deepcopy
 import json
 import os
 from pathlib import Path
@@ -213,18 +214,18 @@ class MulticaCase(unittest.TestCase):
         workflow = json.loads(self.run_cli(*workspace_cli, 'workflow', 'get', workflow_id, '--output', 'json').stdout)
         self.assertNotIn('project_ids', workflow)
         self.assertNotIn(general_id, {(step.get('handler') or {}).get('id') for step in workflow['steps']})
-        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 5]\n[workbench workflow key: kit-engineering]'))
+        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 6]\n[workbench workflow key: kit-engineering]'))
         task_skill = skills['feipi-multica-operations']
         task_files = {item['path'] for item in task_skill['files']}
         self.assertTrue({'references/mentions.md', 'scripts/mentions.py', 'scripts/project.py'} <= task_files)
         steps = {step['status_key']: step for step in workflow['steps']}
-        self.assertEqual(list(steps), ['backlog', 'todo', 'in_progress', 'in_review', 'started_2',
+        self.assertEqual(list(steps), ['backlog', 'todo', 'in_progress', 'in_review', 'delivery',
                                        'blocked', 'done', 'cancelled'])
         for status, role, next_status, back_status, playbook in (
             ('todo', 'analyst', 'in_progress', 'backlog', 'investigation'),
             ('in_progress', 'implementer', 'in_review', 'todo', None),
-            ('in_review', 'verifier', 'started_2', 'in_progress', 'verification'),
-            ('started_2', 'coordinator', 'done', 'in_review', 'shipping'),
+            ('in_review', 'verifier', 'delivery', 'in_progress', 'verification'),
+            ('delivery', 'coordinator', 'done', 'in_review', 'shipping'),
         ):
             with self.subTest(status=status):
                 step = steps[status]
@@ -281,7 +282,7 @@ class MulticaCase(unittest.TestCase):
                     self.assertIn('按 back_status_key 退回重验', handoff)
                 else:
                     self.assertIn('「推进与退回」', handoff)
-        merge = steps['started_2']
+        merge = steps['delivery']
         self.assertIn('--until-pr checks --mode once', merge['instructions'])
         self.assertIn('原生子任务完成事件', merge['instructions'])
         steady = {**first, 'forbid_skill_details': True, 'forbid_agent_skill_details': True}
@@ -301,7 +302,7 @@ class MulticaCase(unittest.TestCase):
         self.apply('apply', stdin='\n')
         self.assertEqual(self.state(), drifted)
 
-    def test_upgrade_legacy_delivery_after_runtime_switch(self):
+    def test_upgrade_canonical_delivery_after_runtime_switch(self):
         self.save(dict(self.state(), statuses=[], expected_runtime=SECOND_RUNTIME))
         self.apply('apply')
         initial = self.state()
@@ -313,28 +314,24 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(len(initial['agents']), 7)
         self.assertEqual({a['runtime_id'] for a in initial['agents'].values()}, {SECOND_RUNTIME})
         workflow['description'] = '[workbench workflow key: kit-engineering]'
-        for key in ('engineering_merge_ready', 'started_2'):
-            with self.subTest(key=key):
-                initial['statuses'] = [dict(key=key, name='待合入', category='in_progress')]
-                initial['issue'].update(status=key, project_id=PROJECT)
-                workflow['project_ids'] = [PROJECT]
-                workflow['steps'][3]['next_status_key'] = workflow['steps'][4]['status_key'] = key
-                self.save(initial)
-                output = self.apply('apply', stdin='\ny\n').stdout
-                self.assertIn('待合入 → Delivery', output)
-                saved = self.state()
-                upgraded = saved['workflows'][flow_id]
-                self.assertEqual(upgraded['project_ids'], [PROJECT])
-                self.assertEqual(upgraded['steps'], workflow['steps'])
-                self.assertIn('[workbench workflow version: 5]', upgraded['description'])
-                self.assertEqual(saved['statuses'], [dict(key=key, name='Delivery', category='in_progress')])
-                self.assertEqual(saved['issue'], initial['issue'])
-                self.assertEqual(saved['agents'], initial['agents'])
-                general, = [w for w in saved['workflows'].values() if w['name'] == 'General']
-                self.assertEqual(saved['writes'], [['rename', key], ['update-workflow', flow_id],
-                                                    ['create-workflow', general['id']]])
-                self.apply('apply', stdin='\n')
-                self.assertEqual(self.state(), saved)
+        workflow['project_ids'] = [PROJECT]
+        initial['issue'].update(status='delivery', project_id=PROJECT)
+        wrong = deepcopy(initial)
+        wrong['statuses'][0]['key'] = 'foreign'
+        self.save(wrong)
+        result = self.apply('apply', stdin='\ny\n', status=1)
+        self.assertIn('受管迁移', result.stderr)
+        self.assertEqual(self.state()['writes'], [])
+        self.save(initial)
+        self.apply('apply', stdin='\ny\n')
+        saved = self.state()
+        self.assertEqual(saved['workflows'][flow_id]['steps'], workflow['steps'])
+        self.assertEqual(saved['statuses'], initial['statuses'])
+        self.assertEqual(saved['issue'], initial['issue'])
+        self.assertEqual(saved['agents'], initial['agents'])
+        self.assertEqual([op for op, _ in saved['writes']], ['update-workflow', 'create-workflow'])
+        self.apply('apply', stdin='\n')
+        self.assertEqual(self.state(), saved)
 
         self.save(dict(initial, first_projects=[PROJECT, '00000000-0000-4000-8002-000000000019']))
         drift = self.apply('apply', stdin='\ny\n', status=1)
@@ -344,7 +341,7 @@ class MulticaCase(unittest.TestCase):
         self.save(dict(initial, projects_after_update=[]))
         result = self.apply('apply', stdin='\ny\n', status=1)
         self.assertIn('项目关联', result.stderr)
-        self.assertEqual(self.state()['writes'], [['rename', key], ['update-workflow', flow_id]])
+        self.assertEqual(self.state()['writes'], [['update-workflow', flow_id]])
         self.assertEqual(set(self.state()['workflows']), {flow_id})
         self.assertEqual(self.state()['workflows'][flow_id]['project_ids'], [PROJECT])
         self.assertEqual(self.state()['agents'], initial['agents'])
@@ -362,7 +359,7 @@ class MulticaCase(unittest.TestCase):
         self.save(initial)
         self.apply('apply', stdin='\ny\n', status=1)
         partial = self.state()
-        self.assertEqual(partial['writes'], [['rename', key]])
+        self.assertEqual(partial['writes'], [])
         partial.pop('fail_workflow')
         self.save(partial)
         self.apply('apply', stdin='\ny\n')
@@ -876,7 +873,7 @@ class MulticaCase(unittest.TestCase):
                 self.assertIn('Workflow「工程审查与交付」缺少已登记且可用的 Agent', output)
                 self.assertIn('已取消发布', output)
                 if decision.startswith('add'):
-                    self.assertIn('工程审查与交付 · 未登记 → v5', output.split('发布计划')[1])
+                    self.assertIn('工程审查与交付 · 未登记 → v6', output.split('发布计划')[1])
                 else:
                     self.assertNotIn('确认发布', output)
                     self.assertNotIn('发布计划', output)
@@ -911,7 +908,7 @@ class MulticaCase(unittest.TestCase):
         output = self.apply('apply', stdin='none\nall\nall\nnone\nadd\ny\n').stdout
         self.assertEqual(output.count('缺少已登记且可用的 Agent'), 1)
         plan = output.split('发布计划')[1].split('确认发布')[0]
-        self.assertIn('工程审查与交付 · 未登记 → v5', plan)
+        self.assertIn('工程审查与交付 · 未登记 → v6', plan)
         self.assertIn('General', plan)
         self.assertEqual(plan.count('登记并升级'), 4)
         saved = self.state()
@@ -920,7 +917,7 @@ class MulticaCase(unittest.TestCase):
         flow = saved['workflows'][next(iter(initial['workflows']))]
         handlers = {step['status_key']: step['handler']['id'] for step in flow['steps'] if step.get('handler')}
         roles = ('Analyst', 'Implementer', 'Verifier', 'Coordinator')
-        for status, role in zip(('todo', 'in_progress', 'in_review', 'started_2'), roles):
+        for status, role in zip(('todo', 'in_progress', 'in_review', 'delivery'), roles):
             agent_id = handlers[status]
             self.assertEqual(initial['agents'][agent_id]['name'], f'Kit Feitato {role}')
             agent = saved['agents'][agent_id]
@@ -1143,7 +1140,7 @@ class MulticaCase(unittest.TestCase):
             'name': MAINTAINER, 'version': 2, 'workspace_skills': ['feipi-multica-operations'],
             'inherit_runtime_skills': False, 'forbidden': []})
         self.assertEqual(roles.pop('multica-requirements-manager'), {
-            'version': 2, 'name': MANAGER, 'workspace_skills': INTAKE_SKILLS,
+            'version': 3, 'name': MANAGER, 'workspace_skills': INTAKE_SKILLS,
             'inherit_runtime_skills': False, 'forbidden': [],
         })
         self.assertEqual(roles.pop('general-task-executor'), {
@@ -1245,7 +1242,7 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('其他角色', self.gate(*review, status=1).stderr)
         state['issue']['assignee_id'] = AGENT
         self.save(state)
-        self.assertEqual(json.loads(self.gate(*review).stdout)['status'], 'started_2')
+        self.assertEqual(json.loads(self.gate(*review).stdout)['status'], 'delivery')
         state = self.state()
         self.assertIn('尚无实际合入', self.gate('close', status=1).stderr)
         self.assertEqual(self.state(), state)

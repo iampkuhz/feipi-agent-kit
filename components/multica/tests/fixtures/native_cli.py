@@ -135,6 +135,8 @@ elif args[:3] == ['agent', 'skills', 'set']:
     agents[args[3]]['skills'] = [{'id': value, 'enabled': True}
                                for value in args[4].split('=', 1)[1].split(',') if value]
     state['writes'].append(['skills', args[3]])
+elif command == ('issue', 'list'):
+    response = dict(issues=[], has_more=False, total=0, offset=0)
 elif command == ('issue', 'get'):
     response = state['issue']
 elif args[:3] == ['issue', 'property', 'set']:
@@ -149,16 +151,10 @@ elif command == ('issue', 'status'):
     state['writes'].append(['status', args[3]])
     response = state['issue']
 elif args[:3] == ['project', 'workflow', 'get']:
-    response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'started_2'},
-                                       {'status_key': 'started_2', 'next_status_key': 'done'}]}}
+    response = {'workflow': {'steps': [{'status_key': 'in_review', 'next_status_key': 'delivery'},
+                                       {'status_key': 'delivery', 'next_status_key': 'done'}]}}
 elif command == ('issue-status', 'list'):
-    response = state.get('statuses', [{'key': 'started_2', 'name': 'Delivery', 'category': 'in_progress'}])
-elif command == ('issue-status', 'update'):
-    row, = [r for r in state['statuses'] if r['key'] == args[2]]
-    assert args[3:] == ['--name', 'Delivery']
-    row['name'] = args[4]
-    state['writes'].append(['rename', args[2]])
-    response = row
+    response = state.get('statuses', [{'key': 'delivery', 'name': 'Delivery', 'category': 'in_progress'}])
 elif command == ('issue-status', 'create'):
     response = {k: args[args.index('--' + k) + 1] for k in ('name', 'key', 'category', 'color')}
     state['statuses'].append(response)
