@@ -4,8 +4,6 @@ import json
 import os
 from pathlib import Path
 import sys
-from urllib.parse import urlsplit
-import urllib.request
 
 RUNTIME = '00000000-0000-4000-8003-000000000001'
 REQUEST = 'f21858a471505b69e87e21501d7db50c'
@@ -66,7 +64,11 @@ class FixtureOpener:
         return FixtureResponse(json.dumps(result).encode())
 
 
-if os.environ.get('MULTICA_FIXTURE_API') == '1':
+# 模拟 CLI 只访问本轮夹具文件。仅宿主进程需要安装管理 API 替身。
+if os.environ.get('MULTICA_FIXTURE_API') == '1' and Path(sys.argv[0]).name not in ('multica', 'gh'):
+    from urllib.parse import urlsplit
+    import urllib.request
+
     urllib.request.build_opener = lambda *handlers: FixtureOpener()
     if os.environ.get('MULTICA_FIXTURE_TTY') == '1':
         sys.stdout.isatty = lambda: True
