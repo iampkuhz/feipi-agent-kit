@@ -22,6 +22,15 @@ def digest(data):
     return sha256(json.dumps(data, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
 
 
+def operator_limits(role):
+    """旧版缺项保持串行。隔离试合并的额度不能用于启动平台任务。"""
+    tasks = role.get('max_concurrent_tasks', 1)
+    checks = role.get('candidate_checks', 1)
+    require(type(tasks) is int and tasks == 1, '跨设备写入尚未互斥，运维任务上限须为 1')
+    require(type(checks) is int and checks in (1, 2), '隔离候选检查上限须为 1 或 2')
+    return tasks, checks
+
+
 def declarations():
     flow = load_json(CONFIG / 'workflows/general.json')
     steps = step_settings(flow['steps'])
@@ -34,6 +43,7 @@ def declarations():
                 '维护流程仅允许 Todo 交接给当前项目负责人')
     roles = load_json(ROLES / 'roles.json')
     require(set(roles) == {OPERATOR} and flow['schema_version'] == 1, '项目角色或流程声明不符')
+    operator_limits(roles[OPERATOR])
     for key, item in roles.items():
         require(type(item['version']) is int and item['version'] > 0 and item['name'], '项目角色版本无效')
         item['instructions'] = (ROLES / 'common.md').read_text().strip()
@@ -66,7 +76,8 @@ def identity(project, agent, resources, role):
     require(project['visibility'] == 'private' and project['lead_type'] == 'agent'
             and project['lead_id'] == agent['id'] and not project.get('archived_at'), '项目必须有独立的 Agent 负责人')
     require(not agent.get('archived_at') and agent['permission_mode'] == agent['visibility'] == 'private'
-            and not concurrency_problem(agent, 1) and agent['runtime_bound'] and agent['runtime_mode'] == 'local'
+            and not concurrency_problem(agent, operator_limits(role)[0])
+            and agent['runtime_bound'] and agent['runtime_mode'] == 'local'
             and agent['custom_env_key_count'] and not agent.get('invocation_targets')
             and all(s.get('enabled') for s in agent['skills']), '维护员权限、并发、环境或运行时不符')
     require(len(resources) == 1 and resources[0]['resource_type'] == role['resource']
