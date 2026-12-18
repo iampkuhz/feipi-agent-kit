@@ -293,8 +293,8 @@ class MonitorTests(unittest.TestCase):
             self.writes.append(args[:2])
             self.assertTrue(kw['output'])
             if args[:2] == ('autopilot', 'create'):
-                self.rows.append(dict(title=args[3], id='a', workspace_id='w', project_id=None, status='active',
-                                      description=args[5], assignee_id='m', assignee_type='agent',
+                self.rows.append(dict(title=args[3], id='a', workspace_id=self.client.workspace,
+                                      project_id=None, status='active', description=args[5], assignee_id='m', assignee_type='agent',
                                       updated_at=START, execution_mode='run_only', last_run_at=None))
                 return self.rows[-1]
             elif args[:2] == ('autopilot', 'trigger-add'):
@@ -325,8 +325,8 @@ class MonitorTests(unittest.TestCase):
     def approved_request(self, expected=None):
         plan = review_plan(self.client, self.request)
         proof = dict(head='h', passed=True, evidence='checks')
-        gate = dict(workspace='w', expected=expected or plan['expected'], action=plan['action'], operator='ops',
-                    candidate='h', review=dict(proof, reviewer='v'), ci=proof, rollback='pause',
+        gate = dict(workspace=self.client.workspace, expected=expected or plan['expected'],
+                    action=plan['action'], operator='ops', candidate='h', review=dict(proof, reviewer='v'), ci=proof, rollback='pause',
                     exclusive_evidence='lock')
         return dict(self.request, approval=gate)
 
@@ -335,6 +335,8 @@ class MonitorTests(unittest.TestCase):
 
     def publish(self, request, journal=None):
         from lib.routes import apply_review
+        if journal is None:
+            journal = Mock(saved=None)
         with patch('lib.routes.verify_checkout'):
             return apply_review(self.client, request, journal=journal)
 
@@ -666,7 +668,7 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(len(self.writes), 2)
 
     def test_admin_entry_requires_the_shared_publication_ledger(self):
-        from lib import maintenance_delivery
+        from contextlib import nullcontext
         from lib.maintenance import _run
         path = self.client.config_path.with_name('request.json')
         path.write_text('{}')
@@ -674,7 +676,7 @@ class MonitorTests(unittest.TestCase):
         args = SimpleNamespace(operation='monitor', mode='apply', request=path)
         with patch('lib.maintenance.Multica', return_value=self.client), \
                 patch('lib.maintenance.in_task_context', return_value=False), \
-                patch.object(maintenance_delivery, 'admin_publication', None, create=True), \
+                patch('lib.maintenance.admin_publication', return_value=nullcontext(None)), \
                 self.assertRaisesRegex(CommandError, '共享'):
             _run(args)
         self.assertFalse(self.writes)
@@ -762,6 +764,26 @@ class MonitorTests(unittest.TestCase):
                 self.apply()
         self.assertEqual(len(self.writes), 2)
         self.assertEqual(self.apply()['after']['action'], 'verified')
+
+    def test_expansion_preserves_all_protected_issues(self):
+        excluded = sorted(str(uuid4()) for _ in range(5))
+        self.request['excluded'] = excluded
+        pilot = review_plan(self.client, self.request)['scope']
+        self.assertEqual(pilot['only'], self.request['pilot'])
+        self.prepare_replay()
+        for changed in (excluded[:2], excluded + [str(uuid4())]):
+            with patch.dict(self.request, excluded=changed), self.assertRaisesRegex(CommandError, '重评指令漂移'):
+                self.apply()
+        self.assertEqual(len(self.writes), 2)
+        workspace = self.apply()['after']['scope']
+        self.assertIsNone(workspace['only'])
+        for scope in (pilot, workspace):
+            self.assertEqual(scope['excluded'], excluded)
+            for stage in engine['STAGES']:
+                card = dict(self.api.card, status=stage)
+                self.assertTrue(engine['eligible'](card, scope))
+                for uid in excluded:
+                    self.assertFalse(engine['eligible'](dict(card, id=uid), scope))
 
     def test_wrong_owner_or_replaced_binding_never_expands(self):
         self.prepare_replay()

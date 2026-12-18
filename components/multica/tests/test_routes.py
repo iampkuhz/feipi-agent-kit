@@ -1,11 +1,15 @@
 from copy import deepcopy
 from pathlib import Path
+import json
+import sqlite3
 import sys
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
+from lib.maintenance_delivery import AdminJournal
+from lib.maintenance_recovery import fingerprint
 from lib.routes import ROUTES, automation, route
 from lib.config import CONFIG, agent_configs, load_json, workflow_config
 from lib.workflow import check_projects, plan_statuses, resolve_statuses, resolve_workflow
@@ -162,6 +166,31 @@ class Routes(unittest.TestCase):
             with patch.dict(item, {field: value}), self.assertRaises(CommandError):
                 automation(call, 'p', 'x', 'news')
 
+    def test_legacy_confirmation_only_reads_the_original_result(self):
+        before = dict(kind='daily', project='p', agent='a', owner=None, instructions=False,
+                      source=None, target='general', current=None)
+        after = dict(before, owner='a', current='general')
+        result = dict(before=before, after=after)
+        expected = fingerprint([before, 'general', False])
+        req = dict(project='p', candidate='sha', operator='me', expected=expected,
+                   review=dict(reviewer='other', head='sha', passed=True, evidence='ok'),
+                   ci=dict(head='sha', passed=True, evidence='ok'))
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
+        db.execute('CREATE TABLE admin_intents (binding TEXT PRIMARY KEY, operation TEXT, checkpoint TEXT)')
+        checkpoint = json.dumps(dict(before=before, wanted=fingerprint(after)))
+        db.execute("INSERT INTO admin_intents VALUES('old','old',?)", (checkpoint,))
+        db.execute("INSERT INTO jobs VALUES('old',?,?)", (expected, fingerprint(result)))
+        db.commit()
+        writes = db.total_changes
+        with patch('lib.routes.snapshot', return_value=after), patch('lib.routes.verify_checkout'):
+            journal = AdminJournal(db, 'old', expected)
+            self.assertEqual(route(self.fail, req, 'apply', journal=journal), result)
+            with patch.dict(after, owner=None), self.assertRaisesRegex(CommandError, '旧版'):
+                route(self.fail, req, 'apply', journal=journal)
+        self.assertEqual(db.total_changes, writes)
+
     def test_enroll_and_repeat(self):
         state = dict(kind='daily', project='p', agent='a', name='agent', instructions=False, owner=None,
                      source=None, target='general', current=None, count=2)
@@ -169,6 +198,14 @@ class Routes(unittest.TestCase):
                    review=dict(reviewer='other', head='sha', passed=True, evidence='ok'),
                    ci=dict(head='sha', passed=True, evidence='ok'))
         writes = []
+        db = sqlite3.connect(':memory:')
+        self.addCleanup(db.close)
+        db.execute('CREATE TABLE jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
+
+        def execute(mode):
+            journal = AdminJournal(db, fingerprint([mode, req]), req['expected'])
+            return route(call, req, mode, journal=journal)
+
         def call(*args, **kwargs):
             if '--dry-run' in args:
                 return dict(dry_run=True, plan=dict(affected_issues=0, required=[], total_issues=2,
@@ -180,12 +217,18 @@ class Routes(unittest.TestCase):
                 state['current'] = None if args[-1] == 'default' else args[-1]
         with patch('lib.routes.snapshot', side_effect=lambda *a: deepcopy(state)), patch('lib.routes.verify_checkout'):
             req['expected'] = route(call, req, 'plan')['expected']
-            receipt = route(call, req, 'apply')
+            with self.assertRaisesRegex(CommandError, '原账本'):
+                route(call, req, 'apply')
+            self.assertFalse(writes)
+            receipt = execute('apply')
             self.assertEqual(len(writes), 2)
             self.assertEqual(route(call, req, 'verify'), state)
-            with self.assertRaises(CommandError):
-                route(call, req, 'apply')
+            self.assertEqual(execute('apply'), receipt)
+            with patch.dict(req['review'], evidence='different'), self.assertRaises(CommandError):
+                execute('apply')
             self.assertEqual(len(writes), 2)
             req.update(rollback=True, receipt=receipt, side_effects_checked=True)
             req['expected'] = route(call, req, 'plan')['expected']
-            self.assertEqual(route(call, req, 'rollback')['after'], receipt['before'])
+            with self.assertRaisesRegex(CommandError, '原账本'):
+                route(call, req, 'rollback')
+            self.assertEqual(execute('rollback')['after'], receipt['before'])

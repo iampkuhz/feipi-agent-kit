@@ -40,7 +40,8 @@ def window(agent, runs):
     unknown = set(counts) - ACTIVE - {'completed', 'cancelled', 'failed'}
     busy = {key: counts[key] for key in sorted(ACTIVE) if counts[key]}
     state = 'busy' if busy else ('unknown' if unknown or len(runs) >= 200 else 'idle')
-    return dict(**plan, observed=now(), window=state, active=busy)
+    return dict(**plan, observed=now(), window=state, active=busy,
+                running=counts['running'], queued=counts['queued'], complete=not unknown and len(runs) < 200)
 
 
 def live_window():
@@ -70,6 +71,45 @@ def remote(root, refs):
 
 def now():
     return datetime.now(timezone.utc).isoformat(timespec='microseconds')
+
+
+def merge_check(root, reviewed):
+    """对照已经独立复核的三项 Git 对象。只读，不产生合并或重试请求。"""
+    repo = 'iampkuhz/feipi-agent-kit'
+    require(set(reviewed) == {'pr', 'base', 'head', 'tree'} and type(reviewed['pr']) is int
+            and reviewed['pr'] > 0 and all(re.fullmatch('[0-9a-f]{40}', reviewed[k])
+                                            for k in ('base', 'head', 'tree')), '需要 PR 和完整复核版本')
+    pr, base, head, tree = (reviewed[k] for k in ('pr', 'base', 'head', 'tree'))
+
+    def read(path):
+        return run_json(['gh', 'api', f'repos/{repo}/{path}'])
+
+    row = read(f'pulls/{pr}')
+    branch = row['head']['ref']
+    require(row['state'] == 'open' and row['draft'] is False and row['auto_merge'] is None
+            and row['mergeable_state'] == 'clean' and row['base']['ref'] == 'main' and branch != 'main'
+            and all(row[k]['repo']['full_name'] == repo for k in ('base', 'head'))
+            and row['base']['sha'] == base and row['head']['sha'] == head and base != head,
+            'PR 目标、版本或门禁有变化，须重新核对')
+    git(root, 'check-ref-format', 'refs/heads/' + branch)
+    git(root, 'merge-base', '--is-ancestor', base, head)
+    # 严格门禁要求分支含最新主干。此时试合并树必须就是候选树。
+    trial = read('git/commits/' + row['merge_commit_sha'])
+    require([p['sha'] for p in trial['parents']] == [base, head] and trial['tree']['sha'] == tree
+            and git(root, 'rev-parse', head + '^{tree}').decode().strip() == tree,
+            '试合并树或父提交不符，须重新复验')
+    rules = [r for r in read('rules/branches/main') if r['type'] == 'required_status_checks'
+             and r['parameters'].get('strict_required_status_checks_policy') is True
+             and any(c['context'] == 'Kit verification' and c.get('integration_id') == 15368
+                     for c in r['parameters']['required_status_checks'])]
+    require(len(rules) == 1, '无法确认 GitHub 严格主干检查')
+    rule = read(f"rulesets/{rules[0]['ruleset_id']}")
+    require(rule['enforcement'] == 'active' and rule['bypass_actors'] == [], '无法排除主干规则豁免')
+    checks = run_json(['gh', 'pr', 'checks', str(pr), '--repo', repo, '--required', '--json', 'name,state'])
+    require(any(c['name'] == 'Kit verification' for c in checks)
+            and all(c['state'] == 'SUCCESS' for c in checks), '必需检查未通过')
+    remote(root, {'refs/heads/main': base, 'refs/heads/' + branch: head})
+    return dict(**policy(), **reviewed, observed=now(), delivered=False)
 
 
 def check_one(objects, base, item, temporary):
@@ -138,18 +178,21 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('request', nargs='?', type=Path, help='私有 JSON 清单，省略时离线预览')
     mode.add_argument('--window', action='store_true', help='仅用本轮身份查看运维席在途情况')
+    mode.add_argument('--merge-check', type=Path, help='只读核对同版 PR、试合并树及 GitHub 严格门禁')
     args = parser.parse_args()
     if args.window:
         return live_window()
-    if args.request is None:
+    path = args.merge_check or args.request
+    if path is None:
         return policy()
+    require(path.is_file() and not path.is_symlink() and path.stat().st_uid == os.getuid()
+            and not path.stat().st_mode & 0o077, '清单须为本人私有文件')
+    if args.merge_check:
+        return merge_check(CONFIG.parents[3], load_json(path))
     tmp = Path(os.environ.get('FEIPI_TMP_ROOT', ''))
     require(tmp.is_absolute() and tmp.is_dir() and not tmp.is_symlink()
             and tmp.stat().st_uid == os.getuid(), '须提供运维项目临时目录')
-    require(args.request.is_file() and not args.request.is_symlink()
-            and args.request.stat().st_uid == os.getuid() and not args.request.stat().st_mode & 0o077,
-            '清单须为本人私有文件')
-    return check_batch(CONFIG.parents[3], load_json(args.request), tmp)
+    return check_batch(CONFIG.parents[3], load_json(path), tmp)
 
 
 if __name__ == '__main__':
