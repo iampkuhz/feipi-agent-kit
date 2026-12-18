@@ -395,7 +395,9 @@ class General(unittest.TestCase):
         self.workflow = fingerprint([self.workspace, self.project['id'], flow['id'], flow['description'], self.steps,
                                      self.owner, self.agents[0]['instructions'], [], self.project['description']])
         self.record.update(operator=self.owner, reviewer=self.reviewer, workflow=self.workflow)
-        self.runs.insert(0, dict(self.runs[-1], id=uid(), agent_id=self.owner, status='running', completed_at=None))
+        current = deepcopy(self.runs[-1])
+        current.update(id=uid(), agent_id=self.owner, status='running', completed_at=None)
+        self.runs.insert(0, current)
         self.next_candidate()
         gate['authorize'](DECISIONS, self.record, self.sources, self.reviewer)
         gate['check_inputs'](self, DECISIONS, self.record, self.sources)
@@ -409,6 +411,73 @@ class General(unittest.TestCase):
         second = self.comments[-2]['id']
         self.assertEqual(self.advance()['independent_returns'], 2)
         return first + '|' + second
+
+    def self_check_posts(self):
+        first = self.runs[0]
+        first.update(status='completed', completed_at=self.now)
+        second = deepcopy(first)
+        second.update(id=uid(), status='running', completed_at=None)
+        self.runs.insert(0, second)
+        root = dict(id=uid(), author_type='agent', author_id=self.owner, issue_id=self.card['id'],
+                    source_task_id=first['id'], content='同席自查', revision=1)
+        reply = dict(root, id=uid(), parent_id=root['id'], source_task_id=second['id'], content='更正自查说明')
+        self.comments.extend([root, reply])
+        self.card['revision'] += 2
+        self.change_roles()
+        return root, reply, first, second
+
+    def test_edited_self_check_is_not_an_independent_review(self):
+        root, reply, _, _ = self.self_check_posts()
+        for left, right in ((2, 1), (1, 2), (2, 2)):
+            with self.subTest(revisions=(left, right)):
+                root['revision'], reply['revision'] = left, right
+                self.card['revision'] += 1
+                self.record['revision'] = self.card['revision']
+                self.assertEqual(self.plan()['receiver'], self.reviewer)
+                self.assertFalse(self.writes)
+        self.returned('revise')
+        self.assertEqual(self.advance()['independent_returns'], 1)
+
+    def test_edited_self_check_requires_direct_unambiguous_sources(self):
+        root, reply, first, second = self.self_check_posts()
+        root['revision'] = 2
+        for post, run in ((root, first), (reply, second)):
+            for row, change in ((post, dict(author_id=uid())), (post, dict(source_task_id=None)),
+                                (post, dict(content='[@独立席](mention://agent/' + self.reviewer + ')')),
+                                (post, dict(content='')), (run, dict(delivered_comment_ids=None)),
+                                (run, dict(status='failed')), (run, dict(completed_at=None)),
+                                (run, dict(workspace_id=uid())), (run, dict(issue_id=uid())),
+                                (run, dict(agent_id=uid())), (run, dict(wakeup_joined=True)),
+                                (run, dict(delivered_comment_ids=[uid()])),
+                                (run['attribution'], dict(precise=False)),
+                                (run['attribution'], dict(source='delegation')),
+                                (run['attribution'], dict(delegated_from_task_id=uid()))):
+                with self.subTest(change=change), patch.dict(row, change), self.assertRaisesRegex(ValueError, root['id']):
+                    self.plan()
+            with patch.object(self, 'runs', self.runs + [deepcopy(run)]), self.assertRaises(ValueError):
+                self.plan()
+        self.assertFalse(self.writes)
+
+    def test_edited_self_check_never_masks_delivery_elsewhere(self):
+        root, reply, first, _ = self.self_check_posts()
+        reply['revision'] = 2
+        for post in (root, reply):
+            for field in ('delivered_comment_ids', 'coalesced_comment_ids'):
+                other = dict(first, id=uid(), **{field: [post['id']]})
+                with patch.object(self, 'runs', self.runs + [other]), self.assertRaisesRegex(ValueError, root['id']):
+                    self.plan()
+        self.assertFalse(self.writes)
+
+    def test_edited_self_check_does_not_hide_a_real_prior_review(self):
+        root, _, _, _ = self.self_check_posts()
+        root['revision'] = 2
+        self.returned('revise')
+        ref = self.comments[-2]['id']
+        self.advance()
+        self.change_roles()
+        with self.assertRaisesRegex(ValueError, ref):
+            self.plan()
+        self.assertEqual(len(self.writes), 3)
 
     def test_new_owner_without_prior_delegations_can_get_review(self):
         self.comments.append(dict(id=uid(), issue_id=self.card['id'], author_type='agent', author_id=self.owner,

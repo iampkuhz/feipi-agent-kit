@@ -251,7 +251,35 @@ def review_action(body):
     return marker.group(1) if marker else None
 
 
-def review_requests(runs, posts):
+def check_self_reply(runs, workspace, parent, reply):
+    """只有可核实的同席自查才可排除。两帖可来自不同的已结束直接 Run。"""
+    reason = f'保留 In Review，原席查证已编辑的原帖 {parent["id"]} 和回帖 {reply["id"]}'
+    author = parent.get('author_id')
+    require(author and author == reply.get('author_id') and parent['issue_id'] == reply['issue_id'], reason)
+    for post in (parent, reply):
+        task = post.get('source_task_id')
+        require(task and type(post.get('revision')) is int and post['revision'] >= 1
+                and post.get('content', '').strip() and not review_action(post['content'])
+                and not re.search(r'mention://(?!issue/|project/)', post['content'], re.I), reason)
+        source = one((r for r in runs if r['id'] == task), reason)
+        require(source.get('agent_id') == author and source.get('workspace_id') == workspace
+                and source.get('issue_id') == post['issue_id'] and source.get('status') == 'completed'
+                and source.get('completed_at') and source.get('delivered_comment_ids') == []
+                and (source.get('attribution') or {}).get('source') == 'direct_human', reason)
+        try:
+            require(str(UUID(str(author))) == author and str(UUID(str(task))) == task, reason)
+            single_trigger(source, None)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(reason) from exc
+    refs = {parent['id'], reply['id']}
+    for run in runs:
+        evidence = (run.get('attribution') or {}).get('evidence') or {}
+        require(run.get('trigger_comment_id') not in refs and evidence.get('ref_id') not in refs
+                and refs.isdisjoint(run.get('delivered_comment_ids') or [])
+                and refs.isdisjoint(run.get('coalesced_comment_ids') or []), reason)
+
+
+def review_requests(runs, posts, workspace):
     """只按历史投递找原帖。旧 Run 的双方都可能已经离任，不能用现任席位筛选。"""
     tasks = {r['id']: r for r in runs}
     delegated = {}
@@ -290,9 +318,11 @@ def review_requests(runs, posts):
                 request = delegated[cid]
                 require(request and parent == request, f'原席查证委派 {request}、回传 {cid} 和回复目标 {parent}')
                 refs.add(request)
-        elif cid not in delegated and posts.get(parent, {}).get('author_type') == 'agent':
-            require(post['revision'] == 1 and posts[parent]['revision'] == 1,
-                    f'原席查证已编辑的原帖 {parent} 和回帖 {cid}')
+        elif cid not in delegated and parent:
+            original = posts.get(parent, {})
+            require(original.get('author_type'), f'原席查证缺失的原帖 {parent} 和回帖 {cid}')
+            if original['author_type'] == 'agent' and (post.get('revision') != 1 or original.get('revision') != 1):
+                check_self_reply(runs, workspace, original, post)
     return refs
 
 
@@ -330,7 +360,7 @@ def revision_history(read, ctx, scope, rows=None):
         rows = list(discussion(read, ctx['key']))
     posts = {row['id']: row for row in rows}
     evidence = {}
-    for ref in sorted(review_requests(ctx['runs'], posts)):
+    for ref in sorted(review_requests(ctx['runs'], posts, ctx['run']['workspace_id'])):
         try:
             require(ref in posts, '委派原帖缺失')
             request = posts[ref]
