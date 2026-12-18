@@ -406,16 +406,59 @@ class Upstream(unittest.TestCase):
         self.assertEqual(self.plan()['storage'], 'unverified')
         self.refuse()
 
-    def test_lost_consumption_and_missing_authority(self):
+    def interrupt_restore(self, step, *, budget=False):
+        if budget:
+            self.base.stage = 'in_review'
         self.block()
         self.delivered()
+        if budget:
+            self.human(True)
         self.certify()
-        self.base.faults['after_consume'] = test_wait.Crash()
+        self.base.faults[step] = test_wait.Crash()
         with self.assertRaises(test_wait.Crash):
             self.plan('restore')
+        self.assertEqual(self.base.stage, 'blocked')
+        return self.base.value.copy()
+
+    def continue_intent(self, step, stage, *, budget=False):
+        original = self.interrupt_restore(step, budget=budget)
+        self.assertEqual(self.base.writes, ['consume'])
+        self.assertEqual(self.plan('restore')['status'], stage)
+        self.assertTrue(self.plan('restore')['read_only'])
+        self.assertEqual(self.base.writes, ['consume', 'dispatch', 'seal', stage])
+        self.assertLessEqual(original.items(), self.base.value.items())
+
+    def test_same_run_after_technical_consumption(self):
+        self.continue_intent('after_consume', 'in_progress')
+
+    def test_same_run_before_dispatch_with_budget_answer(self):
+        self.continue_intent('before_dispatch', 'in_review', budget=True)
+
+    def test_pending_split_rechecks_original_evidence(self):
+        original = self.interrupt_restore('after_consume', budget=True)
+        b = self.base
+        for change in (dict(delivered_comment_ids=['audit', 'extra']), dict(supplement_comment_ids=['extra']),
+                       dict(attempt=2), dict(trigger_comment_id='ask')):
+            with self.subTest(change=change), patch.dict(b.trigger, change):
+                self.refuse()
+        for row, change in ((self.posts[-1], dict(parent_id='thread')), (self.delivery, dict(revision=2)),
+                            (self.skills[-1], dict(enabled=False)), (b.reply, dict(content='改答'))):
+            with self.subTest(change=change), patch.dict(row, change):
+                self.refuse()
+        for field, value in (('run', 'retry'), ('revision', b.revision + 1), ('general', False)):
+            with self.subTest(field=field), patch.object(b, field, value):
+                self.refuse()
+        self.assertEqual(b.value, original)
+        self.assertEqual(b.writes, ['consume'])
+        self.assertEqual(self.plan('restore')['status'], 'in_review')
+
+    def test_interrupted_split_dispatch_never_replays(self):
+        original = self.interrupt_restore('after_dispatch')
+        self.refuse()
         self.base.run = 'retry'
         self.refuse()
-        self.assertEqual(self.base.writes, ['consume'])
+        self.assertEqual(self.base.value, original)
+        self.assertEqual(self.base.writes, ['consume', 'dispatch'])
 
     def test_order_requires_its_own_scope(self):
         self.src['decisions'].pop()

@@ -21,6 +21,8 @@
 
 按上述逐次审批的思路，把复核回执绑定到实际委派。CLI 0.15.0 的 `issue comment add --help` 与本卡的完整线程均表明，评论触发的 Run 须直接回复触发帖。等待线程内任一拆分标记都能阻止普通接回，只有唯一受派席在对应委派下的有效回执才可解除该项。[平台可能合并或追加投递](https://multica.ai/docs/mentioning-agents#coalescing-consecutive-comments)。因此 `live_trigger` 在发送前比对原投递和补投，不改变旧凭证的 `trigger` 格式。封存后见到追加投递则保留封存并停止换列。最后一次查询之后仍无跨请求原子保证。
 
+按 [OpenAI Agents SDK 的中断恢复](https://openai.github.io/openai-agents-python/human_in_the_loop/#recovering-after-a-crash)与[未完成任务版本管理](https://openai.github.io/openai-agents-python/human_in_the_loop/#versioning-pending-tasks)，逐项恢复只在尚未写发送请求时沿用原消费意图。原 Run 重验同版签发链和修订，发送结果不明只对账。CLI 0.15.0 的 `issue comment list --thread` 配合 `--full` 可读取含已解决回复的完整线程。预演、发布写前和回读都按当前线程排除拆分标记，避免旧指纹放行不兼容的流程。用 `components/multica/tests/test_wait_transfer.py` 复验登记指纹后新增嵌套回执的情形。读取与流程写入无法原子完成，回读才发现冲突时须停批核实。
+
 从包根运行 `python3 -B -m unittest discover -s tests -p test_upstream.py`。旧版存储行与新版只读行同帖、复用复验索引、嵌套交付、漏列预算、错源及复核能力停用都不得换列。General 须在原流程下先接回原阶段。变更流程摘要后签出或接回都应停止，不消费旧等待。合成 CLI 从真实等待登记函数开始，核对同席排队、目录冲突、丢回执、拒权、过期交付、真伪回复、依赖和重入。普通成员回复不能绕过已标记的拆分，重复事件只查轨迹。再运行 `bash tests/run.sh`。脚本不能判定自由文本授权、同义需求、独立委托范围或业务实物的质量。新交办只支持已核权的 General 负责人接单，其他项目沿既有授权路由。
 
 发布前按实际主干逐文件比对受管包，包括同版变更。独立复核原卡、全部绑定、在途及未消费记录。只预演本操作包，保持 Agent、Workflow、权限、唤醒与目录绑定。先排除共享发布冲突。遇重复投递、版本不一致或等待失效立即停止。仅在没有新增消费、没有并发写入且确认安全时，按发布前快照恢复同批文件并回读。保留 `kit_order.`、原帖和全部消费凭证。旧包不识别拆分标记，有未处理的重审时先保留现场，不切换消费入口。

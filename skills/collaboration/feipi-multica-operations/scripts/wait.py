@@ -15,7 +15,7 @@ from project import task_identity
 import archive
 import wait_legacy
 import wait_history
-from wait_history import KEY, context_digests, fingerprint, wait_digest
+from wait_history import KEY, SPLIT_MARK, context_digests, fingerprint, split_markers, wait_digest
 
 POLICY = json.loads((Path(__file__).resolve().parents[1] / 'assets/wakeup-policies.json').read_text())
 SENDER = ('sender', 'sender_trigger', 'sealed_at')
@@ -315,14 +315,6 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=
     return proof(row, facts), None
 
 
-SPLIT_MARK = 'Kit upstream v1 '
-
-
-def split_markers(replies):
-    # 只在等待根帖的完整线程中查询。错层或冲突标记同样禁止普通接回，放行另核委派链。
-    return [r for r in replies if any(line.startswith(SPLIT_MARK) for line in r['content'].splitlines())]
-
-
 def reply_evidence(uid, wait, run, reply, *, split=False):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     thread = thread_proof(replies, uid, wait)
@@ -478,8 +470,9 @@ def resume(args, before, wait):
         return confirmed_result(args, before, wait, True)
     require(stage == 'blocked', '原阶段已变化')
     reply_run = None
-    # 流程已回退时原摘要会再次匹配。未发出的原帖消费意图仍须核对最初投递。
-    pending_reply = wait.get('consumed') and not wait['at'] and not wait.get('reply_to')
+    # 流程即使已回退，成员答复仍须核对最初投递。逐项续办由 evidence 重验原消费席的签发链。
+    pending_reply = (wait.get('consumed') and not wait['at'] and not wait.get('reply_to')
+                     and not getattr(args, 'upstream', None))
     if general(before[5]) and (pending_reply or wait.get('original_proof')
                                or wait['digest'] != wait_digest(digest, wait)):
         reply_run = general_reply_run(card, wait, run, args.reply)
