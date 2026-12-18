@@ -17,8 +17,8 @@ import test_maintenance as fixtures
 from lib.cli import CommandError
 from lib.maintenance import _run
 from lib.maintenance_checks import advance, local_gate
-from lib.maintenance_delivery import (DefinitionWriter, admin_publication, deliver, operator_ledger,
-                                      writer_device)
+from lib.maintenance_delivery import (DefinitionWriter, admin_publication, deliver, ledger_snapshot,
+                                      operator_ledger, publication, writer_device)
 from lib.maintenance_recovery import binding, fingerprint
 from lib.maintenance_release import preview
 
@@ -216,11 +216,13 @@ class Delivery(unittest.TestCase):
             self.assertEqual(len(writes), 1)
             self.assertFalse(self.c.writes)
 
-    def route_fixture(self, *, owner=None, kind='daily', faults=()):
+    def route_fixture(self, *, owner=None, kind='daily', faults=(), stop_at_owner=False):
         from lib.routes import route
         state = dict(kind=kind, project='p', agent='a', name='agent', instructions=False, owner=owner,
                      source=None, target='general', current=None, count=0, protected='original')
         req = dict(deepcopy(self.request), project='p')
+        # 夹具中的旧 expected 属于定义发布，路由按各轮预览独立审批。
+        req['review'].pop('expected')
         call = self.c.call
         writes = []
 
@@ -242,6 +244,19 @@ class Delivery(unittest.TestCase):
         self.enterContext(patch('lib.routes.snapshot', side_effect=lambda *a: deepcopy(state)))
         self.enterContext(patch.object(self.c, 'call', side_effect=send))
         replan()
+        if 1 in faults and owner is None:
+            with self.assertRaises(TimeoutError):
+                self.admin(req, 'routes')
+            with self.assertRaisesRegex(CommandError, '部分路由'):
+                self.admin(req, 'routes')
+            self.assertEqual(self.pending(), 0)
+            self.assertEqual(len(writes), 1)
+            if stop_at_owner:
+                return state, req, writes, replan
+            replan()
+            with self.assertRaisesRegex(CommandError, '独立复核'):
+                self.admin(req, 'routes')
+            req['review']['evidence'] = 'continue after owner set'
         if 2 in faults and owner is None:
             with self.assertRaises(TimeoutError):
                 self.admin(req, 'routes')
@@ -251,6 +266,67 @@ class Delivery(unittest.TestCase):
         req.update(rollback=True, receipt=receipt, side_effects_checked=True)
         replan()
         return state, req, writes, replan, lambda: self.admin(req, 'routes', 'rollback')
+
+    def test_resume_after_adding_owner_retains_original_ownership_through_all_four_interruptions(self):
+        state, req, writes, replan, rollback = self.route_fixture(faults=(1, 2, 3, 4))
+        self.assertIsNone(req['receipt']['before']['owner'])
+        self.assertNotEqual(req['receipt']['owner_step'], req['receipt']['operation'])
+        with self.assertRaises(TimeoutError):
+            rollback()
+        with self.assertRaisesRegex(CommandError, '部分路由'):
+            rollback()
+        replan()
+        req['review']['evidence'] = 'clear after restoring default'
+        with self.assertRaises(TimeoutError):
+            rollback()
+        for _ in range(2):
+            self.assertEqual(rollback()['after'], req['receipt']['before'])
+        self.assertIsNone(state['owner'])
+        self.assertEqual(len(writes), 4)
+        self.assertEqual(self.pending(), 0)
+
+    def test_owner_step_preview_reads_committed_state_without_claiming_publication(self):
+        state, req, writes, replan = self.route_fixture(faults=(1,), stop_at_owner=True)
+        with publication(self.c.workspace, self.ledger) as writer:
+            writer.execute('DELETE FROM route_cycles')
+            replan()
+            with ledger_snapshot(self.c.workspace) as reader:
+                self.assertEqual(reader.execute('SELECT count(*) FROM route_cycles').fetchone(), (1,))
+                with self.assertRaises(sqlite3.OperationalError):
+                    reader.execute('DELETE FROM route_cycles')
+        req['review']['evidence'] = 'continue after owner set'
+        self.assertIsNone(self.admin(req, 'routes')['before']['owner'])
+        self.assertEqual(state['current'], 'general')
+        self.assertEqual(len(writes), 2)
+
+    def test_owner_step_drift_or_missing_proof_never_becomes_a_new_apply(self):
+        state, req, writes, replan = self.route_fixture(faults=(1,), stop_at_owner=True)
+        req['review']['evidence'] = 'continue after owner set'
+        with patch.dict(state, protected='changed'):
+            replan()
+            with self.assertRaisesRegex(CommandError, '原账本'):
+                self.admin(req, 'routes')
+        replan()
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute('DELETE FROM route_cycles')
+            db.commit()
+        for attempt in (replan, lambda: self.admin(req, 'routes')):
+            with self.assertRaisesRegex(CommandError, '保留现场'):
+                attempt()
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(self.pending(), 0)
+        self.assertEqual(state['owner'], 'a')
+
+    def test_owner_step_requires_both_confirmations_before_rollback(self):
+        state, req, writes, _, rollback = self.route_fixture(faults=(1,), kind='news')
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute('DELETE FROM admin_intents WHERE operation=?', (req['receipt']['owner_step'],))
+            db.commit()
+        with self.assertRaisesRegex(CommandError, '原账本'):
+            rollback()
+        self.assertEqual(len(writes), 2)
+        self.assertEqual(state, req['receipt']['after'])
+        self.assertEqual(self.pending(), 0)
 
     def test_route_interrupted_at_second_step_and_rollback(self):
         state, req, writes, _, rollback = self.route_fixture(faults=(2,))
@@ -327,9 +403,11 @@ class Delivery(unittest.TestCase):
         self.assertEqual(len(writes), 4)
 
     def test_rollback_preserves_existing_owner_even_after_lost_response(self):
-        state, req, writes, _, rollback = self.route_fixture(owner='a', faults=(2,))
+        state, req, writes, replan, rollback = self.route_fixture(owner='a', faults=(2,))
         with patch.dict(req['receipt']['before'], owner=None), self.assertRaisesRegex(CommandError, '原账本'):
+            replan()
             rollback()
+        replan()
         with self.assertRaises(TimeoutError):
             rollback()
         self.assertEqual(rollback()['after'], req['receipt']['before'])
@@ -338,12 +416,116 @@ class Delivery(unittest.TestCase):
         self.assertEqual(self.pending(), 0)
 
     def test_changed_receipt_cannot_relabel_added_owner_as_existing(self):
-        state, req, writes, _, rollback = self.route_fixture()
+        state, req, writes, replan, rollback = self.route_fixture()
         with patch.dict(req['receipt']['before'], owner='a'), self.assertRaisesRegex(CommandError, '原账本'):
+            replan()
             rollback()
         self.assertEqual(len(writes), 2)
         self.assertEqual(state, req['receipt']['after'])
         self.assertEqual(self.pending(), 0)
+
+    def two_route_cycles(self, first_owner, second_owner, *, kind='daily', interrupt=False):
+        state, req, writes, replan, rollback = self.route_fixture(
+            owner=first_owner, kind=kind, faults=(3, 7) if interrupt else ())
+        first = deepcopy(req['receipt'])
+        first_plan = req['expected']
+        original = {k: deepcopy(v) for k, v in req.items() if k not in ('rollback', 'receipt', 'side_effects_checked')}
+        original['expected'] = fingerprint([first['before'], first['before']['target'], False])
+        if interrupt:
+            with self.assertRaises(TimeoutError):
+                rollback()
+            with self.assertRaisesRegex(CommandError, '部分路由'):
+                rollback()
+            replan()
+            req['review']['evidence'] = 'first remainder'
+        self.assertEqual(rollback()['after'], first['before'])
+        self.assertEqual(rollback()['after'], first['before'])
+        state['owner'] = second_owner
+        start = deepcopy(state)
+        for field in ('rollback', 'receipt', 'side_effects_checked'):
+            del req[field]
+        req['review']['evidence'] = 'second apply'
+        replan()
+        second = self.admin(req, 'routes')
+        self.assertEqual(second['before'], start)
+        self.assertEqual(second['after'], first['after'])
+        self.assertNotEqual(second['operation'], first['operation'])
+        # 相同现场可按第一轮原请求查回，查回不能重新激活它。
+        self.assertEqual(self.admin(original, 'routes'), first)
+        req.update(rollback=True, receipt=second, side_effects_checked=True)
+        req['review']['evidence'] = 'second rollback'
+        replan()
+        self.assertNotEqual(req['expected'], first_plan)
+        return state, req, writes, replan, rollback, first, first_plan
+
+    def check_stale_route_receipt(self, first_owner, second_owner, **options):
+        state, req, writes, replan, rollback, first, first_plan = self.two_route_cycles(
+            first_owner, second_owner, **options)
+        second = req['receipt']
+        preview = req['expected']
+        count = len(writes)
+        with patch.dict(req, receipt=first):
+            # 第二轮预览后替换回执。
+            with self.assertRaisesRegex(CommandError, '原预览'):
+                rollback()
+            # 预览前就选用已回退的回执，且给出新的复核材料。
+            replan()
+            with self.assertRaisesRegex(CommandError, '仍有效'):
+                rollback()
+        self.assertEqual(req['expected'], preview)
+        for changes in (dict(evidence='review'), dict(expected=first_plan), dict(operation=first['operation'])):
+            with patch.dict(req['review'], changes), self.assertRaisesRegex(CommandError, '复核'):
+                rollback()
+        self.assertEqual(len(writes), count)
+        self.assertEqual(state, second['after'])
+        self.assertEqual(self.pending(), 0)
+        req['review'].update(expected=preview, operation=second['operation'])
+        self.assertEqual(rollback()['after'], second['before'])
+        self.assertEqual(rollback()['after'], second['before'])
+        self.assertEqual(len(writes), count + (2 if second_owner is None else 1))
+        self.assertEqual(state['owner'], second_owner)
+
+    def test_old_receipt_cannot_clear_second_cycle_existing_owner(self):
+        self.check_stale_route_receipt(None, 'a')
+
+    def test_old_receipt_cannot_preserve_second_cycle_added_owner(self):
+        self.check_stale_route_receipt('a', None, kind='news')
+
+    def test_identical_snapshots_still_require_the_current_operation(self):
+        self.check_stale_route_receipt(None, None)
+
+    def test_partial_rollback_is_bound_to_its_own_cycle(self):
+        state, req, writes, replan, rollback, first, _ = self.two_route_cycles(None, None, interrupt=True)
+        with self.assertRaises(TimeoutError):
+            rollback()
+        with self.assertRaisesRegex(CommandError, '部分路由'):
+            rollback()
+        req['review']['evidence'] = 'second remainder'
+        with patch.dict(req, receipt=first):
+            replan()
+            with self.assertRaises(CommandError):
+                rollback()
+        self.assertEqual(len(writes), 7)
+        self.assertEqual(state['owner'], 'a')
+        replan()
+        self.assertEqual(rollback()['after'], req['receipt']['before'])
+        self.assertEqual(len(writes), 8)
+        self.assertEqual(self.pending(), 0)
+
+    def test_rollback_confirmation_failure_keeps_original_claim(self):
+        state, req, writes, _, rollback = self.route_fixture()
+        with closing(sqlite3.connect(self.ledger)) as db:
+            db.execute("CREATE TRIGGER stop BEFORE UPDATE ON route_cycles BEGIN SELECT RAISE(ABORT,'stop'); END")
+            with self.assertRaises(sqlite3.IntegrityError):
+                rollback()
+            self.assertEqual(self.pending(), 1)
+            self.assertEqual(db.execute('SELECT closed FROM route_cycles').fetchall(), [(None,)])
+            db.execute('DROP TRIGGER stop')
+            self.assertEqual(rollback()['after'], req['receipt']['before'])
+            self.assertEqual(self.pending(), 0)
+            self.assertEqual(db.execute('SELECT count(closed) FROM route_cycles').fetchone(), (1,))
+        self.assertEqual(state['owner'], None)
+        self.assertEqual(len(writes), 4)
 
     def test_monitor_pending_blocks_both_ends_until_exact_readback(self):
         req = dict(approval=dict(self.request, action='create', expected='plan',

@@ -34,6 +34,22 @@ def operator_ledger(workspace):
     return root / f'maintenance-{workspace}.sqlite3'
 
 
+def check_ledger_file(ledger):
+    require(ledger.is_file() and not ledger.is_symlink() and ledger.stat().st_nlink == 1
+            and ledger.stat().st_uid == os.getuid() and not ledger.stat().st_mode & 0o077,
+            '原运维账本缺失或不安全，须核实历史未决操作，禁止另建')
+
+
+@contextmanager
+def ledger_snapshot(workspace):
+    """只读预览不占发布目录锁。写入仍须在原事务内重新比对。"""
+    ledger = operator_ledger(workspace)
+    check_ledger_file(ledger)
+    with closing(sqlite3.connect(ledger.as_uri() + '?mode=ro', uri=True, timeout=10)) as db:
+        db.execute('BEGIN')
+        yield db
+
+
 @contextmanager
 def publication(workspace, ledger):
     """只打开原账本。目录锁跨越远端调用，进程退出后仍由未决意图拦截。"""
@@ -44,9 +60,7 @@ def publication(workspace, ledger):
             flock(directory, LOCK_EX | LOCK_NB)
         except BlockingIOError as exc:
             raise CommandError('同一工作区仍有未确认的发布，原写入者尚未退出') from exc
-        require(ledger.is_file() and not ledger.is_symlink() and ledger.stat().st_nlink == 1
-                and ledger.stat().st_uid == os.getuid() and not ledger.stat().st_mode & 0o077,
-                '原运维账本缺失或不安全，须核实历史未决操作，禁止另建')
+        check_ledger_file(ledger)
         with closing(sqlite3.connect(ledger.as_uri() + '?mode=rw', uri=True, timeout=10)) as db:
             require(db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone(),
                     '无法核实原运维账本，禁止以空库发布')
@@ -78,12 +92,15 @@ def writer_device(client, agent):
     return daemon
 
 
-def confirm(db, key, expected, result):
+def confirm(db, key, expected, result, *, on_confirm=None):
     digest = fingerprint(result)
-    db.execute('UPDATE jobs SET result=? WHERE id=? AND expected=? AND result IS NULL',
-               (digest, key, expected))
+    updated = db.execute('UPDATE jobs SET result=? WHERE id=? AND expected=? AND result IS NULL',
+                         (digest, key, expected))
     require(db.execute('SELECT expected, result FROM jobs WHERE id=?', (key,)).fetchone() == (expected, digest),
             '同一操作的读回发生变化，停止推广')
+    # 只在第一次确认时推进关联状态。重复查回不能重新激活已回退的操作。
+    if updated.rowcount and on_confirm:
+        on_confirm(result)
     db.commit()
 
 
@@ -109,24 +126,7 @@ class AdminJournal:
         require(not pending or (self.key and pending == [(self.key,)]),
                 '仍有未确认的发布，先在原运维账本查回')
 
-    def confirmed_route(self, receipt, *, rollback):
-        """原预览、完整回执和发送前登记须指向同一项已确认的路由操作。"""
-        before = receipt['before']
-        target = before['source' if rollback else 'target']
-        expected = fingerprint([before, target, rollback])
-        require(self.has_intents, '缺少原路由登记')
-        rows = self.db.execute(
-            'SELECT j.id, a.checkpoint FROM jobs j JOIN admin_intents a ON a.operation=j.id '
-            'WHERE a.binding=j.id AND j.expected=? AND j.result=?',
-            (expected, fingerprint(receipt))).fetchall()
-        require(len(rows) == 1, '原账本无法唯一确认路由回执')
-        operation, data = rows[0]
-        checkpoint = json.loads(data)
-        require(checkpoint['before'] == before and checkpoint['wanted'] == fingerprint(receipt['after']),
-                '原路由登记与回执不符')
-        return operation, checkpoint
-
-    def reserve(self, checkpoint, *, operation=None):
+    def reserve(self, checkpoint, *, operation=None, on_reserve=None):
         """提交后才可写平台。多步路由在上一步核实后才可移动检查点。"""
         require(self.saved is None and self.expected, '缺少原预览或原请求只允许查回')
         db = self.db
@@ -139,6 +139,8 @@ class AdminJournal:
                     '已有同一发布记录，须用原请求查回')
             db.execute('CREATE TABLE IF NOT EXISTS admin_intents '
                        '(binding TEXT PRIMARY KEY, operation TEXT UNIQUE, checkpoint TEXT NOT NULL)')
+            if on_reserve:
+                on_reserve()
             db.execute('INSERT INTO jobs VALUES(?,?,NULL)', (self.key, self.expected))
             db.execute('INSERT INTO admin_intents VALUES(?,?,?)', (self.binding, self.key, data))
         else:
@@ -149,9 +151,9 @@ class AdminJournal:
             require(changed.rowcount == 1, '路由发布记录发生变化')
         db.commit()
 
-    def finish(self, result):
+    def finish(self, result, *, on_confirm=None):
         if self.key is not None:
-            confirm(self.db, self.key, self.expected, result)
+            confirm(self.db, self.key, self.expected, result, on_confirm=on_confirm)
         return result
 
 

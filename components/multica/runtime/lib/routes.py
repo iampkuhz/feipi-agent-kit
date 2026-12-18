@@ -12,6 +12,7 @@ from lib.config import CONFIG, agent_configs, load_json
 from lib.maintenance_recovery import WATCH, fingerprint
 from lib.maintenance_release import (definition, index, issues, manifest, migration_source, scope_pin,
                                      validate_flow, validate_proofs, verify_checkout)
+from lib.route_history import RouteHistory, owner_step, read_legacy, route_expected
 from lib.workflow import resolve_workflow
 
 ROUTES = load_json(CONFIG / 'routes.json')
@@ -153,15 +154,12 @@ def upgrade_operator(client, before, *, stage=None):
     Path(out.name).replace(path)
 
 
-def rollback_step(req, before, target, journal):
+def rollback_step(req, before, target, history):
     """完整回退沿用原前态。只有已查回的流程回退可以单独续做负责人清理。"""
     receipt = req['receipt']
     original, applied = receipt['before'], receipt['after']
     require(original['current'] == target and original['project'] == before['project']
             and req['side_effects_checked'] is True, '回退依据不足')
-    # 先验回执再依据它判断归属，避免把新增负责人改称原有负责人。
-    if journal and before['kind'] in ('daily', 'news'):
-        journal.confirmed_route(receipt, rollback=False)
     if original['owner'] is not None:
         require(applied == before and original['owner'] == before['owner'], '回退依据不足')
         return None
@@ -172,14 +170,9 @@ def rollback_step(req, before, target, journal):
     if applied == before:
         return None
 
-    require(journal and req.get('rollback') is True and before == dict(applied, current=target),
+    require(history and req.get('rollback') is True and before == dict(applied, current=target),
             '回退中间状态与原回执不符')
-    operation, step = journal.confirmed_route(dict(before=applied, after=before), rollback=True)
-    require(step.get('receipt') == fingerprint(receipt) and step.get('review')
-            and step['review'] != fingerprint(req['review']['evidence']),
-            '须保留原成功回执，重新预览并独立复核剩余的负责人变更')
-    # 改换复核材料也不能重复消费同一次流程回退。
-    return fingerprint(['clear-route-owner', operation])
+    return history.resume(before)
 
 
 def route(client, req, mode, *, journal=None):
@@ -199,15 +192,45 @@ def route(client, req, mode, *, journal=None):
         require(dry['dry_run'] is True and plan['affected_issues'] == 0 and plan['required'] == []
                 and plan['total_issues'] == before['count'] == sum(r['issue_count'] for r in plan['unchanged']),
                 '切换会移动卡片')
-    expected = fingerprint([before, target, rollback])
+    managed = before['kind'] in ('daily', 'news')
+    require(mode == 'plan' or not managed or journal, '项目路由变更须使用原账本')
+    setup = owner_step(client, before, journal) if managed and not rollback else None
+    if managed and saved is not None:
+        require(saved.get('route_version', 1) == 1, '路由登记版本未知，保留原记录')
+    legacy = managed and saved is not None and 'route_version' not in saved
+    expected = (fingerprint([before, target, rollback]) if legacy
+                else route_expected(before, rollback, req.get('receipt'), setup))
     if mode == 'plan':
-        return dict(before=before, expected=expected, destination=target)
+        plan = dict(before=before, expected=expected, destination=target)
+        if rollback and managed:
+            plan.update(operation=req['receipt'].get('operation'), restore_owner=req['receipt']['before']['owner'])
+        if setup:
+            plan.update(owner_step=setup, restore_owner=None)
+        return plan
     verify_checkout(req)
     require(mode in ('apply', 'rollback') and expected == req['expected'] and req['operator']
             and req['review']['reviewer'] and req['review']['reviewer'] != req['operator']
             and all(r['passed'] is True and r['evidence'] and r['head'] == req['candidate']
                     for r in [req['review'], req['ci']]), '缺少同版独立复核或原预览')
-    continuation = rollback_step(req, before, target, journal) if rollback else None
+    if legacy:
+        result = read_legacy(journal, before, snapshot(client, req))
+        owner = req['receipt']['before']['owner'] if rollback else before['agent']
+        require(result['after']['current'] == target and result['after']['owner'] == owner,
+                '旧版路由仅完成部分步骤，保留原记录')
+        return result
+    history = RouteHistory(journal, before, req, rollback, setup) if managed else None
+    continuation = rollback_step(req, before, target, history) if rollback else None
+
+    def finish(actual):
+        result = dict(before=before, after=actual)
+        if not journal:
+            return result
+        if history and not rollback and journal.key:
+            result['operation'] = journal.key
+            if setup:
+                result.update(before=dict(before, owner=None), owner_step=setup)
+        return journal.finish(result, on_confirm=history.confirm if history else None)
+
     if saved:
         actual = snapshot(client, req)
         if (actual == before and before['instructions']
@@ -216,7 +239,7 @@ def route(client, req, mode, *, journal=None):
             upgrade_operator(client, before)
             actual = snapshot(client, req)
         require(fingerprint(actual) == saved['wanted'], '尚未核实路由更新，禁止重发')
-        result = journal.finish(dict(before=before, after=actual))
+        result = finish(actual)
         owner = req['receipt']['before']['owner'] if rollback else before['agent']
         require(actual['current'] == target and actual['owner'] == owner
                 and (rollback or not actual['instructions']), '仅核实部分路由更新，剩余步骤须重新预览')
@@ -229,9 +252,15 @@ def route(client, req, mode, *, journal=None):
         wanted.update(change)
         if journal:
             checkpoint = dict(before=before, wanted=fingerprint(wanted))
+            if history:
+                checkpoint['route_version'] = 1
+                if setup:
+                    checkpoint['owner_step'] = setup
+                if not rollback and 'owner' in change:
+                    checkpoint['review'] = history.evidence
             if rollback and 'current' in change:
                 checkpoint.update(receipt=fingerprint(req['receipt']), review=fingerprint(req['review']['evidence']))
-            journal.reserve(checkpoint, operation=continuation)
+            journal.reserve(checkpoint, operation=continuation, on_reserve=history.reserve if history else None)
 
     if not rollback and before['instructions']:
         upgrade_operator(client, before, stage=stage)
@@ -249,8 +278,7 @@ def route(client, req, mode, *, journal=None):
         client('project', 'update', pid, '--lead', '', output=False)
     actual = snapshot(client, req)
     require(actual == wanted, '回读不符，停止推广')
-    result = dict(before=before, after=actual)
-    return journal.finish(result) if journal else result
+    return finish(actual)
 
 
 def review_package(client, manager):

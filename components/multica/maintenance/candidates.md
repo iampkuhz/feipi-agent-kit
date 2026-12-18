@@ -52,6 +52,8 @@ python3 -I "$tool" --merge-check "$reviewed"
 
 **已确认的回退步骤不能重发。** 按[检查点恢复原则](https://docs.langchain.com/oss/python/langgraph/checkpointers#why-use-checkpointers)，[路由回退](general.md#运维日常和资讯)只续做未完成的负责人变更。清除前在原账本比对切入预览、成功回执和写前登记。若已切回默认流程，另查同一项目已确认的回退步骤、原回执指纹和新复核证据。清除操作按该步骤去重。可用外部切回默认流程、原有负责人、受保护字段漂移、复核证据不变和清除后同一负责人被重新设置验证拒绝路径。历史登记缺少绑定时保留原状。
 
-复验基线 `530b37a6`，CLI 与 daemon 0.15.0，Python 3.11.18，Git 2.56.1，GitHub CLI 2.107.0。Cloud 服务端版本未据 CLI 推定。在仓库根运行 `bash skills/collaboration/feipi-multica-operations/tests/run.sh`。重点核对两个合成卡在试合并处会合、两份独立检出争写同一远端分支、严格门禁缺失、分账本与异设备拒绝、旧登记仅上限变化、主干改名和写前拒绝。用零未决的合成库分别让管理端、任务端先发，模拟收到请求后超时、进程退出和延迟可见。实物可见前保持一条未决，查回后再调用仍只发送一次。合成 Run 标识不计为 Cloud 并发证据。
+**回退只认当前切入。** [OpenAI Agents SDK 长期审批](https://openai.github.io/openai-agents-python/human_in_the_loop/#long-running-approvals)建议将决定绑定到具体待处理请求并协调消费。这里在同机原账本的 [SQLite 事务](https://www.sqlite.org/lang_transaction.html)内登记回退复核和未决操作，首次确认结果时同步记录剩余步骤或关闭本轮。可在两次切入之间改变负责人，分别在预览前后换回第一轮回执，验证两者均在写前拒绝。即使两轮负责人相同，也要核对切入编号。该机制只协调受管入口，不能将远端变更与本地记账合成一个事务。
+
+复验基线 `1aae768d`，CLI 与 daemon 0.15.0，Python 3.11.18，Git 2.56.1，GitHub CLI 2.107.0。Cloud 服务端版本未据 CLI 推定。在仓库根运行 `bash skills/collaboration/feipi-multica-operations/tests/run.sh`。重点核对两个合成卡在试合并处会合、两份独立检出争写同一远端分支、严格门禁缺失、分账本与异设备拒绝、旧登记仅上限变化、主干改名和写前拒绝。用零未决的合成库分别让管理端、任务端先发，模拟收到请求后超时、进程退出和延迟可见。实物可见前保持一条未决，查回后再调用仍只发送一次。合成 Run 标识不计为 Cloud 并发证据。
 
 **回退先停用新入口。** 发现错误放行、写入漂移或账本未决即停批，保留当前回执。核实无在途、无残留请求、无其他变更冲突后才按仓规回退本次代码。代码回退后旧版对实际 3 会报差异，不得将旧值写回 Cloud。复验原角色、权限、技能、工作流和两个校验入口。真实发布仍须另核权、核对全部引用及触发源、空闲窗口与同版独立复核。
