@@ -36,4 +36,4 @@ python3 "$SKILL_DIR/scripts/delivery.py" close --issue "$issue"
 
 ## 等待后续合入
 
-协调席确认继续等待目标 PR 后，把工单、该 PR 合入条件、接手 Agent、等待窗口和真实回复目标交给 `references/operations.md`「单卡唤醒与续接」。续接指令写明收到事件后按「核实合入」再核对并执行获授权的结卡。活动规则无法精确匹配该 PR 时，回报缺项和恢复条件。
+协调席按本包根 `references/engineering-waits.md`「核对等待条件」确认唯一直接关联。等合入用 `--expect-pr merged`，等检查用 `--expect-pr checks`。把工单、实际条件、接手 Agent、等待窗口和真实回复目标交给 `references/operations.md`「单卡唤醒与续接」。续接指令写明收到事件后按「核实合入」再核对并执行获授权的结卡。活动规则无法精确匹配该 PR 时，回报缺项和恢复条件。

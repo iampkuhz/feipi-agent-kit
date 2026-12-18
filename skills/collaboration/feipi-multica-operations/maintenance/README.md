@@ -13,6 +13,16 @@
 - 工程 Workflow 按 `references/engineering-delivery.md` 显式选用 `scripts/delivery.py` 的工程复合动作。项目管理与仓库接入沿各自参考，常用工单入口只引入已选操作。
 - `tests/run.sh` 运行项目和组件确定性回归。Cloud 端到端验收使用已授权的测试项目，验证实际评论、Run 和附件。
 
+## 只读交接的条件核对
+
+General 和 Engineering 共用 `references/engineering-waits.md`「核对等待条件」。参考 [OpenAI Agents SDK 的交接参数](https://openai.github.io/openai-agents-python/handoffs/#when-to-use-input_type)分开传入的期望与运行方读取的事实，参考 [LangGraph 的多中断恢复](https://docs.langchain.com/oss/python/langgraph/interrupts#handling-multiple-interrupts)按目标和事件逐项对照。仅借用输入校验与对应关系，两个框架都不能证明 Multica 已送达或业务验收通过。
+
+CLI 0.15.0 的 [PR 参数转换](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/cmd/multica/cmd_issue_wakeup.go#L294-L306)将 `checks` 写为 `checks_finished`。按[同版条件定义](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup_condition.go#L189-L219)保留事件或工单 UUID 与状态。按[平台范围](https://multica.ai/docs/issue-wakeups)区分直接关联集合和指定工单。项目要求事件有期限，平台允许无期限，这类规则仅显示，不能据此补发。
+
+按[同版服务端约束](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L155-L169)排除一次规则自带次数上限、事件混入定时设置。按[规则清单字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/generated/wakeup.sql.go#L1029-L1068)校验 UUID 和实际触发次数。重复规则上限为 2 时，次数 1、2 和缺失分别对应可用、耗尽和未知。平台的下次求值时间 `next_fire_at` 可以存在，不影响条件判定。
+
+从包根运行 `python3 -B -m unittest discover -s tests -p test_project.py` 和 `python3 -B -m unittest discover -s tests -p test_task.py`。用同一规则轮换事件复验旧版丢字段，合成 CLI 核对两套入口、另一条 PR 冲突、目标错配、失效、重复读取与原生依赖。只允许项目、原卡、运行及规则查询。发布前另核在途与绑定，发现误匹配时停用本次判定，沿原卡逐项查证，禁止重放信号。
+
 ## 跨项目交付与原帖恢复
 
 [OpenAI Agents SDK 的主管模式](https://openai.github.io/openai-agents-python/agents/#manager-agents-as-tools)把最终判断留给原项目。[Claude Code 后台委派](https://code.claude.com/docs/en/sub-agents#tools-permissions-and-results-of-background-subagents)区分受理、权限和结果回传。这里借用分工与核实结果的做法。两者都不提供 Multica 的授权、原子建卡或自动接回保证。
