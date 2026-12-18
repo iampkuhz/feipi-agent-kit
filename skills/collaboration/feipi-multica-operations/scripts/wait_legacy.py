@@ -1,4 +1,5 @@
 """仅从官方 CLI 回读 v14 缺失的登记证据。旧共享键保持只读。"""
+from base64 import urlsafe_b64encode, urlsafe_b64decode
 from datetime import datetime
 import json
 
@@ -60,7 +61,8 @@ def revision_checkpoint(card, flow, history, block, fingerprint):
     identity = [card[k] for k in ('workspace_id', 'project_id', 'id', 'assignee_id',
                                   'title', 'description_revision', 'description', 'properties')]
     proof = fingerprint([identity, flow['id'], card['metadata']['kit_external_wait'], facts])
-    return f'[workbench wait checkpoint: {proof}]'
+    encoded = urlsafe_b64encode(bytes.fromhex(proof)).decode('ascii').rstrip('=')
+    return f'[wc1:{encoded}]'
 
 
 def registration_revision(card, before, *, pinned=False):
@@ -171,11 +173,15 @@ def bind(card, wait, history, fingerprint, observed_path, now, flow=None):
     pinned = False
     lines = ((flow or {}).get('description') or '').rstrip().splitlines()
     if (lines and lines[-1] == '[workbench workflow key: kit-engineering]' and not wait['at']
-            and any(s.startswith('[workbench wait checkpoint: ') for s in lines)
+            and any(s.startswith(('[wc1:', '[workbench wait checkpoint: ')) for s in lines)
             and not flow.get('is_default') and flow['workspace_id'] == card['workspace_id']
             and card['project_id'] in flow['project_ids']):
         marker = revision_checkpoint(card, flow, history, block, fingerprint)
-        pinned = lines.count(marker) == 1
+        raw = urlsafe_b64decode(marker[5:-1] + '=').hex()
+        legacy = f'[workbench wait checkpoint: {raw}]'
+        pinned = lines.count(marker) + lines.count(legacy) == 1
+        if legacy in lines:
+            marker = legacy
         if pinned:
             wait['checkpoint'] = marker
     count = registration_revision(card, before, pinned=pinned)

@@ -83,3 +83,5 @@ General 接管在每次凭证写后和换列前后都与首次观察到的投递
 ## 旧等待迁移
 
 按[受管接管](../../../../components/multica/maintenance/reassessment.md#原帖等待跨版本接管)核对原动作，工程等待的原始修订前缀由发布方独立复核。单独执行 `python3 -B -m unittest discover -s components/multica/tests -p test_wait_transfer.py` 验证原件变化、接续和回退。测试命令从 Kit 根运行。
+
+工作流说明上限为 256 个字符。接管指纹与登记修订凭据使用无填充的 URL 安全 Base64，保留完整 SHA-256。旧十六进制凭据可原样核对。管理员用 Kit 的 workflow_description 合成说明，空间不足时只省去展示文字。仍超限时保留原流程，分批处理等待，不截断凭据。

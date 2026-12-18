@@ -93,3 +93,5 @@ CLI 0.15.0 的原卡 Run 可读到 `delivered_comment_ids`。同版的[数据库
 在 Kit 根运行 `bash skills/collaboration/feipi-multica-operations/tests/run.sh`。其中 `test_reassessment.py` 使用合成快照验证时钟、竞争、过期、未知副作用、范围、试点、旁路订阅、并发与原席，不连接真实业务。
 
 单独重放本次反例时，在 `components/multica/tests` 执行 `python3 -m unittest test_wait_transfer test_reassessment`。只复制元数据而缺原运行和换列轨迹时应报告冲突。两种完整的恢复记录均可进入下一阶段重评。未消费登记在预演、切换、回退中保持原样，只有原帖有效答复可恢复一次。
+
+工作流说明上限为 256 个字符。接管指纹与登记修订凭据使用无填充的 URL 安全 Base64，保留完整 SHA-256。旧十六进制凭据可原样核对。管理员用 Kit 的 workflow_description 合成说明，空间不足时只省去展示文字。仍超限时保留原流程，分批处理等待，不截断凭据。

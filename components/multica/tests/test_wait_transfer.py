@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.config import CONFIG, load_json
 from lib.maintenance_recovery import SKILL, RECOVERY, reassessment
-from lib.workflow import apply_workflow, check_release_window, plan_statuses, workflow_steps
+from lib.workflow import apply_workflow, check_release_window, plan_statuses, workflow_steps, workflow_description, workflow_version
 sys.path[:0] = [str(SKILL / 'scripts'), str(SKILL / 'tests')]
 import test_wait as split
 import test_wait_upgrade as old
@@ -145,6 +145,20 @@ class Transfer(unittest.TestCase):
         self.assertTrue(w.resume()['read_only'])
         self.assertEqual(w.writes.count('status'), 1)
 
+    def test_legacy_transfer_marker_and_mixed_duplicates(self):
+        from base64 import urlsafe_b64decode
+        marker = self.plan()['marker']
+        pair = urlsafe_b64decode(marker.split()[-1][:-1] + '==').hex()
+        legacy = f'[workbench wait transfer: {pair[:64]} {pair[64:]}]'
+        self.flow.update(steps=self.target, description=legacy)
+        self.assertTrue(self.plan()['installed'])
+        self.flow['description'] += '\n' + marker
+        with self.assertRaisesRegex(ValueError, '重复'):
+            self.plan()
+        self.flow['description'] = marker[:-4] + ('AA' if marker[-4:-2] != 'AA' else 'BB') + marker[-2:]
+        with self.assertRaises(ValueError):
+            self.plan()
+
     def test_independently_pinned_revision_and_original_reply(self):
         w = self.w
         edit = old.activity('description_updated', 6)
@@ -168,7 +182,15 @@ class Transfer(unittest.TestCase):
                             (self.flow, dict(id='other')), (w.card, dict(properties={'changed':'x'}))]:
             with patch.dict(row, update), self.assertRaises(ValueError):
                 self.plan()
-        self.flow.update(steps=self.target, description=plan['marker']+'\n'+self.flow['description'])
+        definition = load_json(CONFIG / 'workflows/engineering.json')
+        markers = [pinned, plan['marker']]
+        description = workflow_description(definition, markers)
+        self.assertLessEqual(len(description.encode()), 256)
+        self.assertTrue(all(description.splitlines().count(m) == 1 for m in markers))
+        self.assertEqual(workflow_version(dict(description=description)), definition['version'])
+        with self.assertRaisesRegex(CommandError, '256'):
+            workflow_description(definition, markers * 2)
+        self.flow.update(steps=self.target, description=description)
         self.assertTrue(self.plan()['installed'])
         self.enable_reply()
         with patch.dict(self.flow, description=plan['marker']+'\n'+self.before['description']):

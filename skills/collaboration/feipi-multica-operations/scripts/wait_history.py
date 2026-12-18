@@ -1,4 +1,5 @@
 """只读审计所有等待。只判断历史已结束、仍有原入口或证据冲突，不生成恢复授权。"""
+from base64 import urlsafe_b64encode, urlsafe_b64decode
 from datetime import datetime
 from hashlib import sha256
 import json
@@ -281,14 +282,30 @@ def transfer_marker(card, flow, key, anchor, thread, origin):
     data = [card[k] for k in ('workspace_id', 'project_id', 'id', 'assignee_id', 'title',
                                'description_revision', 'description')]
     digest = fingerprint([data, key, card['metadata'][key], anchor, thread, flow['id'], steps_key(flow['steps']), origin])
-    return f'[workbench wait transfer: {origin} {digest}]'
+    # 旧凭据在原流程继续按原文核对。首次签发用完整的两个 SHA-256，避免超出说明字段。
+    legacy = f'[workbench wait transfer: {origin} {digest}]'
+    if legacy in (flow.get('description') or '').splitlines():
+        return legacy
+    return compact_marker(origin, digest)
+
+
+def compact_marker(origin, digest):
+    pair = urlsafe_b64encode(bytes.fromhex(origin + digest)).decode('ascii').rstrip('=')
+    return f'[workbench wait transfer: {pair}]'
 
 
 def transfer_origin(card, flow, key, anchor, thread):
     origins = []
     for line in (flow.get('description') or '').splitlines():
         match = re.fullmatch(r'\[workbench wait transfer: ([a-f0-9]{64}) [a-f0-9]{64}\]', line)
-        if match and line == transfer_marker(card, flow, key, anchor, thread, match[1]):
+        compact = re.fullmatch(r'\[workbench wait transfer: ([A-Za-z0-9_-]{86})\]', line)
+        if compact:
+            origin = urlsafe_b64decode(compact[1] + '==')[:32].hex()
+            # 独立复算，混用新旧两种有效表示也算重复。
+            clean = dict(flow, description='')
+            if line == transfer_marker(card, clean, key, anchor, thread, origin):
+                origins.append(origin)
+        elif match and line == transfer_marker(card, flow, key, anchor, thread, match[1]):
             origins.append(match[1])
     require(len(origins) <= 1, '重复或冲突的接管指纹')
     return origins[0] if origins else None
