@@ -3,7 +3,7 @@
 ## 2026-12-18
 
 - workbench multica 发布前后逐包核对内容，查回未确认导入后再绑定
-- feipi-multica-operations v16：核归属、隔离补交去重、跨项目返修、重审、等待接管、General 独立复核
+- feipi-multica-operations v16：核归属、补交去重、跨项返修、重审、接管、独立复核及等待条件
 - feipi-multica-manage-requirements v2：核查原件、审批产物和旧帖更正并交回原席
 - feitato-mode-verifier v6：复验用例统一交付列键
 

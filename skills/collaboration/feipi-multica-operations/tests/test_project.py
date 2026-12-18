@@ -50,7 +50,8 @@ class Project(unittest.TestCase):
         with patch.object(project, 'cli', side_effect=self.native):
             return project.context(self.config, directory or self.repo)
 
-    def handoff(self, *, active=(), history=(), rules=(), **changes):
+    def handoff(self, *, active=(), history=(), rules=(), expect_pr=None, expect_issue=None,
+                receiver=None, **changes):
         scope = {'workspace_id': 'workspace', 'project_id': 'project'}
         item = dict(scope, id='issue', identifier='DEMO-7', status='blocked',
                     blocked_count=1, assignee_type='agent', assignee_id='receiver',
@@ -71,7 +72,8 @@ class Project(unittest.TestCase):
             return responses[args]
 
         with patch.object(project, 'cli', side_effect=query):
-            return project.handoff(self.config, scope, 'DEMO-7')
+            return project.handoff(self.config, scope, 'DEMO-7', expect_issue=expect_issue,
+                                   expect_pr=expect_pr, receiver=receiver)
 
     def test_native_wait_and_missing_receiver(self):
         result = self.handoff()
@@ -90,6 +92,65 @@ class Project(unittest.TestCase):
         self.assertEqual(len(result['wakeups']), 1)
         self.assertEqual(result['wakeups'][0]['condition']['issue_id'], 'upstream')
         self.assertNotIn('private', json.dumps(result))
+
+    def test_pr_condition_retains_only_event_and_scope(self):
+        for event in ('checks', 'checks_finished', 'merged', 'conflicts'):
+            with self.subTest(event=event):
+                rule = dict(enabled=True, kind='event', agent_id='receiver', mode='once',
+                            source_task_id='source', expires_at='2099-01-01T00:00:00Z',
+                            on_timeout='wake', instruction='private', payload={'private': True},
+                            condition=dict(type='pull_request', event=event, payload='private'))
+                result = self.handoff(rules=[rule])
+                entry, = result['wakeups']
+                self.assertEqual(entry['condition'], dict(type='pull_request', event=event,
+                                                          issue_id=None, state=None))
+                self.assertEqual(entry['source_task_id'], 'source')
+                self.assertEqual(entry['on_timeout'], 'wake')
+                self.assertNotIn('private', json.dumps(result))
+
+    def test_incomplete_or_inactive_conditions_cannot_match(self):
+        target = str(uuid.UUID(int=6))
+        pr = dict(type='pull_request', event='merged')
+        issue = dict(type='other_issue', issue_id=target, state='done')
+        rule = dict(enabled=True, kind='event', agent_id='receiver', mode='once',
+                    expires_at='2099-01-01T00:00:00+08:00', on_timeout='end', condition=pr)
+        for change in (
+                dict(condition=None), dict(condition=['private']), dict(condition={'type': 'private'}),
+                dict(condition={'type': 'pull_request'}), dict(condition=dict(pr, event='private')),
+                dict(condition=dict(pr, event={'private': True})), dict(condition=dict(pr, issue_id=target)),
+                dict(condition=dict(issue, state=None)), dict(condition=dict(issue, state='private')),
+                dict(condition=dict(issue, issue_id={'private': True})), dict(condition=dict(issue, issue_id=None)),
+                dict(condition=dict(issue, event='merged')), dict(condition=dict(pr, pr_id='private')),
+                dict(event_types=['task.completed', 'private', {'private': True}]),
+                dict(filter_task_id='source'), dict(mode=None),
+                dict(enabled=False), dict(enabled='true'), dict(kind='at'), dict(agent_id=None),
+                dict(last_error='private'), dict(paused_reason='private'), dict(timed_out_at='private'),
+                dict(expires_at=None), dict(expires_at='2020-01-01T00:00:00Z'),
+                dict(expires_at='2099-01-01T00:00:00'), dict(expires_at='2099-01-01T00:00:00+01:99'),
+                dict(expires_at='private'), dict(fire_count=1), dict(mode='continuous', max_fires=2, fire_count=2)):
+            with self.subTest(change=change):
+                for expected in (dict(expect_pr='merged'), dict(expect_issue=(target, 'done'))):
+                    result = self.handoff(rules=[dict(rule, **change)], blocked_by=[], blocked_count=0,
+                                          **expected)
+                    self.assertEqual(result['wait_route'], 'mismatch')
+                    self.assertNotIn('private', json.dumps(result))
+                    for entry in result['wakeups']:
+                        self.assertNotEqual(entry['validity'], 'current')
+        expired = self.handoff(rules=[dict(rule, expires_at='2020-01-01T00:00:00Z')])
+        self.assertEqual(expired['wakeups'][0]['validity'], 'expired')
+
+    def test_wait_window_and_receiver_are_checked_separately(self):
+        rule = dict(kind='event', enabled=True, agent_id='coordinator', mode='continuous',
+                    fire_count=1, max_fires=2, expires_at='2099-01-01T00:00:00Z', on_timeout='wake',
+                    condition=dict(type='pull_request', event='conflicts'))
+
+        def check(**options):
+            return self.handoff(rules=[rule], expect_pr='conflicts', **options)['wait_route']
+
+        self.assertEqual(check(), 'mismatch')
+        self.assertEqual(check(receiver='coordinator'), 'condition')
+        self.assertEqual(check(receiver='coordinator', status_category='closed'), 'unknown')
+        self.assertEqual(check(receiver='coordinator', blocked_by=[dict(id='other', closed=False)]), 'unknown')
 
     def test_stage_closed_and_restricted_waits(self):
         closed = {'id': 'other', 'closed': True, 'status': 'cancelled'}

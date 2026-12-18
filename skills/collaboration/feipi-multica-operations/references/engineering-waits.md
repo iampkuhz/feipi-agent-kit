@@ -18,6 +18,20 @@ multica issue list --project "$project_id" --blocked --limit 100 --offset 0 --fi
 
 交出执行权前按本 Skill 根 `references/decisions.md` 的「来源」保留决定出处和已完成阶段。区分等待实际产物和等待人工决定。
 
+## 核对等待条件
+
+General 和 Engineering 在登记前、读回和收到信号时，从原卡取约定，不从已有规则反推。等上游工单或 PR 时，从本包根按约定选一条。接收人默认为本卡受派 Agent，另有指定时加 `--expect-agent "$agent_id"`。
+
+```bash
+python3 scripts/project.py handoff "$issue" --project-id "$project_id" --expect-issue "$upstream_uuid" done
+python3 scripts/project.py handoff "$issue" --project-id "$project_id" --expect-pr checks
+```
+
+- **先核对原生关系。** `wait_route=native` 表示非 Backlog 已有同一上游的手工或阶段依赖。保留系统解阻，不叠加唤醒。取消或移除也能解阻，不能据此认定交付。工单条件按 UUID 和状态精确比对，`ended` 包含取消，不能代替 `done`。等待 `in_review` 或 `blocked` 也不能靠解阻证明。
+- **核对事件范围。** `checks`（平台字段 `checks_finished`）是检查结束，可能失败。`merged` 是合入，`conflicts` 是冲突。任一直接关联 PR 都可能触发，其他 PR 冲突、父卡关联或本卡合入均不能证明指定上游已交付。限定某条 PR 时，用 `issue pull-requests` 核实唯一直接关联，另查实际仓库、PR、base、head 和检查结果。
+- **只核对可见配置。** `condition` 表示有一条接收人和条件相符的可见规则，须另核期限、模式、线程及版本。只有 `validity=current` 参与比对。缺少有效窗口、已过期、暂停、有错误或无法识别时查原规则。一次规则触发后可能已停用，按触发 Run 和原回执查证。超时只诊断，恢复前必须重核实际交付、权限和版本。
+- **不匹配时先停在原阶段。** `mismatch`、`ambiguous`、`unknown` 分别表示没有匹配、多条候选或证据不足。General 按本包根 `references/general.md` 由负责人核实。Engineering 原席保留写域交接记录，将期望与实测差异交协调席核查，不换列、不补发。两者均先查现有依赖、规则和在途 Run。确认旧入口退出且有授权时，才按「单一恢复入口」处理缺项。只读交接不改卡或规则。
+
 ## 单一恢复入口
 
 1. **确认真正缺少的交付。** 跨项目缺项或存量混合等待，决定交办、登记或恢复前先从本包根读 `references/upstream.md`。先查可用产物、同范围在途卡和既有阶段关系。正文提及、涉及同一文件或共同父卡不构成依赖。若双方需要彼此的中间结果，把可独立验收的前置成果拆成明确阶段或复用已有子卡。不要让两张卡互等整单完成。
