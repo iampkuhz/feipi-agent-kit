@@ -28,7 +28,7 @@
 
 General 的 In Review 没有处理席。Todo 已要求读取操作包的 General 规约。原席仅在存在独立门禁时按[原卡独立复核](../../../skills/collaboration/feipi-multica-operations/references/general-review.md)发起一次提及。保留项目负责人和原卡流程。不能用发现停滞、审批通知、人工等待或工程席换列代替委派。受派席不能直接推进原卡。
 
-受管 `operate.py advance` 沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。成员退修仍按原决定入口读取 returns。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
+已发布操作包中的 `maintenance advance` 对应下文的 `operate.py advance`，沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。成员退修仍按原决定入口读取 returns。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
 
 送验和接回都核对同卡历史。按 Run 的 delegated_from_task_id、trigger_comment_id 及直接回复的 parent_id 定位原帖，再核对 source_task_id、实际投递、候选和完整原文。查找历史时不按现任席位过滤。交接帖编辑、换负责人、换验证席或两席一起更换时，预览和接回均须指出旧帖或 Run，保留 In Review。只对同范围已核实的独立退修按原委派去重。按 `recovery-policy.json` 的 max_returns 最多自动退修两次，结果中的 independent_returns 不含本地自查和成员决定。原帖只保存修订摘要，核对时在原卡修订区间内复算。历史不全、原帖或角色变化、超过上限时按原帖定位问题，由原席复查范围和证据。次数不触发人工审批。
 

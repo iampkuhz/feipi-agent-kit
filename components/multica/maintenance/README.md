@@ -34,7 +34,7 @@
 - **中断后核对进程组。** 入口在放行命令前把独立进程组号写入项目私有的 `.project-run.pgid`。监督进程异常退出后，下一次执行仍检查同组残留进程。组已消失才清除旧记录。损坏、权限异常或组号重用时先核对，禁止凭记录杀进程或删锁抢占。
 - **保留单席。** [Codex 工作树](https://developers.openai.com/codex/app/worktrees/)支持分离工作副本，Git 元数据及外部数据仍可能共享。[Multica v0.15.0 的服务端领取](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/task.go#L3935-L4014)分别核对 Agent 和 Runtime。[本机目录锁](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/daemon/daemon.go#L6823-L6920)不覆盖其他 daemon、独立工作树和豁免的聊天。实际 Cloud 构建与历史限额要另查。共享维护员的声明缺省为 1，现场超出声明只报差异。项目核对分别显示执行机、权限、并发和操作包问题。只差版本时核实发布回执，不换绑。
 - **限定适用环境。** 仅限 macOS 或 Linux 的同机本地目录、遵守入口的前台命令。使用 [flock](https://docs.python.org/3/library/fcntl.html#fcntl.flock) 和独立进程组。绕开入口、主动脱离进程组、跨设备共享存储、目录被外部整体替换及两次检查间的写入不受完整保护。禁止以此提高在线限额。保留平台原生队列，独立仓库复用已有身份，不另建调度服务。
-- **安装及退回。** 对照前后候选运行 `python3 -m unittest discover -s components/multica/tests -p 'test_project*.py'`。独立复核后，确认无在途、残留进程或待触发写入，保留旧入口和摘要。按项目逐一用 `projects --prepare` 确认，复查入口内容与三方版本。若出现并写、错误放行或归属漂移，停批。仍为空闲且入口匹配本次摘要时，用上一已验 Kit 同一命令恢复并复核。保留冲突现场。
+- **安装及退回。** 对照前后候选运行 `python3 -m unittest discover -s components/multica/tests -p 'test_project*.py'`。独立复核后，确认无在途、残留进程或待触发写入，保留旧入口和摘要。按项目逐一用 `python3 -IB components/multica/maintenance/operate.py entry "项目全名"` 确认，复查入口内容与三方版本。若出现并写、错误放行或归属漂移，停批。仍为空闲且入口匹配本次摘要时，按上一已验 Kit 随附的安装说明恢复并复核。保留冲突现场。
 
 ### 角色 Skill 配置
 

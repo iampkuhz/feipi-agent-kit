@@ -558,7 +558,7 @@ def rollout(client, roles, sources, versions, squad, engineering):
         job, revision, key = inspect_plan(*args)
         require(key and not job.errors, '发布计划没有通过，未部署')
         if job.steps:
-            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更并继续验收？[y/N，逐步确认输入「分步」] ')
+            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更？[y 发布并验收 / 分步 发布后暂停 / N 取消] ')
             require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
             job.stepped = answer == '分步'
             # 等待人确认期间可能有其他管理员更新配置。只执行刚才展示过的计划。
