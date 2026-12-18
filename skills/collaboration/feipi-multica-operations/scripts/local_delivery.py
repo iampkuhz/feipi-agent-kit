@@ -1,5 +1,6 @@
 """General 的本地仓库交付。项目在独立副本外绑定目录、源码范围与测试入口。"""
 import argparse
+from contextlib import contextmanager, ExitStack
 import fcntl
 from functools import lru_cache
 import hashlib
@@ -96,27 +97,36 @@ def project_identity(repo):
         return identity
 
 
-def check_launch(repo, installed, active, query):
-    """隔离入口的交付与结卡都要重查实际目录，不能沿用启动时的 Run。"""
-    if 'launch' not in installed:
-        return
-    work = repo.with_name('run')
-    require(active.get('work_dir') == str(work) and active.get('workspace_id') == installed['workspace']
-            and work.resolve(strict=True) == work and work.is_dir()
-            and work.stat().st_uid == os.getuid() and work.stat().st_mode & 0o7777 == 0o700,
-            '交付运行的实际目录不符')
+def check_resource(repo, installed, query):
+    """目录模式由已安装入口确定。任务外同步与任务内交付使用同一份资源证据。"""
     resources = query('project', 'resource', 'list', installed['project'])
-    require(len(resources) == 1 and resources[0].get('id'), '须核对唯一隔离资源')
+    require(len(resources) == 1 and resources[0].get('id'), '须核对唯一项目资源')
     resource = resources[0]
     ref = resource['resource_ref']
-    # 与独立安装的 project-run v2 的 launch_id 使用同一摘要格式。
-    ids = [(info.st_dev, info.st_ino) for info in (work.stat(), repo.stat(), (repo / '.git').lstat())]
-    expected = sha(json.dumps([resource['id'], *ids[0], ids[1:]]).encode())
-    require(resource['workspace_id'] == installed['workspace'] and resource['project_id'] == installed['project']
+    work = repo.with_name('run') if 'launch' in installed else repo
+    require(installed['daemon'] and resource['workspace_id'] == installed['workspace']
+            and resource['project_id'] == installed['project']
             and resource['resource_type'] == 'local_directory' and ref['execution_mode'] == 'in_place'
             and ref['daemon_id'] == installed['daemon'] and ref['local_path'] == str(work)
-            and installed['launch'] == expected and project_identity(repo) == installed,
+            and project_identity(repo) == installed,
             '交付运行目录、资源或固定副本已变化')
+    if 'launch' in installed:
+        # 与独立安装的 project-run v2 的 launch_id 使用同一摘要格式。
+        info = work.lstat()
+        ids = [(s.st_dev, s.st_ino) for s in (repo.stat(), (repo / '.git').lstat())]
+        expected = sha(json.dumps([resource['id'], info.st_dev, info.st_ino, ids]).encode())
+        require(work.resolve(strict=True) == work and work.is_dir() and not work.samefile(repo)
+                and info.st_uid == os.getuid() and info.st_mode & 0o7777 == 0o700
+                and installed['launch'] == expected, '隔离运行目录或固定副本已变化')
+    return resource['id']
+
+
+def check_launch(repo, installed, active, query):
+    """任务内额外核对本轮实际工作目录，独立终端不构造 Run。"""
+    work = repo.with_name('run') if 'launch' in installed else repo
+    require(active.get('workspace_id') == installed['workspace'] and active.get('work_dir') == str(work),
+            '交付运行的实际目录不符')
+    return check_resource(repo, installed, query)
 
 
 def binding(repo, policy=None):
@@ -347,12 +357,14 @@ def evidence(config, card, base, head, files):
     require(card['project_id'] == config['project'] and card['workspace_id'] == config['workspace']
             and re.fullmatch('[a-zA-Z0-9_-]+', card['id']), '原卡归属不符')
     version = {}
-    if card.get('status') == 'in_review':
+    if card.get('status') in ('in_review', 'sync', 'done'):
         # 回执、核验和两条结卡路径都必须指向交付时的仓库，不能沿用同路径的副本。
         repo = Path(config['source'])
         target = Path(config['target'])
         destination = push_destination(repo)
         ids = [local_identity(folder) for folder in (repo, target)]
+        require(ids[0] and ids[1] and ids[1]['git'] != destination[1].get('git'),
+                '本地目标须独立于推送端')
         version = dict(history_version=2, checkout=sha(json.dumps(
             [project_identity(repo), ids, destination], sort_keys=True).encode()))
     return dict(**version, project=config['project'], issue=card['id'],
@@ -409,26 +421,35 @@ def sync_directory(folder):
         os.close(directory)
 
 
-def deliver(repo, card, base, head, files, recheck):
+def deliver(repo, card, base, head, files, recheck, *, expected_config=None):
     config = binding(repo)
+    require(expected_config is None or config == expected_config, '预检后交付绑定已变化')
     target = Path(config['target'])
-    lock = os.open(target / '.git', os.O_RDONLY | os.O_DIRECTORY)
+    lock = os.open(target / '.git', os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+        def unchanged():
+            return (recheck() == card and binding(repo) == config
+                    and os.path.samestat(os.fstat(lock), (target / '.git').lstat()))
+
         current, files = inspect(repo, config, base, head, files)
         check_history(repo, card, base, head, current)
         proof = evidence(config, card, base, head, files)
         saved = receipt(repo, card)
+        pending = saved.with_suffix('.pending')
+        require(not any(p != pending for p in repo.parent.glob('delivery-*.pending')),
+                '其他交付仍待核实，禁止替换范围')
         old = private(saved) if os.path.lexists(saved) else None
         if old is not None:
             # 即使目标回到本次 base，也不能重发旧区间或用更长的区间覆盖旧回执。
             require(old['issue'] == card['id'] and old['binding'] == proof['binding']
+                    and old.get('stage') == proof['stage']
                     and old.get('checkout') == proof.get('checkout')
                     and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}', old['head'])
                     and (old['head'] == current or
                          (old['head'] != head and value(repo, 'merge-base', old['head'], current) == old['head'])),
                     '目标与已有交付回执不符，保留现场，禁止重新交付')
-        pending = saved.with_suffix('.pending')
         recovering = os.path.lexists(pending)
         if recovering:
             # 请求结果未知时只有回查路径，不重跑测试或传输，也不替换未确认的范围。
@@ -440,26 +461,31 @@ def deliver(repo, card, base, head, files, recheck):
             proof = prior
         elif current == head and old and old['revision'] == card['revision']:
             previous = verify(repo, card)
-            require(previous == dict(proof, test=previous['test'], receipt=previous['receipt']),
+            require(previous == dict(proof, test=previous['test'], receipt=previous['receipt']) and unchanged(),
                     '已有回执的交付范围不同')
             return previous
         else:
+            require(card['status'] != 'sync' or (current == base and old is None),
+                    '目标已有候选或区间回执，不能重新认领')
             proof['receipt'] = secrets.token_hex(12)
             proof['test'] = test_commit(repo, config, head, files)
-        require(recheck() == card and binding(repo) == config
+        require(unchanged()
                 and inspect(repo, config, base, head, files) == (current, files), '测试期间工单、绑定或目标已变化')
+        if current != head:
+            require(value(target, 'ls-remote', '--get-url', '--', str(repo)) == str(repo),
+                    '目标仓库改写了本地取回地址，暂停交付')
         if not recovering:
             persist_intent(pending, proof)
         reserved = check_history(repo, card, base, head, current, reserve=True)
         if current != head:
             # fetch 即可把对象带到目标，取回前和快进前分别重核。
             git(target, 'fetch', '--no-write-fetch-head', '--no-tags', '--no-recurse-submodules', str(repo), head)
-            require(recheck() == card and binding(repo) == config
+            require(unchanged()
                     and inspect(repo, config, base, head, files) == (current, files), '取回期间原卡或目标已变化')
             check_history(repo, card, base, head, current, reserved=reserved)
             require(private(pending) == proof, '待核记录已变化，暂停快进')
             git(target, 'merge', '--ff-only', '--no-overwrite-ignore', '--no-autostash', '--no-edit', head)
-        require(binding(repo) == config and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
+        require(unchanged() and value(target, 'rev-parse', 'HEAD') == head, '交付后目标不符')
         compare(target, head, files)
         check_history(repo, card, base, head, head, reserved=reserved)
         require(private(pending) == proof and (private(saved) if os.path.lexists(saved) else None) == old,
@@ -482,16 +508,91 @@ def gate(repo, card, run, query):
     return proof
 
 
+@contextmanager
+def terminal_domain(repo, installed):
+    """与 project-run 占用相同的目录对象，不接管或清理任务的进程记录。"""
+    folders = [repo.parent, repo, repo / '.git']
+    if 'launch' in installed:
+        folders.append(repo.with_name('run'))
+    with ExitStack() as stack:
+        opened = {}
+        for path in folders:
+            fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            stack.callback(os.close, fd)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            opened[path] = os.fstat(fd)
+
+        def check():
+            require(all(os.path.samestat(info, path.lstat()) for path, info in opened.items())
+                    and not os.path.lexists(repo.with_name('.project-run.pgid')), '项目在用或目录已变化')
+            path = repo.with_name('.project-run.json')
+            if os.path.lexists(path):
+                prior = private(path)
+                checksum = prior.pop('checksum')
+                require(checksum == sha(json.dumps(prior, sort_keys=True).encode())
+                        and prior['version'] in (1, 2) and prior['pending'] is False
+                        and not prior.get('sending') and not prior['state']['changes'],
+                        '上次项目命令仍待核实，请先由原卡核对')
+        check()
+        yield check
+
+
+def sync_history(repo, config, installed, query, args):
+    """只读项目接口。摘要固定本次核过的区间和绑定，不授予额外权限。"""
+    pid = config['project']
+    target = Path(config['target'])
+    with terminal_domain(repo, installed) as check:
+        def project():
+            item = query('project', 'get', pid)
+            resource = check_resource(repo, installed, query)
+            check()
+            require(item['id'] == pid and item['workspace_id'] == config['workspace']
+                    and not item.get('archived_at') and binding(repo) == config
+                    and value(repo, 'symbolic-ref', 'HEAD') == 'refs/heads/main'
+                    and value(repo, 'rev-parse', 'HEAD') == args.head
+                    and all(not os.path.lexists(folder / '.git/info/grafts')
+                            and value(folder, 'rev-parse', '--is-shallow-repository') == 'false'
+                            for folder in (repo, target)), '须核对项目、固定副本 main 和完整历史')
+            return dict(id='range-' + sha((args.base + '..' + args.head).encode()), project_id=pid,
+                        workspace_id=config['workspace'], resource=resource, daemon=installed['daemon'],
+                        status='sync', revision=None)
+
+        card = project()
+        current, files = inspect(repo, config, args.base, args.head, args.files or None)
+
+        def snapshot(row):
+            proof = evidence(config, row, args.base, args.head, files)
+            return sha(json.dumps(proof, sort_keys=True).encode())
+
+        plan = snapshot(card)
+        if args.action == 'plan':
+            return dict(plan=plan, current=current, base=args.base, head=args.head, files=len(files),
+                        paths=files, branch=config['branch'], dry_run=True)
+        require(args.plan == plan or ('launch' not in installed and args.plan is None),
+                '须使用同一授权区间及绑定的 plan --sync 摘要')
+
+        def recheck():
+            row = project()
+            require(snapshot(row) == plan, '同步范围或目录对象已变化')
+            return row
+
+        return deliver(repo, card, args.base, args.head, files, recheck, expected_config=config)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
     for action in ('plan', 'apply', 'recover', 'verify', 'finish', 'sync'):
         command = sub.add_parser(action)
         if action == 'plan':
-            command.add_argument('--policy', type=Path, help='只读预检的私有绑定')
-        elif action != 'sync':
+            mode = command.add_mutually_exclusive_group()
+            mode.add_argument('--policy', type=Path, help='只读预检的私有绑定')
+            mode.add_argument('--sync', action='store_true', help='在授权终端核实项目资源和历史同步范围')
+        elif action == 'sync':
+            command.add_argument('--plan', help='历史同步预检摘要，隔离入口必填')
+        else:
             command.add_argument('issue')
-        if action in ('recover', 'verify', 'sync'):
+        if action in ('plan', 'recover', 'verify', 'sync'):
             command.add_argument('--profile', help='仅限非任务终端')
         if action in ('plan', 'apply', 'recover', 'sync'):
             command.add_argument('base')
@@ -505,12 +606,14 @@ def main():
     task_identity = platform['task_identity']
     profile = getattr(args, 'profile', None)
     policy = getattr(args, 'policy', None)
-    require(not active or (not profile and not policy and args.action not in ('recover', 'sync')
+    syncing = args.action == 'sync' or getattr(args, 'sync', False)
+    require(args.action != 'plan' or syncing or not profile, '仅历史同步预检可指定终端身份')
+    require(not active or (not profile and not policy and not syncing and args.action != 'recover'
                            and os.getenv('FEIPI_PROJECT_REPO') == str(repo)), '须走当前项目独立入口')
     config = binding(repo, policy)
     if active:
         require(os.environ['MULTICA_WORKSPACE_ID'] == config['workspace'], '任务工作区不符')
-    if args.action == 'plan':
+    if args.action == 'plan' and not syncing:
         current, files = inspect(repo, config, args.base, args.head, args.files or None)
         return dict(current=current, head=args.head, files=len(files), paths=files, branch=config['branch'], dry_run=True)
     cli = platform['binary_path']()
@@ -525,31 +628,18 @@ def main():
         require(not result.returncode, '平台调用失败，先核实原卡和已生效动作，禁止盲重发')
         return json.loads(result.stdout)
 
-    if args.action == 'sync':
-        # 终端按授权补齐一段项目历史。没有工单操作，也不能充当某张工单的交付回执。
-        def project():
-            pid = config['project']
-            item = query('project', 'get', pid)
-            resources = query('project', 'resource', 'list', pid)
-            daemon = project_identity(repo)['daemon']
-            require(item['id'] == pid and item['workspace_id'] == config['workspace'] and not item.get('archived_at')
-                    and len(resources) == 1 and resources[0]['project_id'] == pid
-                    and resources[0]['workspace_id'] == config['workspace']
-                    and resources[0]['resource_type'] == 'local_directory'
-                    and daemon and resources[0]['resource_ref']['daemon_id'] == daemon
-                    and resources[0]['resource_ref']['execution_mode'] == 'in_place'
-                    and resources[0]['resource_ref']['local_path'] == str(repo)
-                    and value(repo, 'rev-parse', 'HEAD') == args.head, '项目或维护副本不符')
-            return dict(id='range-' + sha((args.base + '..' + args.head).encode()), project_id=pid,
-                        workspace_id=config['workspace'], resource=resources[0]['id'], daemon=daemon,
-                        status='sync', revision=None)
-
-        return deliver(repo, project(), args.base, args.head, args.files or None, project)
+    installed = project_identity(repo)
+    if syncing:
+        return sync_history(repo, config, installed, query, args)
 
     require(re.fullmatch('[a-zA-Z0-9_][a-zA-Z0-9_-]*', args.issue), '工单标识不符')
-    installed = project_identity(repo)
+    if args.action == 'recover':
+        require('launch' not in installed, '隔离项目的历史只允许另行授权后按区间同步')
+
+    resource_id = None
 
     def read():
+        nonlocal resource_id
         card = query('issue', 'get', args.issue)
         require(card['project_id'] == config['project'] and card['workspace_id'] == config['workspace']
                 and args.issue in (card['id'], card.get('identifier')), '原卡项目或身份不符')
@@ -561,10 +651,14 @@ def main():
                     and card['assignee_id'] == agent and len(runs) == 1 and runs[0]['id'] == task
                     and runs[0]['agent_id'] == agent and runs[0]['issue_id'] == card['id']
                     and runs[0]['status'] == 'running', '须在原卡验收阶段由当前唯一运行交付')
-            check_launch(repo, installed, runs[0], query)
+            current = check_launch(repo, installed, runs[0], query)
+            require(task_identity() == identity, '检查项目资源期间 Run 已切换')
         else:
             require(args.action in ('recover', 'verify') and card['status'] == 'done' and runs == [],
                     '仅允许在受权终端补交或核对无在途运行的历史完成卡')
+            current = check_resource(repo, installed, query)
+        require(resource_id is None or current == resource_id, '项目资源已切换')
+        resource_id = current
         return card
 
     card = read()
@@ -579,7 +673,14 @@ def main():
                 and all(after[k] == card[k] for k in ('id', 'project_id', 'workspace_id', 'assignee_id', 'description')),
                 '原卡回读不符，核查状态且不重发')
         return dict(proof, status='done')
-    return deliver(repo, card, args.base, args.head, args.files or None, read)
+    if args.action == 'recover':
+        with terminal_domain(repo, installed) as check:
+            def recheck():
+                row = read()
+                check()
+                return row
+            return deliver(repo, card, args.base, args.head, args.files or None, recheck, expected_config=config)
+    return deliver(repo, card, args.base, args.head, args.files or None, read, expected_config=config)
 
 
 if __name__ == '__main__':

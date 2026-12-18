@@ -19,6 +19,14 @@
 
 普通命令继承空的 [GIT_ALLOW_PROTOCOL](https://git-scm.com/docs/git#Documentation/git.txt-GITALLOWPROTOCOL)，包括脚本内的 Git、别名与跳过钩子的推送。拉取、克隆等 Git 传输也受限。远端读取与推送仅使用已授权入口，本地交付工具单独允许文件传输。预先核实 Git 配置、钩子、地址重写、运行环境和临时目录可执行性。要求可信命令和单一写入者。入口不会解释工单正文中的授权语义，也无法阻止同用户篡改证据、清空环境、绕过入口的 Git、其他协议客户端、恶意钩子或外部并发写入。
 
+## 任务外同步与隔离入口
+
+Kit `69b99bde`、官方 CLI 0.15.0 的合成项目响应、Python 3.11、Git 2.56.1 下，原同步只认直接绑定的 `repo`。同一段两次提交在隔离模式下停在基线。按 [Symphony §9.5](https://github.com/openai/symphony/blob/main/SPEC.md#95-safety-invariants) 核实执行目录边界。这里固定一个维护副本，按入口确定资源路径。任务内另验本卡唯一运行，任务外另核区间授权。两种方式不能相互代替。命令见[补齐项目历史](../../../skills/collaboration/feipi-multica-operations/references/local-delivery.md#补齐项目历史)。
+
+按 [LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 在重试时重读外部状态。同步的预检摘要覆盖项目、设备、资源、入口、源与目标目录对象、推送端、私有绑定、区间与路径。取回前写入待核记录，快进前和落正式回执前复查。仅凭 [Git 快进](https://git-scm.com/docs/git-merge#Documentation/git-merge.txt---ff-only) 不能证明区间授权或上次是否已写。框架没有提供跨平台事务。目录锁只约束遵守同一锁的本机进程，最后一次读取后仍可能有外部改动。须保持独占和完整记录。
+
+用下节两组命令验证。组件的 `test_sync_shares_installed_entry_and_cannot_substitute_for_card` 用实际安装的隔离入口和同路径双卡，先确认单卡连对象都不能带出，再核实独占、区间交付和原交接不变。操作包的 `test_sync_drift_before_merge_stays_pending` 与 `test_sync_drift_after_merge_only_reconciles` 分别在取回和快进后换资源，前者保留现场，后者原绑定恢复后只核销。另验直绑、旧证、目录替换、目标前进、错误设备、路径和分支。
+
 ## 升级和回退
 
 1. **先离线验收。** 在 Kit 根运行 `python3 -m unittest discover -s components/multica/tests -p 'test_project*.py'` 和 `bash skills/collaboration/feipi-multica-operations/tests/run.sh`。临时裸仓和独立本地目标核对实际可达提交、对象、钩子调用及重试次数。合成回归不代表线上已生效。

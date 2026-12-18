@@ -27,11 +27,12 @@ if cmd == ['issue', 'get']:
     row = dict(a, id=card, project_id=pid, status='in_progress', assignee_type='agent', assignee_id='a',
                description_revision=int(os.environ.get('REVISION', '0')))
 elif cmd == ['issue', 'runs']:
-    row = [dict(a, id=os.environ.get('RUN', issue), agent_id='a', issue_id=card, status='running')]
+    row = [dict(a, id=os.environ.get('RUN', issue), agent_id='a', issue_id=card,
+                status='running', work_dir=str(Path.cwd()))]
 elif cmd == ['project', 'get']:
     row = dict(a, id=pid, title=pid, description='合成', visibility='private', lead_type='agent', lead_id='a')
 elif cmd == ['project', 'resource']:
-    row = [dict(a, project_id=pid, resource_type='local_directory',
+    row = [dict(a, id='resource', project_id=pid, resource_type='local_directory',
                 resource_ref=dict(daemon_id='d', local_path=str(Path.cwd()), execution_mode='in_place'))]
 else:
     sys.exit(1)

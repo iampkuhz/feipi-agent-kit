@@ -212,15 +212,17 @@ state = Path(__file__).parent / 'card'
 card = json.loads(state.read_text())
 action = sys.argv[2]
 work = state.parent / 'project/run'
+if not work.exists():
+    work = state.parent / 'project/repo'
 if sys.argv[1:4] == ['project', 'resource', 'list']:
     result = [dict(id='isolated', workspace_id='w', project_id='p', resource_type='local_directory',
                    resource_ref=dict(daemon_id='local', execution_mode='in_place', local_path=str(work)))]
 elif action == 'get':
     result = card
 elif action == 'runs':
-    result = [dict(id='run', agent_id='lead', issue_id='card', status='running', workspace_id='w')]
+    result = [dict(id='run', agent_id='lead', issue_id='card', status='running', workspace_id='w', work_dir=str(work))]
     current = state.parent / 'work'
-    if current.exists() and current.read_text():
+    if current.exists():
         result[0]['work_dir'] = current.read_text()
 elif action == 'comment':
     post = state.parent / 'post'
@@ -348,26 +350,43 @@ assert all(Path(n).exists() for n in names if n not in ("src/old", "src/run.py")
         self.files = None
         self.blocked('未提交')
 
-    def test_project_sync_pins_range_and_has_no_issue_operations(self):
+    def sync_fixture(self, isolated=False):
         (self.repo / 'src/run.py').write_text('import 模块\n')
         self.head = self.commit(self.repo)
+        if isolated:
+            work = self.repo.with_name('run')
+            work.mkdir(mode=0o700)
+            ids = [(p.stat().st_dev, p.stat().st_ino) for p in (work, self.repo, self.repo / '.git')]
+            identity = local.project_identity(self.repo)
+            identity['launch'] = local.sha(json.dumps(['resource', *ids[0], ids[1:]]).encode())
+            self.repo.with_name('project-run').write_text('# FeiPi project-run v2 ' + json.dumps(identity))
         cli = self.root / 'multica'
         cli.write_text('''#!/usr/bin/env python3
 import json, os, sys
+from pathlib import Path
 assert sys.argv[1] == 'project'
 item = dict(id='p', workspace_id='w')
 if sys.argv[2] == 'resource':
-    item = [dict(item, id='resource', project_id='p', resource_type='local_directory',
-                 resource_ref=dict(local_path=os.environ.get('WRONG', os.getcwd()),
+    resource = os.getenv('RESOURCE', 'resource')
+    if Path('../changed').exists():
+        resource = 'changed'
+    item = [dict(item, id=resource, project_id='p', resource_type='local_directory',
+                 resource_ref=dict(local_path=os.environ['WRONG'],
                                    daemon_id=os.environ.get('DEVICE', 'local'),
-                                   execution_mode=os.environ.get('MODE', 'in_place')))]
+                                   execution_mode=os.environ.get('MODE', 'in_place')))] * int(os.getenv('COUNT', '1'))
 print(json.dumps(item))
 ''')
         cli.chmod(0o700)
-        def invoke(action, **env):
-            return subprocess.run([sys.executable, '-I', local.__file__, action, self.base, self.head],
-                                  cwd=self.repo, env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli), **env),
+        def invoke(action, *args, **env):
+            env.setdefault('WRONG', str(self.repo.with_name('run') if isolated else self.repo))
+            env.setdefault('PATH', os.environ['PATH'])
+            return subprocess.run([sys.executable, '-I', local.__file__, action, self.base, self.head, *args],
+                                  cwd=self.repo, env=dict(MULTICA_CLI_PATH=str(cli), **env),
                                   capture_output=True, text=True)
+        return invoke
+
+    def test_project_sync_pins_range_and_has_no_issue_operations(self):
+        invoke = self.sync_fixture()
         plan = json.loads(invoke('plan').stdout)
         self.assertEqual(plan['paths'], sorted(self.files))
         self.assertNotEqual(invoke('sync', MULTICA_TASK_ID='run').returncode, 0)
@@ -382,3 +401,160 @@ print(json.dumps(item))
         self.assertEqual(json.loads(invoke('sync').stdout), proof)
         self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
         self.assertFalse(local.receipt(self.repo, self.card).exists())
+        self.assertNotEqual(invoke('sync', RESOURCE='new').returncode, 0)
+
+    def test_isolated_history_roundtrip(self):
+        invoke = self.sync_fixture(True)
+        plan = invoke('plan', '--sync')
+        self.assertEqual(plan.returncode, 0, plan.stderr)
+        request = json.loads(plan.stdout)
+        self.assertEqual(request['paths'], sorted(self.files))
+        self.assertNotEqual(invoke('sync').returncode, 0)
+        args = ('sync', '--plan', request['plan'])
+        for change in (dict(WRONG=str(self.repo)), dict(DEVICE='other'), dict(RESOURCE='other'),
+                       dict(COUNT='2'), dict(MODE='worktree'), dict(MULTICA_TASK_ID='run')):
+            with self.subTest(change=change):
+                self.assertNotEqual(invoke(*args, **change).returncode, 0)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        result = invoke(*args)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        proof = json.loads(result.stdout)
+        self.assertEqual((proof['base'], proof['head'], proof['files']), (self.base, self.head, sorted(self.files)))
+        self.assertEqual(git(self.target, 'rev-list', '--count', self.base + '..HEAD'), '2')
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+        self.assertFalse((self.target / 'src/old').exists())
+        self.assertEqual((self.target / 'src/模块.py').read_bytes(), (self.repo / 'src/模块.py').read_bytes())
+        self.assertEqual(json.loads(invoke(*args).stdout), proof)
+        self.assertFalse(local.receipt(self.repo, self.card).exists())
+        self.assertFalse(self.repo.with_name('.project-run.json').exists())
+
+    def test_sync_refuses_replaced_objects_policy_branch_and_range(self):
+        invoke = self.sync_fixture(True)
+        plan = json.loads(invoke('plan', '--sync').stdout)['plan']
+
+        def refused():
+            self.assertNotEqual(invoke('sync', '--plan', plan).returncode, 0)
+            self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+            self.assertFalse(list(self.repo.parent.glob('delivery-*')))
+
+        for folder in (self.repo.with_name('run'), self.repo, self.repo / '.git', self.target, self.target / '.git'):
+            with self.subTest(folder=folder.name):
+                backup = self.root / 'original'
+                folder.rename(backup)
+                shutil.copytree(backup, folder)
+                refused()
+                shutil.rmtree(folder)
+                backup.rename(folder)
+        work = self.repo.with_name('run')
+        work.chmod(0o755)
+        refused()
+        work.chmod(0o700)
+        self.config['paths'].append('other')
+        self.bind()
+        refused()
+        self.config['paths'].pop()
+        self.bind()
+        for checkout in (self.repo, self.target):
+            git(checkout, 'switch', '-c', 'other')
+            refused()
+            git(checkout, 'switch', 'main')
+        git(self.repo, 'remote', 'set-url', '--push', 'origin', str(self.target))
+        refused()
+        git(self.repo, 'config', '--unset', 'remote.origin.pushurl')
+        git(self.target, 'config', 'url.file:///other/.insteadOf', str(self.repo))
+        refused()
+        git(self.target, 'config', '--unset', 'url.file:///other/.insteadOf')
+        (self.repo / 'src/new.py').write_text('pass')
+        self.head = self.commit(self.repo)
+        refused()
+        self.assertNotEqual(json.loads(invoke('plan', '--sync').stdout)['plan'], plan)
+
+    def test_sync_refuses_old_proof_and_target_advance(self):
+        invoke = self.sync_fixture(True)
+        plan = json.loads(invoke('plan', '--sync').stdout)['plan']
+        key = local.sha((self.base + '..' + self.head).encode())
+        saved = self.repo.with_name('delivery-range-' + key + '.json')
+        old = dict(issue='range-' + key, binding=local.sha(json.dumps(self.config, sort_keys=True).encode()),
+                   stage='sync', head=self.head, revision=None)
+        saved.write_text(json.dumps(old))
+        saved.chmod(0o600)
+        self.assertNotEqual(invoke('sync', '--plan', plan).returncode, 0)
+        self.assertEqual(json.loads(saved.read_text()), old)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        saved.rename(self.root / 'archived')
+        git(self.target, '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+            'commit', '-m', 'other', '--allow-empty')
+        tip = git(self.target, 'rev-parse', 'HEAD')
+        self.assertNotEqual(invoke('sync', '--plan', plan).returncode, 0)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), tip)
+        self.assertEqual((self.target / 'notes').read_text(), 'local')
+
+    def interrupted_sync(self, when):
+        invoke = self.sync_fixture(True)
+        plan = json.loads(invoke('plan', '--sync').stdout)['plan']
+        trace = self.root / 'transfers'
+        wrapper = self.root / 'git'
+        wrapper.write_text(f"""#!/bin/sh
+if [ "$3" = fetch ] || [ "$3" = merge ]; then
+    echo "$3" >> "{trace}"
+    "{shutil.which('git')}" "$@" || exit 1
+    if [ "$3" = {when} ]; then touch "{self.repo.parent / 'changed'}"; fi
+    exit 0
+fi
+exec "{shutil.which('git')}" "$@"
+""")
+        wrapper.chmod(0o700)
+
+        def attempt():
+            return invoke('sync', '--plan', plan, PATH=str(self.root) + os.pathsep + os.environ['PATH'])
+
+        self.assertNotEqual(attempt().returncode, 0)
+        pending, = self.repo.parent.glob('delivery-range-*.pending')
+        prior = pending.read_bytes()
+        self.repo.with_name('changed').unlink()
+        if when == 'fetch':
+            self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+            self.assertNotEqual(attempt().returncode, 0)
+            self.assertEqual(pending.read_bytes(), prior)
+            self.assertEqual(trace.read_text().splitlines(), ['fetch'])
+        else:
+            self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)
+            for _ in range(2):
+                self.assertEqual(json.loads(attempt().stdout), json.loads(prior))
+            self.assertFalse(pending.exists())
+            self.assertEqual(pending.with_suffix('.json').read_bytes(), prior)
+            self.assertEqual(trace.read_text().splitlines(), ['fetch', 'merge'])
+
+    def test_sync_drift_before_merge_stays_pending(self):
+        self.interrupted_sync('fetch')
+
+    def test_sync_drift_after_merge_only_reconciles(self):
+        self.interrupted_sync('merge')
+
+    def test_done_recovery_stays_direct_only(self):
+        invoke = self.sync_fixture(True)
+        cli = self.root / 'multica'
+        cli.write_text(cli.read_text().replace("assert sys.argv[1] == 'project'", """
+if sys.argv[1] == 'issue':
+    Path('../queried').touch()
+    assert sys.argv[2] in ('get', 'runs')
+    row = dict(id='card', workspace_id='w', project_id='p', revision=1, status='done')
+    print(json.dumps(row if sys.argv[2] == 'get' else []))
+    sys.exit()
+"""))
+        def recover():
+            return subprocess.run([sys.executable, '-I', local.__file__, 'recover', 'card', self.base, self.head],
+                                  cwd=self.repo, env=dict(PATH=os.environ['PATH'], MULTICA_CLI_PATH=str(cli),
+                                                         WRONG=str(self.repo)), capture_output=True, text=True)
+        self.assertNotEqual(recover().returncode, 0)
+        self.assertFalse(self.repo.with_name('queried').exists())
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.base)
+        self.assertNotEqual(invoke('plan', '--sync', MULTICA_AGENT_ID='a').returncode, 0)
+        identity = local.project_identity(self.repo)
+        del identity['launch']
+        self.repo.with_name('project-run').write_text('# FeiPi project-run v1 ' + json.dumps(identity))
+        self.assertNotEqual(invoke('plan', '--sync').returncode, 0)
+        proof = json.loads(recover().stdout)
+        self.assertEqual(proof['stage'], 'done')
+        self.assertEqual(json.loads(recover().stdout), proof)
+        self.assertEqual(git(self.target, 'rev-parse', 'HEAD'), self.head)

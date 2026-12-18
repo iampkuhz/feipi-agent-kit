@@ -2,7 +2,7 @@
 
 ## 2026-12-18
 
-- feipi-multica-operations v16：本地交付核验提交归属与隔离运行目录
+- feipi-multica-operations v16：核验提交归属，隔离目录按授权区间补交
 
 ## 2026-12-17
 
