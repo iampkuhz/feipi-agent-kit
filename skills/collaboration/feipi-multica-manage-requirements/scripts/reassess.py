@@ -154,7 +154,7 @@ def exhausted_run(runs, anchor, target, now):
     failures = [r for r in runs if r['status'] == 'failed' and 0 < r['max_attempts'] <= r['attempt']
                 and instant(r.get('completed_at')) >= entered]
     if not failures:
-        return None
+        return None, {}, None
     check(target and all(r.get('agent_id') == target for r in failures), '耗尽执行与当前原席不符')
     failure_ids = {r['id'] for r in failures}
 
@@ -180,16 +180,49 @@ def exhausted_run(runs, anchor, target, now):
     windows.sort(key=lambda w: w[0])
     check(len({w[2]['id'] for w in windows}) == len(windows)
           and all(a[1] < b[0] for a, b in zip(windows, windows[1:])), '原席执行重复或接手时序不明')
-    failure = None
-    for _, _, run in windows:
+    failure, proofs, completion = None, {}, None
+    for created, ended, run in windows:
+        times = [dt.astimezone(timezone.utc).isoformat() for dt in
+                 (entered, created, instant(run['started_at']), ended)]
         if run['status'] in ('completed', 'succeeded'):
             failure = None
+            completion = [digest(run['id']), times, run['status'], run.get('attempt'), run.get('max_attempts')]
         elif run['id'] in failure_ids:
-            failure = run['id']
-    return failure
+            failure, completion = run['id'], None
+            proofs[failure] = digest([target, failure, times, run['attempt'], run['max_attempts']])
+    return failure, proofs, completion
 
 
-def observe(read, scope, project, flow, card, now, task=None):
+def check_exhaustion(prior, context, failure, proofs, completion, runs):
+    # 只用本机上轮原证和本轮重新核实的运行。批次文件不能提供或撤销耗尽依据。
+    saved = json.loads(prior['proof']) if prior and prior['proof'] is not None else {}
+    pending = saved.get('pending', {})
+    legacy = saved.get('legacy')
+    if prior and prior['proof'] is None:
+        # 旧账本只有信号摘要。仅在能重建原信号时认定无耗尽或补齐原证。
+        legacy = prior['signal']
+    if legacy:
+        for uid in [None, *proofs]:
+            if digest([*context, uid]) == legacy:
+                if uid is not None:
+                    pending[uid] = proofs[uid]
+                legacy = None
+                break
+
+    conflict = bool(legacy) or any(proofs.get(uid) != mark for uid, mark in pending.items())
+    # 已见的旁席、取消或旧阶段执行改报完成，不是新接手。
+    seen = set(saved.get('seen', []))
+    if completion and completion[0] in seen:
+        conflict = True
+    if failure or conflict:
+        if failure and not conflict:
+            seen.update(digest(r['id']) for r in runs)
+        # 原证优先。缺证期间继续诊断也不能让新结果覆盖旧证。
+        return conflict, dict(pending={**proofs, **pending}, legacy=legacy, seen=sorted(seen))
+    return False, {}
+
+
+def observe(read, scope, project, flow, card, now, db, task=None):
     uid, stage = card['id'], card['status']
     ws = scope['workspace']
     if not eligible(card, scope):
@@ -228,20 +261,25 @@ def observe(read, scope, project, flow, card, now, task=None):
     target = owner(project, flow, stage)
     if target != row['assignee_id'] or target == scope['manager']:
         target = None
-    failure = exhausted_run(runs, anchor, target, now)
+    failure, proofs, completion = exhausted_run(runs, anchor, target, now)
     binding = [ws, project['id'], uid, stage, anchor['id']]
+    operation = digest(binding)
     if scope.get('pilot_binding'):
-        check(scope['only'] == uid and scope['pilot_binding'] == dict(operation=digest(binding), owner=target,
+        check(scope['only'] == uid and scope['pilot_binding'] == dict(operation=operation, owner=target,
               flow=digest([flow['id'], flow['steps']])), '首卡绑定变化，停止重审')
     members, member_update = member_signal(read, uid, entered)
-    signal = digest([binding, row['description_revision'], row['title'], row['properties'], target,
-                     members, failure])
+    context = [binding, row['description_revision'], row['title'], row['properties'], target, members]
+    prior = last(db, operation)
+    conflict, proof = check_exhaustion(prior, context, failure, proofs, completion, runs)
+    signal = digest([*context, failure, proof['pending'], conflict]) if proof else digest([*context, failure])
     # operation 与机器人评论、重评批次、设备和修订无关。换版只重审，不重发。
-    return dict(issue=uid, project=project['id'], stage=stage, owner=target, entered=entered, progress=progress,
-                exhausted=bool(failure), repeated=bounce, updated=member_update or progress > entered, signal=signal, operation=digest(binding),
-                revision=row['revision'], description_revision=row['description_revision'],
-                snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'],
-                                 sorted(r['id'] for r in runs), sorted(w['id'] for w in wakes)]))
+    obs = dict(issue=uid, project=project['id'], stage=stage, owner=target, entered=entered, progress=progress,
+               exhausted=bool(failure) or conflict, exhaustion_conflict=conflict, repeated=bounce,
+               updated=member_update or progress > entered, signal=signal, operation=operation,
+               revision=row['revision'], description_revision=row['description_revision'],
+               snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'], proofs, completion,
+                                sorted(r['id'] for r in runs), sorted(w['id'] for w in wakes)]))
+    return obs, prior, proof
 
 
 def reason(obs, prior, policy, now, source):
@@ -276,11 +314,14 @@ def initialize(db):
     db.execute('CREATE TABLE IF NOT EXISTS reviews (operation TEXT, batch TEXT, signal TEXT, snapshot TEXT, '
                'reviewed INTEGER, result TEXT, evidence TEXT, PRIMARY KEY(operation,batch))')
     db.execute("CREATE UNIQUE INDEX IF NOT EXISTS one_return ON reviews(operation) WHERE result='reserved'")
+    db.execute('CREATE TABLE IF NOT EXISTS review_exhaustions (operation TEXT, batch TEXT, proof TEXT NOT NULL, '
+               'PRIMARY KEY(operation,batch))')
     return db
 
 
 def last(db, op):
-    return db.execute('SELECT * FROM reviews WHERE operation=? ORDER BY rowid DESC LIMIT 1', (op,)).fetchone()
+    return db.execute('SELECT r.*, e.proof FROM reviews r LEFT JOIN review_exhaustions e USING(operation,batch) '
+                      'WHERE r.operation=? ORDER BY r.rowid DESC LIMIT 1', (op,)).fetchone()
 
 
 def reserved(db, op):
@@ -303,10 +344,10 @@ def scan(read, scope, db, now, source, event=None, task=None):
         if card['workspace_id'] != scope['workspace'] or card.get('project_id') not in routes:
             continue
         try:
-            obs = observe(read, scope, *routes[card['project_id']], card, now, task if event else None)
-            if not obs:
+            state = observe(read, scope, *routes[card['project_id']], card, now, db, task if event else None)
+            if not state:
                 continue
-            prior = last(db, obs['operation'])
+            obs, prior, _ = state
             why = reason(obs, prior, scope['policy'], now, source)
             if why:
                 batch['candidates'].append(dict(**obs, reason=why, previous=prior['batch'] if prior else None,
@@ -326,9 +367,12 @@ def record(read, scope, db, now, batch, review, sources):
           '重审缺判断、依据或差异')
     uid = obs['issue']
     current = read('issue', 'get', uid)
-    latest = observe(read, scope, *projects(read, scope)[obs['project']], current, now,
-                     batch.get('task') if batch['source'] == 'event' else None)
-    check(latest and all(obs[k] == v for k, v in latest.items()), '原卡、等待、项目绑定或执行已变化')
+    state = observe(read, scope, *projects(read, scope)[obs['project']], current, now, db,
+                    batch.get('task') if batch['source'] == 'event' else None)
+    check(state, '原卡、等待、项目绑定或执行已变化')
+    latest, observed_prior, proof = state
+    check(all(obs[k] == v for k, v in latest.items()), '原卡、等待、项目绑定或执行已变化')
+    check(not latest['exhaustion_conflict'] or result == 'diagnosis', '原耗尽证据缺失或冲突，只能诊断')
     if result == 'reserved':
         decision = review['decision']
         # authority 按产物筛选审批。先在筛选前核实本阶段的产物边界，避免漏项绕过待审原件。
@@ -355,13 +399,15 @@ def record(read, scope, db, now, batch, review, sources):
     with db:
         db.execute('BEGIN IMMEDIATE')
         prior = last(db, obs['operation'])
-        check((prior['batch'] if prior else None) == obs['previous']
+        check(prior == observed_prior and (prior['batch'] if prior else None) == obs['previous']
               and reason(obs, prior, scope['policy'], batch['observed'], batch['source']) == obs['reason'],
               '已有其他批次处理，重新核实')
         check(result != 'reserved' or not reserved(db, obs['operation']), '旧请求只查回，禁止重放')
         db.execute('INSERT INTO reviews VALUES (?,?,?,?,?,?,?)',
                    (obs['operation'], batch['batch'], obs['signal'], obs['snapshot'], now, result,
                     digest([review, sources])))
+        db.execute('INSERT INTO review_exhaustions VALUES (?,?,?)',
+                   (obs['operation'], batch['batch'], json.dumps(proof, sort_keys=True)))
     return dict(batch=batch['batch'], issue=uid, result=result, operation=obs['operation'],
                 owner=obs['owner'], snapshot=obs['snapshot'], dispatch=False)
 

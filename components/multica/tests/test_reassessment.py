@@ -217,6 +217,126 @@ class Reassessment(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.save(changed, 'reserved')
 
+    def new_owner_run(self, failed, uid='next'):
+        return dict(failed, id=uid, attempt=1, status='completed', created_at='2026-01-01T00:02:06Z',
+                    started_at='2026-01-01T00:02:07Z', completed_at='2026-01-01T00:02:30Z')
+
+    def test_missing_or_rewritten_failure_cannot_clear_persisted_diagnosis(self):
+        now = NOW - DAY + 200
+        for engineering in (False, True):
+            for event in ('i', None):
+                with self.subTest(engineering=engineering, event=event), TemporaryDirectory() as tmp:
+                    path = Path(tmp) / 'ledger.sqlite3'
+                    self.api = Sample()
+                    _, failed = self.crossed_stage(engineering)
+                    with sqlite3.connect(path) as db:
+                        self.db = engine['initialize'](db)
+                        first = self.scan(now)
+                        self.save(first, 'diagnosis')
+                    db.close()
+                    self.db = engine['initialize'](sqlite3.connect(path))
+                    self.addCleanup(self.db.close)
+                    later = self.new_owner_run(failed)
+                    for step, runs in enumerate(([], [dict(failed, status='completed')],
+                            [dict(failed, attempt=1)], [dict(failed, completed_at='2026-01-01T00:02:04Z'), later],
+                            [later], [dict(later, id=failed['id'])]), 1):
+                        self.api.runs = runs
+                        if event:
+                            self.api.comments = [dict(id='msg', revision=step, author_type='member',
+                                                      created_at='2026-01-01T00:03:21Z', reply_count=0)]
+                        batch = self.scan(now + step * DAY if not event else now + step + 2, event)
+                        obs, = batch['candidates']
+                        self.assertEqual(obs['operation'], first['candidates'][0]['operation'])
+                        self.assertTrue(obs['exhausted'] and obs['exhaustion_conflict'])
+                        with self.assertRaisesRegex(ValueError, '只能诊断'):
+                            self.save(batch, 'reserved')
+                        self.save(batch, 'diagnosis')
+                    self.assertFalse(engine['reserved'](self.db, obs['operation']))
+                    self.api.runs = [failed]
+                    restored = self.scan(now + 7 * DAY)
+                    self.assertTrue(restored['candidates'][0]['exhausted'])
+                    self.assertFalse(restored['candidates'][0]['exhaustion_conflict'])
+                    self.save(restored, 'hold')
+                    self.api.runs.append(later)
+                    ready = self.scan(now + 8 * DAY)
+                    self.assertFalse(ready['candidates'][0]['exhausted'])
+                    with self.assertRaises(ValueError):
+                        self.save(ready, 'reserved', sources=False)
+                    self.assertEqual(self.save(ready, 'reserved')['result'], 'reserved')
+                    self.db.close()
+
+    def test_exhaustion_is_scoped_to_stage_entry_and_not_diagnosis_label(self):
+        move, failed = self.crossed_stage()
+        self.save(self.scan(NOW), 'diagnosis')
+        self.api.runs.clear()
+        move.update(id='reentry', created_at='2026-01-01T00:04:00Z')
+        fresh = self.scan(NOW + DAY)
+        self.assertFalse(fresh['candidates'][0]['exhausted'])
+        self.save(fresh, 'diagnosis')
+        ordinary = self.scan(NOW + 2 * DAY)
+        self.assertEqual(self.save(ordinary, 'reserved')['result'], 'reserved')
+
+    def test_recheck_exhaustion_before_record_and_reject_foreign_takeover(self):
+        _, failed = self.crossed_stage()
+        self.save(self.scan(NOW), 'hold')
+        self.api.runs.append(self.new_owner_run(failed))
+        ready = self.scan(NOW + DAY)
+        self.api.runs.pop(0)
+        with self.assertRaises(ValueError):
+            self.save(ready, 'reserved')
+        self.api.project['lead_id'] = self.api.card['assignee_id'] = 'other'
+        self.api.runs[0]['agent_id'] = 'other'
+        moved = self.scan(NOW + DAY)
+        self.assertTrue(moved['candidates'][0]['exhausted'])
+        with self.assertRaises(ValueError):
+            self.save(moved, 'reserved')
+
+    def test_recycled_id_or_drifted_completion_is_not_a_new_takeover(self):
+        _, failed = self.crossed_stage()
+        peer = self.new_owner_run(failed, 'helper-task')
+        peer['agent_id'] = 'helper'
+        self.api.runs.append(peer)
+        self.save(self.scan(NOW), 'diagnosis')
+        with patch.dict(peer, agent_id='lead'):
+            conflict = self.scan(NOW + DAY)
+            self.assertTrue(conflict['candidates'][0]['exhaustion_conflict'])
+            with self.assertRaises(ValueError):
+                self.save(conflict, 'reserved')
+        later = self.new_owner_run(failed)
+        self.api.runs.append(later)
+        ready = self.scan(NOW + DAY)
+        later['completed_at'] = '2026-01-01T00:02:31Z'
+        with self.assertRaises(ValueError):
+            self.save(ready, 'reserved')
+
+    def test_legacy_review_requires_reconstructible_signal(self):
+        _, failed = self.crossed_stage()
+        batch = self.scan(NOW)
+        obs, = batch['candidates']
+        binding = ['w', 'p', 'i', 'in_progress', 'move']
+        context = [binding, 2, self.api.card['title'], {}, 'lead', []]
+        with self.db:
+            self.db.execute('INSERT INTO reviews VALUES (?,?,?,?,?,?,?)',
+                            (obs['operation'], batch['batch'], engine['digest']([*context, failed['id']]),
+                             obs['snapshot'], NOW, 'diagnosis', 'evidence'))
+        self.api.runs.clear()
+        missing = self.scan(NOW + DAY)
+        self.assertTrue(missing['candidates'][0]['exhaustion_conflict'])
+        self.save(missing, 'diagnosis')
+        self.api.runs = [failed, self.new_owner_run(failed)]
+        self.assertEqual(self.save(self.scan(NOW + 2 * DAY), 'reserved')['result'], 'reserved')
+
+    def test_failure_in_proof_write_rolls_back_the_review(self):
+        self.crossed_stage()
+        first = self.scan(NOW)
+        self.db.execute("CREATE TRIGGER fail_save BEFORE INSERT ON review_exhaustions "
+                        "BEGIN SELECT RAISE(ABORT, 'interrupted'); END")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.save(first, 'diagnosis')
+        self.assertIsNone(engine['last'](self.db, first['candidates'][0]['operation']))
+        self.db.execute('DROP TRIGGER fail_save')
+        self.assertEqual(self.save(first, 'diagnosis')['result'], 'diagnosis')
+
     def test_cross_stage_ambiguous_attribution_has_no_candidate(self):
         move, run = self.crossed_stage()
         def conflict():
