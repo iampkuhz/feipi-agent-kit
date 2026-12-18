@@ -154,7 +154,7 @@ def exhausted_run(runs, anchor, target, now):
     failures = [r for r in runs if r['status'] == 'failed' and 0 < r['max_attempts'] <= r['attempt']
                 and instant(r.get('completed_at')) >= entered]
     if not failures:
-        return None, {}, None
+        return None, {}, []
     check(target and all(r.get('agent_id') == target for r in failures), '耗尽执行与当前原席不符')
     failure_ids = {r['id'] for r in failures}
 
@@ -180,17 +180,18 @@ def exhausted_run(runs, anchor, target, now):
     windows.sort(key=lambda w: w[0])
     check(len({w[2]['id'] for w in windows}) == len(windows)
           and all(a[1] < b[0] for a, b in zip(windows, windows[1:])), '原席执行重复或接手时序不明')
-    failure, proofs, completion = None, {}, None
+    failure, proofs, completions = None, {}, []
     for created, ended, run in windows:
-        times = [dt.astimezone(timezone.utc).isoformat() for dt in
-                 (entered, created, instant(run['started_at']), ended)]
-        if run['status'] in ('completed', 'succeeded'):
-            failure = None
-            completion = digest(run['id'])
-        elif run['id'] in failure_ids:
-            failure, completion = run['id'], None
+        if run['id'] in failure_ids:
+            failure = run['id']
+            completions.clear()
+            times = [dt.astimezone(timezone.utc).isoformat() for dt in
+                     (entered, created, instant(run['started_at']), ended)]
             proofs[failure] = digest([target, failure, times, run['attempt'], run['max_attempts']])
-    return failure, proofs, completion
+        elif proofs and run['status'] in ('completed', 'succeeded'):
+            failure = None
+            completions.append(digest(run['id']))
+    return failure, proofs, completions
 
 
 def run_marks(runs):
@@ -205,35 +206,44 @@ def run_marks(runs):
     return marks
 
 
-def check_exhaustion(prior, context, failure, proofs, completion, marks):
-    # 只用本机上轮原证和本轮重新核实的运行。批次文件不能提供或撤销耗尽依据。
-    saved = json.loads(prior['proof']) if prior and prior['proof'] is not None else {}
-    pending = saved.get('pending', {})
-    legacy = saved.get('legacy')
-    if prior and prior['proof'] is None:
-        # 旧账本只有信号摘要。仅在能重建原信号时认定无耗尽或补齐原证。
-        legacy = prior['signal']
-    if legacy:
-        for uid in [None, *proofs]:
-            if digest([*context, uid]) == legacy:
-                if uid is not None:
-                    pending[uid] = proofs[uid]
-                legacy = None
-                break
+def run_history(db, operation):
+    # 同一次入列的事实只追加。兼容旧版累计摘要、仅有标识的清单和中间的空证明。
+    seen, failures = {}, {}
+    rows = db.execute('SELECT proof FROM review_exhaustions WHERE operation=? ORDER BY rowid', (operation,))
+    for row in rows:
+        saved = json.loads(row['proof'])
+        marks = saved.get('seen', {})
+        if isinstance(marks, list):
+            marks = dict.fromkeys(marks)
+        for key, mark in marks.items():
+            if seen.setdefault(key, mark) != mark:
+                seen[key] = None  # 同号矛盾不可由后续缺失或改回原报消除
+        for uid, mark in saved.get('failures', saved.get('pending', {})).items():
+            failures.setdefault(uid, mark)
+    return seen, failures
 
-    conflict = bool(legacy) or any(proofs.get(uid) != mark for uid, mark in pending.items())
-    # 每轮都合并，包括缺证轮。旧账本只有标识，或同号出现过矛盾终态时，
-    # 该标识不能再证明接手。原证恢复后仍可核实其他独立完成的运行。
-    seen = saved.get('seen', {})
-    if isinstance(seen, list):
-        seen = dict.fromkeys(seen)
-    for key, mark in marks.items():
-        seen[key] = mark if seen.get(key, mark) == mark else None
-    if completion and seen[completion] is None:
+
+def check_exhaustion(db, operation, prior, context, failure, proofs, completions, marks):
+    seen, failures = run_history(db, operation)
+    legacy = None
+    if prior:
+        # 旧账本可能只有信号摘要。无法还原时保留原来的核对入口。
+        legacy = prior['signal'] if prior['proof'] is None else json.loads(prior['proof']).get('legacy')
+    if legacy and any(digest([*context, uid]) == legacy for uid in [None, *proofs]):
+        legacy = None
+
+    # 只追加首次观察和首次矛盾。普通诊断、缺证、解除耗尽也保留事实。
+    proof = dict(seen={k: v for k, v in marks.items() if k not in seen or seen[k] not in (None, v)},
+                 failures={k: v for k, v in proofs.items() if k not in failures}, legacy=legacy)
+    # 资格只取本轮可验证的接手。不能凭历史摘要补全本轮缺失的原证，
+    # 也不能让较晚的矛盾运行遮住另一次独立接手，导致删掉它反而放行。
+    conflict = bool(legacy) or any(proofs.get(uid) != mark for uid, mark in failures.items())
+    if completions and not any(seen.get(key, marks[key]) == marks[key] for key in completions):
         conflict = True
+    signal = [*context, failure]
     if failure or conflict:
-        return conflict, dict(pending={**proofs, **pending}, legacy=legacy, seen=seen)
-    return False, {}
+        signal.extend([{**proofs, **failures}, conflict])
+    return conflict, proof, digest(signal)
 
 
 def observe(read, scope, project, flow, card, now, db, task=None):
@@ -275,7 +285,7 @@ def observe(read, scope, project, flow, card, now, db, task=None):
     target = owner(project, flow, stage)
     if target != row['assignee_id'] or target == scope['manager']:
         target = None
-    failure, proofs, completion = exhausted_run(runs, anchor, target, now)
+    failure, proofs, completions = exhausted_run(runs, anchor, target, now)
     binding = [ws, project['id'], uid, stage, anchor['id']]
     operation = digest(binding)
     if scope.get('pilot_binding'):
@@ -285,14 +295,13 @@ def observe(read, scope, project, flow, card, now, db, task=None):
     context = [binding, row['description_revision'], row['title'], row['properties'], target, members]
     prior = last(db, operation)
     marks = run_marks(runs)
-    conflict, proof = check_exhaustion(prior, context, failure, proofs, completion, marks)
-    signal = digest([*context, failure, proof['pending'], conflict]) if proof else digest([*context, failure])
+    conflict, proof, signal = check_exhaustion(db, operation, prior, context, failure, proofs, completions, marks)
     # operation 与机器人评论、重评批次、设备和修订无关。换版只重审，不重发。
     obs = dict(issue=uid, project=project['id'], stage=stage, owner=target, entered=entered, progress=progress,
                exhausted=bool(failure) or conflict, exhaustion_conflict=conflict, repeated=bounce,
                updated=member_update or progress > entered, signal=signal, operation=operation,
                revision=row['revision'], description_revision=row['description_revision'],
-               snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'], proofs, completion,
+               snapshot=digest([signal, row['revision'], flow['id'], flow['steps'], row['metadata'], proofs, completions,
                                 marks, sorted(w['id'] for w in wakes)]))
     return obs, prior, proof
 

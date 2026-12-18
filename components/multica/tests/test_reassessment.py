@@ -1,5 +1,6 @@
 """用合成数据验证重评、单次接回与发布边界。"""
 from copy import deepcopy
+from itertools import product
 from pathlib import Path
 import json
 import sqlite3
@@ -309,6 +310,126 @@ class Reassessment(unittest.TestCase):
         later['completed_at'] = '2026-01-01T00:02:31Z'
         with self.assertRaises(ValueError):
             self.save(ready, 'reserved')
+
+    def test_stage_history_across_ordinary_reviews_gaps_and_repeated_exhaustion(self):
+        # F、G 为两次耗尽，S 为两者之间的接手。N 可能是另一次接手，也可能已被改报。
+        sequences = {
+            'full': ('FN', 'F', 'Fn'),
+            'missing': ('N', 'F', 'Fn'),
+            'gap': ('F', 'N', 'Fn'),
+            'repeat': ('FN', 'FSN', 'FSGN', 'FSGn'),
+            'omit': ('FN', 'FSN', 'FSG', 'FSGn'),
+            'first_seen_when_clear': ('F', 'FSN', 'FSG', 'FSGn'),
+            'reverted': ('n', 'N', 'n', 'F', 'Fn'),
+        }
+        for engineering, event, reverse, repeat in product((False, True), ('i', None), (False, True), (0, 2)):
+            for name, rounds in sequences.items():
+                for change in ({}, dict(created_at='2026-01-01T08:03:26+08:00'),
+                               dict(agent_id='helper'), dict(status='cancelled')):
+                    with self.subTest(engineering=engineering, event=event, reverse=reverse, repeat=repeat,
+                                      sequence=name, change=change), TemporaryDirectory() as tmp:
+                        self.check_sequence(Path(tmp) / 'history.db', engineering, event, reverse,
+                                            rounds[:1] * repeat + rounds, change)
+
+    def check_sequence(self, path, engineering, event, reverse, rounds, change):
+        self.api = Sample()
+        _, failed = self.crossed_stage(engineering)
+        success = self.new_owner_run(failed, 'first-takeover')
+        next_run = dict(success, id='next', created_at='2026-01-01T00:03:26Z',
+                        started_at='2026-01-01T00:03:27Z', completed_at='2026-01-01T00:03:50Z')
+        runs = dict(F=failed, S=success, n=next_run, N=dict(next_run, **change),
+                    G=dict(failed, id='second', created_at='2026-01-01T00:02:40Z',
+                           started_at='2026-01-01T00:02:41Z', completed_at='2026-01-01T00:03:00Z'))
+        previous = None
+        try:
+            for step, visible in enumerate(rounds):
+                self.db.close()
+                self.db = engine['initialize'](sqlite3.connect(path))
+                self.api.runs = [runs[key] for key in (visible[::-1] if reverse ^ bool(step % 2) else visible)]
+                if event:
+                    self.api.comments = [dict(id='msg', revision=step + 1, author_type='member',
+                                              created_at='2026-01-01T00:04:00Z', reply_count=0)]
+                batch = self.scan(NOW + DAY + step * (17 if event else DAY), event)
+                obs, = batch['candidates']
+                self.assertEqual(obs['previous'], previous)
+                if step + 1 < len(rounds):
+                    self.save(batch, 'diagnosis')
+                    previous = batch['batch']
+            valid = not ('agent_id' in change or 'status' in change)
+            self.assertEqual(obs['exhausted'], not valid)
+            with self.assertRaises(ValueError):
+                self.save(batch, 'reserved', sources=False)
+            if valid:
+                self.assertEqual(self.save(batch, 'reserved')['result'], 'reserved')
+            else:
+                with self.assertRaisesRegex(ValueError, '只能诊断'):
+                    self.save(batch, 'reserved')
+            self.assertEqual(engine['reserved'](self.db, obs['operation']), valid)
+        finally:
+            self.db.close()
+
+    def test_losing_a_cleared_failure_and_its_takeover_cannot_clear_a_conflict(self):
+        _, failed = self.crossed_stage()
+        later = self.new_owner_run(failed)
+        self.api.runs = [failed, later]
+        self.save(self.scan(NOW + DAY), 'diagnosis')
+        self.api.runs = [failed, dict(later, status='cancelled')]
+        self.save(self.scan(NOW + 2 * DAY), 'diagnosis')
+        self.api.runs = []
+        missing = self.scan(NOW + 3 * DAY)
+        with self.assertRaisesRegex(ValueError, '只能诊断'):
+            self.save(missing, 'reserved')
+        self.save(missing, 'diagnosis')
+        self.api.runs = [failed, later]
+        with self.assertRaisesRegex(ValueError, '只能诊断'):
+            self.save(self.scan(NOW + 4 * DAY), 'reserved')
+        self.api.runs.append(dict(later, id='fresh', created_at='2026-01-01T00:03:00Z',
+                                  started_at='2026-01-01T00:03:01Z', completed_at='2026-01-01T00:03:02Z'))
+        self.assertEqual(self.save(self.scan(NOW + 5 * DAY), 'reserved')['result'], 'reserved')
+
+    def test_ordinary_diagnosis_with_seen_runs_does_not_create_exhaustion(self):
+        _, failed = self.crossed_stage()
+        self.api.runs = [self.new_owner_run(failed)]
+        self.save(self.scan(NOW + DAY), 'diagnosis')
+        self.api.runs.clear()
+        normal = self.scan(NOW + 2 * DAY)
+        self.assertEqual(normal['candidates'][0]['reason'], 'periodic')
+        self.assertEqual(self.save(normal, 'reserved')['result'], 'reserved')
+
+    def test_missing_second_failure_does_not_make_first_takeover_sufficient(self):
+        _, first = self.crossed_stage()
+        success = self.new_owner_run(first)
+        second = dict(first, id='second', created_at='2026-01-01T00:02:40Z',
+                      started_at='2026-01-01T00:02:41Z', completed_at='2026-01-01T00:03:00Z')
+        self.api.runs = [first, success, second]
+        self.save(self.scan(NOW + DAY), 'diagnosis')
+        self.api.runs.remove(second)
+        with self.assertRaisesRegex(ValueError, '只能诊断'):
+            self.save(self.scan(NOW + 2 * DAY), 'reserved')
+
+    def test_old_empty_checkpoint_cannot_erase_seen_run_or_failure(self):
+        _, failed = self.crossed_stage()
+        later = self.new_owner_run(failed)
+        self.api.runs.append(dict(later, agent_id='helper'))
+        self.save(self.scan(NOW), 'diagnosis')
+        prior = json.loads(self.db.execute('SELECT proof FROM review_exhaustions').fetchone()[0])
+        prior['pending'] = prior.pop('failures')
+        with self.db:
+            self.db.execute('UPDATE review_exhaustions SET proof=?', (json.dumps(prior),))
+        batch = self.scan(NOW + DAY)
+        self.save(batch, 'diagnosis')
+        with self.db:
+            self.db.execute("UPDATE review_exhaustions SET proof='{}' WHERE batch=?", (batch['batch'],))
+        for rows in ([], [failed, later]):
+            self.api.runs = rows
+            with self.assertRaisesRegex(ValueError, '只能诊断'):
+                self.save(self.scan(NOW + 2 * DAY), 'reserved')
+        good = self.new_owner_run(failed, 'good')
+        self.api.runs = [failed, good, dict(later, created_at='2026-01-01T00:03:00Z',
+                                           started_at='2026-01-01T00:03:01Z', completed_at='2026-01-01T00:03:02Z')]
+        self.assertFalse(self.scan(NOW + 2 * DAY)['candidates'][0]['exhausted'])
+        self.api.runs.pop()
+        self.assertEqual(self.save(self.scan(NOW + 2 * DAY), 'reserved')['result'], 'reserved')
 
     def test_gap_preserves_terminal_runs_until_independent_takeover(self):
         for engineering in (False, True):
