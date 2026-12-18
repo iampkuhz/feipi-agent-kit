@@ -8,7 +8,7 @@
 
 通知服务的私有配置将已核实的 Telegram 私聊与 Multica 成员 `decision_owner_id` 绑定。GitHub 审批另需同一人的数字 `github_user_id`。设置 `decision_source` 指向核验端原子替换的私有 JSON 文件，绝对路径、普通文件、当前用户所有、权限 0600。配置、来源文件及其父目录必须与任务写域隔离。同一系统用户下单靠文件权限不能鉴别写入者，无法隔离时不要启用。
 
-核验端从原系统核对本人权限、有效请求、候选、证据、选项和影响，只给当前待办提供动作。撤回、已处理、过期或换候选时移除，暂时无法确认时用无动作标记替换。接入端以工单 UUID 为键，每卡一条记录。完整合成示例见 `../tests/test_task_notifications.py` 中的 `register` 和 GitHub 审批用例。
+核验端从原系统核对本人权限、有效请求、候选、证据、选项和影响，只给当前待办提供动作。撤回、已处理、过期或换候选时移除，暂时无法确认时用无动作标记替换。接入端以工单 UUID 为键，每卡一条记录。下表是单条记录的约定。受管快照将其存入 `records`，传统订阅仍读取原有平面格式。完整合成示例见 `../tests/test_task_notifications.py` 中的 `register` 和 GitHub 审批用例。
 
 | 字段 | 取值与核对 |
 | --- | --- |
@@ -84,38 +84,64 @@ python3 -IB components/multica/notifications/verify-deployment.py --view "$VIEW_
 | `state=inactive`，退出码 2 | 仅此卡当前不满足条件，例如离开 Blocked、运行已结束、非本人或无可操作环境。撤下对应入口。 |
 | `state=unverified`，退出码 2 | 核验不完整。按 `scope`、`checks.stage`、`reason` 和 `recovery` 由运维恢复后重查。不得据此宣称无人待审。 |
 
-**只在受管核验端接入。** 命令行不会改写来源。集成方可以在隔离进程中用标准库加载同目录脚本。下例的 `binding` 来自已核实的私有接收配置，仅需 `workspace_id`、`decision_owner_id`、`github_user_id` 和 `telegram_chat_id`。工作区、视图、项目和原卡范围由接入方限定。调用时不传通知令牌。
+## 受管来源与订阅切换
+
+**先核对现有入口。** Multica CLI 0.15.0 下，`verify-deployment.py` 的命令行只读单卡。`publish-deployment.py` 的 `refresh` 由隔离管理端单次调用，在锁内调用同版 `probe`，将该卡合入私有来源。同版 `task-notifications.py` 从来源读回，复查原卡并用自己的回执去重。这三者都不改 Multica 私有视图。视图的项目范围用于核权，卡片是否出现在筛选结果里需要另查。私有文件、预览及假通道均不能证明线上展示或送达。
+
+从 Kit 根目录运行。第一条只比较已登记脚本和同目录两个程序的内容，第二条由隔离账户使用已有的非密绑定检查私有存储。两条均不启动订阅。未配置时只做第一条及离线联验。
+
+```sh
+tool=components/multica/notifications/publish-deployment.py
+python3 -IB "$tool" --check-client "$REGISTERED_CLIENT"
+python3 -IB "$tool" --check-store "$MANAGED_BINDING"
+python3 -IB -m unittest discover -s components/multica/tests -p test_publish_deployment.py
+```
+
+**隔离是外部条件。** 接收端与发布端共用独立的非特权服务账户。由管理端核对程序、配置与回执均不向任务开放写入，任务不能使用服务账户。绑定中的 `decision_scope.task_root` 须指向管理端已确认的实际任务根。程序检查该目录属主与服务账户不同，在任务上下文内拒绝接入。路径必须由受信配置提供，不能从事件读取。目录属主、权限位和脚本比对无法证明 ACL、挂载、运行身份和配置来源均隔离。同用户、来源可被任务替换或隔离不明时保持停用。测试只模拟不同的任务目录属主，使用真实文件锁和文件权限。
+
+| 受管输入 | 约束 |
+| --- | --- |
+| 非密绑定 | 复用现有 `enabled`、`workspace_id`、`decision_owner_id`、`github_user_id`、`telegram_chat_id` 和 `notification_policy`，不得带通道令牌。禁用、缺项或项目未开启 `decision` 时不查上游。 |
+| `decision_scope` | `view_id` 是本人已有私有视图，`projects` 为该视图准确项目 ID 数组，`task_root` 为已核实的绝对路径。保持顺序和绑定稳定。 |
+| `decision_source` | 全新独占目录内的 `deployments.json` 绝对路径。订阅者使用相同绑定和同目录固定的 `receipts.json` 作为 `--state`。配置另存于受保护目录。目录 0700，文件 0600，不接受链接、他人所有或不安全的上级路径。 |
+| `read` 与 `get` | 管理端按 `probe` 的函数签名提供已核实的只读查询。前者只用官方 CLI 原身份，后者只用隔离的 GitHub 只读主体。无受信传输时停用。严禁把任务生成的 JSON、预览回显或用户提交的函数作为来源。 |
+
+管理端在受控进程中加载经验证的代码。下例的 `config`、`issue_id` 和两个查询函数均由管理端提供。事件只选择原卡，不提供待决内容。没有默认实发入口，不安装监听服务。
 
 ```python
 from importlib.util import module_from_spec, spec_from_file_location
-from os import environ
 
-spec = spec_from_file_location("deployment", "components/multica/notifications/verify-deployment.py")
-deployment = module_from_spec(spec)
-spec.loader.exec_module(deployment)
-result, records = deployment.probe(
-    deployment.multica, deployment.github, environ["MULTICA_WORKSPACE_ID"],
-    environ["VIEW_ID"], environ["ISSUE_ID"], environ["FEIPI_TMP_ROOT"], binding=binding)
+spec = spec_from_file_location("publisher", "components/multica/notifications/publish-deployment.py")
+publisher = module_from_spec(spec)
+spec.loader.exec_module(publisher)
+# 首次隔离装配时只运行一次 publisher.initialize(config)，已有目录禁止重建。
+preview = publisher.refresh(config, issue_id, read, get)
+view_result = publisher.view_status(config, issue_id, read)
+# 只在已获准切换的隔离管理端执行，重新查两端，不接受 preview 作为写入数据。
+result = publisher.refresh(config, issue_id, read, get, publish=True)
 ```
 
-**按卡更新。** 省略绑定只供预览。提供受管绑定时，按下表将单卡 `records` 合入完整快照。串行核验同一卡，持写锁替换该卡、保留其他卡并原子发布。不要把单卡输出当成整个队列，也不要把来源放进任务写域。只有运维接收脱敏诊断，禁止记录动作链接或身份资料。
+**独立核对视图。** `view_status` 使用官方 CLI 的 `view issues` 及游标，按工作区、项目、原卡和修订返回 `listed` 或 `absent`。读取失败、版本不同或分页不完整返回 `unverified`。筛选命中只说明本次查询可见，不证明界面已渲染、本人已读或通知已送达。
 
-| 核验结果 | 对应卡的私有记录 | 客户端处理 |
-| --- | --- | --- |
-| `preview=true` | 单个待决请求 | 核实修订、当前依据、时限与投递回执 |
-| `inactive` | 空集，移除该卡 | 已见的请求按修订撤回，故障中暂存的请求也适用 |
-| `unverified` | 保留仅含 `workspace_id`、`issue_id`、`state` 和 `checked_at` 的故障标记 | 隐藏入口，暂存去重指纹，只接收核验时间晚于故障的待决证据 |
+**核对发布结果。** 默认预览只使用临时记录，不改变来源和回执。`published` 仅表示已写入并读回来源。核验端按 [OpenAI Agents SDK 的可信端状态原则](https://openai.github.io/openai-agents-python/human_in_the_loop/#keep-approval-state-on-the-server)限定接收人和原请求，分别核实 [GitHub 当前主体](https://docs.github.com/en/rest/users/users#get-the-authenticated-user)和[本次待部署资格](https://docs.github.com/en/rest/actions/workflow-runs#get-pending-deployments-for-a-workflow-run)。SDK 不为本地文件或身份背书。只有原系统能受理审批。
 
-**不要滤掉故障标记。** 必须把标记随快照交给客户端。缺失配置和读取异常都不能证明待办已结束。核验端使用同一可信时钟，恢复时重新查询两端，未发送的同版请求可提示一次，已发送或结果未知的请求仍不重发。消费者按 [GitHub 的运行与尝试号约定](https://docs.github.com/en/actions/reference/workflows-and-actions/variables) 在同一工作区按仓库和运行号保留最大尝试号。旧尝试即使仍在有效期内也不能恢复。首次建立基线和退避期间也执行记录，撤回或重启不清空。
+| 单卡结果 | 私有来源及运维判断 |
+| --- | --- |
+| `pending` | `records` 中仅替换本卡，保留其他卡。客户端再核对当前版本、有效期与本人权限证据，发送前落盘 `unknown`，确认后写 `sent`。两者都禁止自动重发。 |
+| `inactive` | 移除本卡动作，保留撤回指纹和该卡的修订、项目、核验时间。仅有同版且未过期的反证才算已核实空集。该结论只覆盖已查卡。 |
+| `unverified` | 来源仅给本卡保留 `workspace_id`、`issue_id`、`state`、`checked_at`。运维按返回的阶段、原因及恢复方法排查。旧版本晚到、身份不符或查询失败均无点击入口。新建空目录和过期证据也不能证明无人待审。 |
 
-**重试与回退。** 在原系统事件或重试时读取最新事实。相同尝试沿用同一请求，新的尝试须重新核实。来源被确认移除后，同一修订的原请求不能被旧快照恢复。对照上版核验器、来源与回执，发现漏报、误报或重复就停用本次接入。核实没有并发变更后成对恢复上版核验器和客户端。先停消费，撤下本版记录，重核最新请求后恢复。保留尝试号、故障时间、去重与撤回回执，避免旧版把故障标记当成撤回。线上验证只用届时仍有效、获准核验的请求，不重开已处理审批。
+**中断和并发。** 在单机本地文件系统中，发布和订阅共用稳定目录上的 [flock](https://docs.python.org/3.11/library/fcntl.html#fcntl.flock)。每次先用无动作标记替换本卡，再核对两端。最高修订、运行尝试、故障时间和已撤回指纹随快照在同目录用 [os.replace](https://docs.python.org/3.11/library/os.html#os.replace) 原子替换。异常时先核对原文件和回执，再重新查询。中断前若标记已落盘，旧入口保持隐藏。恢复后只有从未投递、仍有效且新证据晚于故障的请求能首次提醒。锁仅约束协作进程，不能解决跨机并写、整盘恢复旧快照或核验后外部撤回。不能确认投递结果时先由原通道对账。
+
+**切换与回退。** 先核对现有订阅、客户端和未决回执，保留原版及脱敏指纹。旧版客户端若与核验、发布程序不匹配，禁止把新来源指给它。隔离装配后先用假通道建立消费基线，核对双卡、单卡撤回、故障恢复和重启去重。获准切换前停止旧消费，重读版本与配置，核清已送达、结果不明及旧队列，无法证明不重放时保持停用。由既有管理端成套选择同版程序、绑定和专用文件，再按卡重新核验。误报、漏报、重复或配置漂移时停写停发，保留新旧回执。仅在无并发变更且对账通过时恢复原程序与原订阅，禁止将新格式交给旧程序、回填旧快照或清空回执。此变更不自动迁移任何旧配置。
 
 ## 共同验收
 
-实现席与独立席从各自取回的同版代码运行下列两条命令。仅使用合成应答和持久化假通道。独立席还须从授权的原系统只读核对来源、实际版面和试合并树。离线通过不代表已接入或已实投，不重开已处理的审批。
+实现席与独立席从各自取回的同版代码运行下列命令。仅使用合成应答和持久化假通道。独立席还须从授权的原系统只读核对来源、实际版面和试合并树。离线通过不代表已接入或已实投，不重开已处理的审批。
 
 ```sh
 python3 -IB components/multica/tests/test_verify_deployment.py
+python3 -IB -m unittest discover -s components/multica/tests -p test_publish_deployment.py
 python3 -IB components/multica/tests/test_task_notifications.py
 ```
 
