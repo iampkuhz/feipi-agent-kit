@@ -155,8 +155,8 @@ class Presentation(unittest.TestCase):
             with progress.Progress(stream=StringIO()) as p:
                 p.count('cli', 5)
             job = SimpleNamespace(steps=[None] * 4, squad={'members': seats}, roles={k: dict(name=k) for k in seats},
-                                  client=SimpleNamespace(workspace_label='工作区'), projects={'p': {}}, verbose=False,
-                                  facts={'archive': {}}, live_agents={}, packages={}, entries={}, timing=False,
+                                  client=SimpleNamespace(workspace_label='工作区'), projects={'p': {}},
+                                  facts={'archive': {}}, live_agents={}, packages={}, entries={},
                                   progress=p, before=state.Window({}, {}, {}, ''))
             output = StringIO()
             with redirect_stdout(output):
@@ -164,12 +164,10 @@ class Presentation(unittest.TestCase):
             self.assertIn('待更新 4 项 · 升级 3 · 同版 1', output.getvalue())
             self.assertIn('未写入 Multica', output.getvalue())
             self.assertNotIn('不变', output.getvalue())
-            with patch.object(sys, 'argv', ['main.py', 'plan', '--history', '--timing', '--verbose']), \
-                    redirect_stdout(output):
-                self.assertEqual(main.main(), 0)
+            record, = progress.history(root)
             cli.assert_not_called()
-            self.assertIn('b' * 64, output.getvalue())
-            self.assertIn('工作区 CLI 5 次', output.getvalue())
+            self.assertEqual(record['key'], 'b' * 64)
+            self.assertEqual(record['counts']['cli'], 5)
             progress.save_record(root, {'test': 1}, limit=1)
             self.assertEqual(list(progress.history(root)), [{'test': 1}])
             self.assertEqual(next(Path(root).iterdir()).stat().st_mode & 0o777, 0o600)

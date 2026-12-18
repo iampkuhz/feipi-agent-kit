@@ -243,7 +243,7 @@ def plan_skill(client, rows, change, source, state, refresh):
         elif explicit:
             change.action, change.reason = '升级', '同版平台操作包内容变化，' + difference
         else:
-            hint = '请从已验主干使用 --refresh-platform-skill' if name == PLATFORM else '请核对发布版本与来源'
+            hint = '请从已验主干运行 ./workbench multica apply 全量核对原发布回执' if name == PLATFORM else '请核对发布版本与来源'
             change.block(f'同版内容不符，{difference}，{hint}')
     elif difference and change.selectable:
         change.reason = difference

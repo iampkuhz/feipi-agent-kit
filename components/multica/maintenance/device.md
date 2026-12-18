@@ -12,16 +12,15 @@ multica setup
 multica runtime list
 ```
 
-首次用 `git clone https://github.com/iampkuhz/feipi-agent-kit.git` 取得 Kit。进入干净的 main 分支，以后更新只需要拉取并重新执行 device。
+首次用 `git clone https://github.com/iampkuhz/feipi-agent-kit.git` 取得 Kit。进入干净的 main 分支，以后更新先拉取主干，再运行同一设备维护程序。
 
 ```sh
 cd feipi-agent-kit
 git pull --ff-only origin main
-./workbench multica device --engineering
-./workbench multica device --engineering --apply
+python3 -IB components/multica/maintenance/operate.py device
 ```
 
-两条 device 命令去掉 `--engineering` 就只安装通用角色。预览列出目标设备和动作，只有 `--apply` 写入。当前 daemon 的在线 Codex Runtime 已绑定全部标准角色时直接复用。绑定不完整、内容漂移或设备身份冲突时停下，核对输出中的对象再重试。
+按提示选择是否同时安装工程四席。预览列出目标设备和动作，确认写入时输入 `y`，回车取消。当前 daemon 的在线 Codex Runtime 已绑定全部标准角色时直接复用。绑定不完整、内容漂移或设备身份冲突时停下，核对输出中的对象再重试。
 
 ## 选新项目做一次小任务
 

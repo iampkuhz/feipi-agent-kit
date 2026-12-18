@@ -2,11 +2,14 @@
 from contextlib import ExitStack
 from copy import deepcopy
 import unittest
+from unittest.mock import patch
 
 import test_skill_publication as publication
 import test_wait_transfer as transfer
 from lib.cli import CommandError
-from lib.skills import PLATFORM
+from lib.plan import inspect_workspace
+from lib.release_apply import plan_package
+from lib.skills import PLATFORM, read_package, save_skill_receipts, skill_receipts
 
 
 class TransferPublication(unittest.TestCase):
@@ -47,6 +50,19 @@ class TransferPublication(unittest.TestCase):
         app.add(PLATFORM)
         app.existing(PLATFORM, 2 if mode == 'refresh' else 1)
         cloud.packages[PLATFORM]['content'] += ' 旧入口'
+        if mode == 'refresh':
+            # 同版差异由全量计划判定。将核准的真实计划交给组件接管夹具，复用原帖变化反例。
+            path, state = skill_receipts(cloud)
+            state['skills'][PLATFORM], _ = read_package(cloud, cloud.packages[PLATFORM])
+            save_skill_receipts(cloud, path, state)
+            change = plan_package(cloud, cloud('skill', 'list'), PLATFORM, app.sources[PLATFORM], 2, state)
+            self.assertEqual(change.action, '升级')
+
+            def with_package(*args, **kwargs):
+                result = inspect_workspace(*args, **kwargs)
+                result[0][PLATFORM] = change
+                return result
+
         if mode == 'recover':
             def lose(event, row):
                 if event == 'import':
@@ -74,11 +90,18 @@ class TransferPublication(unittest.TestCase):
 
         lists = cloud.calls['workflow', 'list']
         cloud.fault = drift
+        def publish():
+            if mode == 'refresh':
+                with patch('main.inspect_workspace', side_effect=with_package):
+                    app.run_apply(bind=False)
+            else:
+                app.run_apply(bind=False)
+
         if fault == 'clean':
-            app.run_apply(bind=False, refresh=mode == 'refresh')
+            publish()
         else:
             with self.assertRaises(CommandError):
-                app.run_apply(bind=False, refresh=mode == 'refresh')
+                publish()
             self.assertTrue(changed)
             self.assertFalse(app.state['skills'])
             self.assertIn(PLATFORM, app.state['pending'])

@@ -56,11 +56,11 @@ class ScopeRelease(unittest.TestCase):
         self.git('commit', '-qm', '合成需求包')
         return self.git('rev-parse', 'HEAD')
 
-    def plan(self, refresh=False):
+    def plan(self):
         self.path, self.state = skill_receipts(self.cloud)
         skills, *_ = inspect_workspace(
             self.cloud, {}, self.versions, self.state, dict(key='s', name='小队', version=1, id=None),
-            [], sources=self.sources, refresh=refresh)
+            [], sources=self.sources)
         self.change = skills[SCOPE]
         return self.change.action
 
@@ -140,9 +140,8 @@ class ScopeRelease(unittest.TestCase):
             ({**self.target, VERSION_PATH: f'version: {self.version + 1}\n'}, '跳过'),
         ]:
             self.cloud.store(SCOPE, contents)
-            for refresh in (False, True):
-                self.assertEqual(self.plan(refresh), expected)
-                self.assertFalse(self.change.selectable)
+            self.assertEqual(self.plan(), expected)
+            self.assertFalse(self.change.selectable)
         self.imports(0)
 
     def test_drift_after_preview_stops_before_import(self):

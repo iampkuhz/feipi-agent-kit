@@ -512,8 +512,17 @@ class Release(unittest.TestCase):
             self.assertEqual([c.args[1] for c in scan.call_args_list], [other])
         self.assertEqual(cloud.writes, [])
 
+    def test_collection_install_is_an_explicit_maintenance_operation(self):
+        import runpy
+        script = ROOT / 'components/multica/maintenance/operate.py'
+        with patch.object(sys, 'argv', [str(script), 'collection']), patch('lib.collect.install') as install, \
+                patch('lib.cli.Multica') as cli, self.assertRaises(SystemExit) as result:
+            runpy.run_path(str(script), run_name='__main__')
+        self.assertEqual(result.exception.code, 0)
+        install.assert_called_once_with(cli.return_value)
+
     def test_single_general_workflow(self):
-        cmd = [str(ROOT / 'workbench'), 'multica', 'maintenance', 'preview']
+        cmd = [sys.executable, '-IB', str(ROOT / 'components/multica/maintenance/operate.py'), 'preview']
         flow = json.loads(subprocess.check_output(cmd))
         self.assertEqual([s['status_key'] for s in flow['steps']], STATES)
         self.assertEqual(flow['key'], 'kit-general')

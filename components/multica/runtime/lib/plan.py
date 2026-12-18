@@ -62,14 +62,14 @@ class Change:
 
 
 def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows=None, *,
-                      sources=None, refresh=False):
+                      sources=None):
     skill_rows = client('skill', 'list') if sources is not None else []
     skills = {}
     for key, version in sorted(versions.items()):
         change = skills[key] = Change(key, key, version)
         try:
             if sources is not None:
-                plan_skill(client, skill_rows, change, sources[key], previous, refresh)
+                plan_skill(client, skill_rows, change, sources[key], previous, False)
         except CommandError as error:
             change.block(str(error))
 
@@ -108,7 +108,7 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow, workfl
                 current = resolve(client, definition)
             if key == 'kit-general' and any((f.get('description') or '').endswith(
                     '[workbench workflow key: project-maintenance]') for f in workflow_rows):
-                change.block('原流程仍在工作区，须经 maintenance plan 和 release 分批切换')
+                change.block('原流程仍在工作区，须按 General 维护规程分批切换')
                 continue
             managed = label == 'Workflow' or not current or bool(
                 squad_identity(current)[0] or definition.get('id'))
@@ -240,8 +240,8 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
     return skipped
 
 
-def choose_rebind(client, agents, *, sync=False):
-    options, rows = {}, []
+def choose_rebind(client, agents, *, repair=False):
+    options, rows, same = {}, [], {}
     eligible = 0
     client.load_runtimes()
     for number, change in numbered_changes(agents):
@@ -253,38 +253,40 @@ def choose_rebind(client, agents, *, sync=False):
         eligible += 1
         current = change.current.get('runtime_id')
         targets = [key for key in client.runtime_candidates if key != current]
-        if (sync and current not in client.runtime_candidates) or (not sync and not targets):
+        if repair and current in client.runtime_candidates:
+            same[str(number)] = change.key
+        if not targets:
             continue
         options[str(number)] = change.key
-        row = (number, change.name, client.runtime_name(current))
-        if not sync:
-            row += ('、'.join(client.runtime_name(key) for key in targets),)
-        rows.append(row)
-    if not sync and not eligible:
-        return ()
-    print('\n本机技能同步' if sync else '\n切换执行机（Runtime）')
+        rows.append((number, change.name, client.runtime_name(current),
+                     '、'.join(client.runtime_name(key) for key in targets)))
+    if not eligible:
+        return (), False
+    print('\n切换执行机（Runtime）')
     if not options:
         if client.runtime_lookup_error is not None:
             print('未能完整获取执行机清单，请检查 CLI 连接。保留现有绑定。')
-        elif sync:
-            print('没有已登记、版本一致且绑定本机在线 Codex 的 Agent 可同步。')
         elif not client.runtime_candidates:
             print('本工作区没有可用的本机在线 Codex Runtime，跳过切换。')
         else:
             name = client.runtime_name(next(iter(client.runtime_candidates)))
             print(f'唯一可用的本机在线 Codex Runtime 为 {name}。')
             print(f'{eligible} 个 Agent 均已绑定此执行机，没有其他可切换目标。')
-        return ()
-    headers = ('序号', 'Agent', '当前 Runtime')
-    if sync:
-        print('只同步当前执行机的本机 Skill 启用策略，保留绑定和工作区挂载。')
     else:
-        headers += ('可切换到',)
         print('仅列出有其他可用本机 Codex 执行机的 Agent。回车保留原绑定。')
-    table(headers, rows)
-    prompt = '选择要同步本机技能的 Agent' if sync else '选择要切换 Runtime 的 Agent'
-    chosen = choose_items(options, (), prompt)
-    return tuple(key for number, key in options.items() if number in chosen) if chosen is not None else None
+        table(('序号', 'Agent', '当前 Runtime', '可切换到'), rows)
+        chosen = choose_items(options, (), '选择要切换 Runtime 的 Agent')
+        if chosen is None:
+            return None, False
+        if chosen:
+            return tuple(key for number, key in options.items() if number in chosen), False
+    if not same or client.runtime_lookup_error is not None:
+        return (), False
+    print('只同步当前执行机的本机 Skill 启用策略，保留绑定和工作区挂载。')
+    table(('序号', 'Agent', '当前 Runtime'), [(number, agents[key].name,
+          client.runtime_name(agents[key].current['runtime_id'])) for number, key in same.items()])
+    chosen = choose_items(same, (), '选择要同步本机技能的 Agent')
+    return (tuple(key for number, key in same.items() if number in chosen) if chosen is not None else None), True
 
 
 def print_group_plan(label, changes):

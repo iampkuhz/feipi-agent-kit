@@ -28,7 +28,7 @@
 
 General 的 In Review 没有处理席。Todo 已要求读取操作包的 General 规约。原席仅在存在独立门禁时按[原卡独立复核](../../../skills/collaboration/feipi-multica-operations/references/general-review.md)发起一次提及。保留项目负责人和原卡流程。不能用发现停滞、审批通知、人工等待或工程席换列代替委派。受派席不能直接推进原卡。
 
-受管 `maintenance advance` 沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。成员退修仍按原决定入口读取 returns。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
+已发布操作包中的 `maintenance advance` 对应下文的 `operate.py advance`，沿用原来源核实和检查点。独立回传时 record 的 operator 填当前负责人 UUID，reviewer 填已核准验证席 UUID，review 使用原席 receive 的完整输出。换列前再次查原线程、实际接手和角色。仅有离线 `evaluate` 建议、变更过的评论、已过期的证明或任意填写的 reviewer 均不能放行。成员退修仍按原决定入口读取 returns。已有项目的本地交付、CI、独立审查和原生平台写入限制分别保留。
 
 送验和接回都核对同卡历史。按 Run 的 delegated_from_task_id、trigger_comment_id 及直接回复的 parent_id 定位原帖，再核对 source_task_id、实际投递、候选和完整原文。查找历史时不按现任席位过滤。交接帖编辑、换负责人、换验证席或两席一起更换时，预览和接回均须指出旧帖或 Run，保留 In Review。只对同范围已核实的独立退修按原委派去重。按 `recovery-policy.json` 的 max_returns 最多自动退修两次，结果中的 independent_returns 不含本地自查和成员决定。原帖只保存修订摘要，核对时在原卡修订区间内复算。历史不全、原帖或角色变化、超过上限时按原帖定位问题，由原席复查范围和证据。次数不触发人工审批。
 
@@ -50,7 +50,7 @@ General 的 In Review 没有处理席。Todo 已要求读取操作包的 General
 
 项目维护员沿用独立入口。管理员在同级私有目录设置 `local-delivery.json`，按[本地交付说明](../../../skills/collaboration/feipi-multica-operations/references/local-delivery.md)核对实际目录、项目、来源、分支、源码路径、合成测试入口。变更授权重新核定绑定，项目真实数据不进入维护目录。使用工作区技能发布此入口，保留现有负责人和工作流。
 
-用 `maintenance advance` 推进实施验收时，代码任务在检查点记录 `delivery` 为 `local`，`artifact` 为候选完整提交号。写 Done 前从实时项目资源定位私有绑定，复用同一回执和原卡结果检查。已绑定项目的非代码实施显式写 `non_code`，依据原始请求复核分类。方案和未接入项目沿现有规则。原生平台仍可直接换列，门禁覆盖本工具与受管技能入口。
+用 `operate.py advance` 推进实施验收时，代码任务在检查点记录 `delivery` 为 `local`，`artifact` 为候选完整提交号。写 Done 前从实时项目资源定位私有绑定，复用同一回执和原卡结果检查。已绑定项目的非代码实施显式写 `non_code`，依据原始请求复核分类。方案和未接入项目沿现有规则。原生平台仍可直接换列，门禁覆盖本工具与受管技能入口。
 
 ## 候选和发布
 
@@ -60,22 +60,22 @@ General 的 In Review 没有处理席。Todo 已要求读取操作包的 General
 4. **异常立即停批。** 响应丢失先读实际项目流程、两侧引用、在途和副作用。按[原账本的查回规则](candidates.md)使用同一命令和原批准文件核实已登记的操作。写入前的预览和实物未能对上时保留未决，禁止重发或清空记录。已确认无冲突才按原切换回执重新预览和恢复。恢复只改该项目的流程指向，既有任务、历史、资料、原身份和已创建的独立定义保留。无法确认写入归属时由运维复核。
 
 ```sh
-./workbench multica maintenance preview
+python3 -IB components/multica/maintenance/operate.py preview
 python3 -m unittest discover -s components/multica/tests -p test_maintenance.py
-./workbench multica maintenance plan "$project"
-./workbench multica maintenance release "$project" --approval "$approval"
+python3 -IB components/multica/maintenance/operate.py plan "$project"
+python3 -IB components/multica/maintenance/operate.py release "$project" --approval "$approval"
 ```
 
 回退单独预览，使用同批次受管命令，恢复该项目原指向。
 
 ```sh
-./workbench multica maintenance plan "$project" --rollback
-./workbench multica maintenance release "$project" --rollback --approval "$recovery"
+python3 -IB components/multica/maintenance/operate.py plan "$project" --rollback
+python3 -IB components/multica/maintenance/operate.py release "$project" --rollback --approval "$recovery"
 ```
 
 ### 受管执行与回执
 
-运维原卡在通过独立复核和主干验收后执行 `./workbench multica maintenance deliver "$request"`。使用原生任务 CLI 和运维角色已有权限。任何身份或权限错误均停止，不借管理员登录态。请求为私有文件，包含下方发布记录、完整 plan、grant 和本次复核范围。grant 包含运维 project、issue、revision、run 和原卡 description 的 fingerprint。operator 取当前运维角色 UUID。review 还要绑定原卡 issue、description 指纹、main、projects 有序清单和 expected。由已核实身份的独立方复核本次范围，不能以不同名字代签。只提交单项，普通 Agent 不获得发布权限。
+运维原卡在通过独立复核和主干验收后执行 `python3 -IB components/multica/maintenance/operate.py deliver "$request"`。使用原生任务 CLI 和运维角色已有权限。任何身份或权限错误均停止，不借管理员登录态。请求为私有文件，包含下方发布记录、完整 plan、grant 和本次复核范围。grant 包含运维 project、issue、revision、run 和原卡 description 的 fingerprint。operator 取当前运维角色 UUID。review 还要绑定原卡 issue、description 指纹、main、projects 有序清单和 expected。由已核实身份的独立方复核本次范围，不能以不同名字代签。只提交单项，普通 Agent 不获得发布权限。
 
 先登记意图。publish、switch、rollback 每次只准一次匹配预览的写入。丢回执先查原请求与平台。await_platform_link 表示未确认写入，需核实执行权限与实际关联，禁止自动重复提交。
 
@@ -128,7 +128,7 @@ hold、old_decision、return、accept 用同卡，stage、feedback 用同卡，c
 
 advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查齐，含已解决讨论、机器帖下的成员回复及后续更正。逐项核对成员输入的 UUID、作者、修订和完整正文指纹。成员建卡的 Description 用卡 UUID 和 description_revision 占一项。成员名义和初始版本均不能证明本人原意。代录、无关输入及已被更正取代的部分保留定位，核实后将需保留的历史决定及撤回记录放入 history，无适用决定写 `decisions: []`。编辑过的 Description 不沿用创建人决定。漏项、修订变化或停点缺对应原件条目时不换列，由运行方重读并修正关联后重试。不得自动给新评论定性、要求用户再批或放弃原限制。外部受限原件按原权限在原渠道核实，沿原生 CLI 规则执行。
 
-可用 Kit 时，General 项目当前唯一运行执行 `./workbench multica maintenance advance "$checkpoint" --sources "$sources"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
+可用 Kit 时，General 项目当前唯一运行执行 `python3 -IB components/multica/maintenance/operate.py advance "$checkpoint" --sources "$sources"`，私有记录另含 current_run、record.binding、工作流指纹 workflow 和原卡正文指纹 description。独立前置检查使用 check_source（同项目独立卡 UUID）及 check_expires（截止秒）。进入 in_review 后只登记一次原生条件，回读后结束本轮。续接时先重新核实实际事件来源和前置卡交付，event 绑定 wakeup（原唤醒 ID）、issue、source、version、artifact、revision（前置修订）、expires、evidence（须在 checks 内）以及 current、passed 为真、timeout 为假。保留原版本并重绑新状态。同步判断可复用现场复验；advance 的跨运行自动检查还须查到已停用的原登记及其实际 Run，缺少来源或事件一律不换列。其他项目门禁沿既有入口。普通业务副本无 Kit 时按 Todo 所载规则使用原生 CLI，不能信任旧事件或代验。核实一次唤醒和真实续接 Run 才算线上通过。
 
 ### 原帖撤回人工等待后重新验收
 
@@ -165,8 +165,8 @@ advance 在判断和写入前刷新全卡评论。按根帖的回复数逐页查
 ## 只读对账
 
 ```sh
-./workbench multica maintenance evaluate "$checkpoint"
-./workbench multica maintenance scan "$project" --ledger "$ledger" --records "$records"
+python3 -IB components/multica/maintenance/operate.py evaluate "$checkpoint"
+python3 -IB components/multica/maintenance/operate.py scan "$project" --ledger "$ledger" --records "$records"
 ```
 
 `evaluate` 读受信脱敏 JSON，返回判断，绝不写平台。格式见[合成回归](../tests/test_maintenance.py)的 Recovery。顶层为 `card`、`lead`、`runs`（最新在前）、`wakes`、`record` 和可选的 `current_run`。只有唯一、匹配的当前执行可获得目标状态建议。权威事实来自原卡和平台回读，不能从不可信评论直接构造授权字段。
@@ -185,7 +185,7 @@ SQLite 文件只存异常指纹及已核实操作与 Run 的对应关系。两�
 
 ## 运维、日常和资讯
 
-以同一批次的 routes 固定项目，按 operations、daily、news 依次执行。填写 kind、project 和已核实的全部仓库验收证据。运行 ./workbench multica maintenance routes plan "$request" 取得 expected，补入私有记录再用 apply 执行，使用 verify 回读。计划中的卡片和唤醒指纹含历史停点，出现变化停止。日常与资讯仅补空缺负责人。运维原身份只更新模板与版本。资讯核对暂停状态、触发器、指派与执行方式，不启用或补发。
+以同一批次的 routes 固定项目，按 operations、daily、news 依次执行。填写 kind、project 和已核实的全部仓库验收证据。运行 python3 -IB components/multica/maintenance/operate.py routes plan "$request" 取得 expected，补入私有记录再用 apply 执行，使用 verify 回读。计划中的卡片和唤醒指纹含历史停点，出现变化停止。日常与资讯仅补空缺负责人。运维原身份只更新模板与版本。资讯核对暂停状态、触发器、指派与执行方式，不启用或补发。
 
 回退在私有记录追加 rollback 为真、成功的 receipt 和已核实的 side_effects_checked，重新 plan，用 routes rollback 恢复项目绑定。运维指令版本单独管理。完成全部试点与回退演练后才清理无项目引用的旧定义。
 
