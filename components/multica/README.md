@@ -106,4 +106,6 @@ python3 skills/collaboration/feipi-multica-operations/scripts/project.py handoff
 
 调度采用 [OpenAI Symphony](https://github.com/openai/symphony/blob/main/SPEC.md) 的按当前状态和执行名额重新判定，参考 [Inngest 的事件等待](https://www.inngest.com/docs/durable-execution/durable-agents/human-in-the-loop) 释放等待期间的计算资源。具体实现复用 Multica [原生关系校验](https://github.com/multica-ai/multica/blob/v0.15.0/server/migrations/746_issue_blocker_rules.up.sql)和[单卡唤醒](https://multica.ai/docs/issue-wakeups)。
 
+[按项目扫描 Backlog](backlog/README.md)提供默认关闭的配置样例、定时入口和只读记录。
+
 [配置维护](maintenance/README.md) · [Agent 字段示例](maintenance/agent.example.jsonc)

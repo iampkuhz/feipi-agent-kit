@@ -1,0 +1,16 @@
+{
+  "enabled": false,
+  "dispatch_enabled": false,
+  "cli_profile": null,
+  "workspace_id": null,
+  "project_id": null,
+  "workflow_id": null,
+  "analyst_id": null,
+  "owner": "",
+  "marker_key": "kit.backlog.scan",
+  "timezone": "Asia/Hong_Kong",
+  "batch_limit": 5,
+  "retry_delays_minutes": [15, 60],
+  "state_file": "backlog.sqlite3",
+  "rules": {}
+}

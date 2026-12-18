@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
+from lib.backlog import add_backlog_command, run_backlog
 from lib.bindings import declarations
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
@@ -204,7 +205,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
 
 def main():
     os.umask(0o077)
-    parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
+    parser = argparse.ArgumentParser(prog='./workbench multica', description='管理 Multica 工程配置与 Backlog 扫描')
     actions = parser.add_subparsers(dest='action', required=True)
     apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
     publication = apply.add_mutually_exclusive_group()
@@ -224,7 +225,10 @@ def main():
     project.add_argument('--prepare', action='store_true', help='仅安装指定项目本机副本旁的运行入口')
     if sys.argv[1:2] == ['projects'] and {'--apply', '--restore'}.intersection(sys.argv[2:]):
         project.error('请在 Multica 项目页面选择或恢复负责人和工作流。旧版登记快照保留在本机。')
+    add_backlog_command(actions)
     args = parser.parse_args()
+    if args.action == 'backlog':
+        return run_backlog(args)
     if args.action == 'projects' and args.prepare and len(args.names) != 1:
         project.error('--prepare 需要一个项目全名或 ID')
     try:
