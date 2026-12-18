@@ -28,12 +28,10 @@ def engineering_steps(client, spec):
         if not custom:
             continue
         status = select(rows, custom['name'], ('name',), '已发布的交付列')
-        require(status['category'] in ('started', 'in_progress'), '交付列类别不符')
-        step['status_key'] = status['key']
-        for row in spec['steps']:
-            for field in ('next_status_key', 'back_status_key'):
-                if row.get(field) == custom['key']:
-                    row[field] = status['key']
+        require(status['key'] == custom['key'] == 'delivery' and status['name'] == 'Delivery'
+                and status['category'] in ('started', 'in_progress') and not status.get('is_system'),
+                '交付列键、名称或类别不符')
+        step['status_key'] = custom['key']
 
 
 def check_flow(saved, spec, agents):

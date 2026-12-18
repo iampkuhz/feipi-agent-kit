@@ -10,6 +10,9 @@ from lib.config import CONFIG, load_json
 # 维护命令使用同一已验提交内的工作区技能，不读取个人安装副本。
 SKILL = CONFIG.parents[3] / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
 DECISIONS = run_path(str(SKILL / 'scripts/decision.py'))
+WAIT_HISTORY = run_path(str(SKILL / 'scripts/wait_history.py'))
+LEGACY_REGISTRATION = run_path(str(SKILL / 'scripts/wait_legacy.py'),
+                               init_globals={'CommandError': ValueError})['registration']
 
 ACTIVE = {'queued', 'dispatched', 'running', 'waiting_local_directory', 'pending', 'retrying'}
 TERMINAL = {'done', 'cancelled'}
@@ -24,6 +27,15 @@ if (RECOVERY['dispatch'] is not False or type(MAX_RETURNS) is not int or MAX_RET
         or WAKE['reply'] != 'member_comment' or WAKE['dependency'] != 'native'
         or WAKE['external'] != dict(mode='once', kind='at')):
     raise ValueError('恢复策略不可用，禁止扩大派发范围')
+
+
+def reassessment():
+    """按调用装载同一份已分发筛选器。旧的 General 本机巡检仍保持只读。"""
+    packages = load_json(CONFIG / 'workspace-skills.json')
+    package = CONFIG.parents[3] / packages['feipi-multica-manage-requirements']
+    engine = run_path(str(package / 'scripts/reassess.py'), init_globals={'wait_pending': WAIT_HISTORY['pending']})
+    engine['validate'](RECOVERY['reassessment'])
+    return engine
 
 
 def fingerprint(data):

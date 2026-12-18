@@ -2,7 +2,9 @@
 
 ## 2026-12-18
 
-- feipi-multica-operations v16：核验提交归属、资源与完整入口，隔离目录按授权区间补交，目标回退后拒绝重发
+- feipi-multica-operations v16：核验归属与隔离补交，防重发，重审接回与等待接管
+- feipi-multica-manage-requirements v2：核查原件、审批产物和旧帖更正并交回原席
+- feitato-mode-verifier v6：复验用例统一交付列键
 
 ## 2026-12-17
 

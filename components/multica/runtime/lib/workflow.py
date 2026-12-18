@@ -1,5 +1,6 @@
 """发布工作区工程 Workflow。"""
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import re
@@ -7,18 +8,16 @@ from tempfile import TemporaryDirectory
 from uuid import UUID
 
 from lib.cli import CommandError
+from lib.maintenance_recovery import LEGACY_REGISTRATION, WAIT_HISTORY
 
 WORKFLOW_KEY_PREFIX = '[workbench workflow key: '
 VERSION_MARKER = re.compile(r'\[workbench workflow version: ([1-9][0-9]*)\]')
 LEGACY_NAMES = {'kit-engineering': 'Feipi Agent Kit · 原生审查与交付'}
-LEGACY_DELIVERY_KEYS = {'started_2', 'engineering_merge_ready'}
-DELIVERY_KEYS = LEGACY_DELIVERY_KEYS | {'delivery'}
 ROUTE_FIELDS = ('next_status_key', 'back_status_key')
 
 
-def check_delivery_route(current, steps, actual):
-    # 旧工程声明和 v4 的四席路由一致。指令文本随版本变化，不用它判断归属。
-    def routes(items, aliases):
+def check_delivery_route(current, steps):
+    def routes(items):
         result = []
         for step in items:
             key = step.get('status_key') or step['new_status']['key']
@@ -26,29 +25,12 @@ def check_delivery_route(current, steps, actual):
             kind = handler.get('type', 'none')
             if step.get('route_by_instructions') or (kind == 'agent' and not handler.get('id')):
                 raise CommandError('无法核实工程 Workflow 的固定路由和接手人')
-            links = [aliases.get(step.get(k), step.get(k)) for k in ROUTE_FIELDS]
-            result.append((aliases.get(key, key), kind, handler.get('id'), *links))
+            links = [step.get(k) for k in ROUTE_FIELDS]
+            result.append((key, kind, handler.get('id'), *links))
         return result
 
-    if routes(current['steps'], {}) != routes(steps, {'delivery': actual}):
+    if routes(current['steps']) != routes(steps):
         raise CommandError('原工程 Workflow 的步骤、路由或接手人不符')
-
-
-def check_status_references(flows, current, actual):
-    if [f['steps'] for f in flows if f['id'] == current['id']] != [current['steps']]:
-        raise CommandError('无法核实原工程 Workflow，请重新运行 apply')
-    for flow in flows:
-        if flow['id'] == current['id']:
-            continue
-        for step in flow['steps']:
-            # 平台创建状态时会把空列加入 Default。有接手人、指令或路由的列仍需保护。
-            if (flow.get('is_default') and step['status_key'] == actual
-                    and (step.get('handler') or {}).get('type', 'none') == 'none'
-                    and not step.get('instructions') and not step.get('route_by_instructions')
-                    and not any(step.get(field) for field in ROUTE_FIELDS)):
-                continue
-            if any(step.get(field) == actual for field in ('status_key', *ROUTE_FIELDS)):
-                raise CommandError('其他 Workflow 正在使用待合入状态，不能自动改名')
 
 
 def visible_projects(flow):
@@ -76,23 +58,85 @@ def check_delivery_status(client, current, steps, catalog, row):
     flows = client('workflow', 'list') if current else []
     if current:
         check_projects(current, flows)
+        if [r.get('steps') for r in flows if r['id'] == current['id']] != [current.get('steps')]:
+            raise CommandError('工程流程在预览期间变化')
     existing = (current or {}).get('steps', [])
     if row is None:
         if existing:
             raise CommandError('状态目录缺少原工程 Workflow 的交付列')
         return
-    actual = row['key']
-    if (actual not in DELIVERY_KEYS or row.get('is_system')
-            or sum(item['key'] == actual for item in catalog) != 1):
-        raise CommandError('状态目录与原工程 Workflow 的交付键冲突')
+    if (row['key'] != 'delivery' or row['name'] != 'Delivery' or row.get('is_system')
+            or sum(item['key'] == 'delivery' for item in catalog) != 1):
+        raise CommandError('交付列必须为 delivery / Delivery，先完成受管迁移，禁止改名代替改键')
     if existing:
-        check_delivery_route(current, steps, actual)
-    if row['name'] == 'Delivery':
-        return
-    if (row['name'] != '待合入' or actual not in LEGACY_DELIVERY_KEYS or not existing
-            or any(item['name'].casefold() == actual for item in catalog)):
-        raise CommandError('状态标识已被其他阶段占用')
-    check_status_references(flows, current, actual)
+        check_delivery_route(current, steps)
+
+
+def approved_transfer(client, flow, target, row, waiting, runs, rules):
+    uid = row['id']
+    card = client('issue', 'get', uid)
+    if (not all(card[k] == row[k] for k in row) or card['assignee_type'] != 'agent'
+            or card['blocked_count'] or not target):
+        raise ValueError('未消费等待没有可核实的目标')
+    plan = WAIT_HISTORY['transfer_plan'](client, card, flow, target, waiting, runs,
+                                         datetime.now(timezone.utc), LEGACY_REGISTRATION)
+    marker = plan['marker']
+    # 只认独立复核后由发布方写入源流程的精确目标指纹。卡片元数据和候选参数不能授权。
+    if ((flow.get('description') or '').splitlines().count(marker) != 1
+            or client('issue', 'wakeup', 'list', uid) != rules or client('issue', 'runs', uid, '--active')
+            or client('issue', 'get', uid) != card):
+        raise ValueError('未消费等待缺少已复核接管指纹或在核对中变化')
+    return marker
+
+
+def check_release_window(client, flows, targets=None):
+    """发布会改变存量等待的摘要。未核实的等待和在途执行必须在写入前处理。"""
+    checked, transfers = set(), {}
+    for flow in flows:
+        for pid in visible_projects(flow):
+            if pid in checked:
+                continue
+            checked.add(pid)
+            offset, total = 0, None
+            seen = set()
+            while True:
+                page = client('issue', 'list', '--project', pid, '--include-closed', '--limit', '100',
+                              '--offset', str(offset), '--fields',
+                              'id,project_id,workspace_id,status,status_category,metadata,revision,assignee_id')
+                if total is None:
+                    total = page['total']
+                if total != page['total'] or page['offset'] != offset:
+                    raise CommandError('发布前工单分页漂移')
+                for row in page['issues'] or []:
+                    uid = row['id']
+                    if row['project_id'] != pid or row['workspace_id'] != client.workspace or uid in seen:
+                        raise CommandError('发布前工单归属或分页异常')
+                    seen.add(uid)
+                    if row.get('status_category') in ('done', 'closed') or row['status'] in ('done', 'cancelled'):
+                        continue
+                    rules = client('issue', 'wakeup', 'list', uid)
+                    if (client('issue', 'runs', uid, '--active')
+                            or any(w.get('enabled') is not False or w.get('paused_reason') for w in rules)):
+                        raise CommandError('仍有在途 Run 或待核实等待，保留原入口，暂停相关发布')
+                    if any(k == 'kit_external_wait' or k.startswith(('kit_external_wait.', 'kit_wait.'))
+                           for k in row['metadata']):
+                        try:
+                            runs = client('issue', 'runs', uid)
+                            waiting = WAIT_HISTORY['pending'](client, row, runs)
+                            if waiting:
+                                target = (targets or {}).get(flow['id'], flow.get('steps'))
+                                marker = approved_transfer(client, flow, target, row, waiting, runs, rules)
+                                transfers.setdefault(flow['id'], []).append(marker)
+                        except (ValueError, TypeError, KeyError, IndexError, AttributeError) as exc:
+                            raise CommandError(f'工单 {uid} 等待尚未核实，保留原入口。{exc}') from exc
+                if not page['has_more']:
+                    if len(seen) != page['total']:
+                        raise CommandError('发布前工单清单不完整')
+                    break
+                if not page['issues'] or len(seen) >= total:
+                    raise CommandError('发布前工单分页异常')
+                offset = len(seen)
+    return {fid: sorted(values) for fid, values in transfers.items()}
 
 
 def plan_statuses(client, steps, current, expected=None):
@@ -104,16 +148,15 @@ def plan_statuses(client, steps, current, expected=None):
     for status in custom:
         key, name, category = status['key'], status['name'], status['category']
         delivery = key == 'delivery' and name == 'Delivery'
-        names = {name.casefold(), '待合入'} if delivery else {name.casefold()}
         matches = [row for row in catalog if row['key'] == key or
-                   (not row.get('archived_at') and row['name'].casefold() in names)]
+                   (not row.get('archived_at') and row['name'].casefold() == name.casefold())]
         allowed = {category, 'in_progress'} if category == 'started' else {category}
         row = matches[0] if matches else None
         if len(matches) > 1 or (row and (row.get('archived_at') or row['category'] not in allowed)):
             raise CommandError(f'状态目录中的名称或类别冲突：{name}')
         if delivery:
             check_delivery_status(client, current, steps, catalog, row)
-        elif row and row['name'] != name:
+        elif row and (row['key'] != key or row['name'] != name):
             raise CommandError('状态标识已被其他阶段占用')
         plan[key] = row
     if expected is not None and plan != expected:
@@ -123,35 +166,18 @@ def plan_statuses(client, steps, current, expected=None):
 
 def resolve_statuses(client, steps, current=None, expected=None):
     plan = plan_statuses(client, steps, current, expected)
-    aliases = {}
     for step in steps:
         status = step.pop('new_status', None)
         if not status:
             continue
         key, name = status['key'], status['name']
-        row = plan[key]
-        if row:
-            actual = row['key']
-            if row['name'] != name:
-                client('issue-status', 'update', actual, '--name', name, output=False)
-                saved = [item for item in client('issue-status', 'list')
-                         if not item.get('archived_at') and (item['key'] == actual or item['name'] == name)]
-                if (len(saved) != 1 or saved[0]['name'] != name
-                        or any(saved[0].get(k) != row.get(k) for k in ('id', 'key', 'category'))):
-                    raise CommandError('Delivery 改名未核实')
-        else:
+        if not plan[key]:
             print(f'创建工作区状态：{name}（{key}）')
             created = client('issue-status', 'create', '--name', name, '--key', key,
                              '--category', status['category'], '--color', status['color'])
             if created['key'] != key:
                 raise CommandError(f'创建的工作区状态键与声明不符：{key}')
-            actual = key
-        aliases[key] = actual
-        step['status_key'] = actual
-    for step in steps:
-        for field in ROUTE_FIELDS:
-            if step.get(field) in aliases:
-                step[field] = aliases[step[field]]
+        step['status_key'] = key
 
 
 def step_settings(steps):
@@ -217,14 +243,21 @@ def workflow_steps(definition, agents, *, planning=False):
     return steps
 
 
-def apply_workflow(client, agents, definition, current, *, status_plan=None):
+def apply_workflow(client, agents, definition, current, *, status_plan=None, transfers=()):
     name = definition['name']
     description = (f'{definition["description"]}\n\n[workbench workflow version: {definition["version"]}]\n'
                    f'{workflow_marker(definition)}')
+    if transfers:
+        description = '\n'.join([*transfers, description])
     steps = workflow_steps(definition, agents)
-    if status_plan and resolve_workflow(client, definition, project_baseline=current) != current:
+    if (status_plan or transfers) and resolve_workflow(client, definition, project_baseline=current) != current:
         raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
     resolve_statuses(client, steps, current, status_plan)
+    if current:
+        # 清单原为空时也要查新出现的等待，避免没有传入指纹就跳过写前检查。
+        expected = {current['id']: list(transfers)} if transfers else {}
+        if check_release_window(client, [current], {current['id']: steps}) != expected:
+            raise CommandError('写入前接管清单变化，停止发布')
     if (current and current['name'] == name and current.get('description') == description
             and step_settings(current['steps']) == step_settings(steps)):
         return
@@ -246,3 +279,5 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None):
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError(f'{name} Workflow 读回结果与声明不符')
+    if current and check_release_window(client, [saved]) != expected:
+        raise CommandError('未能回读同版等待接管结果，停止扩大发布')

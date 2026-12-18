@@ -22,6 +22,7 @@ class Change:
     reason: str = ''
     selected: bool = False
     required: bool = False
+    package_plan: tuple[str, str] | None = None
 
     @property
     def selectable(self):
