@@ -124,12 +124,17 @@ def general(flow):
 def transferred(snapshot, wait):
     card, flow = snapshot[0], snapshot[5]
     lines = (flow.get('description') or '').splitlines()
-    if wait['at'] or wait.get('reply_to') or not any(s.startswith('[workbench wait transfer: ') for s in lines):
+    bridge = general(flow) and any(s.startswith('[g1:') for s in lines)
+    if wait['at'] or (not bridge and (wait.get('reply_to') or
+                                    not any(s.startswith('[workbench wait transfer: ') for s in lines))):
         return False
     try:
         keys = [k for k, r, _ in wait_history.registrations(card['metadata'])
                 if r['run'] == wait['run'] and r['digest'] == wait['digest']]
         require(len(keys) == 1, '无法确认接管登记')
+        if bridge:
+            from general_wait import installed
+            return installed(client, card, flow, keys[0], wait)
         if general(flow):
             wait_history.general_owner(client, card, flow, wait)
         return wait_history.transfer_origin(card, flow, keys[0], wait['anchor'], wait['thread'])

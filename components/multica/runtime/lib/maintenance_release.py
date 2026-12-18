@@ -9,7 +9,7 @@ from lib.cli import CommandError
 from lib.config import CONFIG, concurrency_problem, load_json, maintainer_limit
 from lib.maintenance_recovery import WATCH, fingerprint
 from lib.project_run import checkout_path
-from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_marker
+from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_description
 
 STATES = ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done', 'cancelled']
 # 合成验收中的状态和本次操作新增的 Run 数由用例定义，禁止用实际读数反填预期。
@@ -62,8 +62,13 @@ def scope_pin(flow):
 def validate_flow(saved, spec):
     if '[maintenance scope:' in (saved or {}).get('description', ''):
         spec = pinned(spec, scope_pin(saved))
-    text = (f'{spec["description"]}\n\n[workbench workflow version: {spec["version"]}]\n'
-            f'{workflow_marker(spec)}')
+    lines = ((saved or {}).get('description') or '').splitlines()
+    markers = [s for s in lines if re.fullmatch(r'\[g1:[A-Za-z0-9_-]{43}\]', s)]
+    if markers:
+        require(spec['key'] == 'kit-general' and spec['version'] == 2
+                and '[maintenance scope:' in spec['description'] and markers == sorted(set(markers)),
+                '原帖接管凭据范围或数量异常')
+    text = workflow_description(spec, markers)
     require(saved and not saved['is_default'] and saved['name'] == spec['name']
             and saved['description'] == text and step_settings(saved['steps']) == step_settings(spec['steps'])
             and not any(step.get('route_by_instructions') or step.get('new_status') for step in saved['steps']),

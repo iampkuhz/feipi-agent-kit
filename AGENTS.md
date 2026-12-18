@@ -51,6 +51,8 @@ Feitato/Pstack 交审、回看或重发按迁移 Skill 根的 `references/handof
 
 仓库改动须落到正式工作区，并能从 Git diff 审阅。独立候选用于验证。
 
+Multica 生产配置发布须在全部批次就位后从已验主干执行 `./workbench multica verify`。只有全量检查返回 0 且本次功能验收通过才能结案。分批发布、无变更提示或单项目检查不能替代该门禁。失败时核实实际写入，不重发已生效的动作。
+
 ## 运行与私有边界
 
 - 通过 `workbench install` 显式发布仓库配置，运行 `workbench doctor` 检查状态。
