@@ -36,7 +36,7 @@ def save(client, record):
     os.replace(stream.name, path)
 
 
-def native_receipt(action, row, prior):
+def native_receipt(action, row, prior, trigger):
     """只接受写入本身返回的标识，不能用事后按名称查到的对象代替。"""
     require(isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'].strip(),
             '缺少原生写入回执，停止发布')
@@ -46,6 +46,8 @@ def native_receipt(action, row, prior):
     uid = prior['autopilot_id']
     if action == 'schedule':
         require(row.get('autopilot_id') == uid, '加时回执归属不符')
+        require(all(row.get(key) == value for key, value in trigger.items()),
+                '加时回执与声明的触发器、时间或时区不符')
         require(row.get('last_fired_at') is None
                 and instant(row.get('next_run_at')) > instant(row.get('created_at')),
                 '触发器已经触发或未核实首次计划时间')

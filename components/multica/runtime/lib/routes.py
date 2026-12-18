@@ -221,6 +221,10 @@ def review_plan(client, request, *, written=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
+    trigger = spec['trigger']
+    prefix, _, cron = trigger['cron_expression'].partition(' ')
+    require(trigger['timezone'] and prefix == 'TZ=' + trigger['timezone'] and len(cron.split()) == 5,
+            '定时声明须保留与独立时区一致的 TZ 前缀和五段表达式')
     engine = reassessment()
     key = spec['assignee']
     role = agent_configs('codex')[key]
@@ -281,7 +285,6 @@ def review_plan(client, request, *, written=None):
                 and all(task[k] == v for k, v in expected.items() if k != 'description')
                 and task['status'] == row['status'] and task['status'] in ('active', 'paused')
                 and len(triggers) <= 1, '现有调度身份、项目或数量冲突')
-        trigger = spec['trigger']
         require(not triggers or all(triggers[0].get(k) == v for k, v in trigger.items()),
                 '时间、时区或启用状态漂移，禁止重建')
         if task['description'] != prompt:
@@ -296,7 +299,7 @@ def review_plan(client, request, *, written=None):
         else:
             action = 'schedule'
             args = ['autopilot', 'trigger-add', row['id'], '--kind', trigger['kind'],
-                    '--cron', trigger['cron_expression'].split(' ', 1)[1], '--timezone', trigger['timezone']]
+                    '--cron', trigger['cron_expression'], '--timezone', trigger['timezone']]
         if task['status'] == 'paused':
             action, args = 'paused', []
     require(not proof or (candidates and triggers), '须先在原调度内完成受管试点')
@@ -331,7 +334,7 @@ def apply_review(client, request):
     monitor_receipts.save(client, pending)
     try:
         result = client(*before['args'], output=True)
-        pin = monitor_receipts.native_receipt(action, result, prior)
+        pin = monitor_receipts.native_receipt(action, result, prior, before['scope']['schedule']['trigger'])
     except Exception:
         # 返回值丢失或不可信，独立查回也不能把推断当作成功回执。
         for row in client('autopilot', 'list')['autopilots']:

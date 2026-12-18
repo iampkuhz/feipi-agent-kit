@@ -298,7 +298,7 @@ class MonitorTests(unittest.TestCase):
                                       updated_at=START, execution_mode='run_only', last_run_at=None))
                 return self.rows[-1]
             elif args[:2] == ('autopilot', 'trigger-add'):
-                self.triggers.append(dict(kind=args[4], enabled=True, cron_expression='TZ=' + args[8] + ' ' + args[6],
+                self.triggers.append(dict(kind=args[4], enabled=True, cron_expression=args[6],
                                           timezone=args[8], autopilot_id=args[2], id='tr', last_fired_at=None,
                                           created_at=START, next_run_at='2026-01-01T01:00:00Z'))
                 return self.triggers[0]
@@ -350,6 +350,56 @@ class MonitorTests(unittest.TestCase):
         self.triggers[0]['timezone'] = 'UTC'
         with self.assertRaises(CommandError):
             review_plan(self.client, self.request)
+
+    def test_cron_round_trip_preserves_both_fields(self):
+        from audit import monitor
+        plan = self.apply()['after']
+        self.assertEqual(plan['args'], ['autopilot', 'trigger-add', 'a', '--kind', 'schedule',
+                                        '--cron', 'TZ=Asia/Hong_Kong 0 9 * * *', '--timezone', 'Asia/Hong_Kong'])
+        self.apply(plan['expected'])
+        verified = monitor(self.client, 'verify', self.request, 0)
+        self.assertEqual(verified['action'], 'verified')
+        engine['check_schedule'](self.client, verified['scope'])
+        self.assertEqual(self.writes, [('autopilot', 'create'), ('autopilot', 'trigger-add')])
+        self.assertEqual(len(self.triggers), 1)
+
+    def test_same_due_cannot_hide_cron_or_zone_drift(self):
+        self.apply()
+        after = self.apply()['after']
+        trigger = self.triggers[0]
+        for drift in (dict(cron_expression='0 9 * * *'), dict(timezone='UTC'),
+                      dict(cron_expression='TZ=UTC 0 9 * * *'),
+                      dict(cron_expression='TZ=Asia/Hong_Kong TZ=Asia/Hong_Kong 0 9 * * *')):
+            with self.subTest(drift=drift), patch.dict(trigger, drift):
+                self.assertEqual(trigger['next_run_at'], after['monitor_receipt']['first_due'])
+                self.assert_stopped(2)
+                with self.assertRaises(ValueError):
+                    engine['check_schedule'](self.client, after['scope'])
+
+    def test_missing_or_inconsistent_prefix_stops_before_creation(self):
+        config = deepcopy(load_json(CONFIG / 'automations.json'))
+        for expression in ('0 9 * * *', 'TZ=UTC 0 9 * * *', 'TZ=Asia/Hong_Kong TZ=Asia/Hong_Kong 0 9 * * *'):
+            config['reassessment']['trigger']['cron_expression'] = expression
+            with self.subTest(expression=expression), patch('lib.routes.load_json', return_value=config):
+                with self.assertRaisesRegex(CommandError, '时区'):
+                    self.apply()
+        self.assertFalse(self.writes)
+
+    def test_mismatched_trigger_response_cannot_be_repaired_by_readback(self):
+        self.apply()
+        self.change_after_write('trigger-add', lambda response: response.update(timezone='UTC'))
+        with self.assertRaisesRegex(CommandError, '加时回执'):
+            self.apply()
+        self.assertEqual(self.triggers[0]['timezone'], 'Asia/Hong_Kong')
+        self.assert_stopped(2)
+
+    def test_cron_lost_after_successful_response_stays_pending(self):
+        self.apply()
+        self.change_after_write('trigger-add', lambda _: self.triggers[0].update(cron_expression='0 9 * * *'))
+        with self.assertRaisesRegex(CommandError, '时区'):
+            self.apply()
+        self.triggers[0]['cron_expression'] = 'TZ=Asia/Hong_Kong 0 9 * * *'
+        self.assert_stopped(2)
 
     def test_no_apply_if_unpublished_busy_or_stale(self):
         self.package.return_value = False, 'engine', 'other'
