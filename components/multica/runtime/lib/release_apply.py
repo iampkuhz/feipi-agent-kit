@@ -18,7 +18,7 @@ from lib.local_project import local_plan, install_plan, read_entry
 from lib.maintenance import release_lock
 from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
-from lib.plan import Change
+from lib.plan import Change, read_selection
 from lib.projects import projects as verify_projects
 from lib.release_display import Progress, color
 from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
@@ -557,6 +557,12 @@ def rollout(client, roles, sources, versions, squad, engineering, *, preview=Fal
         require(key and not job.errors, '发布计划没有通过，未部署')
         if deploy_plan is not None:
             require(key == deploy_plan, '已确认计划与主干或现场不符，未部署')
+        elif job.steps:
+            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更并继续验收？[y/N] ')
+            require(answer in ('y', 'yes'), '已取消发布，未写入')
+            # 等待人确认期间可能有其他管理员更新配置。只执行刚才展示过的计划。
+            require(main_revision() == revision, '确认期间主干变化，未部署')
+            job.confirm_plan()
         print('2/5 Apply · 分批更新并逐项回读', flush=True)
         if job.steps and job.before:
             job.journal = Journal(job, revision, key)

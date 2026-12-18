@@ -19,11 +19,64 @@ from lib.workflow import workflow_description
 class Apply(unittest.TestCase):
     def test_default_command_and_preview(self):
         import main
-        with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run:
-            for options in ([], ['--plan']):
-                with patch.object(sys, 'argv', ['main.py', 'apply', *options]):
+        with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run, \
+                patch.object(main, 'publish') as install:
+            for options in ([], ['--plan'], ['--deploy-plan', 'digest']):
+                with patch.object(sys, 'argv', ['main.py', 'apply', *options]), \
+                        patch('builtins.input', return_value='') as prompt:
                     self.assertEqual(main.main(), 0)
-                self.assertEqual(run.call_args.kwargs['preview'], bool(options))
+                self.assertEqual(prompt.call_count, 0 if options else 1)
+                self.assertEqual(run.call_args.kwargs, dict(preview='--plan' in options,
+                                 deploy_plan='digest' if '--deploy-plan' in options else None))
+            install.assert_not_called()
+
+    def test_scope_selection_or_cancel_never_starts_full_release(self):
+        import main
+        with patch.object(sys, 'argv', ['main.py', 'apply']), patch.object(main, 'Multica'), \
+                patch.object(app, 'rollout') as run, patch.object(main, 'publish') as install:
+            for answer in ('q', EOFError(), KeyboardInterrupt()):
+                with patch('builtins.input', side_effect=[answer]):
+                    self.assertEqual(main.main(), 1)
+            install.assert_not_called()
+            with patch('builtins.input', side_effect=['invalid', '2']):
+                self.assertEqual(main.main(), 0)
+            install.assert_called_once()
+            run.assert_not_called()
+
+    def test_removed_option_rejected_before_workspace_access(self):
+        import main
+        with patch.object(sys, 'argv', ['main.py', 'apply', '--interactive']), \
+                patch.object(main, 'Multica') as client, self.assertRaises(SystemExit) as error:
+            main.main()
+        self.assertEqual(error.exception.code, 2)
+        client.assert_not_called()
+
+    def test_confirm_before_writes_and_recheck_after_input(self):
+        job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
+        with patch.object(app, 'release_lock'), patch.object(app, 'Journal') as journal, \
+                patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')), \
+                patch.object(app, 'main_revision', return_value='sha') as revision:
+            args = (None,) * 6
+            for answer in ('', 'n', 'all', EOFError(), KeyboardInterrupt()):
+                with patch('builtins.input', side_effect=[answer]), self.assertRaisesRegex(CommandError, '已取消'):
+                    app.rollout(*args)
+            with patch('builtins.input', return_value='y'):
+                revision.return_value = 'other'
+                with self.assertRaisesRegex(CommandError, '主干变化'):
+                    app.rollout(*args)
+                revision.return_value = 'sha'
+                job.confirm_plan.side_effect = CommandError('角色发生变化')
+                with self.assertRaisesRegex(CommandError, '角色发生变化'):
+                    app.rollout(*args)
+            job.execute.assert_not_called()
+            journal.assert_not_called()
+            job.confirm_plan.side_effect = None
+            with patch('builtins.input', return_value='yes') as prompt:
+                self.assertEqual(app.rollout(*args), 0)
+            prompt.assert_called_once()
+            journal.assert_called_once_with(job, 'sha', 'key')
+            job.execute.assert_called_once_with('sha')
+            job.verify.assert_called_once_with('sha')
 
     def test_preview_no_lock_and_apply_without_changes(self):
         with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \

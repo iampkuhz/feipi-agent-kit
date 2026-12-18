@@ -123,18 +123,21 @@ class MulticaCase(unittest.TestCase):
     def apply(self, *args, status=0, stdin=CONFIRM_NEW):
         return self.run_cli(str(ROOT / 'workbench'), 'multica', *args, status=status, stdin=stdin)
 
+    def install(self, *, status=0, stdin=CONFIRM_NEW, workspace=''):
+        return self.apply('apply', status=status, stdin=workspace + '2\n' + stdin)
+
     def install_operations(self):
         name = 'feipi-multica-operations'
         catalog = ROOT / 'components/multica/runtime/config/workspace-skills.json'
         number = sorted(json.loads(catalog.read_text())).index(name) + 1
-        self.apply('apply', '--interactive', stdin=f'{number}\nnone\nnone\nnone\ny\n')
+        self.install(stdin=f'{number}\nnone\nnone\nnone\ny\n')
         self.assertEqual(self.state()['writes'], [['import', name]])
 
     def gate(self, *args, status=0):
         return self.run_cli(sys.executable, str(DELIVERY), *args, '--issue', 'T-1', status=status)
 
     def test_apply_publishes_workspace_workflows_without_project_binding(self):
-        output = self.apply('apply', '--interactive').stdout
+        output = self.install().stdout
         self.assertTrue(output.startswith('发布工作区：Kit 测试工作区 · CLI profile desktop\n'))
         self.assertNotIn('选择要发布的工作区', output)
         self.assertNotIn('选择 Agent 的目标 Runtime', output)
@@ -297,7 +300,7 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('原生子任务完成事件', merge['instructions'])
         steady = {**first, 'forbid_skill_details': True, 'forbid_agent_skill_details': True}
         self.save(steady)
-        output = self.apply('apply', '--interactive', stdin='\n').stdout
+        output = self.install(stdin='\n').stdout
         self.assertIn('没有选中的变更', output)
         self.assertIn('7 个 Agent 均已绑定此执行机', output)
         self.assertNotIn('选择要切换 Runtime', output)
@@ -309,12 +312,12 @@ class MulticaCase(unittest.TestCase):
         verifier_id = agents['Kit Feitato Verifier']['id']
         drifted['agents'][verifier_id]['instructions'] = '线上改过的指令'
         self.save(drifted)
-        self.apply('apply', '--interactive', stdin='\n')
+        self.install(stdin='\n')
         self.assertEqual(self.state(), drifted)
 
     def test_upgrade_canonical_delivery_after_runtime_switch(self):
         self.save(dict(self.state(), statuses=[], expected_runtime=SECOND_RUNTIME))
-        self.apply('apply', '--interactive')
+        self.install()
         initial = self.state()
         self.assertEqual([s['key'] for s in initial['statuses']], ['delivery'])
         workflow, = [w for w in initial['workflows'].values() if w['name'] == '工程审查与交付']
@@ -329,27 +332,27 @@ class MulticaCase(unittest.TestCase):
         wrong = deepcopy(initial)
         wrong['statuses'][0]['key'] = 'foreign'
         self.save(wrong)
-        result = self.apply('apply', '--interactive', stdin='\ny\n', status=1)
+        result = self.install(stdin='\ny\n', status=1)
         self.assertIn('受管迁移', result.stderr)
         self.assertEqual(self.state()['writes'], [])
         self.save(initial)
-        self.apply('apply', '--interactive', stdin='\ny\n')
+        self.install(stdin='\ny\n')
         saved = self.state()
         self.assertEqual(saved['workflows'][flow_id]['steps'], workflow['steps'])
         self.assertEqual(saved['statuses'], initial['statuses'])
         self.assertEqual(saved['issue'], initial['issue'])
         self.assertEqual(saved['agents'], initial['agents'])
         self.assertEqual([op for op, _ in saved['writes']], ['update-workflow', 'create-workflow'])
-        self.apply('apply', '--interactive', stdin='\n')
+        self.install(stdin='\n')
         self.assertEqual(self.state(), saved)
 
         self.save(dict(initial, first_projects=[PROJECT, '00000000-0000-4000-8002-000000000019']))
-        drift = self.apply('apply', '--interactive', stdin='\ny\n', status=1)
+        drift = self.install(stdin='\ny\n', status=1)
         self.assertIn('项目关联', drift.stderr)
         self.assertEqual(self.state()['writes'], [])
 
         self.save(dict(initial, projects_after_update=[]))
-        result = self.apply('apply', '--interactive', stdin='\ny\n', status=1)
+        result = self.install(stdin='\ny\n', status=1)
         self.assertIn('项目关联', result.stderr)
         self.assertEqual(self.state()['writes'], [['update-workflow', flow_id]])
         self.assertEqual(set(self.state()['workflows']), {flow_id})
@@ -357,22 +360,22 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(self.state()['agents'], initial['agents'])
 
         interrupted = self.state()
-        retry = self.apply('apply', '--interactive', stdin='\ny\n', status=1)
+        retry = self.install(stdin='\ny\n', status=1)
         self.assertIn('项目关联', retry.stderr)
         self.assertEqual(self.state(), interrupted)
         interrupted.pop('projects_after_update')
         self.save(interrupted)
-        self.apply('apply', '--interactive', stdin='\ny\n')
+        self.install(stdin='\ny\n')
         self.assertEqual(self.state(), saved)
 
         initial['fail_workflow'] = True
         self.save(initial)
-        self.apply('apply', '--interactive', stdin='\ny\n', status=1)
+        self.install(stdin='\ny\n', status=1)
         partial = self.state()
         self.assertEqual(partial['writes'], [])
         partial.pop('fail_workflow')
         self.save(partial)
-        self.apply('apply', '--interactive', stdin='\ny\n')
+        self.install(stdin='\ny\n')
         self.assertEqual(self.state(), saved)
 
         initial.pop('fail_workflow')
@@ -380,18 +383,18 @@ class MulticaCase(unittest.TestCase):
         for change in (dict(handler=workflow['steps'][1]['handler']), dict(next_status_key='done')):
             with patch.dict(workflow['steps'][2], change):
                 self.save(initial)
-                result = self.apply('apply', '--interactive', stdin='\nall\ny\n', status=1)
+                result = self.install(stdin='\nall\ny\n', status=1)
                 self.assertIn('路由或接手人不符', result.stderr)
                 self.assertEqual(self.state()['writes'], [])
                 self.assertEqual(self.state()['agents'], initial['agents'])
 
         initial['statuses'][0]['category'] = 'done'
         self.save(initial)
-        result = self.apply('apply', '--interactive', stdin='\nall\ny\n', status=1)
+        result = self.install(stdin='\nall\ny\n', status=1)
         self.assertIn('类别冲突', result.stderr)
         self.assertEqual(self.state()['writes'], [])
         self.assertEqual(self.state()['agents'], initial['agents'])
-        self.apply('apply', '--interactive', stdin='2\n\ny\n')
+        self.install(stdin='2\n\ny\n')
         general_only = self.state()
         self.assertEqual([op for op, _ in general_only['writes']], ['create-workflow'])
         self.assertEqual(general_only['workflows'][flow_id], workflow)
@@ -406,14 +409,14 @@ class MulticaCase(unittest.TestCase):
         }
         initial['fail_squad_member'] = 'add'
         self.save(initial)
-        self.assertIn('squad member 失败', self.apply('apply', '--interactive', status=1, stdin='\n1\n\n\ny\n').stderr)
+        self.assertIn('squad member 失败', self.install(status=1, stdin='\n1\n\n\ny\n').stderr)
         partial = self.state()
         self.assertNotEqual(partial['squads'][squad_id]['leader_id'], AGENT)
         self.assertEqual(partial['squads'][squad_id]['description'], '旧小队')
         self.assertIn(f'agent:{AGENT}', partial['squad_members'][squad_id])
         del partial['fail_squad_member']
         self.save(partial)
-        output = self.apply('apply', '--interactive', stdin='1\n\ny\n').stdout
+        output = self.install(stdin='1\n\ny\n').stdout
         self.assertIn('Squad  登记并升级  工程协作 · 未登记 → v1', output)
         applied = self.state()
         self.assertEqual(list(applied['squads']), [squad_id])
@@ -428,13 +431,13 @@ class MulticaCase(unittest.TestCase):
         member = next(iter(drifted['squad_members'][squad_id].values()))
         member['role'] = '过期职责'
         self.save(drifted)
-        self.apply('apply', '--interactive', stdin='\n')
+        self.install(stdin='\n')
         self.assertEqual(self.state(), drifted)
 
         drifted['squads'][squad_id]['description'] = drifted['squads'][squad_id]['description'].replace(
             '[workbench squad version: 1]', '[workbench squad version: 2]')
         self.save(drifted)
-        self.assertIn('v2 · 已高于 v1', self.apply('apply', '--interactive', stdin='\n').stdout)
+        self.assertIn('v2 · 已高于 v1', self.install(stdin='\n').stdout)
         self.assertEqual(self.state(), drifted)
 
     def test_apply_adopts_legacy_uuid_even_when_declaration_is_renamed(self):
@@ -454,11 +457,11 @@ class MulticaCase(unittest.TestCase):
             'name': 'Feipi Agent Kit · 原生审查与交付', 'description': '', 'steps': [], 'project_ids': [],
         }
         self.save(initial)
-        result = self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', '--interactive', stdin='\n\n1\n\ny\n', status=1)
+        result = self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='2\n\n\n1\n\ny\n', status=1)
         self.assertIn('缺少操作包', result.stderr)
         self.assertEqual(self.state(), initial)
         self.install_operations()
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', '--interactive', stdin='\n\n1\n\ny\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='2\n\n\n1\n\ny\n')
         configured = self.state()
         self.assertEqual(set(configured['workflows']), {legacy_id})
         self.assertEqual(configured['workflows'][legacy_id]['name'], definition['name'])
@@ -470,7 +473,7 @@ class MulticaCase(unittest.TestCase):
         path.write_text(json.dumps(definition), encoding='utf-8')
         configured.update(runtime_rows=[], admin_requests=[])
         self.save(configured)
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', '--interactive', stdin='1\ny\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='2\n1\ny\n')
         self.assertEqual(set(self.state()['workflows']), {legacy_id})
         self.assertEqual(self.state()['workflows'][legacy_id]['name'], definition['name'])
         self.assertEqual(self.state()['admin_requests'], [])
@@ -482,7 +485,7 @@ class MulticaCase(unittest.TestCase):
         header, _, rest = metadata.read_text(encoding='utf-8').partition('\n')
         version = int(header.split(':', 1)[1]) + 1
         metadata.write_text(f'version: {version}\n{rest}', encoding='utf-8')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', '--interactive', stdin='\nnone\ny\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='2\n\nnone\ny\n')
         after = self.state()
         self.assertEqual(after['writes'][len(before['writes']):], [['import', skill]])
         self.assertEqual(after['skills'][skill]['revision'], before['skills'][skill]['revision'] + 1)
@@ -492,13 +495,13 @@ class MulticaCase(unittest.TestCase):
 
         with (source / 'SKILL.md').open('a', encoding='utf-8') as file:
             file.write('\n测试正文变化，发布版本保持原样。\n')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', '--interactive', stdin='none\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='2\nnone\n')
         self.assertEqual(self.state(), after)
 
         before = self.state()
         definition['schema_version'] = 2
         path.write_text(json.dumps(definition), encoding='utf-8')
-        result = self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', '--interactive', status=1)
+        result = self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='2\n', status=1)
         self.assertIn('schema_version 有误', result.stderr)
         self.assertNotIn('发布工作区', result.stdout)
         self.assertEqual(self.state(), before)
@@ -518,11 +521,11 @@ class MulticaCase(unittest.TestCase):
             expected_profile='desktop',
         )
         self.save(initial)
-        cancelled = self.apply('apply', '--interactive', status=1, stdin='')
+        cancelled = self.apply('apply', status=1, stdin='')
         self.assertIn('未选择工作区，发布已取消', cancelled.stderr)
         self.assertEqual(self.state(), initial)
 
-        output = self.apply('apply', '--interactive', stdin='9\n2\n' + CONFIRM_NEW).stdout
+        output = self.install(workspace='9\n2\n').stdout
         self.assertIn('1. 个人工作区', output)
         self.assertIn('2. 研发工作区 · CLI profile desktop, team', output)
         self.assertNotIn('未连接工作区', output)
@@ -546,7 +549,7 @@ class MulticaCase(unittest.TestCase):
             fail_inventory=True,
         )
         self.save(initial)
-        result = self.apply('apply', '--interactive', stdin='2\n' + CONFIRM_NEW, status=1)
+        result = self.install(workspace='2\n', status=1)
         self.assertIn('1. team-workspace · CLI profile desktop', result.stdout)
         unknown_workspace = 'team-workspace · CLI profile team'
         self.assertIn(f'2. {unknown_workspace}', result.stdout)
@@ -564,7 +567,7 @@ class MulticaCase(unittest.TestCase):
             {'id': SECOND_WORKSPACE, 'name': '研发', 'slug': 'release'},
         ])
         self.save(initial)
-        result = self.apply('apply', '--interactive', status=1, stdin='')
+        result = self.apply('apply', status=1, stdin='')
         self.assertIn('1. 研发（dev）', result.stdout)
         self.assertIn('2. 研发（release）', result.stdout)
         self.assertNotIn(SECOND_WORKSPACE, result.stdout)
@@ -579,8 +582,8 @@ class MulticaCase(unittest.TestCase):
             SECOND_WORKSPACE: {'id': SECOND_WORKSPACE, 'name': '发布工作区', 'slug': 'release'},
         }, expected_workspace=SECOND_WORKSPACE)
         self.save(initial)
-        picks = '2\n1\nnone\nnone\nnone\nn\n'
-        output = self.apply('apply', '--interactive', stdin=picks).stdout
+        picks = '1\nnone\nnone\nnone\nn\n'
+        output = self.install(workspace='2\n', stdin=picks).stdout
         self.assertIn('1. 研发工作区 · CLI profile desktop', output)
         self.assertIn('发布工作区：发布工作区 · CLI profile desktop', output)
         self.assertNotIn(SECOND_WORKSPACE, output)
@@ -588,7 +591,7 @@ class MulticaCase(unittest.TestCase):
 
         initial['workspace_details'] = {}
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin=picks).stdout
+        output = self.install(workspace='2\n', stdin=picks).stdout
         self.assertIn('1. 工作区名称未取得 · multica.invalid · 标识末尾 00000001', output)
         self.assertIn('发布工作区：工作区名称未取得 · multica.invalid · 标识末尾 00000002', output)
         self.assertNotIn(SECOND_WORKSPACE, output)
@@ -596,7 +599,7 @@ class MulticaCase(unittest.TestCase):
 
         initial['daemon_workspaces']['desktop'][1]['id'] = '00000001-0000-4000-8000-000000000001'
         self.save(initial)
-        result = self.apply('apply', '--interactive', status=1, stdin='')
+        result = self.apply('apply', status=1, stdin='')
         self.assertIn('无法区分同名工作区', result.stderr)
         self.assertEqual(self.state(), initial)
 
@@ -608,7 +611,7 @@ class MulticaCase(unittest.TestCase):
         initial['expected_profile'] = 'desktop'
         self.save(initial)
 
-        output = self.apply('apply', '--interactive').stdout
+        output = self.install().stdout
         self.assertNotIn('选择要发布的工作区', output)
         self.assertNotIn('选择 Agent 的目标 Runtime', output)
         self.assertIn('发布工作区：Kit 测试工作区 · CLI profile desktop', output)
@@ -623,7 +626,7 @@ class MulticaCase(unittest.TestCase):
                        expected_profile='team', expected_token='team-admin', workspace_read_profiles=['desktop', 'team'])
         self.save(initial)
 
-        output = self.apply('apply', '--interactive').stdout
+        output = self.install().stdout
         self.assertNotIn('选择要发布的工作区', output)
         self.assertNotIn('选择 Agent 的目标 Runtime', output)
         self.assertIn('Agent 目标 Runtime：', output)
@@ -651,11 +654,11 @@ class MulticaCase(unittest.TestCase):
             admin_requests=[],
         )
         self.save(initial)
-        cancelled = self.apply('apply', '--interactive', status=1, stdin='\n' * 4)
+        cancelled = self.install(status=1, stdin='\n' * 4)
         self.assertIn('未选择 Runtime，发布已取消', cancelled.stderr)
         self.assertEqual(self.state(), initial)
 
-        output = self.apply('apply', '--interactive', stdin='\n' * 4 + '9\n2\ny\n').stdout
+        output = self.install(stdin='\n' * 4 + '9\n2\ny\n').stdout
         self.assertNotIn('选择要发布的工作区', output)
         for number in (1, 2, 3):
             self.assertRegex(output, rf'(?m)^  {number}\. Codex（\d+）$')
@@ -673,7 +676,7 @@ class MulticaCase(unittest.TestCase):
         initial.update(expected_profile='team', expected_token='team-admin', expected_runtime=team_runtime,
                        workspace_read_profiles=['desktop', 'team'])
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='\n' * 4 + '3\ny\n').stdout
+        output = self.install(stdin='\n' * 4 + '3\ny\n').stdout
         self.assertIn('Agent 目标 Runtime：', output)
         self.assertIn('· CLI profile team', output)
         self.assertEqual({agent['runtime_id'] for agent in self.state()['agents'].values()}, {team_runtime})
@@ -682,7 +685,7 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         initial.update(runtime_rows=[], admin_requests=[])
         self.save(initial)
-        result = self.apply('apply', '--interactive', status=1)
+        result = self.install(status=1)
         self.assertIn('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime', result.stderr)
         self.assertEqual(self.state(), initial)
 
@@ -691,10 +694,10 @@ class MulticaCase(unittest.TestCase):
         initial.update(runtime_rows=[], fail_inventory=True, admin_requests=[])
         self.save(initial)
         picks = '1\nnone\nnone\nnone\n'
-        cancelled = self.apply('apply', '--interactive', stdin=picks + 'n\n')
+        cancelled = self.install(stdin=picks + 'n\n')
         self.assertIn('已取消发布', cancelled.stdout)
         self.assertEqual(self.state(), initial)
-        output = self.apply('apply', '--interactive', stdin=picks + 'y\n').stdout
+        output = self.install(stdin=picks + 'y\n').stdout
         self.assertNotIn('Agent 目标 Runtime', output)
         saved = self.state()
         self.assertEqual(len(saved['skills']), 1)
@@ -702,7 +705,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(len(saved['writes']), 1)
 
     def test_device_stays_on_new_local_runtime(self):
-        self.apply('apply', '--interactive')
+        self.install()
         base = self.state()
         for flow in base['workflows'].values():
             flow['is_default'] = False
@@ -752,7 +755,7 @@ class MulticaCase(unittest.TestCase):
         catalog = ROOT / 'components/multica/runtime/config/workspace-skills.json'
         number = sorted(json.loads(catalog.read_text())).index(name) + 1
         picks = f'{number}\nnone\nnone\nnone\ny\n'
-        self.apply('apply', '--interactive', stdin=picks)
+        self.install(stdin=picks)
         before = self.state()
         result = self.apply('apply', '--refresh-platform-skill', stdin='none\nnone\nnone\nnone\nn\n')
         self.assertNotIn('同版平台操作包内容变化', result.stdout)
@@ -791,7 +794,7 @@ class MulticaCase(unittest.TestCase):
                 'content': package.pop('SKILL.md'),
                 'files': [dict(path=k, content=v) for k, v in package.items()]}
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='1\nnone\nnone\nnone\nn\n').stdout
+        output = self.install(stdin='1\nnone\nnone\nnone\nn\n').stdout
         choices = output.split('工作区 Skill\n', 1)[1].split('选择 工作区 Skill', 1)[0]
         indices = re.findall(r'(?m)^  (.{2})\. \[[x -]\]', choices)
         self.assertEqual(indices, [f'{number:2}' for number in range(1, len(indices) + 1)])
@@ -818,7 +821,7 @@ class MulticaCase(unittest.TestCase):
             self.assertEqual(action_line('升级', 'v2'), '升级  v2')
 
     def test_shared_maintainer_has_no_project_or_runtime_dependencies(self):
-        self.apply('apply', '--interactive', stdin='none\nnone\nnone\n7\ny\n')
+        self.install(stdin='none\nnone\nnone\n7\ny\n')
         saved = self.state()
         agent, = saved['agents'].values()
         self.assertEqual(agent['name'], MAINTAINER)
@@ -831,7 +834,7 @@ class MulticaCase(unittest.TestCase):
         self.assertLess(len(agent['instructions']), 300)
 
     def test_maintenance_definition_has_no_issue_fields_or_fixed_agent(self):
-        self.apply('apply', '--interactive', stdin='none\nnone\n2\nnone\ny\n')
+        self.install(stdin='none\nnone\n2\nnone\ny\n')
         saved = self.state()
         flow, = saved['workflows'].values()
         self.assertEqual(flow['steps'][1]['handler'], {'type': 'project_lead'})
@@ -839,7 +842,7 @@ class MulticaCase(unittest.TestCase):
             self.assertFalse(saved[key])
 
     def test_manager_only_installs_three_skills_and_no_workflow(self):
-        self.apply('apply', '--interactive', stdin='none\nnone\nnone\n6\ny\n')
+        self.install(stdin='none\nnone\nnone\n6\ny\n')
         saved = self.state()
         manager, = saved['agents'].values()
         self.assertEqual(manager['name'], MANAGER)
@@ -858,11 +861,11 @@ class MulticaCase(unittest.TestCase):
             self.assertIn('$' + name, entry)
         self.assertNotIn('multica', packages[INTAKE_SKILLS[1]]['content'].lower())
         self.assertFalse(saved['squads'] or saved['workflows'])
-        self.apply('apply', '--interactive', stdin='none\nnone\nnone\nnone\n')
+        self.install(stdin='none\nnone\nnone\nnone\n')
         self.assertEqual(saved, self.state())
 
     def test_precreate_general_without_operations(self):
-        self.apply('apply', '--interactive', stdin='none\nnone\n2\nnone\ny\n')
+        self.install(stdin='none\nnone\n2\nnone\ny\n')
         saved = self.state()
         flow, = saved['workflows'].values()
         self.assertEqual(flow['name'], 'General')
@@ -870,7 +873,7 @@ class MulticaCase(unittest.TestCase):
 
     def test_bound_workflow_needs_operations_even_without_agent_changes(self):
         platform = 'feipi-multica-operations'
-        self.apply('apply', '--interactive', stdin='none\nnone\nall\nnone\ny\n')
+        self.install(stdin='none\nnone\nall\nnone\ny\n')
         initial = self.state()
         initial['writes'] = []
         for flow in initial['workflows'].values():
@@ -889,9 +892,9 @@ class MulticaCase(unittest.TestCase):
                 self.save(state)
                 # 同一工作区仍有未选的新包和角色，已登记的工程四席均复用。
                 select = 'none\nnone\nall\nnone\n'
-                self.apply('apply', '--interactive', stdin=select + 'n\n')
+                self.install(stdin=select + 'n\n')
                 self.assertEqual(self.state(), state)
-                result = self.apply('apply', '--interactive', stdin=select + 'y\n', status=1)
+                result = self.install(stdin=select + 'y\n', status=1)
                 self.assertIn(platform, result.stderr)
                 self.assertEqual(self.state(), state)
                 # list 和 get 均隐藏真实关联。即使有同修订回执，缺件也不能放行。
@@ -902,19 +905,19 @@ class MulticaCase(unittest.TestCase):
                     with self.subTest(fault=fault):
                         broken['hide_workflow_projects'] = True
                         self.save(broken)
-                        self.apply('apply', '--interactive', stdin=select + 'y\n', status=1)
+                        self.install(stdin=select + 'y\n', status=1)
                         self.assertEqual(self.state(), broken)
                 self.save(original)
-                self.apply('apply', '--interactive', stdin=select + 'y\n')
+                self.install(stdin=select + 'y\n')
                 saved = self.state()
                 self.assertEqual(saved['writes'], [['update-workflow', flow['id']]])
                 self.assertEqual(saved['workflows'][flow['id']]['project_ids'], [PROJECT])
                 self.assertEqual(saved['agents'], initial['agents'])
-                self.apply('apply', '--interactive', stdin='none\nnone\nnone\nnone\n')
+                self.install(stdin='none\nnone\nnone\nnone\n')
                 self.assertEqual(self.state(), saved)
 
     def test_apply_workflow_includes_only_its_missing_agents_and_skills(self):
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nall\nnone\ny\n').stdout
+        output = self.install(stdin='none\nnone\nall\nnone\ny\n').stdout
         self.assertIn('Kit Feitato Analyst\n      新建  v8 · 依赖', output)
         saved = self.state()
         self.assertEqual(len(saved['workflows']), 2)
@@ -943,7 +946,7 @@ class MulticaCase(unittest.TestCase):
         self.save(initial)
         for decision in ('\n', 'y\n', 'add\nn\n'):
             with self.subTest(decision=decision):
-                output = self.apply('apply', '--interactive', stdin='\nnone\n\n\n' + decision).stdout
+                output = self.install(stdin='\nnone\n\n\n' + decision).stdout
                 self.assertIn('Workflow「工程审查与交付」缺少已登记且可用的 Agent', output)
                 self.assertIn('已取消发布', output)
                 if decision.startswith('add'):
@@ -957,12 +960,12 @@ class MulticaCase(unittest.TestCase):
         initial = self.legacy_engineering()
         initial.update(runtime_rows=[], admin_requests=[])
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='none\nall\n1\nnone\nskip\nskip\n').stdout
+        output = self.install(stdin='none\nall\n1\nnone\nskip\nskip\n').stdout
         self.assertEqual(output.count('缺少已登记且可用的 Agent'), 2)
         self.assertIn('本次已跳过：Squad「工程协作」、Workflow「工程审查与交付」', output)
         self.assertIn('没有选中的变更', output)
         self.assertEqual(self.state(), initial)
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nall\nnone\nskip\ny\n').stdout
+        output = self.install(stdin='none\nnone\nall\nnone\nskip\ny\n').stdout
         self.assertIn('本次已跳过：Workflow「工程审查与交付」', output)
         self.assertIn('发布计划（部分发布）', output)
         self.assertIn('确认仅发布以上剩余变更', output)
@@ -980,7 +983,7 @@ class MulticaCase(unittest.TestCase):
         for agent in initial['agents'].values():
             agent['runtime_id'] = SECOND_RUNTIME
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='none\nall\nall\nnone\nadd\ny\n').stdout
+        output = self.install(stdin='none\nall\nall\nnone\nadd\ny\n').stdout
         self.assertEqual(output.count('缺少已登记且可用的 Agent'), 1)
         plan = output.split('发布计划')[1].split('确认发布')[0]
         self.assertIn('工程审查与交付 · 未登记 → v7', plan)
@@ -999,7 +1002,7 @@ class MulticaCase(unittest.TestCase):
             self.assertEqual(agent['runtime_id'], SECOND_RUNTIME)
             self.assertIn(f'[workbench agent key: feitato-{role.lower()} version: 8]', agent['description'])
             self.assertEqual(saved['writes'].count(['skills', agent_id]), 1)
-        self.apply('apply', '--interactive', stdin='none\nnone\n')
+        self.install(stdin='none\nnone\n')
         self.assertEqual(self.state(), saved)
 
     def test_apply_supplements_archived_role_and_reuses_registered_agent(self):
@@ -1011,9 +1014,9 @@ class MulticaCase(unittest.TestCase):
         del initial['agents'][verifier['id']]
         self.save(initial)
         inputs = 'none\nnone\n1\n2\n'
-        self.apply('apply', '--interactive', stdin=inputs + '\n')
+        self.install(stdin=inputs + '\n')
         self.assertEqual(self.state(), initial)
-        output = self.apply('apply', '--interactive', stdin=inputs + 'add\ny\n').stdout
+        output = self.install(stdin=inputs + 'add\ny\n').stdout
         missing = output.split('缺少已登记且可用的 Agent')[1].split('输入 add')[0]
         self.assertIn('已归档，选择后恢复', missing)
         self.assertIn(coordinator['name'], missing)
@@ -1032,7 +1035,7 @@ class MulticaCase(unittest.TestCase):
         initial['agents'][AGENT] = dict(analyst, id=AGENT)
         del initial['agents'][verifier['id']]
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nall\nnone\nadd\nskip\ny\n').stdout
+        output = self.install(stdin='none\nnone\nall\nnone\nadd\nskip\ny\n').stdout
         self.assertIn('存在不可选的 Agent', output)
         self.assertNotIn('输入 add 补选', output)
         saved = self.state()
@@ -1052,7 +1055,7 @@ class MulticaCase(unittest.TestCase):
         initial.update(expected_runtime=SECOND_RUNTIME, runtime_rows=[old_runtime, new_runtime], admin_requests=[])
         self.save(initial)
         # 四个待创建角色排在通用执行 Agent 之前。只选通用执行 Agent。
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nnone\n5\ny\n').stdout
+        output = self.install(stdin='none\nnone\nnone\n5\ny\n').stdout
         self.assertIn('登记并升级', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         upgraded = self.state()
@@ -1064,7 +1067,7 @@ class MulticaCase(unittest.TestCase):
 
         upgraded.update(expected_runtime=RUNTIME, admin_requests=[])
         self.save(upgraded)
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nnone\nnone\n7\ny\n').stdout
+        output = self.install(stdin='none\nnone\nnone\nnone\n7\ny\n').stdout
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
         self.assertRegex(current_group, rf'(?m)^  7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v3 · Runtime 旧执行机')
@@ -1129,13 +1132,13 @@ class MulticaCase(unittest.TestCase):
         )
         self.save(initial)
         selections = 'none\n' * 3 + '1\n6,7\n'
-        cancelled = self.apply('apply', '--interactive', stdin=selections + '1\n', status=1)
+        cancelled = self.install(stdin=selections + '1\n', status=1)
         self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', cancelled.stdout)
         self.assertEqual(self.state(), initial)
 
         self.env.update(MULTICA_FIXTURE_TTY='1', TERM='xterm-256color')
         self.env.pop('NO_COLOR', None)
-        output = self.apply('apply', '--interactive', stdin=selections + '1\n2\ny\n').stdout
+        output = self.install(stdin=selections + '1\n2\ny\n').stdout
         self.assertIn('选择 Kit Feitato Analyst 的目标 Runtime', output)
         self.assertIn('选择 Kit Feitato Coordinator 的目标 Runtime', output)
         self.assertRegex(output, r'\033\[90m跳过 +Kit Feitato Analyst · v8 · Runtime 旧执行机 · 版本相同，可复用\033\[0m')
@@ -1160,7 +1163,7 @@ class MulticaCase(unittest.TestCase):
         }
         initial.update(expected_runtime=SECOND_RUNTIME, runtime_rows=[], admin_requests=[])
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nnone\n1\ny\n').stdout
+        output = self.install(stdin='none\nnone\nnone\n1\ny\n').stdout
         self.assertIn('Kit Feitato Analyst · v4 → v8', output)
         self.assertNotIn('Agent 目标 Runtime', output)
         saved = self.state()
@@ -1176,7 +1179,7 @@ class MulticaCase(unittest.TestCase):
                                     'runtime_id': RUNTIME, 'instructions': '原有配置', 'updated_at': '确认前'}
         initial['change_agent_during_inventory'] = AGENT
         self.save(initial)
-        result = self.apply('apply', '--interactive', status=1, stdin='none\nnone\nnone\n5\ny\n')
+        result = self.install(status=1, stdin='none\nnone\nnone\n5\ny\n')
         self.assertIn(f'Agent 在确认后发生变化，请重新运行 apply：{GENERAL_EXECUTOR}', result.stderr)
         initial['agents'][AGENT]['updated_at'] = '清单查询期间更新'
         self.assertEqual(self.state(), initial)
@@ -1188,7 +1191,7 @@ class MulticaCase(unittest.TestCase):
             'archived_at': '2026-01-01', 'instructions': '归档前的配置',
         }
         self.save(initial)
-        output = self.apply('apply', '--interactive', stdin='none\nnone\nnone\n5\ny\n').stdout
+        output = self.install(stdin='none\nnone\nnone\n5\ny\n').stdout
         self.assertIn('已归档，选择后恢复', output)
         saved = self.state()
         self.assertIsNone(saved['agents'][AGENT]['archived_at'])
@@ -1202,7 +1205,7 @@ class MulticaCase(unittest.TestCase):
             initial['agents'][agent_id] = {'id': agent_id, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE,
                                            'runtime_id': RUNTIME}
         self.save(initial)
-        result = self.apply('apply', '--interactive', stdin='1\nnone\nnone\nnone\ny\n')
+        result = self.install(stdin='1\nnone\nnone\nnone\ny\n')
         self.assertIn(f'存在多个同名或同角色键 Agent：{GENERAL_EXECUTOR}', result.stdout)
         self.assertEqual(self.state()['agents'], initial['agents'])
         self.assertEqual(len(self.state()['skills']), 1)
@@ -1281,7 +1284,7 @@ class MulticaCase(unittest.TestCase):
             'description': '旧字段说明',
         }
         self.save(state)
-        self.apply('apply', '--interactive')
+        self.install()
         field = self.state()['properties']['工程交付分支']
         self.assertEqual(field['id'], 'existing-field')
         self.assertEqual(field['description'], '工单确认的实际 PR 目标分支')
@@ -1290,17 +1293,17 @@ class MulticaCase(unittest.TestCase):
         initial = self.state()
         initial['stopped'] = True
         self.save(initial)
-        self.apply('apply', '--interactive', status=1)
+        self.install(status=1)
         self.assertEqual(self.state(), initial)
         self.env['MULTICA_TASK_ENV_FILE'] = str(self.directory / 'task-env')
-        self.assertIn('管理员终端', self.apply('apply', '--interactive', status=1).stderr)
+        self.assertIn('管理员终端', self.install(status=1).stderr)
         self.assertEqual(self.state(), initial)
 
     def test_apply_stops_before_writes_when_skill_inventory_fails(self):
         initial = self.state()
         initial['fail_inventory'] = True
         self.save(initial)
-        self.apply('apply', '--interactive', status=1)
+        self.install(status=1)
         self.assertEqual(self.state(), initial)
 
     def test_gate_refuses_wrong_branch_or_role_and_open_candidate_cannot_close(self):
