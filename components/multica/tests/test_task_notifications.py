@@ -464,7 +464,7 @@ class Notifications(unittest.TestCase):
                            source_ref='example/sample:77:2:1', candidate=sha, current_candidate=sha, entry=link)
         self.live.update(description='待决定 ' + sha)
         self.save_source()
-        for extra in ('__' + 'b' * 40 + '__。', 'b' * 8 + '**' + 'b' * 32 + '**'):
+        for extra in ('__' + 'b' * 40 + '__。', 'b' * 8 + '**' + 'b' * 32 + '**', sha, '`' + sha + '`'):
             with patch.dict(self.live, description=sha + ' 当前 ' + extra):
                 self.assertEqual(self.tick(current)['delivered'], 0)
         for change in (dict(status='completed'), dict(head_sha='b' * 40), dict(run_attempt=3),
@@ -480,6 +480,26 @@ class Notifications(unittest.TestCase):
         self.tick(current)
         self.send.assert_called_once()
         self.assertIn('[打开本次审批](' + link + ')', markdown(self.send.call_args.args[1]))
+
+    def test_release_occurrences_keep_original_offsets_before_uniqueness_check(self):
+        sha = 'ab' * 20
+        text = f'v1.2.3\n历史提交 __{sha}__、`{sha}`'
+        occurrences, tags = notify.release_refs(dict(description=text))
+        self.assertEqual(tags, {'v1.2.3'})
+        self.assertEqual([c.start for c in occurrences], [text.index(sha), text.rindex(sha)])
+        self.assertEqual([text[c.start:c.end] for c in occurrences], [sha, sha])
+        self.assertIsNone(notify.public_candidate(dict(description=text)))
+
+    def test_consumer_rechecks_the_role_of_a_single_release_record(self):
+        sha = 'ab' * 20
+        record = dict(action='github_deployment', candidate=sha, run=dict(tag='v1.2.3', tag_commit=sha))
+        for origin in ({}, dict(presentation='project_workflow')):
+            snapshot = dict(record, **origin)
+            self.assertTrue(notify.matches_candidate(dict(description=f'v1.2.3 候选提交 {sha}'), snapshot))
+            for text in (f'历史版本 v1.2.3 {sha}', f'v1.2.3 历史版本 {sha}', f'{sha}\rv1.2.3\r历史',
+                         f'候选提交 {sha}\n历史版本 v1.2.3', f'[甲](/a)对应 v1.2.3 {sha}'):
+                with self.subTest(origin=origin, text=text):
+                    self.assertFalse(notify.matches_candidate(dict(description=text), snapshot))
 
     def test_first_screen_must_not_truncate_a_longer_owner_candidate(self):
         current = self.register()
@@ -507,6 +527,66 @@ class Notifications(unittest.TestCase):
         with patch.object(notify, 'decision_records', side_effect=[{'i1': self.record}, {}]):
             self.tick(current)
         self.send.assert_not_called()
+
+    def test_missing_and_empty_sources_go_to_operations_only_on_change(self):
+        current = snapshot('blocked', NEW)
+        first = self.tick(current)['operations']
+        self.assertEqual((first['owner'], first['scope_count'], first['state']), ('运维', 1, 'unverified'))
+        self.assertIn('decision_source', first['recovery'])
+        self.assertNotIn('operations', self.tick(current))
+        self.config['decision_source'] = str(self.state.with_name('source'))
+        notify.private_write(self.config['decision_source'], {})
+        self.assertIn('接收人', self.tick(current)['operations']['reason'])
+        self.config.update(decision_owner_id='owner', github_user_id=73)
+        self.assertIn('空快照', self.tick(current)['operations']['reason'])
+        self.assertNotIn('operations', self.tick(current))
+        self.assertNotIn('operations', self.tick(snapshot('in_review')))
+        self.config['notification_policy'] = {'events': ['review']}
+        self.assertNotIn('operations', self.tick(current))
+        self.send.assert_not_called()
+        self.cli_mock.assert_not_called()
+
+    def test_missing_configuration_does_not_certify_withdrawal(self):
+        current = self.register()
+        source = self.config.pop('decision_source')
+        self.assertIn('operations', self.tick(current))
+        self.assertIn('i1', json.loads(self.state.read_text())['active_requests'])
+        self.config['decision_source'] = source
+        self.assertEqual(self.tick(current), {'delivered': 1})
+        self.send.assert_called_once()
+
+    def test_only_verified_public_runs_can_supply_their_own_summary(self):
+        current = self.register(initial_source=False)
+        sha = 'ab' * 20
+        run = dict(repository='example/sample', repository_id=2, id=77, run_attempt=2, status='waiting',
+                   event='workflow_dispatch', workflow_id=6, path='.github/workflows/release.yml',
+                   display_title='正式发行晋升 · v1.0.0', environment='release-public', tag='v1.0.0',
+                   conclusion=None, head_sha=sha, user_id=73, reviewer_user_ids=[73],
+                   current_user_can_approve=True, environment_id=1)
+        source = 'example/sample:77:2:1'
+        for key in ('author_id', 'comment_id', 'comment_revision'):
+            self.record.pop(key)
+        self.record.update(presentation='project_workflow', source='live_protection_rule', request_id=source,
+                           source_ref=source, run=run, action='github_deployment', dependency_revisions={},
+                           candidate=sha, current_candidate=sha,
+                           entry='https://github.com/example/sample/actions/runs/77/attempts/2')
+        self.live.update(description='v1.0.0 ' + sha)
+        self.save_source()
+        self.assertIn('GitHub', self.tick(current)['operations']['reason'])
+        self.config['github_user_id'] = 73
+        for change in (dict(source='binding_user_record'), dict(comment_id='old'), dict(request_id='fake'),
+                       dict(presentation='spoof'), dict(run=dict(run, event='push')),
+                       dict(run=dict(run, environment='release-internal')), dict(run=dict(run, repository_id=True)),
+                       dict(run=dict(run, pull_request=17)), dict(run=dict(run, workflow_id=0))):
+            with self.subTest(change=change):
+                self.assertIsNone(notify.eligible(self.config, 'i1', self.live, dict(self.record, **change),
+                                                  self.now.return_value))
+        for text in (sha, 'v1.0.1 ' + sha, 'https://example.invalid/v1.0.0/' + sha):
+            with self.subTest(text=text), patch.dict(self.live, description=text):
+                self.assertEqual(self.tick(current)['delivered'], 0)
+        self.assertEqual(self.tick(current)['delivered'], 1)
+        self.assertEqual(self.tick(current)['delivered'], 0)
+        self.send.assert_called_once()
 
     def test_repeated_client_launches_use_one_durable_receipt(self):
         current = self.register()
