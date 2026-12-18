@@ -59,13 +59,13 @@
 
 工作区 Skill 以本地和线上包各自的 `agents/openai.yaml` 中的 `version` 为准。普通包版本一致或线上版本较高时跳过，线上版本较低或缺少版本时可发布仓库版本。命令在本机 profile 中按工作区缓存已查到的线上版本，Skill ID 或更新时间变化时重新读取。
 
-[需求定义包](../../../skills/collaboration/feipi-requirements-define-scope/maintenance/README.md)每次预览发布计划都读回全文。请在已验的完整 Kit 主干上运行 `./workbench multica apply --interactive`。低版本仅当线上实包与当前检出沿第一父提交首次引入该版本时的实包一致才可升级。两端使用当前打包规则。历史不全、缺版本、原对象变化或多出附件都须停查。Git 来源不能证明实际发布身份，仍须核实原 ID、创建人权限和需求管理员的启用状态。仅选该包，取消其他选择，核实预览再确认。发布后按原 ID 核实内容、挂载及同版跳过。
+[需求定义包](../../../skills/collaboration/feipi-requirements-define-scope/maintenance/README.md)每次预览发布计划都读回全文。请在已验的完整 Kit 主干上运行 `./workbench multica apply` 并选 2。低版本仅当线上实包与当前检出沿第一父提交首次引入该版本时的实包一致才可升级。两端使用当前打包规则。历史不全、缺版本、原对象变化或多出附件都须停查。Git 来源不能证明实际发布身份，仍须核实原 ID、创建人权限和需求管理员的启用状态。仅选该包，取消其他选择，核实预览再确认。发布后按原 ID 核实内容、挂载及同版跳过。
 
 按 [LangGraph 重放指引](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)避免在恢复时重复写入。确认升级后，在批次首次列包前保存原 ID。单独留存的 ID 只约束对象，重新预览仍须取回同一对象的完整内容。导入结果不明时沿用[工作区发布回执](../README.md#核对工作区-skill-和查回导入)查回原包，禁止重发。若需恢复旧行为，确认无并发写、无新增依赖且对象仍为本轮版本，在主干以更高版本恢复已验正文，重新复核并单包升级。保留冲突现场，禁止直接降版覆盖。
 
-平台操作包还要核对文件清单。[Multica 的同名导入说明](https://multica.ai/docs/skills)和 CLI 0.15.0 的 `skill import --on-conflict overwrite` 允许同名覆盖，不会替发布方合并分支。只能从已合入且复核通过的主干发布。相同版本号和文件数都不能证明内容一致。管理终端运行 `./workbench multica apply --interactive`，检查文件数、差异数及前后摘要，预演时在确认前退出。发现同版差异时默认拦截，核准清单后用 `./workbench multica apply --refresh-platform-skill` 单独选择操作包。线上有本地缺少的文件时即使显式刷新也停止。每次写前重取双方清单，导入后逐包读回全文核对。回读不符时已有写入，停批并比对私有前态，无竞争且可安全恢复时再回退。清单不能证明同路径修改的来源，也不能替代独立复核、排他窗口及[等待接管核对](reassessment.md)。
+平台操作包还要核对文件清单。[Multica 的同名导入说明](https://multica.ai/docs/skills)和 CLI 0.15.0 的 `skill import --on-conflict overwrite` 允许同名覆盖，不会替发布方合并分支。只能从已合入且复核通过的主干发布。相同版本号和文件数都不能证明内容一致。管理终端运行 `./workbench multica apply` 并选 2，检查文件数、差异数及前后摘要，预演时在确认前退出。发现同版差异时默认拦截，核准清单后用 `./workbench multica apply --refresh-platform-skill` 单独选择操作包。线上有本地缺少的文件时即使显式刷新也停止。每次写前重取双方清单，导入后逐包读回全文核对。回读不符时已有写入，停批并比对私有前态，无竞争且可安全恢复时再回退。清单不能证明同路径修改的来源，也不能替代独立复核、排他窗口及[等待接管核对](reassessment.md)。
 
-运行 `./workbench multica apply --interactive` 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
+运行 `./workbench multica apply`，选 2 更新一个已连接工作区的工程配置。命令按服务地址和 Workspace ID 合并工作区选项，每行显示工作区名称、Workspace ID 和关联的 CLI profile。取不到名称时显示「工作区名称未取得」和 Workspace ID。有多个工作区候选时按序号选择。
 
 新建和显式换绑的目标 Runtime 由所选工作区已连接的 daemon 报告，候选限定为在线的本地 Codex，按 UUID 去重。新建 Agent 共用一个目标，每个换绑 Agent 单独选择。只有一项候选时直接使用，多项时按名称和序号选择。命令使用目标 Runtime 对应的 CLI profile 写入 Agent 和本机 Skill 策略。普通 Agent 升级继续按其现有绑定读取本机 Skill 清单。
 

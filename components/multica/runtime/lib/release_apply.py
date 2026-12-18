@@ -18,12 +18,12 @@ from lib.local_project import local_plan, install_plan, read_entry
 from lib.maintenance import release_lock
 from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
-from lib.plan import Change
+from lib.plan import Change, read_selection
 from lib.projects import projects as verify_projects
 from lib.release_display import Progress, color
 from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
 from lib.release_state import ReleaseClient, check_scope, functional, general_wait, parallel, window
-from lib.release_verify import agent_differences, check_squad, verify_squad
+from lib.release_verify import agent_differences, check_squad, project_identity, verify_squad
 from lib.skills import (KIT, PLATFORM, REQUIREMENTS, SCOPE, TransferCheck, apply_skills, catalog_skill,
                         check_platform_package, local_package, plan_skill, read_package, skill_receipts)
 from lib.squads import apply_squad, resolve_squad, squad_identity
@@ -370,6 +370,25 @@ class Rollout:
         system_state(self)
         require(digest(self.facts) == previous, '盘点期间状态、小队或归档范围发生变化')
 
+    def confirm_selection(self):
+        # 交互等待没有时限。重取绑定、资源和设备策略，不能沿用首次盘点的执行机缓存。
+        # 在独立对象中核对，避免重复添加本机安装动作。包实件和运行仍由写前门禁复读。
+        with Progress() as progress:
+            with progress.stage('确认工作区与执行机'):
+                self.confirm_plan()
+                fresh = Rollout(self.client, self.roles, self.sources, self.versions, self.squad, self.engineering)
+                require(project_identity(fresh.projects) == project_identity(self.projects)
+                        and fresh.flows == self.flows and fresh.facts['roles'] == self.facts['roles']
+                        and (fresh.path, fresh.receipts) == (self.path, self.receipts), '确认期间工作区变化，未部署')
+                fresh.packages, fresh.ids = self.packages, self.ids
+                fresh.actors = {k: fresh.live_agents[uid] for k, uid in self.ids.items()}
+                shared_roles(fresh)
+            with progress.stage('确认项目绑定与资源', len(self.projects)) as bar:
+                fresh.scan_projects(bar)
+        require(not fresh.errors and all(fresh.facts[k] == self.facts[k]
+                                        for k in ('resources', 'entries', 'runtimes', 'policy')),
+                '确认期间项目资源、本机入口或执行机策略变化，未部署')
+
     def package_ready(self):
         change = self.packages[PLATFORM]
         require(change.action == '跳过' and change.installed == change.version, '操作包依赖尚未就位')
@@ -557,6 +576,12 @@ def rollout(client, roles, sources, versions, squad, engineering, *, preview=Fal
         require(key and not job.errors, '发布计划没有通过，未部署')
         if deploy_plan is not None:
             require(key == deploy_plan, '已确认计划与主干或现场不符，未部署')
+        elif job.steps:
+            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更并继续验收？[y/N] ')
+            require(answer in ('y', 'yes'), '已取消发布，未写入')
+            # 等待人确认期间可能有其他管理员更新配置。只执行刚才展示过的计划。
+            require(main_revision() == revision, '确认期间主干变化，未部署')
+            job.confirm_selection()
         print('2/5 Apply · 分批更新并逐项回读', flush=True)
         if job.steps and job.before:
             job.journal = Journal(job, revision, key)

@@ -280,14 +280,25 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
     print('本批写入已回读。发布验收须在全部配置就位后运行 ./workbench multica verify。')
 
 
+def choose_full_release():
+    print('\n1. 升级全部在用项目并验收（默认）\n2. 按组件选择安装、升级或切换执行机')
+    while True:
+        choice = read_selection('选择发布范围 [1/2]，回车选 1，q 取消：')
+        if choice in ('', '1', '2'):
+            return choice != '2'
+        if choice in (None, 'q'):
+            raise CommandError('已取消发布，未写入')
+        print('请输入 1、2 或 q。')
+
+
 def main():
     started = monotonic()
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
     actions = parser.add_subparsers(dest='action', required=True)
-    apply = actions.add_parser('apply', help='发布工作区的 Agent、Skill、Squad 和 Workflow 定义')
+    apply = actions.add_parser('apply', help='交互选择发布范围，确认后写入',
+                               description='回车盘点全部在用项目，也可以按组件选择安装、升级或换绑。写入前须确认。')
     publication = apply.add_mutually_exclusive_group()
-    publication.add_argument('--interactive', action='store_true', help='手工分批装配，不代替全量发布验收')
     publication.add_argument('--plan', action='store_true', help='只读盘点全部在用项目和发布差异')
     publication.add_argument('--deploy-plan', metavar='摘要', help='只部署已核准计划，停在验收前')
     plan = actions.add_parser('plan', help='按远端主干只读盘点和生成发布计划')
@@ -359,11 +370,13 @@ def main():
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
                              ensure_ascii=False, indent=2))
             return 0
-        if not (args.interactive or args.refresh_platform_skill or args.sync_runtime_skills):
+        client = Multica()
+        if args.plan or args.deploy_plan is not None or (
+                not (args.refresh_platform_skill or args.sync_runtime_skills) and choose_full_release()):
             from lib.release_apply import rollout
-            return rollout(Multica(), roles, sources, versions, squad, workflow, preview=args.plan,
+            return rollout(client, roles, sources, versions, squad, workflow, preview=args.plan,
                            deploy_plan=args.deploy_plan)
-        publish(Multica(), roles, sources, versions, squad, [workflow, declarations()[1]],
+        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]],
                 sync=args.sync_runtime_skills, refresh=args.refresh_platform_skill)
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
         action = {'projects': '项目配置核对或执行失败', 'verify': '发布验收未通过',
