@@ -1,7 +1,6 @@
 """装配当前 Multica 工作区的工程配置。"""
 import argparse
 from contextlib import nullcontext
-import json
 import os
 import subprocess
 import sys
@@ -11,11 +10,11 @@ from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agen
 from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
-from lib.maintenance import add_commands, maintenance, release_lock
-from lib.plan import (Change, choose_group, choose_rebind, include_dependencies, inspect_workspace,
+from lib.maintenance import release_lock
+from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (PLATFORM, REQUIREMENTS, TransferCheck, apply_skills, binding_ids, check_platform_package,
-                        plan_skill, save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
+from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_platform_package,
+                        save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
@@ -47,58 +46,33 @@ def apply_fields(client):
         print(f'工单字段已{action}：{name}')
 
 
-def refresh_requirements(client, sources, versions):
-    """只处理已复核的需求管理包修订，不能附带 Agent、流程或其他包。"""
-    from lib import maintenance_delivery
-    path, previous = skill_receipts(client)
-    change = Change(REQUIREMENTS, REQUIREMENTS, versions[REQUIREMENTS])
-    rows = client('skill', 'list')
-    plan_skill(client, rows, change, sources[REQUIREMENTS], previous, REQUIREMENTS)
-    if change.action == '跳过':
-        print('需求管理包已与目标一致，未写入。')
-        return
-    change.selected = True
-    plan = change.package_plan
-    print(f'{change.action} {REQUIREMENTS} v2 · {plan.before["manifest"]} → {plan.target}')
-    if read_selection('确认仅处理此需求管理包？[y/N] ') not in ('y', 'yes'):
-        print('已取消发布。')
-        return
-    publication = getattr(maintenance_delivery, 'admin_publication', None)
-    if not callable(publication):
-        raise CommandError('当前版本缺少共享发布账本，禁止写入')
-    with release_lock(client), publication(client):
-        if skill_receipts(client) != (path, previous):
-            raise CommandError('Skill 回执已变化，请重新预览')
-        apply_skills(client, {REQUIREMENTS: change}, sources, path, previous)
-
-
-def publish(client, roles, sources, versions, squad, workflow, *, sync=False, refresh=False):
+def publish(client, roles, sources, versions, squad, workflow):
     publisher = client
-    path, previous = (None, {}) if sync else skill_receipts(publisher)
+    path, previous = skill_receipts(publisher)
     workflow_rows = client('workflow', 'list')
     skills, agents, squads, workflows = inspect_workspace(
         client, roles, versions, previous, squad, workflow, workflow_rows,
-        sources=None if sync else sources, refresh=refresh)
+        sources=sources)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
-    skipped = []
-    if not sync:
-        for label, changes in groups:
-            if not choose_group(label, changes):
-                print('已取消发布。')
-                return
-        if not choose_group('Agent', agents, runtime_name=client.runtime_name):
+    for label, changes in groups:
+        if not choose_group(label, changes):
             print('已取消发布。')
             return
-        skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
-        if skipped is None:
-            print('已取消发布。')
-            return
-    rebind = choose_rebind(client, agents, sync=sync)
+    if not choose_group('Agent', agents, runtime_name=client.runtime_name):
+        print('已取消发布。')
+        return
+    skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+    if skipped is None:
+        print('已取消发布。')
+        return
+    # 未选中组件或换绑时，允许单独修复原执行机的技能策略。
+    repair = not any(ch.selected for group in (skills, squads, workflows, agents) for ch in group.values())
+    rebind, sync = choose_rebind(client, agents, repair=repair)
     if rebind is None:
         print('已取消发布。')
         return
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
-    targets = ({key: change.current['runtime_id'] for key, change in agent_changes.items()} if sync
+    targets = ({key: agents[key].current['runtime_id'] for key in rebind} if sync
                else agent_targets(client, agent_changes, rebind))
     explicit_runtimes = {targets[key] for key, change in agent_changes.items() if key in rebind or change.current is None}
     if len(explicit_runtimes) == 1:
@@ -277,7 +251,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, sync=False, re
                            transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
             detail = f'{workflow_change.name} · {workflow_change.version_label()}'
             print(f'Workflow  {action_line(workflow_change.action, detail)}')
-    print('本批写入已回读。发布验收须在全部配置就位后运行 ./workbench multica verify。')
+    print('本批写入已回读。全量验收请运行 ./workbench multica apply 并选择默认范围。')
 
 
 def choose_full_release():
@@ -294,93 +268,33 @@ def choose_full_release():
 def main():
     started = monotonic()
     os.umask(0o077)
-    parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区')
+    parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区',
+                                     allow_abbrev=False)
     actions = parser.add_subparsers(dest='action', required=True)
-    apply = actions.add_parser('apply', help='交互选择发布范围，确认后写入',
-                               description='回车盘点全部在用项目，也可以按组件选择安装、升级或换绑。写入前须确认。')
-    publication = apply.add_mutually_exclusive_group()
-    publication.add_argument('--plan', action='store_true', help='只读盘点全部在用项目和发布差异')
-    publication.add_argument('--deploy-plan', metavar='摘要', help='只部署已核准计划，停在验收前')
-    plan = actions.add_parser('plan', help='按远端主干只读盘点和生成发布计划')
-    source = plan.add_mutually_exclusive_group()
-    source.add_argument('--history', action='store_true', help='只读本机最近的正式计划耗时，不访问工作区')
-    plan.add_argument('--timing', action='store_true', help='列出阶段耗时、CLI 调用与重试次数')
-    plan.add_argument('--verbose', action='store_true', help='展开未变项、核对范围和完整计划摘要')
-    source.add_argument('--final', action='store_true', help='存在差异则返回非零')
-    actions.add_parser('test', help='只读检查真实路由并隔离回放功能场景')
-    verify = actions.add_parser('verify', help='只读验收全部在用项目、工作区角色和 Skill，有差异时退出非零')
-    verify.set_defaults(prepare=False, names=[])
-    actions.add_parser('collection', help='安装本机长时采集入口和终态通知（macOS）')
-    add_commands(actions)
-    device = actions.add_parser('device', help='在本机独立试跑，不重绑已有 Agent')
-    device.add_argument('--engineering', action='store_true', help='同时装配本机工程四席及路由')
-    device.add_argument('--apply', action='store_true', help='只写本机试跑身份，默认只读预览')
-    publication.add_argument('--sync-runtime-skills', action='store_true',
-                             help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
-    publication.add_argument('--refresh-requirements-skill', action='store_true',
-                             help='单独核对并正向刷新需求管理包 v2 的核定修订')
-    publication.add_argument('--refresh-platform-skill', action='store_true',
-                             help='比较同版平台操作包的实际内容，有差异时纳入升级计划')
-    publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
-    project = actions.add_parser(
-        'projects', help='查看平台关联，或准备单个项目的本机入口',
-        description='只读核对现有配置。受管路由经 maintenance 分批切换。')
-    project.add_argument('names', nargs='*', metavar='项目', help='全名或 ID，默认查看全部项目')
-    project.add_argument('--prepare', action='store_true', help='仅安装指定项目本机副本旁的运行入口')
-    if sys.argv[1:2] == ['projects'] and {'--apply', '--restore'}.intersection(sys.argv[2:]):
-        project.error('请在 Multica 项目页面选择或恢复负责人和工作流。旧版登记快照保留在本机。')
+    actions.add_parser('plan', allow_abbrev=False, help='按远端主干只读盘点和生成发布计划',
+                       description='只读核对全部在用项目，列出待变更项和阻断项。')
+    actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
+                       description='默认升级全部在用项目并验收，也可以按组件选择安装、升级或换绑。')
     args = parser.parse_args()
-    if args.action == 'projects' and args.prepare and len(args.names) != 1:
-        project.error('--prepare 需要一个项目全名或 ID')
     try:
-        if args.action == 'plan' and args.history:
-            from lib.release_display import show_history
-            return show_history(args.verbose, args.timing)
-        if args.action == 'collection':
-            from lib.collect import install
-            install(Multica(purpose='绑定本机采集终态通知'))
-            return 0
-        if args.action == 'maintenance':
-            return maintenance(args)
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
         squad = squad_config(roles)
         sources = workspace_skill_sources(roles)
         versions = skill_versions(sources)
-        if args.action == 'device':
-            from lib.device import device as publish_device
-            publish_device(Multica(purpose='设备试跑'), roles, sources, workflow,
-                           include_engineering=args.engineering, apply=args.apply)
-            return 0
-        if args.action in ('plan', 'test', 'verify'):
-            from lib.release_apply import stage
-            if args.action == 'plan':
-                return stage(Multica(purpose=None), roles, sources, versions, squad, workflow,
-                             final=args.final, started=started, timing=args.timing, verbose=args.verbose)
-            return stage(Multica(), roles, sources, versions, squad, workflow,
-                         test=args.action == 'test', verify=args.action == 'verify')
-        if args.action == 'projects':
-            from lib.projects import projects
-            return projects(Multica(purpose='核对工作区'), args, roles, workflow, versions) or 0
-        if args.refresh_requirements_skill:
-            refresh_requirements(Multica(), sources, versions)
-            return 0
-        if args.preview:
-            fields = ('version', 'name', 'workspace_skills', 'inherit_runtime_skills', 'forbidden')
-            print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},
-                             ensure_ascii=False, indent=2))
+        if args.action == 'plan':
+            from lib.release_apply import inspect_plan
+            from lib.release_state import ReleaseClient
+            inspect_plan(ReleaseClient(Multica(purpose=None)), roles, sources, versions, squad, workflow,
+                         started=started)
             return 0
         client = Multica()
-        if args.plan or args.deploy_plan is not None or (
-                not (args.refresh_platform_skill or args.sync_runtime_skills) and choose_full_release()):
+        if choose_full_release():
             from lib.release_apply import rollout
-            return rollout(client, roles, sources, versions, squad, workflow, preview=args.plan,
-                           deploy_plan=args.deploy_plan)
-        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]],
-                sync=args.sync_runtime_skills, refresh=args.refresh_platform_skill)
+            return rollout(client, roles, sources, versions, squad, workflow)
+        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]])
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
-        action = {'projects': '项目配置核对或执行失败', 'verify': '发布验收未通过',
-                  'plan': '只读计划未通过', 'test': '功能验收未通过'}.get(args.action, '配置发布失败')
+        action = '只读计划未通过' if args.action == 'plan' else '配置发布失败'
         print(f'Multica {action}（{error}）', file=sys.stderr)
         return 1
     return 0

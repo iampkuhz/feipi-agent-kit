@@ -190,6 +190,7 @@ class Rollout:
         self.path, self.receipts = skill_receipts(client)
         self.packages, self.actors, self.ids = {}, {}, {}
         self.steps, self.errors = [], []
+        self.stepped = False
         self.changed = 0
         self.before = self.journal = None
         self.entries, self.flow_versions = {}, []
@@ -423,6 +424,7 @@ class Rollout:
 
             transfer = TransferCheck(digest([vars(self.before), self.flows, ch.package_plan.target]), verify)
         from lib.maintenance_delivery import admin_publication
+        require(name != REQUIREMENTS or callable(admin_publication), '缺少共享发布账本，禁止写入')
         with admin_publication(c) if name == REQUIREMENTS else nullcontext():
             confirmed = apply_skills(c, {name: ch}, {name: source}, self.path, self.receipts, transfer=transfer)
         fresh = plan_package(c, c('skill', 'list'), name, source, ch.version, self.receipts)
@@ -497,6 +499,17 @@ class Rollout:
                 self.changed += 1
                 print('已回读 · ' + label, flush=True)
 
+    def next_stage(self, revision, name):
+        if not self.stepped:
+            return
+        require(not self.errors and self.changed == len(self.steps), '尚有未核实项，保留前态及回执')
+        self.check(full=True)
+        require(main_revision() == revision, '主干已变化，暂停验收')
+        answer = read_selection(f'上一阶段已完成，继续{name}？[y/N] ')
+        require(answer in ('y', 'yes'), '已停止，保留已完成的变更及回执，尚未完成全量验收')
+        require(main_revision() == revision, '确认期间主干变化，暂停验收')
+        self.check(full=True)
+
     def verify(self, revision):
         print('3/5 Verify · 从工作区独立取件验收', flush=True)
         c = self.client
@@ -504,6 +517,7 @@ class Rollout:
                               self.roles, self.engineering, self.versions, verify_squad=self.squad)
         if result == 0:
             self.attempt('独立状态与项目核对', system_state, self)
+            self.next_stage(revision, '功能测试')
             print('4/5 Test · 线上只读路由与隔离场景', flush=True)
             keys = load_json(CONFIG / 'routes.json')['engineering']['handlers']
             self.attempt('归版与隔离', functional, c, self.projects, self.flows, [self.ids[k] for k in keys])
@@ -513,13 +527,13 @@ class Rollout:
         print(f'配置与功能核对通过，本次完成 {self.changed} 批变更，原卡、执行和调度均未改变。')
 
 
-def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, preview=False,
-                 original=None, started=None, timing=False, verbose=False):
+def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, original=None,
+                 started=None):
     with Progress(started=started) as progress:
         if client:
             client.progress = progress
         with progress.stage('读取工作区'):
-            revision = None if preview else main_revision()
+            revision = main_revision()
             job = Rollout(client, roles, sources, versions, squad, engineering)
         job.plan()
         if job.before:
@@ -530,55 +544,23 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=
             if original is not None:
                 require(original.before == job.before and original.flows == job.flows
                         and original.projects.keys() == job.projects.keys(), '最终盘点与首轮的原卡、执行或范围不符')
-            require(preview or main_revision() == revision, '盘点期间主干发生变化')
+            require(main_revision() == revision, '盘点期间主干发生变化')
     if client:
         client.progress = None
-    job.progress, job.timing, job.verbose = progress, timing, verbose
-    key = report(job, revision or '只读预览', final)
+    job.progress = progress
+    key = report(job, revision, final)
     return job, revision, key
 
 
-def stage(client, roles, sources, versions, squad, engineering, *, test=False, final=False, verify=False, **options):
-    client = ReleaseClient(client)
-    if verify:
-        revision = main_revision()
-        job = Rollout(client, roles, sources, versions, squad, engineering)
-        system_state(job)
-        job.before = window(client, job.flows)
-        require(verify_projects(client, SimpleNamespace(prepare=False, names=[]), roles, engineering, versions,
-                                verify_squad=squad) == 0, '未通过独立配置核对')
-        job.check(full=True)
-        require(main_revision() == revision, '核对期间主干变化')
-    elif test:
-        revision = main_revision()
-        job = Rollout(client, roles, sources, versions, squad, engineering)
-        job.before = window(client, job.flows)
-        job.packages[PLATFORM] = plan_package(client, client('skill', 'list'), PLATFORM, sources[PLATFORM],
-                                              versions[PLATFORM], job.receipts)
-        job.package_ready()
-        keys = load_json(CONFIG / 'routes.json')['engineering']['handlers']
-        ids = [resolve_agent(client, job.agents, key, roles[key])['id'] for key in keys]
-        functional(client, job.projects, job.flows, ids)
-        job.check(full=True)
-        require(main_revision() == revision, '测试期间主干变化')
-    else:
-        job, _, _ = inspect_plan(client, roles, sources, versions, squad, engineering, final=final, **options)
-        require(not job.errors, '发布计划有阻断。' + '、'.join(job.errors))
-    return 0
-
-
-def rollout(client, roles, sources, versions, squad, engineering, *, preview=False, deploy_plan=None):
-    with nullcontext() if preview else release_lock(client):
+def rollout(client, roles, sources, versions, squad, engineering):
+    with release_lock(client):
         args = (ReleaseClient(client), roles, sources, versions, squad, engineering)
-        job, revision, key = inspect_plan(*args, preview=preview)
-        if preview:
-            return 0
+        job, revision, key = inspect_plan(*args)
         require(key and not job.errors, '发布计划没有通过，未部署')
-        if deploy_plan is not None:
-            require(key == deploy_plan, '已确认计划与主干或现场不符，未部署')
-        elif job.steps:
-            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更并继续验收？[y/N] ')
-            require(answer in ('y', 'yes'), '已取消发布，未写入')
+        if job.steps:
+            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更并继续验收？[y/N，逐步确认输入「分步」] ')
+            require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
+            job.stepped = answer == '分步'
             # 等待人确认期间可能有其他管理员更新配置。只执行刚才展示过的计划。
             require(main_revision() == revision, '确认期间主干变化，未部署')
             job.confirm_selection()
@@ -586,13 +568,9 @@ def rollout(client, roles, sources, versions, squad, engineering, *, preview=Fal
         if job.steps and job.before:
             job.journal = Journal(job, revision, key)
         job.execute(revision)
-        if deploy_plan is not None:
-            job.check(full=True)
-            require(not job.errors and job.changed == len(job.steps) and main_revision() == revision,
-                    '部署尚有未核实项，保留前态及回执')
-            print(f'完成 {job.changed} 批部署，停在配置验收之前。')
-            return 0
+        job.next_stage(revision, '配置验收')
         job.verify(revision)
+        job.next_stage(revision, '最终盘点')
         _, after, _ = inspect_plan(*args, final=True, original=job)
         require(revision == after, '复盘时主干变化')
         print(f'五步全部通过，主干 {revision}，本次完成 {job.changed} 批，最终零差异。')

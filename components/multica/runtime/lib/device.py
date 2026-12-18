@@ -1,5 +1,4 @@
 """为另一台本机 daemon 生成独立试跑身份，不改原 Agent、项目或工作区 Skill。"""
-from contextlib import nullcontext
 from copy import deepcopy
 from hashlib import sha256
 from pathlib import Path
@@ -11,7 +10,7 @@ from lib.bindings import SKILL, declarations, require
 from lib.cli import select
 from lib.maintenance import release_lock
 from lib.maintenance_release import validate_flow
-from lib.plan import Change
+from lib.plan import Change, read_selection
 from lib.skills import catalog_skill, read_package, stage_skill
 from lib.workflow import apply_workflow, resolve_workflow, step_settings, workflow_version
 
@@ -44,12 +43,13 @@ def check_flow(saved, spec, agents):
             and step_settings(saved['steps']) == step_settings(steps), '工程流或四席指派不符')
 
 
-def device(client, roles, sources, engineering, *, include_engineering=False, apply=False):
+def device(client, roles, sources, engineering):
     runtime = client.choose_runtime()
     client = client.for_runtime(runtime)
-    # 同一设备的首次安装与重试共用发布锁，预览不写锁文件。
-    with release_lock(client) if apply else nullcontext():
-        provision(client, roles, sources, engineering, runtime, include_engineering, apply)
+    answer = read_selection('同时安装工程四席及独立路由？[y/N] ')
+    require(answer in ('', 'n', 'no', 'y', 'yes'), '已取消设备试跑')
+    with release_lock(client):
+        provision(client, roles, sources, engineering, runtime, answer in ('y', 'yes'))
 
 
 def device_package(client, rows, skill_id, source):
@@ -62,7 +62,7 @@ def device_package(client, rows, skill_id, source):
     return receipt
 
 
-def provision(client, roles, sources, engineering, runtime, include_engineering, apply):
+def provision(client, roles, sources, engineering, runtime, include_engineering):
     tag = device_tag(runtime)
     general = declarations()[1]
     validate_flow(resolve_workflow(client, general), general)
@@ -137,8 +137,8 @@ def provision(client, roles, sources, engineering, runtime, include_engineering,
         elif current:
             require(not current.get('project_ids'), '已有项目引用此设备流程，先核对该项目再升级')
         print('工程 Workflow ' + engineering['name'])
-    if not apply:
-        print('只读预览。添加 --apply 后仅发布设备角色及所选流程，不改变项目或原角色。')
+    if read_selection('确认仅写入以上设备角色及所选流程？[y/N] ') not in ('y', 'yes'):
+        print('只读预览，未发布设备角色。')
         return
     targets = dict.fromkeys(changes, runtime)
     prepared = prepare_agents(client, desired, changes, (), targets)

@@ -69,7 +69,7 @@ class PlatformManifest(unittest.TestCase):
         plan = self.plan(receipt=receipt)
         self.assertEqual(plan.action, '受阻')
         self.assertIn('差异 2 项', plan.reason)
-        self.assertIn('--refresh-platform-skill', plan.reason)
+        self.assertIn('./workbench multica apply', plan.reason)
         self.assertEqual(self.cloud.imports, 0)
         plan = self.plan(explicit=True)
         self.assertEqual(plan.action, '升级')

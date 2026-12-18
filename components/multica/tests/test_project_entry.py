@@ -1,18 +1,16 @@
 """同一次只读核对分别报告操作包、路由和实际安装。"""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 import json
 import os
 import stat
 import subprocess
-import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 import test_projects as fixture
-import main
 from lib import local_project
 from lib.bindings import OPERATOR, SKILL, declarations, identity, protected_digest, render, state_file
 from lib.routes import operator
@@ -38,11 +36,14 @@ class EntryTests(unittest.TestCase):
     def cloud(self, version):
         self.fx.resolve.return_value = dict(workspace_id='ws', id='s'), dict(version=version)
 
-    def check(self, code, *expected, names=('alpha',)):
+    def check_projects(self, names):
         args = SimpleNamespace(names=list(names), prepare=False)
+        return projects(self.fx.client, args, self.fx.roles, dict(key='eng'), self.versions)
+
+    def check(self, code, *expected, names=('alpha',)):
         with redirect_stdout(StringIO()) as out, patch('lib.local_project.project_run.write_domain',
                                                        side_effect=AssertionError('只读核对不能申请写入')):
-            actual = projects(self.fx.client, args, self.fx.roles, dict(key='eng'), self.versions)
+            actual = self.check_projects(names)
         text = out.getvalue()
         self.assertEqual(code, actual, text)
         for item in expected:
@@ -255,7 +256,7 @@ class EntryTests(unittest.TestCase):
                 self.fail('归属异常的项目不能继续查询资源')
             return original(workspace, *cmd)
 
-        with patch.object(fixture.Workspace, '__call__', reply), patch.object(main, 'Multica', return_value=client):
+        with patch.object(fixture.Workspace, '__call__', reply):
             for lead, steps, reason in (('o', flow['steps'], '运维流程'), (None, flow['steps'], '独立负责'),
                                         ('o', [None], '接手信息无法核实')):
                 ops['lead_id'] = lead
@@ -264,12 +265,11 @@ class EntryTests(unittest.TestCase):
                     for version in (self.versions[SKILL], self.versions[SKILL] - 1):
                         self.cloud(version)
                         with self.subTest(lead=lead, names=names, version=version), \
-                                patch.object(sys, 'argv', ['main.py', 'projects', *names]), \
-                                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err, \
+                                redirect_stdout(StringIO()) as out, self.assertRaises(CommandError) as err, \
                                 patch('lib.local_project.read_entry', wraps=local_project.read_entry) as read:
-                            self.assertEqual(main.main(), 1)
+                            self.check_projects(names)
                             text = out.getvalue()
-                            self.assertIn(reason, text + err.getvalue())
+                            self.assertIn(reason, text + str(err.exception))
                             self.assertIn('共享操作包一致' if version == self.versions[SKILL] else '版本不同', text)
                             self.assertIn('项目路由一致', text)
                             self.assertIn('本机入口 v1 一致', text)
@@ -322,22 +322,20 @@ class EntryTests(unittest.TestCase):
 
         before = self.snapshot(), path.read_bytes()
         with patch.object(fixture.Workspace, '__call__', track), \
-                patch.object(main, 'Multica', return_value=self.fx.client), \
-                patch.object(sys, 'argv', ['main.py', 'projects', *names]), \
-                redirect_stdout(StringIO()) as out, redirect_stderr(StringIO()) as err, \
+                redirect_stdout(StringIO()) as out, self.assertRaises(CommandError) as err, \
                 patch('lib.local_project.project_run.write_domain', side_effect=AssertionError('只读不能申请写入')), \
                 patch('lib.local_project.origin_hash', wraps=local_project.origin_hash) as git, \
                 patch('lib.local_project.read_entry', wraps=local_project.read_entry) as read:
-            self.assertEqual(main.main(), 1)
+            self.check_projects(names)
         text = out.getvalue()
-        self.assertEqual(resources, ['alpha'], text + err.getvalue())
+        self.assertEqual(resources, ['alpha'], text + str(err.exception))
         git.assert_called_once_with(self.repo)
         read.assert_called_once()
         self.assertEqual(read.call_args.args[0], self.entry)
         self.assertIn('共享操作包一致' if cloud == self.versions[SKILL] else '版本不同', text)
         self.assertIn('项目路由一致', text)
         self.assertIn(f'本机入口 {layout} 一致', text)
-        self.assertIn('登记', err.getvalue())
+        self.assertIn('登记', str(err.exception))
         if not names:
             self.assertIn('本机入口跳过', text)
         self.assertEqual(before, (self.snapshot(), path.read_bytes()))

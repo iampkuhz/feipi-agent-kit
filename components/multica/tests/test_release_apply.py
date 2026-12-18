@@ -1,5 +1,7 @@
 """默认发布命令、无写入复验、保护运行与原凭据。"""
+from contextlib import redirect_stderr
 from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -17,18 +19,16 @@ from lib.workflow import workflow_description
 
 
 class Apply(unittest.TestCase):
-    def test_default_command_and_preview(self):
+    def test_default_command(self):
         import main
         with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run, \
-                patch.object(main, 'publish') as install:
-            for options in ([], ['--plan'], ['--deploy-plan', 'digest']):
-                with patch.object(sys, 'argv', ['main.py', 'apply', *options]), \
-                        patch('builtins.input', return_value='') as prompt:
-                    self.assertEqual(main.main(), 0)
-                self.assertEqual(prompt.call_count, 0 if options else 1)
-                self.assertEqual(run.call_args.kwargs, dict(preview='--plan' in options,
-                                 deploy_plan='digest' if '--deploy-plan' in options else None))
-            install.assert_not_called()
+                patch.object(main, 'publish') as install, patch.object(sys, 'argv', ['main.py', 'apply']), \
+                patch('builtins.input', return_value='') as prompt:
+            self.assertEqual(main.main(), 0)
+        prompt.assert_called_once()
+        run.assert_called_once()
+        self.assertEqual(run.call_args.kwargs, {})
+        install.assert_not_called()
 
     def test_scope_selection_or_cancel_never_starts_full_release(self):
         import main
@@ -43,13 +43,34 @@ class Apply(unittest.TestCase):
             install.assert_called_once()
             run.assert_not_called()
 
-    def test_removed_option_rejected_before_workspace_access(self):
+    def test_retired_commands_and_options_rejected_before_workspace_access(self):
         import main
-        with patch.object(sys, 'argv', ['main.py', 'apply', '--interactive']), \
-                patch.object(main, 'Multica') as client, self.assertRaises(SystemExit) as error:
-            main.main()
-        self.assertEqual(error.exception.code, 2)
+        cases = [[], ['verify'], ['test'], ['projects'], ['maintenance'], ['device'], ['collection'],
+                 ['apply', '--deploy-plan', 'key'], ['plan', 'extra'], ['apply', 'extra']]
+        cases.extend(['plan', flag] for flag in ('--history', '--timing', '--verbose', '--final'))
+        cases.extend(['apply', flag] for flag in ('--plan', '--interactive', '--sync-runtime-skills',
+                     '--refresh-platform-skill', '--refresh-requirements-skill', '--preview', '--yes'))
+        with patch.object(main, 'Multica') as client, patch.object(main, 'agent_configs') as config:
+            for args in cases:
+                with self.subTest(args=args), patch.object(sys, 'argv', ['main.py', *args]), redirect_stderr(StringIO()):
+                    with self.assertRaises(SystemExit) as error:
+                        main.main()
+                    self.assertEqual(error.exception.code, 2)
         client.assert_not_called()
+        config.assert_not_called()
+
+    def test_runtime_repair_keeps_binding_when_another_runtime_exists(self):
+        from lib.plan import Change, choose_rebind
+        agent = Change('role', '通用角色', 2)
+        agent.assess(dict(runtime_id='original'), 2)
+        client = Mock(runtime_candidates=['original', 'other'], runtime_lookup_error=None,
+                      runtime_name=lambda key: key)
+        with patch('builtins.input', side_effect=['', '1']):
+            self.assertEqual(choose_rebind(client, {'role': agent}, repair=True), (('role',), True))
+        with patch('builtins.input', side_effect=['1']):
+            self.assertEqual(choose_rebind(client, {'role': agent}, repair=True), (('role',), False))
+        with patch('builtins.input', side_effect=['']):
+            self.assertEqual(choose_rebind(client, {'role': agent}), ((), False))
 
     def test_confirm_before_writes_and_recheck_after_input(self):
         job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
@@ -102,23 +123,22 @@ class Apply(unittest.TestCase):
                 fresh.scan_projects.assert_called_once()
         self.assertEqual(job.facts['resources'], {'p': 'path-a'})
 
-    def test_preview_no_lock_and_apply_without_changes(self):
+    def test_apply_without_changes_runs_all_checks(self):
         with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \
                 patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'report'):
             cls.return_value.changed = 0
             cls.return_value.steps = []
             cls.return_value.errors = []
             args = (None,) * 6
-            self.assertEqual(app.rollout(*args, preview=True), 0)
-            lock.assert_not_called()
-            cls.return_value.execute.assert_not_called()
-            cls.return_value.verify.assert_not_called()
-            app.rollout(*args)
+            with patch('builtins.input', side_effect=AssertionError('无变更无需写入确认')):
+                self.assertEqual(app.rollout(*args), 0)
+            lock.assert_called_once()
             cls.return_value.execute.assert_called_once_with('sha')
             cls.return_value.verify.assert_called_once_with('sha')
 
     def test_independent_batches_continue_and_fail_closed(self):
         job = app.Rollout.__new__(app.Rollout)
+        job.stepped = False
         job.steps, job.errors, job.changed, job.journal = [], [], 0, None
         job.before, job.check = object(), Mock()
         job.projects, job.flows, job.ids = {}, {}, {}
@@ -246,6 +266,7 @@ class Apply(unittest.TestCase):
 
     def test_healthy_repeat_has_no_mutations(self):
         job = app.Rollout.__new__(app.Rollout)
+        job.stepped = False
         job.steps, job.errors, job.changed, job.journal = [], [], 0, None
         job.before, job.check = object(), Mock()
         job.projects, job.flows = {}, {}
@@ -275,16 +296,29 @@ class Apply(unittest.TestCase):
                 job.execute('sha')
             write.assert_not_called()
 
-    def test_deploy_only_matches_plan_and_stops(self):
-        job = Mock(steps=[], errors=[], changed=0)
-        with patch.object(app, 'release_lock'), patch.object(app, 'main_revision', return_value='sha'), \
-                patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'approved')):
-            with self.assertRaises(CommandError):
-                app.rollout(*([None] * 6), deploy_plan='different')
-            job.execute.assert_not_called()
-            app.rollout(*([None] * 6), deploy_plan='approved')
-            job.execute.assert_called_once()
-            job.verify.assert_not_called()
+    def test_explicit_step_confirmation_can_stop_after_each_stage(self):
+        for stop in range(4):
+            job = app.Rollout.__new__(app.Rollout)
+            job.steps, job.errors, job.changed = [('更新', None, ())], [], 1
+            job.before, job.check, job.confirm_selection, job.execute = object(), Mock(), Mock(), Mock()
+            job.projects, job.flows = {}, {}
+            job.ids = {k: k for k in agent_configs('codex')}
+            job.client = job.engineering = job.versions = job.squad = job.roles = None
+            answers = ['分步'] + ['y'] * stop + ['n']
+            with self.subTest(stop=stop), patch.object(app, 'release_lock'), patch.object(app, 'Journal'), \
+                    patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'system_state'), \
+                    patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')) as scan, \
+                    patch.object(app, 'verify_projects', return_value=0) as verify, \
+                    patch.object(app, 'functional') as test, patch('builtins.input', side_effect=answers):
+                if stop == 3:
+                    self.assertEqual(app.rollout(*([None] * 6)), 0)
+                else:
+                    with self.assertRaisesRegex(CommandError, '已停止'):
+                        app.rollout(*([None] * 6))
+                job.execute.assert_called_once()
+                self.assertEqual(verify.call_count, int(stop >= 1))
+                self.assertEqual(test.call_count, int(stop >= 2))
+                self.assertEqual(scan.call_count, 1 + int(stop == 3))
 
     def test_final_requires_fresh_zero_difference(self):
         job = Mock(errors=[], steps=[('updated', None, ())], packages={}, before=state.Window({}, {}, {}, ''))
@@ -294,20 +328,21 @@ class Apply(unittest.TestCase):
                 self.assertRaisesRegex(CommandError, '最终复盘仍有差异'):
             app.report(job, 'sha', final=True)
 
-    def test_step_commands_are_independent(self):
+    def test_plan_only_reads_main_and_reports(self):
         import main
-        with patch.object(main, 'Multica'), patch.object(app, 'stage', return_value=0) as stage, \
-                patch.object(app, 'rollout') as deploy:
-            for args in (['plan'], ['plan', '--final'], ['verify'], ['test']):
-                with patch.object(sys, 'argv', ['main.py', *args]):
-                    self.assertEqual(main.main(), 0)
-                if args[0] == 'plan':
-                    options = stage.call_args.kwargs.copy()
-                    self.assertGreater(options.pop('started'), 0)
-                    self.assertEqual(options, dict(final='--final' in args, timing=False, verbose=False))
-                else:
-                    self.assertEqual(stage.call_args.kwargs, dict(test=args[0] == 'test', verify=args[0] == 'verify'))
-            deploy.assert_not_called()
+        with patch.object(main, 'Multica'), patch.object(app, 'Rollout') as cls, \
+                patch.object(app, 'release_lock') as lock, patch.object(app, 'main_revision', return_value='sha'), \
+                patch.object(sys, 'argv', ['main.py', 'plan']), patch.object(app, 'report') as report, \
+                patch('builtins.input', side_effect=AssertionError('计划不应要求写入确认')):
+            job = cls.return_value
+            job.errors = []
+            self.assertEqual(main.main(), 0)
+            report.assert_called_once_with(job, 'sha', False)
+            report.side_effect = CommandError('受阻')
+            self.assertEqual(main.main(), 1)
+            lock.assert_not_called()
+            job.execute.assert_not_called()
+            job.verify.assert_not_called()
 
     def test_readonly_plan_bound_to_run_and_main(self):
         from lib.release_plan import plan_identity

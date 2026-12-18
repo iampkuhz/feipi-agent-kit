@@ -8,12 +8,14 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 import main
 from lib.cli import CommandError
+from lib.release_apply import Rollout, plan_package
 from lib.skills import PLATFORM, VERSION_PATH, manifest, skill_receipts, stage_skill
 
 
@@ -99,7 +101,7 @@ class Publication(unittest.TestCase):
         self.sources = {}
         self.add('demo')
         self.output = self.enterContext(redirect_stdout(StringIO()))
-        self.enterContext(patch('main.choose_rebind', return_value=()))
+        self.enterContext(patch('main.choose_rebind', return_value=((), False)))
         self.enterContext(patch('main.prepare_agents', return_value={'role': (self.cloud, [], None, None, [])}))
 
     def add(self, name):
@@ -120,7 +122,7 @@ class Publication(unittest.TestCase):
         package[VERSION_PATH] = f'version: {version}\n'
         self.cloud.store(name, package)
 
-    def run_apply(self, *, refresh=False, answer='y', select=True, bind=True, flow=False):
+    def run_apply(self, *, answer='y', select=True, bind=True, flow=False):
         def choose(label, changes, **kw):
             for item in changes.values():
                 if (label == '工作区 Skill' and select) or (label == 'Agent' and bind):
@@ -136,7 +138,7 @@ class Publication(unittest.TestCase):
                  for key in ('kit-engineering', 'kit-general')]
         with patch('main.choose_group', side_effect=choose), patch('main.read_selection', side_effect=(
                 answer if callable(answer) else lambda prompt: answer)):
-            main.publish(self.cloud, roles, self.sources, {k: 2 for k in self.sources}, squad, flows, refresh=refresh)
+            main.publish(self.cloud, roles, self.sources, {k: 2 for k in self.sources}, squad, flows)
 
     @property
     def state(self):
@@ -261,6 +263,18 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.state['pending'], {})
         self.assertEqual(set(self.state['skills']), set(self.sources))
 
+    def release_package(self, name, source, version=2, answer='y'):
+        # 走全量发布使用的同一条逐包计划、核对、导入及独立回读路径。
+        job = Rollout.__new__(Rollout)
+        job.client, job.sources, job.flows = self.cloud, {name: source}, {}
+        job.path, job.receipts = skill_receipts(self.cloud)
+        job.before, job.check = SimpleNamespace(states={}, waits=[]), Mock()
+        rows = self.cloud('skill', 'list')
+        change = plan_package(self.cloud, rows, name, source, version, job.receipts)
+        job.packages = {name: change}
+        if change.selected and (answer(None) if callable(answer) else answer) == 'y':
+            job.package(name)
+
     def test_registered_requirements_package_matches_real_release_pair(self):
         from lib import skills
         name = skills.REQUIREMENTS
@@ -276,10 +290,10 @@ class Publication(unittest.TestCase):
         with self.assertRaises(CommandError):
             skills.check_requirements_refresh(version, 2, target, original)
         self.cloud.store(name, package)
-        main.refresh_requirements(self.cloud, {name: source}, {name: version})
+        self.release_package(name, source, version)
         self.cloud.store(name, dict(package, extra='未核定内容'))
         with self.assertRaisesRegex(CommandError, '正向范围'):
-            main.refresh_requirements(self.cloud, {name: source}, {name: version})
+            self.release_package(name, source, version)
         self.counts(0, 0)
 
     def requirements_refresh(self):
@@ -298,14 +312,12 @@ class Publication(unittest.TestCase):
         self.enterContext(patch.object(maintenance_delivery, 'admin_publication',
                                        return_value=nullcontext(), create=True))
         def refresh(answer='y'):
-            with patch('main.read_selection', side_effect=answer if callable(answer) else lambda _: answer):
-                main.refresh_requirements(self.cloud, self.sources, {name: 2})
+            self.release_package(name, source, answer=answer)
         return name, old, new, refresh
 
     def test_requirements_refresh_is_explicit_isolated_and_forward_only(self):
         name, old, new, refresh = self.requirements_refresh()
         self.run_apply()
-        self.run_apply(refresh=True)
         refresh('n')
         self.counts(0, 0)
         refresh()
@@ -350,24 +362,23 @@ class Publication(unittest.TestCase):
 
     def test_refresh_and_pending_overwrite_cannot_erase_conflict(self):
         self.sources.clear()
-        self.add(PLATFORM)
-        self.existing(PLATFORM, 2)
-        self.cloud.packages[PLATFORM]['content'] += '旧版'
-        self.run_apply()
-        self.counts(0, 0)
-        self.run_apply(refresh=True, answer='n')
-        self.counts(0, 0)
+        source = self.add(PLATFORM)
+        self.run_apply(bind=False)
+        (source / 'run.py').write_text('print(42)\n')
+        self.release_package(PLATFORM, source, answer='n')
+        self.counts(1, 0)
         def lost(event, row):
-            if event == 'get' and self.cloud.calls['skill', 'import']:
+            if event == 'get' and self.cloud.calls['skill', 'import'] == 2:
                 raise CommandError('读取失败')
         self.cloud.fault = lost
         with self.assertRaisesRegex(CommandError, '回读清单'):
-            self.run_apply(refresh=True)
-        self.counts(1, 0)
+            self.release_package(PLATFORM, source)
+        self.counts(2, 0)
         self.cloud.fault = None
         self.cloud.packages[PLATFORM]['content'] = '他人修改'
-        self.run_apply(refresh=True)
-        self.counts(1, 0)
+        with self.assertRaises(CommandError):
+            self.release_package(PLATFORM, source)
+        self.counts(2, 0)
         self.assertEqual(self.cloud.packages[PLATFORM]['content'], '他人修改')
 
     def waiting_workspace(self, version=1):
@@ -639,14 +650,15 @@ class Publication(unittest.TestCase):
         (source / 'run.py').write_text('print(42)\n')
         self.run_apply()
         self.counts(1, 0)
-        self.run_apply(refresh=True)
-        self.counts(2, 1)
+        self.release_package(PLATFORM, source)
+        self.counts(2, 0)
         self.assertEqual(self.cloud.upload['run.py'], 'print(42)\n')
-        self.run_apply(refresh=True)
-        self.counts(2, 1)
+        self.release_package(PLATFORM, source)
+        self.counts(2, 0)
         self.cloud.packages[PLATFORM]['files'].append(dict(path='legacy', content='保留'))
-        self.run_apply(refresh=True)
-        self.counts(2, 1)
+        with self.assertRaises(CommandError):
+            self.release_package(PLATFORM, source)
+        self.counts(2, 0)
 
     def test_colliding_local_names_stop_before_import(self):
         (self.sources['demo'] / 'LICENSE-KIT.txt').write_text('另一个文件')
