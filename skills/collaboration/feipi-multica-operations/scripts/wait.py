@@ -62,7 +62,7 @@ def current(key, *, reviewer=None):
     digest = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('title'),
                           issue.get('description_revision'), issue.get('description')])
     previous = fingerprint([ws, uid, pid, owner, flow['id'], flow['steps'], issue.get('description')])
-    return issue, owned, digest, active, previous
+    return issue, owned, digest, active, previous, flow
 
 
 def wakeups(uid):
@@ -133,7 +133,7 @@ def wait_digest(digest, wait):
 
 
 def read_wait(snapshot, observed_path=None):
-    card, _, digest, _, previous = snapshot
+    card, _, digest, _, previous, _ = snapshot
     uid = card['id']
     wait = record(uid)
     if wait and 'legacy' in wait:
@@ -178,14 +178,20 @@ def trigger(run):
         fingerprint(wait_legacy.provenance(run)),)
 
 
+def live_trigger(run):
+    # 投递可在运行中追加。只用于本次读写核对，不能改变历史发送凭证的 trigger 格式。
+    return trigger(run), run.get('delivered_comment_ids'), run.get('supplement_comment_ids')
+
+
 def checked(uid, snapshot, expected, delta=0, observed_path=None):
     latest = current(uid)
     observed = record(uid, previous=True) if expected and 'anchor' not in expected else read_wait(latest, observed_path)
     require(latest[0]['revision'] == snapshot[0]['revision'] + delta
-            and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3]
-            and trigger(latest[3]) == trigger(snapshot[3]) and observed == expected,
+            and latest[0]['status'] == snapshot[0]['status'] and latest[1:3] == snapshot[1:3] and latest[5] == snapshot[5]
+            and live_trigger(latest[3]) == live_trigger(snapshot[3]) and observed == expected,
             '原卡、运行或等待记录已变化，停止写入')
-    return latest
+    # 只推进原卡修订及凭证，后续每一步仍对照入口处的唯一运行和投递。
+    return (latest[0], *snapshot[1:])
 
 
 def save(uid, snapshot, prior, value, args):
@@ -299,13 +305,16 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False):
 SPLIT_MARK = 'Kit upstream v1 '
 
 
+def split_markers(replies):
+    # 只在等待根帖的完整线程中查询。错层或冲突标记同样禁止普通接回，放行另核委派链。
+    return [r for r in replies if any(line.startswith(SPLIT_MARK) for line in r['content'].splitlines())]
+
+
 def reply_evidence(uid, wait, run, reply, *, split=False):
     replies = client('issue', 'comment', 'list', uid, '--thread', wait['source'], '--full')
     thread = thread_proof(replies, uid, wait)
     if not split:
-        require(not any(r.get('parent_id') == wait['source'] and r['author_type'] == 'agent'
-                        and any(line.startswith(SPLIT_MARK) for line in r['content'].splitlines())
-                        for r in replies), '已有拆分重审，须核实全部缺项')
+        require(not split_markers(replies), '已有拆分重审，须核实全部缺项')
     if 'legacy' in wait:
         require(any(r['id'] == wait['source'] and r.get('source_task_id') == wait['run']
                     and r['created_at'] == wait['posted'] and r.get('updated_at') == wait['post_updated']
@@ -353,7 +362,7 @@ def confirm_card(snapshot, expires=None):
     # 时间线、凭证和运行查询结束后再读原卡，使决定使用最后观察到的修订。
     original = snapshot[0]
     run = active_run(original['id'], *identity())
-    require(trigger(run) == trigger(snapshot[3]) and run['agent_id'] == original['assignee_id']
+    require(live_trigger(run) == live_trigger(snapshot[3]) and run['agent_id'] == original['assignee_id']
             and run['workspace_id'] == original['workspace_id'], '核实期间运行或触发来源已变化')
     card = client('issue', 'get', original['id'])
     fields = ('id', 'workspace_id', 'project_id', 'assignee_type', 'assignee_id', 'status',
@@ -393,8 +402,8 @@ def move(uid, snapshot, dest, wait, args):
         pass
     after = current(uid)
     require(after[0]['status'] == dest and after[0]['revision'] == snapshot[0]['revision'] + 1
-            and after[1:3] == snapshot[1:3] and trigger(after[3]) == trigger(snapshot[3])
-            and read_wait(after) == wait,
+            and after[1:3] == snapshot[1:3] and after[5] == snapshot[5]
+            and live_trigger(after[3]) == live_trigger(snapshot[3]) and read_wait(after) == wait,
             '未核实换列，核对回执，禁止重发')
     return after, wait
 
@@ -418,7 +427,7 @@ def confirmed_result(args, snapshot, wait, read_only):
 
 
 def resume(args, before, wait):
-    card, owned, digest, run, _ = before
+    card, owned, digest, run, _, _ = before
     uid, stage = card['id'], card['status']
     require(wait and wait.get('anchor') and wait['stage'] in owned and wait['stage'] not in
             ('done', 'cancelled', 'backlog', 'blocked') and wait['owner'] == run['agent_id']
@@ -469,7 +478,7 @@ def handle(args):
 
 def handle_locked(args):
     before = current(args.issue)
-    card, owned, digest, run, _ = before
+    card, owned, digest, run, _, _ = before
     uid, stage = card['id'], card['status']
     if args.action == 'block':
         prior = record(uid, previous=True)

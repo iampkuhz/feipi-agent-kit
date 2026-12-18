@@ -183,7 +183,7 @@ class Upstream(unittest.TestCase):
 
     def receive(self, marker):
         self.posts.append(dict(id='audit', issue_id='issue', author_id='other', author_type='agent',
-                               parent_id='thread', revision=1, content=marker, created_at=self.time(2),
+                               parent_id='ask', revision=1, content=marker, created_at=self.time(2),
                                source_task_id='assess'))
         self.base.revision += 1
         self.base.run = 'receive'
@@ -596,3 +596,126 @@ class Upstream(unittest.TestCase):
         self.assertTrue(self.plan('restore')['read_only'])
         self.assertEqual(self.base.writes, ['consume', 'dispatch', 'seal', 'in_review'])
         self.assertLessEqual(old.items(), self.base.value.items())
+
+    def test_certificate_must_reply_to_its_own_delegation(self):
+        self.block()
+        self.delivered()
+        self.certify()
+        ask, certificate = self.posts[-2:]
+        self.posts.append(dict(ask, id='parallel', content='另一分支'))
+        for parent in ('thread', 'parallel', 'missing', None):
+            with patch.dict(certificate, parent_id=parent):
+                self.refuse()
+        with patch.dict(self.base.trigger, trigger_thread_id='wrong'):
+            self.refuse()
+        with patch.dict(self.base.trigger, trigger_thread_id='thread'):
+            self.assertEqual(self.plan('restore')['status'], 'in_progress')
+
+    def test_multiple_delegations_to_reviewer(self):
+        self.block()
+        self.delivered()
+        self.start_review()
+        self.posts.append(dict(self.posts[-1], id='parallel'))
+        marker = self.plan('audit')['review']
+
+        def repeated(*args, **kw):
+            rows = self.call(*args, **kw)
+            if args == ('issue', 'runs', 'issue'):
+                rows.append(dict(rows[-1], id='another', **self.delegation('parallel', 'first')))
+            return rows
+
+        wait.client.side_effect = repeated
+        with self.assertRaisesRegex(wait.CommandError, '多次复核委派'):
+            self.plan('audit')
+        self.receive(marker)
+        self.refuse()
+        self.assertFalse(self.base.writes)
+
+    def test_nested_marker_blocks_second_audit_and_ordinary_reply(self):
+        self.block()
+        self.delivered()
+        self.human(True)
+        self.certify()
+        self.rows[0]['revision'] += 1
+        self.assertEqual(self.plan()['tool'], 'unverified')
+        self.base.run = 'assess'
+        self.base.trigger = dict(self.review_trigger, agent_id='other')
+        with self.assertRaisesRegex(wait.CommandError, '已有重审结论'):
+            self.plan('audit')
+        self.base.run = 'member-event'
+        self.base.trigger = dict(kind='comment', attempt=1, trigger_comment_id='reply',
+                                 delivered_comment_ids=['reply'], attribution=dict(
+                                     source='direct_human', precise=True, evidence=dict(kind='comment', ref_id='reply')))
+        self.base.args.action = 'resume'
+        for parent in ('ask', 'thread', 'reply'):
+            with patch.dict(self.posts[-1], parent_id=parent), self.assertRaisesRegex(wait.CommandError, '已有拆分重审'):
+                wait.handle(self.base.args)
+        self.assertFalse(self.base.writes)
+
+    def test_conflicting_markers_and_foreign_threads(self):
+        self.block()
+        self.delivered()
+        self.certify()
+        extra = dict(self.posts[-1], id='another', parent_id='thread')
+        self.posts.append(extra)
+        self.refuse()
+        self.posts.pop()
+        # 另一根帖的历史标记不属于本次等待。
+        def separate(*args, **kw):
+            data = self.call(*args, **kw)
+            if args[:4] == ('issue', 'comment', 'list', 'issue'):
+                if '--roots-only' in args:
+                    data.append(dict(id='outside', reply_count=1))
+                elif 'outside' in args:
+                    return [dict(self.base.root, id='outside'), dict(extra, parent_id='outside')]
+            return data
+
+        wait.client.side_effect = separate
+        self.assertEqual(self.plan('restore')['status'], 'in_progress')
+
+    def check_late_delivery(self, change):
+        self.block()
+        original = self.base.value.copy()
+        self.delivered()
+        self.certify()
+        self.posts.append(dict(self.posts[-1], id='extra', parent_id='thread', content='补充'))
+        self.base.revision += 1
+        seen = []
+
+        def late(*args, **kw):
+            data = self.call(*args, **kw)
+            if 'seal' in self.base.writes and args == ('issue', 'runs', 'child'):
+                self.base.trigger.update(change)
+            if args == ('issue', 'runs', 'issue', '--active'):
+                seen.append(all(data[0].get(k) == v for k, v in change.items()))
+            return data
+
+        wait.client.side_effect = late
+        with self.assertRaisesRegex(wait.CommandError, '触发来源已变化'):
+            self.plan('restore')
+        self.assertTrue(seen[-1])
+        self.assertEqual(self.base.stage, 'blocked')
+        self.assertEqual(self.base.writes, ['consume', 'dispatch', 'seal'])
+        self.assertLessEqual(original.items(), self.base.value.items())
+        self.base.trigger = self.delegation('audit', 'assess')
+        self.base.run = 'next'
+        self.refuse()
+
+    def test_final_delivery_list_changed(self):
+        self.check_late_delivery(dict(delivered_comment_ids=['audit', 'extra']))
+
+    def test_final_supplement_changed(self):
+        self.check_late_delivery(dict(supplement_comment_ids=['extra']))
+
+    def test_ordinary_reply_late_delivery(self):
+        self.block()
+        self.human(True)
+        self.base.args.action = 'resume'
+        self.base.trigger = dict(kind='comment', attempt=1, trigger_comment_id='reply',
+                                 delivered_comment_ids=['reply'], attribution=dict(
+                                     source='direct_human', precise=True, evidence=dict(kind='comment', ref_id='reply')))
+        self.base.run_change('seal', lambda: self.base.trigger.update(delivered_comment_ids=['reply', 'extra']))
+        self.assertEqual(self.base.writes, ['consume', 'dispatch', 'seal'])
+        self.assertEqual(self.base.stage, 'blocked')
+        self.base.run = 'another'
+        self.base.reject()

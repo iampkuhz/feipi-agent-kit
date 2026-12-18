@@ -21,16 +21,18 @@ def thread(uid, root):
     return wait.client('issue', 'comment', 'list', uid, '--thread', root, '--full')
 
 
-def comments(card, sources):
+def comments(card, sources, *, root_id=None):
     """读回清单中的成员原件，同时发现遗漏的评论和更正。不信任交接人的身份字段。"""
     uid = card['id']
     roots = wait.client('issue', 'comment', 'list', uid, '--roots-only', '--summary')
-    rows = []
+    rows, selected = [], []
     for root in roots:
         group = thread(uid, root['id'])
         require(len(group) == root['reply_count'] + 1 and all(c['issue_id'] == uid for c in group),
                 '原线程数量或归属变化')
         rows.extend(group)
+        if root['id'] == root_id:
+            selected.extend(group)
     members = {r['id']: (r['author_id'], r['revision'], decision.digest(r['content']))
                for r in rows if r['author_type'] == 'member' and not r.get('deleted_at')}
     if card['creator_type'] == 'member':
@@ -39,10 +41,10 @@ def comments(card, sources):
     expected = {r['ref']: (r['author_id'], r['revision'], r['sha256']) for r in sources
                 if r['author_type'] == 'member'}
     require(members and expected == members, '成员原件不全、已修订或归属不同')
-    return rows
+    return rows if root_id is None else selected
 
 
-def single_run(run, rows, *, sender=None, anchor=None):
+def single_run(run, rows, *, sender=None, anchor=None, root_id=None):
     """核验实际投递。正常委派指回触发帖的发帖运行，重试和混合来源不得续做。"""
     attr = run.get('attribution') or {}
     other = (*wait.OTHER_TRIGGERS, 'wakeup_id', 'coalesced_comment_ids', 'supplement_comment_ids',
@@ -65,9 +67,10 @@ def single_run(run, rows, *, sender=None, anchor=None):
             and run.get('delivered_comment_ids') == [cid] and run.get('trigger_comment_revision', 1) == 1
             and evidence.get('kind') == 'comment' and evidence.get('ref_id') == cid, '须核实唯一原帖投递')
     post = one((r for r in rows if r['id'] == cid), '缺少触发原帖')
+    root = root_id or post.get('parent_id') or cid
     require(post['issue_id'] == run['issue_id'] and post['revision'] == 1 and not post.get('deleted_at')
             and not post.get('content_truncated')
-            and (not run.get('trigger_thread_id') or run['trigger_thread_id'] == (post.get('parent_id') or cid))
+            and (not run.get('trigger_thread_id') or run['trigger_thread_id'] == root)
             and run.get('trigger_author_type', post['author_type'])
             == post['author_type'], '触发原帖已变化')
     if post['author_type'] == 'member':
@@ -231,10 +234,19 @@ def reviewer_role(card, record):
 def review_key(card, original, record, sources, run, rows):
     roles = reviewer_role(card, record)
     require(run['agent_id'] == record['reviewer'], '实际接收席不符')
-    request = single_run(run, rows, sender=original['owner'])
+    request = single_run(run, rows, sender=original['owner'], root_id=original['source'])
     require(request.get('parent_id') == original['source']
             and wait.instant(request['created_at']) > wait.instant(original['registered']),
             '重审委派须来自登记后的原等待线程')
+    # 同一等待若已给该席投递过另一委派，不能任选其中一次签出或消费。
+    requests = {r['id'] for r in rows if r.get('parent_id') == original['source']
+                and r['author_type'] == 'agent' and r['author_id'] == original['owner']
+                and wait.instant(r['created_at']) > wait.instant(original['registered'])}
+    for other in wait.client('issue', 'runs', card['id']):
+        if other['agent_id'] == run['agent_id'] and other['id'] != run['id']:
+            require(other.get('trigger_comment_id') not in requests
+                    and not requests.intersection(other.get('delivered_comment_ids') or []),
+                    '同一等待存在多次复核委派，保留原证')
     return fingerprint([card['workspace_id'], card['id'], original['digest'], original['thread'],
                         record, sources, roles, run['id'], request['id'], request['source_task_id'],
                         decision.digest(request['content'])])
@@ -242,15 +254,13 @@ def review_key(card, original, record, sources, run, rows):
 
 def review_thread(card, original, sources):
     uid = card['id']
-    rows = comments(card, sources)
+    rows = comments(card, sources, root_id=original['source'])
     post = one((c for c in rows if c['id'] == original['source']), '原帖缺失')
     require(wait.thread_proof(rows, uid, original) == original['thread']
             and post.get('source_task_id') == original['run'] and post['revision'] == 1,
             '等待原帖或登记人变化')
     completed(uid, original['owner'], card['workspace_id'], post)
-    certificates = [r for r in rows if r.get('parent_id') == original['source'] and r['author_type'] == 'agent'
-                    and any(line.startswith(MARK) for line in r['content'].splitlines())]
-    return rows, certificates
+    return rows, wait.split_markers(rows)
 
 
 def verify_split(card, original, run, record, sources):
@@ -260,14 +270,16 @@ def verify_split(card, original, run, record, sources):
     certificate = one(certificates, '缺少唯一独立重审，保留冲突原件')
     reviewer = record['reviewer']
     source = completed(uid, reviewer, card['workspace_id'], certificate)
+    # 回执必须直接回复该复核 Run 唯一收到的委派。不能认同级回复或借用另一分支的标记。
+    require(certificate.get('parent_id') and certificate['parent_id'] == source.get('trigger_comment_id'),
+            '复核回执未直接回复本次委派')
     key = review_key(card, original, record, sources, source, rows)
     require([line for line in certificate['content'].splitlines() if line.startswith(MARK)] == [MARK + key],
             '未核实同版独立重审')
     current = wait.active_run(uid, *wait.identity())
-    require(wait.trigger(current) == wait.trigger(run)
-            and current.get('delivered_comment_ids') == run.get('delivered_comment_ids'),
+    require(wait.live_trigger(current) == wait.live_trigger(run),
             '核验期间实际投递或触发变化')
-    single_run(current, rows, sender=reviewer, anchor=certificate['id'])
+    single_run(current, rows, sender=reviewer, anchor=certificate['id'], root_id=original['source'])
     results = inspect(card, record, sources)
     require(complete(record, sources, results), '仍有未核实缺项或遗漏的决定，保留原等待')
     answers = member_answers(uid, original, run, record, wait.instant(certificate['created_at']))
@@ -304,9 +316,9 @@ def audit(snapshot, record, sources):
         member_answers(uid, original, run, record, datetime.now(timezone.utc))
         verdict['review'] = MARK + review_key(card, original, record, sources, run, rows)
         latest = wait.current(uid, reviewer=run['agent_id'])
-        single_run(latest[3], rows, sender=original['owner'])
-        require(latest[:3] == snapshot[:3] and wait.trigger(latest[3]) == wait.trigger(run)
-                and latest[3].get('delivered_comment_ids') == run.get('delivered_comment_ids')
+        single_run(latest[3], rows, sender=original['owner'], root_id=original['source'])
+        require(latest[:3] == snapshot[:3] and latest[5] == snapshot[5]
+                and wait.live_trigger(latest[3]) == wait.live_trigger(run)
                 and wait.record(uid) == original, '核验期间原卡、投递或等待变化')
     return verdict
 
