@@ -65,18 +65,42 @@ class Apply(unittest.TestCase):
                 with self.assertRaisesRegex(CommandError, '主干变化'):
                     app.rollout(*args)
                 revision.return_value = 'sha'
-                job.confirm_plan.side_effect = CommandError('角色发生变化')
+                job.confirm_selection.side_effect = CommandError('角色发生变化')
                 with self.assertRaisesRegex(CommandError, '角色发生变化'):
                     app.rollout(*args)
             job.execute.assert_not_called()
             journal.assert_not_called()
-            job.confirm_plan.side_effect = None
+            job.confirm_selection.side_effect = None
             with patch('builtins.input', return_value='yes') as prompt:
                 self.assertEqual(app.rollout(*args), 0)
             prompt.assert_called_once()
             journal.assert_called_once_with(job, 'sha', 'key')
             job.execute.assert_called_once_with('sha')
             job.verify.assert_called_once_with('sha')
+
+    def test_selection_rechecks_resource_content_bindings_and_runtime(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client = job.engineering = job.versions = job.squad = job.roles = None
+        job.projects = job.flows = job.sources = job.packages = job.ids = {}
+        job.path, job.receipts = 'path', {}
+        job.confirm_plan = Mock()
+        job.facts = dict(roles={}, resources={'p': 'path-a'}, entries={'p': 'hash'},
+                         runtimes={'r': 'online'}, policy={'r': 'one'})
+        for field in ('resources', 'entries', 'runtimes', 'policy', 'errors', None):
+            fresh = Mock(facts=deepcopy(job.facts), projects={}, flows={}, path='path', receipts={}, errors=[])
+            if field == 'errors':
+                fresh.errors.append('项目绑定不可读')
+            elif field:
+                fresh.facts[field][next(iter(fresh.facts[field]))] = 'changed'
+            with patch.object(app, 'Rollout', return_value=fresh), patch.object(app, 'shared_roles') as roles:
+                if field:
+                    with self.assertRaisesRegex(CommandError, '未部署'):
+                        job.confirm_selection()
+                else:
+                    job.confirm_selection()
+                roles.assert_called_once_with(fresh)
+                fresh.scan_projects.assert_called_once()
+        self.assertEqual(job.facts['resources'], {'p': 'path-a'})
 
     def test_preview_no_lock_and_apply_without_changes(self):
         with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \
