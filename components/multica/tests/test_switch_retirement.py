@@ -17,7 +17,7 @@ from test_maintenance import Cloud, uid
 from lib import maintenance_delivery as delivery
 from lib import switch_evidence as source
 from lib import switch_retirement as recovery
-from lib.cli import CommandError
+from lib.cli import CommandError, Multica
 from lib.maintenance import _run
 from lib.maintenance_recovery import fingerprint
 
@@ -117,19 +117,117 @@ class Retirement(unittest.TestCase):
             self.proof['publication'], (self.proof['operation'], self.proof['expected'], None)])
         self.db.commit()
         self.binding = dict(operator=self.c.operator['id'], ledger=recovery.identity(self.file))
+        self.review = None
         self.token = self.change('plan')['expected']
         self.review = dict(expected=self.token, reviewer=uid(), evidence='独立复核', passed=True,
-                           side_effects_checked=True)
+                           side_effects_checked=True, rollback_evidence='原复核也覆盖恢复等待')
 
     def read(self):
         return source.evidence(self.c, self.c.operator, self.c.request, self.archive)
 
-    def change(self, mode):
+    def change(self, mode, rollback_review=None):
         with self.db:
             self.db.execute('BEGIN IMMEDIATE')
             return recovery.transition(self.db, self.proof, self.binding, mode,
                                        None if mode == 'plan' else self.token,
-                                       None if mode == 'plan' else self.review)
+                                       self.review, rollback_review)
+
+    def test_download_uses_real_command_contract(self):
+        class Reader:
+            workspace = self.c.workspace
+            command = ['synthetic-cli', '--workspace-id', workspace]
+            __call__ = Multica.__call__
+
+        client = Reader()
+        post = self.c.posts[self.c.request['publication']]
+        attachment = self.c.request['attachment']
+        def download(command, **kwargs):
+            self.assertEqual(command[:-1], [*client.command, 'attachment', 'download', attachment, '--output-dir'])
+            if scenario != 'missing':
+                (Path(command[-1]) / 'report.md').write_text('changed' if scenario == 'different' else self.c.report)
+            return SimpleNamespace(returncode=int(scenario == 'failure'), stdout='非 JSON')
+
+        for scenario in ('ok', 'failure', 'missing', 'different'):
+            with self.subTest(scenario=scenario), patch('subprocess.run', side_effect=download):
+                args = (client, self.archive, self.proof, post, attachment)
+                if scenario == 'ok':
+                    self.assertEqual(source.original_report(*args)[1], self.proof['report'])
+                else:
+                    with self.assertRaises(CommandError):
+                        source.original_report(*args)
+        with patch('subprocess.run', return_value=SimpleNamespace(returncode=0, stdout='[]')) as run:
+            self.assertEqual(client('workflow', 'list'), [])
+            self.assertEqual(run.call_args.args[0], [*client.command, 'workflow', 'list', '--output', 'json'])
+
+    def assert_stopped(self):
+        before = self.file.read_bytes()
+        for mode in ('plan', 'apply', 'verify', 'rollback'):
+            with self.subTest(mode=mode), self.assertRaises(CommandError):
+                self.change(mode)
+        self.assertEqual(self.file.read_bytes(), before)
+
+    def test_incompatible_ledger_before_first_preview(self):
+        for sql in ('ALTER TABLE jobs ADD COLUMN sent_at TEXT',
+                    'CREATE UNIQUE INDEX only_one_preview ON jobs(expected)',
+                    'CREATE TABLE unsent (attempt TEXT PRIMARY KEY)',
+                    'CREATE VIEW unknown AS SELECT * FROM jobs'):
+            with self.subTest(sql=sql), closing(sqlite3.connect(':memory:')) as db:
+                self.db.backup(db)
+                db.execute(sql)
+                if 'sent_at' in sql:
+                    db.execute("UPDATE jobs SET sent_at='sent' WHERE result IS NULL")
+                db.commit()
+                with self.assertRaisesRegex(CommandError, '结构'):
+                    recovery.transition(db, self.proof, self.binding, 'plan', None, None)
+        self.db.execute('ALTER TABLE jobs ADD COLUMN sent_at TEXT')
+        self.db.execute("UPDATE jobs SET sent_at='sent' WHERE result IS NULL")
+        self.db.commit()
+        self.assert_stopped()
+
+    def test_schema_constraints_and_supported_empty_unsent(self):
+        self.db.execute('CREATE TABLE IF NOT EXISTS unsent (operation TEXT, attempt TEXT PRIMARY KEY, '
+                        'expected TEXT, action TEXT, reason TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+        self.token = self.change('plan')['expected']
+        self.review.update(expected=self.token)
+        self.assertEqual(self.change('apply')['status'], 'retired_unsent')
+        self.db.execute('ALTER TABLE switch_retirements ADD COLUMN extra TEXT')
+        self.assert_stopped()
+        with closing(sqlite3.connect(':memory:')) as db:
+            db.execute('CREATE TABLE jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT CHECK(result IS NULL))')
+            with self.assertRaisesRegex(CommandError, '结构'):
+                recovery.checked_schema(db)
+
+    def test_missing_or_replaced_original_review(self):
+        self.change('apply')
+        original = self.review
+        other = dict(original, reviewer=uid())
+        for review in (None, other):
+            with patch.object(self, 'review', review):
+                self.assert_stopped()
+        for digest in (None, '', fingerprint(other)):
+            self.db.execute('UPDATE switch_retirements SET review=?', (digest,))
+            self.db.commit()
+            self.assert_stopped()
+        with patch.object(self, 'review', other):
+            self.assert_stopped()
+
+    def test_rollback_review_is_separate(self):
+        del self.review['rollback_evidence']
+        self.change('apply')
+        rollback = dict(self.review, action='rollback', reviewer=uid(), evidence='复核原件后允许回退')
+        for invalid in (None, {}, self.review, dict(rollback, passed=False), dict(rollback, expected='other')):
+            with self.assertRaises(CommandError):
+                self.change('rollback', invalid)
+        self.assertEqual(self.change('rollback', rollback)['status'], 'restored_pending')
+        self.assertEqual(self.change('verify', rollback)['status'], 'restored_pending')
+        self.assertEqual(self.db.execute('SELECT review FROM switch_retirements ORDER BY rowid').fetchall(),
+                         [(fingerprint(self.review),), (fingerprint(rollback),)])
+        with self.assertRaises(CommandError):
+            self.change('verify', self.review)
+        self.db.execute('UPDATE switch_retirements SET review=NULL WHERE state=?', (recovery.RESTORED,))
+        self.db.commit()
+        with self.assertRaises(CommandError):
+            self.change('rollback', rollback)
 
     def test_originals_and_scope(self):
         for name, path, value in [

@@ -10,6 +10,11 @@
 - **再确认不能重放。** 在原系统逐条核对同一成员的替代决定和收尾记录。原卡须已完成、原 Run 已结束、没有后续 Run、活动执行或启用的唤醒，旧流程均消失，目标只确认已接入独立 General。此核查不验收 General 的版本或其他配置。另查手工操作、后续切换与所有可写入口的副作用，确认无竞争、无人运行旧工具。评论语义、实际签署人和外部副作用由独立复核核实，工具校验对象和指纹。
 - **限定原机原库。** 停止相关写入，按仓规做 SQLite 一致性备份，保存只读前态和摘要。不要轮换、新建、清理或手工修改账本。工具只识别原定义发布和首个观察意图这一对记录。多一笔操作、重复请求、设备或文件替换均停止，另行核查。若升级引入其他账本表，须先复核相容性。
 
+## 预览核对
+
+- **按实际 CLI 下载。** 0.15.0 的 `attachment download --help` 支持 `--output-dir`，没有 `--output`。客户端沿用同一工作区和身份，只对这个子命令省去 JSON 选项。下载退出失败、文件缺失、链接或字节不符时均停止。
+- **先辨认结构，再核对记录。** 以[原版建表语句](https://github.com/iampkuhz/feipi-agent-kit/blob/3133c78893649b5b1884bd884ee492f6a0d8d7ff/components/multica/runtime/lib/maintenance_delivery.py#L103-L120)为准，对照 [SQLite 结构表](https://www.sqlite.org/schematab.html)中的建表文本和主键索引。只接受三列 `jobs`、可选的受管空表 `unsent` 和本工具的审计表。新增 `sent_at`、未知约束、额外索引或其他结构一律拒绝，即便发生在首次预览前。结构文本不同但语义等价的库也须另行核实，禁止为通过预览修改原库。
+
 ## 输入和命令
 
 从当前已验 Merge commit 的干净检出执行。请求文件仅属主可读写。使用原运维数据目录中未修改的私有归档目录，内含 `publish-request.json`、`publish-result.json`、`switch-request.json`、`switch-result.json`，以及与原帖附件同名同内容的 Markdown。沿用[发布记录](general.md#发布记录)的 Git 校验，主干前进须复验。下列值为占位符。
@@ -28,12 +33,12 @@
 ```
 
 1. **预览不改账本。** `./workbench multica maintenance retire-switch plan "$request"` 在目录锁内只读核对。首次应为 `pending`。比对 `operation`、原 `preview`、附件 `report` 和证据摘要 `evidence`。将完整 `expected` 作为本次处置指纹保存到 `token`，不可用原工作流预览代替。原凭证或原机不符即停止。
-2. **只提交同版差异。** 独立复核结论中核实原始依据、备份、排他条件、同版试合并树与原机处置范围。将对应的 `review` 对象加入请求，含 `expected`、`reviewer`、`evidence`、布尔值 `passed` 和 `side_effects_checked`。执行 `./workbench multica maintenance retire-switch apply "$request" --expected "$token"`。禁止自动从 plan 填写复核结论。
-3. **查回并验证通行。** 用 `./workbench multica maintenance retire-switch verify "$request" --expected "$token"` 复查 `retired_unsent`、证据和原键。原样重复 apply 应零变化。verify 释放目录锁后只读进入实际管理端守卫。必须看到 `admin_check=passed`。再核实未涉及对象与原发布回执未变，保留摘要。禁止用真实发布验证。若响应丢失先 plan、verify，仍为 pending 时重新核对后才能沿用原请求。
-4. **回退只恢复等待。** 出现归档偏差立即停批。没有新操作、并发、版本或凭据漂移且原授权覆盖时，执行 `./workbench multica maintenance retire-switch rollback "$request" --expected "$token"`，再 verify 确认 `restored_pending` 和管理端重新拦截。审计记录保留，重复回退零变化，旧 apply 不能重放。若平台或账本已前进，保留现场重新核查，不能用备份覆盖。
+2. **只提交同版差异。** 独立复核结论中核实原始依据、备份、排他条件、同版试合并树与原机处置范围。将对应的 `review` 对象加入请求，含 `expected`、非空字符串 `reviewer` 与 `evidence`，以及布尔值 `passed` 和 `side_effects_checked`。原复核明确覆盖回退时，在首次提交前把依据定位保存在 `review.rollback_evidence`。执行 `./workbench multica maintenance retire-switch apply "$request" --expected "$token"`。禁止自动从 plan 填写复核结论。
+3. **查回并验证通行。** 用 `./workbench multica maintenance retire-switch verify "$request" --expected "$token"` 复查 `retired_unsent`、证据和原键。归档后所有模式必须携带完整原 `review`。工具重算并比对原复核摘要，缺失、替换或不一致均停写。原样重复 apply 应零变化。verify 释放目录锁后只读进入实际管理端守卫。必须看到 `admin_check=passed`。再核实未涉及对象与原发布回执未变，保留摘要。禁止用真实发布验证。若响应丢失先 plan、verify，仍为 pending 时重新核对后才能沿用原请求。
+4. **回退只恢复等待。** 出现归档偏差立即停批。保留原 `review` 不变，另核实当次回退条件。如果原复核未包含回退依据，须在请求中另附 `rollback_review`，使用与原复核相同的字段和处置指纹，并声明 `"action": "rollback"`。单独回退后查回时仍须提供两份记录。没有新操作、并发、版本或凭据漂移且原授权覆盖时，执行 `./workbench multica maintenance retire-switch rollback "$request" --expected "$token"`，再 verify 确认 `restored_pending` 和管理端重新拦截。审计记录保留，重复回退零变化，旧 apply 不能重放。若平台或账本已前进，保留现场重新核查，不能用备份覆盖。
 
 ## 防重与反例
 
-[LangGraph 的中断恢复](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 指出恢复时可能重跑中断前动作。这里沿用原键，只重查证据。原始三元组含空结果，和复核、证据指纹一起写入 `switch_retirements`。原键的结果写为 `retired_unsent:<处置指纹>`，与成功回执的 64 位十六进制摘要互斥。旧重试不能重新插入同键或补签成功。[SQLite 写事务](https://www.sqlite.org/lang_transaction.html) 中用 `BEGIN IMMEDIATE`、条件更新和回读保证两步一起提交或回滚。目录锁仅覆盖同机受管入口，无法拦截外部工具或提供云端事务。
+[LangGraph 的中断恢复](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent) 指出恢复时可能重跑中断前动作。这里沿用原键，只重查证据。原始三元组含空结果，和复核、证据指纹一起写入 `switch_retirements`。原键的结果写为 `retired_unsent:<处置指纹>:<原复核摘要>`，与成功回执的 64 位十六进制摘要互斥。旧重试不能重新插入同键或补签成功。[SQLite 写事务](https://www.sqlite.org/lang_transaction.html) 中用 `BEGIN IMMEDIATE`、条件更新和回读保证两步一起提交或回滚。目录锁仅覆盖同机受管入口，无法拦截外部工具或提供云端事务。
 
 运行 `python3 -m unittest discover -s components/multica/tests -p test_switch_retirement.py -v`。分别验证缺少互斥时关闭入口、具备互斥时两端争用、原件缺失、可写版本、设备偏差、进程退出、回执丢失、回退与新增未知意图。还须对已合入的实际互斥版本复跑，缺少前置时的拒绝测试不能替代两端合测。

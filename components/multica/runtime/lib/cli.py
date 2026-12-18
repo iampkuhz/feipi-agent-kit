@@ -252,6 +252,9 @@ class Multica:
 
     def __call__(self, *args, data=None, output=True):
         try:
+            if args[:2] == ('attachment', 'download'):
+                # CLI 0.15.0 的下载子命令无 --output，调用方核对下载文件本身。
+                return run_json([*self.command, *args], data=data, output=False)
             return run_json([*self.command, *args, '--output', 'json'], data=data, output=output)
         except CommandError as error:
             raise CommandError(f'multica {" ".join(args[:2])} 失败：{error}') from error

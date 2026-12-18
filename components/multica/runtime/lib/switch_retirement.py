@@ -17,6 +17,13 @@ from lib.switch_evidence import evidence, private_bytes
 AUDIT = 'switch_retirements'
 RETIRED = 'retired_unsent'
 RESTORED = 'restored_pending'
+TABLES = {
+    'jobs': 'CREATE TABLE jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)',
+    'unsent': ('CREATE TABLE unsent (operation TEXT, attempt TEXT PRIMARY KEY, expected TEXT, '
+               'action TEXT, reason TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)'),
+    AUDIT: ('CREATE TABLE switch_retirements (state TEXT PRIMARY KEY, token TEXT, original TEXT, '
+            'evidence TEXT, review TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)'),
+}
 
 
 def identity(path):
@@ -26,14 +33,42 @@ def identity(path):
     return [info.st_dev, info.st_ino]
 
 
-def snapshot(db, proof, binding):
+def checked_schema(db):
+    """只认受管入口创建的原表和主键索引。首次预览也必须拒绝未知发送字段和约束。"""
+    objects = db.execute('SELECT type,name,tbl_name,sql FROM sqlite_master').fetchall()
+    schema = {name: sql for kind, name, _, sql in objects if kind == 'table'}
+    require('jobs' in schema and schema.keys() <= TABLES.keys(), '未知账本表')
+    allowed = {('table', name, name, TABLES[name]) for name in schema}
+    allowed.update(('index', f'sqlite_autoindex_{name}_1', name, None) for name in schema)
+    require(len(objects) == len(allowed) and set(objects) == allowed, '账本表结构或索引不符')
+    require('unsent' not in schema or not db.execute('SELECT 1 FROM unsent').fetchone(),
+            '存在其他撤销记录')
+    return schema
+
+
+def review_digest(review, token, operator):
+    require(isinstance(review, dict) and review.get('expected') == token
+            and review.get('passed') is True and review.get('side_effects_checked') is True
+            and all(isinstance(review.get(k), str) and review[k].strip() for k in ('reviewer', 'evidence'))
+            and review['reviewer'] != operator, '缺少对应预览的独立复核或副作用核实记录')
+    return fingerprint(review)
+
+
+def rollback_digest(review, rollback_review, token, operator):
+    # 原复核明确覆盖回退时复用该依据。单独的回退复核不替代原归档凭据。
+    if rollback_review is None:
+        require(isinstance(review.get('rollback_evidence'), str) and review['rollback_evidence'].strip(),
+                '未核实回退依据')
+        rollback_review = review
+    else:
+        require(isinstance(rollback_review, dict) and rollback_review.get('action') == 'rollback',
+                '单独的回退复核须明确对应回退动作')
+    return review_digest(rollback_review, token, operator)
+
+
+def snapshot(db, proof, binding, review, rollback_review):
     """只接收原始发布与紧随其后的观察意图。额外操作须另查，不能批量消除未决。"""
-    schema = dict(db.execute("SELECT name, sql FROM sqlite_master WHERE type='table'"))
-    require('jobs' in schema and not db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type IN ('trigger','view')").fetchone()
-        and set(schema) <= {'jobs', 'unsent', AUDIT}
-        and ('unsent' not in schema or not db.execute('SELECT 1 FROM unsent').fetchone()),
-        '存在其他操作或未知账本结构')
+    schema = checked_schema(db)
     rows = db.execute('SELECT rowid,id,expected,result FROM jobs ORDER BY rowid').fetchall()
     key, expected = proof['operation'], proof['expected']
     published, preview, receipt = proof['publication']
@@ -43,20 +78,25 @@ def snapshot(db, proof, binding):
     original = [key, expected, None]
     token = fingerprint([binding, proof, original, rows[0], rows[1][0],
                          {k: v for k, v in schema.items() if k != AUDIT}])
-    marker = f'{RETIRED}:{token}'
+    marker = f'{RETIRED}:{token}:{fingerprint(review)}'
     events = []
     if AUDIT in schema:
-        events = db.execute('SELECT state, token, original, evidence FROM switch_retirements ORDER BY rowid').fetchall()
+        events = db.execute('SELECT state, token, original, evidence, review '
+                            'FROM switch_retirements ORDER BY rowid').fetchall()
         require([r[0] for r in events] in ([RETIRED], [RETIRED, RESTORED])
-                and all(r[1:] == (token, json.dumps(original), fingerprint(proof)) for r in events),
+                and all(r[1:4] == (token, json.dumps(original), fingerprint(proof)) for r in events),
                 '恢复凭据或审计顺序不符')
+        require(events[0][4] == review_digest(review, token, binding['operator']), '原归档复核摘要不符')
+        if len(events) == 2:
+            require(events[1][4] == rollback_digest(review, rollback_review, token, binding['operator']),
+                    '回退复核摘要不符')
     status = events[-1][0] if events else 'pending'
     require(rows[1][3] == (marker if status == RETIRED else None), '账本结果已变化，停止处置')
     return dict(operation=key, preview=expected, expected=token, status=status, marker=marker)
 
 
-def transition(db, proof, binding, mode, expected, review):
-    record = snapshot(db, proof, binding)
+def transition(db, proof, binding, mode, expected, review, rollback_review=None):
+    record = snapshot(db, proof, binding, review, rollback_review)
     token, status = record['expected'], record['status']
     if mode == 'plan':
         require(expected is None, '只读预览不接受写入参数')
@@ -65,21 +105,19 @@ def transition(db, proof, binding, mode, expected, review):
     if mode == 'verify':
         require(status in (RETIRED, RESTORED), '尚未归档')
     if mode in ('apply', 'rollback'):
-        require(review and review['expected'] == token and review['passed'] is True
-                and review['side_effects_checked'] is True and review['evidence']
-                and review['reviewer'] and review['reviewer'] != binding['operator'],
-                '缺少对应预览的独立复核或副作用核实记录')
+        digest = review_digest(review, token, binding['operator'])
         target = RETIRED if mode == 'apply' else RESTORED
         if status != target:
             require(status == ('pending' if mode == 'apply' else RETIRED),
                     '不能重放已撤销的处置或回退未归档的记录')
             key, preview = record['operation'], record['preview']
             if mode == 'apply':
-                db.execute('CREATE TABLE switch_retirements (state TEXT PRIMARY KEY, token TEXT, '
-                           'original TEXT, evidence TEXT, review TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)')
+                db.execute(TABLES[AUDIT])
+            else:
+                digest = rollback_digest(review, rollback_review, token, binding['operator'])
             saved = db.execute('INSERT INTO switch_retirements (state,token,original,evidence,review) '
                                'VALUES (?,?,?,?,?)', (target, token, json.dumps([key, preview, None]),
-                                                      fingerprint(proof), fingerprint(review)))
+                                                      fingerprint(proof), digest))
             # 保留原键以防旧入口重发。非摘要值永远不能匹配成功回执的 SHA-256。
             old, new = None, record['marker']
             if mode == 'rollback':
@@ -87,7 +125,7 @@ def transition(db, proof, binding, mode, expected, review):
             changed = db.execute('UPDATE jobs SET result=? WHERE id=? AND expected=? AND result IS ?',
                                  (new, key, preview, old))
             require(saved.rowcount == changed.rowcount == 1, '归档未完整写入')
-            record = snapshot(db, proof, binding)
+            record = snapshot(db, proof, binding, review, rollback_review)
             require(record['status'] == target, '归档读回失败')
     return dict(operation=record['operation'], preview=record['preview'], expected=token,
                 status=record['status'], evidence=fingerprint(proof), report=proof['report'])
@@ -134,7 +172,8 @@ def recover(client, path, mode, expected):
                                 for name, digest in proof['files'].items())
                         and sha256(private_bytes(archive / proof['filename'])).hexdigest() == proof['report'],
                         '原账本、请求或归档已替换')
-                result = transition(db, proof, binding, mode, expected, request.get('review'))
+                result = transition(db, proof, binding, mode, expected, request.get('review'),
+                                    request.get('rollback_review'))
                 require(identity(ledger) == ledger_id, '原账本已替换')
         if mode == 'verify' and result['status'] == RETIRED:
             # 释放目录锁后从真正的管理端重新进入。竞争者若抢先获得锁，通行验证失败。

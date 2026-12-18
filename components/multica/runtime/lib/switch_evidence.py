@@ -93,7 +93,9 @@ def original_report(client, archive, proof, post, attachment):
     data = private_bytes(archive / name)
     with TemporaryDirectory(dir=os.environ.get('FEIPI_TMP_ROOT')) as temp:
         client('attachment', 'download', attachment, '--output-dir', temp)
-        require((Path(temp) / name).read_bytes() == data, '原机归档与原卡发布附件不同')
+        downloaded = Path(temp) / name
+        require(downloaded.is_file() and not downloaded.is_symlink() and downloaded.read_bytes() == data,
+                '未取得原附件或原机归档与原卡发布附件不同')
     report = data.decode()
     require(LEGACY in report and HEAD in report and proof['publication'][1] in report
             and any(proof['expected'] in line and '`await_platform_link`' in line
