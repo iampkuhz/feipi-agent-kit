@@ -527,32 +527,114 @@ class Delivery(unittest.TestCase):
         self.assertEqual(state['owner'], None)
         self.assertEqual(len(writes), 4)
 
+    def monitor_client(self):
+        """调度夹具与发布夹具在同一个临时工作区使用同一份真实 SQLite 账本。"""
+        from test_reassessment import MonitorTests
+        monitor = MonitorTests()
+        monitor.setUp()
+        self.addCleanup(monitor.doCleanups)
+        monitor.client.config_path = self.ledger.parent / 'config.json'
+        monitor.client.workspace = monitor.api.workspace = monitor.request['workspace'] = self.c.workspace
+        for row in (monitor.manager, monitor.news, monitor.api.card, monitor.api.agent,
+                    monitor.api.flow, monitor.api.project):
+            row['workspace_id'] = self.c.workspace
+        self.assertEqual(operator_ledger(monitor.client.workspace), self.ledger)
+        return monitor
+
+    def run_monitor(self, monitor, request):
+        with patch.object(self, 'c', monitor.client):
+            return self.admin(request, 'monitor')
+
     def test_monitor_pending_blocks_both_ends_until_exact_readback(self):
-        req = dict(approval=dict(self.request, action='create', expected='plan',
-                                 exclusive_evidence='lock', rollback='pause'))
-        plan = dict(action='create', expected='plan', args=['autopilot', 'create', 'private'],
-                    deployed=True, manager_state='idle', count=0, scope={'private': 1},
-                    other='other', package='package')
-        with patch('lib.routes.review_plan', return_value=plan), \
-                patch.object(self.c, 'call', side_effect=TimeoutError) as send:
-            with self.assertRaises(TimeoutError):
-                self.admin(req, 'monitor')
-            with self.assertRaises(CommandError):
-                self.admin(req, 'monitor')
-            send.assert_called_once()
+        monitor = self.monitor_client()
+        request = monitor.approved_request()
+
+        def lost(_):
+            self.assertEqual(self.pending(), 1)
+            raise TimeoutError()
+
+        monitor.change_after_write('create', lost)
+        with self.assertRaises(TimeoutError):
+            self.run_monitor(monitor, request)
         with self.assertRaises(CommandError):
             self.submit()
         with closing(sqlite3.connect(self.ledger)) as db:
-            self.assertNotIn('private', db.execute('SELECT checkpoint FROM admin_intents').fetchone()[0])
-        after = dict(plan, expected='new', action='schedule', count=1)
-        with patch('lib.routes.review_plan', return_value=dict(after, other='changed')):
+            saved = json.loads(db.execute('SELECT checkpoint FROM admin_intents').fetchone()[0])
+            self.assertFalse({'args', 'scope', 'receipt_digest'} & saved.keys())
+        # 即使能读到同名对象，没有原生创建回执也不能认领。
+        for _ in range(2):
+            with self.assertRaisesRegex(CommandError, '原生回执'):
+                self.run_monitor(monitor, request)
+        self.assertEqual((len(monitor.writes), self.pending()), (1, 1))
+
+    def test_monitor_exit_after_reservation_keeps_both_writers_stopped(self):
+        monitor = self.monitor_client()
+        request = monitor.approved_request()
+        with patch('lib.routes.send_review', side_effect=SystemExit), self.assertRaises(SystemExit):
+            self.run_monitor(monitor, request)
+        with self.assertRaisesRegex(CommandError, '原生回执'):
+            self.run_monitor(monitor, request)
+        with self.assertRaises(CommandError):
+            self.submit()
+        self.assertEqual((monitor.writes, self.pending()), ([], 1))
+
+    def test_monitor_local_receipt_without_matching_checkpoint_cannot_resume(self):
+        from lib.maintenance_delivery import AdminJournal
+        monitor = self.monitor_client()
+        request = monitor.approved_request()
+        reserve = AdminJournal.reserve
+
+        def interrupt(journal, checkpoint):
+            if 'receipt_digest' in checkpoint:
+                raise SystemExit()
+            reserve(journal, checkpoint)
+
+        with patch.object(AdminJournal, 'reserve', interrupt), self.assertRaises(SystemExit):
+            self.run_monitor(monitor, request)
+        with self.assertRaisesRegex(CommandError, '原生回执'):
+            self.run_monitor(monitor, request)
+        self.assertEqual((len(monitor.writes), self.pending()), (1, 1))
+
+    def test_monitor_paired_receipts_resume_read_only_through_shared_ledger(self):
+        from lib.routes import review_plan
+        monitor = self.monitor_client()
+
+        def interrupt(*args, **kwargs):
+            if kwargs.get('written'):
+                raise SystemExit()
+            return review_plan(*args, **kwargs)
+
+        for number, action in enumerate(('create', 'schedule'), 1):
+            request = monitor.approved_request()
+            with patch('lib.routes.review_plan', side_effect=interrupt), self.assertRaises(SystemExit):
+                self.run_monitor(monitor, request)
             with self.assertRaises(CommandError):
-                self.admin(req, 'monitor')
-        self.assertEqual(self.pending(), 1)
-        with patch('lib.routes.review_plan', return_value=after):
+                self.submit()
+            for row, drift in ((monitor.rows[-1], {'id': 'replacement'}), (monitor.news, {'status': 'active'})):
+                with patch.dict(row, drift), self.assertRaises(CommandError):
+                    self.run_monitor(monitor, request)
+                self.assertEqual(self.pending(), 1)
             for _ in range(2):
-                self.assertEqual(self.admin(req, 'monitor')['after'], after)
-        self.assertEqual(self.pending(), 0)
+                self.assertEqual(self.run_monitor(monitor, request)['action'], action)
+            self.assertEqual((len(monitor.writes), self.pending()), (number, 0))
+        self.assertEqual(len(monitor.triggers), 1)
+
+    def test_monitor_lost_schedule_response_keeps_pending_on_both_ends(self):
+        monitor = self.monitor_client()
+        self.run_monitor(monitor, monitor.approved_request())
+        request = monitor.approved_request()
+
+        def lost(_):
+            raise TimeoutError()
+
+        monitor.change_after_write('trigger-add', lost)
+        with self.assertRaises(TimeoutError):
+            self.run_monitor(monitor, request)
+        with self.assertRaises(CommandError):
+            self.submit()
+        with self.assertRaisesRegex(CommandError, '原生回执'):
+            self.run_monitor(monitor, request)
+        self.assertEqual((len(monitor.writes), len(monitor.triggers), self.pending()), (2, 1, 1))
 
     def test_no_input_and_same_result(self):
         first = self.submit()

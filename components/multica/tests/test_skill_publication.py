@@ -260,6 +260,93 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.state['pending'], {})
         self.assertEqual(set(self.state['skills']), set(self.sources))
 
+    def test_registered_requirements_package_matches_real_release_pair(self):
+        from lib import skills
+        name = skills.REQUIREMENTS
+        source = skills.KIT / skills.load_json(skills.CONFIG / 'workspace-skills.json')[name]
+        package = stage_skill(source, self.root / name)
+        self.assertEqual(set(package), {'SKILL.md', VERSION_PATH, 'references/reassessment.md', 'scripts/reassess.py'})
+        version = skills.skill_version(package[VERSION_PATH])
+        # 来自已部署的 Kit 18b2fc19 实包。独立于运行库的常量，浅检出也会核验当前打包结果。
+        original = 'aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814'
+        target = manifest(package)
+        self.assertNotEqual(original, target)
+        skills.check_requirements_refresh(2, version, original, target)
+        with self.assertRaises(CommandError):
+            skills.check_requirements_refresh(version, 2, target, original)
+        self.cloud.store(name, package)
+        main.refresh_requirements(self.cloud, {name: source}, {name: version})
+        self.cloud.store(name, dict(package, extra='未核定内容'))
+        with self.assertRaisesRegex(CommandError, '正向范围'):
+            main.refresh_requirements(self.cloud, {name: source}, {name: version})
+        self.counts(0, 0)
+
+    def requirements_refresh(self):
+        from contextlib import nullcontext
+        from lib import maintenance_delivery, skills
+        name = skills.REQUIREMENTS
+        self.sources.clear()
+        source = self.add(name)
+        self.existing(name, 2)
+        with TemporaryDirectory() as directory:
+            old = stage_skill(source, Path(directory) / name)
+        (source / 'run.py').write_text('pass  # 核实首次时间')
+        with TemporaryDirectory() as directory:
+            new = stage_skill(source, Path(directory) / name)
+        self.enterContext(patch.object(skills, 'REQUIREMENTS_PAIR', (manifest(old), manifest(new))))
+        self.enterContext(patch.object(maintenance_delivery, 'admin_publication',
+                                       return_value=nullcontext(), create=True))
+        def refresh(answer='y'):
+            with patch('main.read_selection', side_effect=answer if callable(answer) else lambda _: answer):
+                main.refresh_requirements(self.cloud, self.sources, {name: 2})
+        return name, old, new, refresh
+
+    def test_requirements_refresh_is_explicit_isolated_and_forward_only(self):
+        name, old, new, refresh = self.requirements_refresh()
+        self.run_apply()
+        self.run_apply(refresh=True)
+        refresh('n')
+        self.counts(0, 0)
+        refresh()
+        refresh()
+        self.assertEqual(self.cloud.upload, new)
+        (self.sources[name] / 'run.py').write_text(old['run.py'])
+        with self.assertRaisesRegex(CommandError, '正向范围'):
+            refresh()
+        self.counts(1, 0)
+
+    def test_requirements_refresh_stops_on_drift_or_missing_ledger(self):
+        from lib import maintenance_delivery
+        name, old, _, refresh = self.requirements_refresh()
+        with patch.object(maintenance_delivery, 'admin_publication', None), self.assertRaises(CommandError):
+            refresh()
+        def drift(_):
+            self.cloud.store(name, dict(old, extra='other'))
+            return 'y'
+        with self.assertRaises(CommandError):
+            refresh(drift)
+        with self.assertRaises(CommandError):
+            refresh()
+        self.counts(0, 0)
+
+    def test_requirements_lost_response_confirms_exact_receipt_only(self):
+        name, _, new, refresh = self.requirements_refresh()
+        def lost(event, row):
+            if event == 'import':
+                raise TimeoutError()
+        self.cloud.fault = lost
+        with self.assertRaises(CommandError):
+            refresh()
+        self.assertIn(name, self.state['pending'])
+        self.cloud.fault = None
+        self.cloud.packages[name]['content'] += 'other'
+        with self.assertRaises(CommandError):
+            refresh()
+        self.cloud.packages[name]['content'] = new['SKILL.md']
+        refresh()
+        self.assertFalse(self.state['pending'])
+        self.counts(1, 0)
+
     def test_refresh_and_pending_overwrite_cannot_erase_conflict(self):
         self.sources.clear()
         self.add(PLATFORM)

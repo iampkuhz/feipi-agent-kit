@@ -11,10 +11,10 @@ from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica, select
 from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
 from lib.maintenance import add_commands, maintenance, release_lock
-from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
+from lib.plan import (Change, choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
-from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_wait_package,
-                        skill_receipts, skill_versions, workspace_skill_sources)
+from lib.skills import (PLATFORM, REQUIREMENTS, TransferCheck, apply_skills, binding_ids, check_wait_package,
+                        plan_skill, skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
@@ -44,6 +44,31 @@ def apply_fields(client):
         if any(saved.get(key) != field[key] for key in ('name', 'type', 'description')):
             raise CommandError(f'工单字段{action}结果与声明不符：{name}')
         print(f'工单字段已{action}：{name}')
+
+
+def refresh_requirements(client, sources, versions):
+    """只处理已复核的需求管理包修订，不能附带 Agent、流程或其他包。"""
+    from lib import maintenance_delivery
+    path, previous = skill_receipts(client)
+    change = Change(REQUIREMENTS, REQUIREMENTS, versions[REQUIREMENTS])
+    rows = client('skill', 'list')
+    plan_skill(client, rows, change, sources[REQUIREMENTS], previous, REQUIREMENTS)
+    if change.action == '跳过':
+        print('需求管理包已与目标一致，未写入。')
+        return
+    change.selected = True
+    plan = change.package_plan
+    print(f'{change.action} {REQUIREMENTS} v2 · {plan.before["manifest"]} → {plan.target}')
+    if read_selection('确认仅处理此需求管理包？[y/N] ') not in ('y', 'yes'):
+        print('已取消发布。')
+        return
+    publication = getattr(maintenance_delivery, 'admin_publication', None)
+    if not callable(publication):
+        raise CommandError('当前版本缺少共享发布账本，禁止写入')
+    with release_lock(client), publication(client):
+        if skill_receipts(client) != (path, previous):
+            raise CommandError('Skill 回执已变化，请重新预览')
+        apply_skills(client, {REQUIREMENTS: change}, sources, path, previous)
 
 
 def publish(client, roles, sources, versions, squad, workflow, *, sync=False, refresh=False):
@@ -229,6 +254,8 @@ def main():
     device.add_argument('--apply', action='store_true', help='只写本机试跑身份，默认只读预览')
     publication.add_argument('--sync-runtime-skills', action='store_true',
                              help='只同步选中 Agent 当前执行机的本机技能策略，不切换执行机')
+    publication.add_argument('--refresh-requirements-skill', action='store_true',
+                             help='单独核对并正向刷新需求管理包 v2 的核定修订')
     publication.add_argument('--refresh-platform-skill', action='store_true',
                              help='比较同版平台操作包的实际内容，有差异时纳入升级计划')
     publication.add_argument('--preview', action='store_true', help='校验本地声明并预览 Skill 绑定')
@@ -258,6 +285,9 @@ def main():
         if args.action == 'projects':
             from lib.projects import projects
             return projects(Multica(purpose='核对工作区'), args, roles, workflow, versions) or 0
+        if args.refresh_requirements_skill:
+            refresh_requirements(Multica(), sources, versions)
+            return 0
         if args.preview:
             fields = ('version', 'name', 'workspace_skills', 'inherit_runtime_skills', 'forbidden')
             print(json.dumps({role: {field: data[field] for field in fields} for role, data in roles.items()},

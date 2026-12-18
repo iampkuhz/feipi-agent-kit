@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
 
+from lib import monitor_receipts
 from lib.agents import agent_identity, resolve_agent
 from lib.bindings import (OPERATOR, SKILL, agent_fields, declarations, identity, load_state,
                           matches_registration, render, require, state_file)
@@ -296,11 +297,32 @@ def review_package(client, manager):
     return local == actual, sha256(local['scripts/reassess.py'].encode()).hexdigest(), fingerprint(actual)
 
 
-def review_plan(client, request, *, target_digest=None):
+def protected_subscriptions(client, rows):
+    # 父对象的更新时间不一定随触发器变化。只取配置字段，不保留回调地址和凭据。
+    protected = {}
+    for row in rows:
+        uid = row['id']
+        page = client('autopilot', 'trigger-list', uid)
+        rules = page['triggers']
+        require(isinstance(rules, list) and page['total'] == len(rules)
+                and all(r.get('autopilot_id') == uid and r.get('id') and r.get('kind')
+                        and type(r.get('enabled')) is bool for r in rules)
+                and len({r['id'] for r in rules}) == len(rules), '旁路触发器缺失、重复或归属不符')
+        kinds = sorted(set(r['kind'] for r in rules if r['enabled']))
+        require(sorted(set(row.get('trigger_kinds') or [])) == kinds, '旁路触发器与清单不一致')
+        fields = ('kind', 'enabled', 'cron_expression', 'timezone', 'provider', 'updated_at')
+        protected[uid] = [row['status'], row['updated_at'], kinds,
+                          {r['id']: [r.get(k) for k in fields] for r in rules}]
+    return fingerprint(protected)
+
+
+def review_plan(client, request, *, written=None, target_digest=None):
     """按实际工作区解析唯一需求席和工作区级调度。只返回当前允许的下一步参数。"""
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
+    trigger = spec['trigger']
     engine = reassessment()
+    require(trigger == engine['DAILY_TRIGGER'], '定时表达式、独立时区或启用状态与受管声明不符')
     key = spec['assignee']
     role = agent_configs('codex')[key]
     manager = resolve_agent(client, client('agent', 'list'), key, role)
@@ -345,22 +367,25 @@ def review_plan(client, request, *, target_digest=None):
     require(len(candidates) <= 1, '存在重叠的需求调度，禁止新建')
     if target_digest is not None:
         require(candidates and fingerprint(candidates[0]['id']) == target_digest,
-                '原调度已消失或被替换，禁止确认写入')
+                '原调度已消失或被替换，与原写入回执不符')
     expected = dict(workspace_id=client.workspace, assignee_id=manager['id'], assignee_type='agent',
                     title=spec['title'], execution_mode=spec['execution_mode'], description=prompt)
-    other = fingerprint(sorted((r['id'], r['status'], r['updated_at']) for r in rows if r not in candidates))
+    other = protected_subscriptions(client, (r for r in rows if r not in candidates))
+    pin = written if written is not None else monitor_receipts.previous(client, request)
+    require(bool(candidates) == bool(pin), '调度与回执未同时存在，禁止接管或重建')
     action = 'create'
     args = ['autopilot', 'create', '--title', spec['title'], '--description', prompt,
             '--agent', manager['id'], '--mode', spec['execution_mode']]
     if candidates:
         row, = candidates
-        detail = client('autopilot', 'get', row['id'])
+        detail, history = monitor_receipts.observe(client, row['id'])
+        monitor_receipts.check_identity(row, detail, history, pin, spec=trigger,
+                                        launching=written is not None and not proof)
         task, triggers = detail['autopilot'], detail['triggers']
         require(task['id'] == row['id'] and not task.get('project_id') and not task.get('subscribers')
                 and all(task[k] == v for k, v in expected.items() if k != 'description')
                 and task['status'] == row['status'] and task['status'] in ('active', 'paused')
                 and len(triggers) <= 1, '现有调度身份、项目或数量冲突')
-        trigger = spec['trigger']
         require(not triggers or all(triggers[0].get(k) == v for k, v in trigger.items()),
                 '时间、时区或启用状态漂移，禁止重建')
         if task['description'] != prompt:
@@ -375,7 +400,7 @@ def review_plan(client, request, *, target_digest=None):
         else:
             action = 'schedule'
             args = ['autopilot', 'trigger-add', row['id'], '--kind', trigger['kind'],
-                    '--cron', trigger['cron_expression'].split(' ', 1)[1], '--timezone', trigger['timezone']]
+                    '--cron', trigger['cron_expression'], '--timezone', trigger['timezone']]
         if task['status'] == 'paused':
             action, args = 'paused', []
     require(not proof or (candidates and triggers), '须先在原调度内完成受管试点')
@@ -384,14 +409,17 @@ def review_plan(client, request, *, target_digest=None):
                  package=package,
                  deployed=deployed, manager_version=agent_identity(manager)[1],
                  current=fingerprint(detail) if candidates else None)
+    if candidates:
+        state.update(monitor_receipt=pin, history=history)
     return dict(**state, expected=fingerprint(state))
 
 
-def apply_review(client, request, *, journal=None):
+def apply_review(client, request, *, journal):
     """在已验合并提交上一次提交一项原生命令。超时或回读不符时只查回。"""
+    require(journal is not None, '无法核实共享调度发布意图')
     approval = request['approval']
     verify_checkout(approval)
-    saved = journal.saved if journal else None
+    saved = journal.saved
     before = saved or review_plan(client, request)
     action = before['action']
     require(approval['expected'] == before['expected'] and approval['action'] == action
@@ -401,26 +429,45 @@ def apply_review(client, request, *, journal=None):
             and all(check['head'] == approval['candidate'] and check['passed'] is True and check['evidence']
                     for check in (approval['review'], approval['ci'])),
             '缺少同版复核、写域或回退依据，或发布对象已变化')
-    if saved:
-        target_digest = saved['target_digest']
+    if saved is not None:
+        record = monitor_receipts.resume(client, saved)
     else:
         require(before['deployed'] and before['args'] and before['manager_state'] == 'idle'
                 and review_plan(client, request) == before, '写入前预览已变化或调度尚不可用')
-        target_digest = None if action == 'create' else fingerprint(before['args'][2])
-        if journal:
-            # 不将指令、范围原文或命令参数写入账本。
-            checkpoint = {k: before[k] for k in ('action', 'expected', 'count', 'other', 'package')}
-            checkpoint['scope_digest'] = fingerprint(before['scope'])
-            checkpoint['target_digest'] = target_digest
-            journal.reserve(checkpoint)
-        client(*before['args'], output=False)
-    after = review_plan(client, request, target_digest=target_digest)
-    scope = saved['scope_digest'] if saved else fingerprint(before['scope'])
+        saved = monitor_receipts.checkpoint(before)
+        journal.reserve(saved)
+        record = send_review(client, before)
+        # 两端都保存返回证据后，重入才可继续只读核对。
+        journal.reserve(dict(saved, receipt_digest=fingerprint(record['receipt'])))
+    after = review_plan(client, request, written=record['receipt'], target_digest=saved['target_digest'])
     require(after['action'] == ('schedule' if action == 'create' else 'verified')
-            and after['count'] == before['count'] + int(action == 'create')
-            and after['deployed'] and fingerprint(after['scope']) == scope
-            and after['other'] == before['other'] and after['package'] == before['package'],
+            and after['count'] == saved['count'] + int(action == 'create')
+            and (action != 'expand' or fingerprint(after['history']) == saved['history_digest'])
+            and after['manager_state'] == 'idle' and after['manager_updated'] == saved['manager_updated']
+            and after['deployed'] and fingerprint(after['scope']) == saved['scope_digest']
+            and after['other'] == saved['other'] and after['package'] == saved['package'],
             '重评或旁路订阅回读不符，暂停后续写入，先查原请求')
-    if journal:
-        journal.finish(dict(expected=before['expected'], after=after['expected']))
+    if record['state'] == 'pending':
+        monitor_receipts.save(client, dict(record, state='confirmed'))
+    journal.finish(dict(expected=saved['expected'], after=after['expected']))
     return dict(action=action, before=before, after=after)
+
+
+def send_review(client, before):
+    # 一次调用至多发送一笔。异常路径只读取证，绝不重试。
+    action = before['action']
+    prior = before.get('monitor_receipt')
+    pending = dict(state='pending', action=action, expected=before['expected'], prior=prior)
+    monitor_receipts.save(client, pending)
+    try:
+        result = client(*before['args'], output=True)
+        pin = monitor_receipts.native_receipt(action, result, prior, before['scope']['schedule']['trigger'])
+    except Exception:
+        # 返回值丢失或不可信，独立查回也不能把推断当作成功回执。
+        for row in client('autopilot', 'list')['autopilots']:
+            if row['title'] == before['scope']['schedule']['title'] or (prior and row['id'] == prior['autopilot_id']):
+                monitor_receipts.observe(client, row['id'])
+        raise
+    record = dict(pending, receipt=pin)
+    monitor_receipts.save(client, record)
+    return record

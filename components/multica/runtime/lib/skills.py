@@ -17,6 +17,10 @@ from lib.skill_history import SCOPE, first_version, source_at
 from lib.terminal import action_line
 
 KIT = CONFIG.parents[3]
+REQUIREMENTS = 'feipi-multica-manage-requirements'
+# 仅允许已部署的完整 v2 包（Kit 18b2fc19）升级到核定组合包。两端均由 stage_skill 生成。
+REQUIREMENTS_PAIR = ('aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814',
+                     'c1a19e3879afcb501436f03461a2b20209eff9347eda14741c86d9754f3a4487')
 VERSION_PATH = 'agents/openai.yaml'
 VERSION_PATTERN = re.compile(r'^version:[ \t]*([0-9]+)[ \t]*$', re.M)
 
@@ -196,13 +200,20 @@ def local_package(change, source):
     return contents
 
 
+def check_requirements_refresh(installed, version, source, target):
+    old, new = REQUIREMENTS_PAIR
+    require(installed == version == 2 and target == new and source in (old, new),
+            '需求包版本或清单不在已核定的正向范围')
+
+
 def plan_skill(client, rows, change, source, state, refresh):
     name = change.key
     local = local_package(change, source)
     target = manifest(local)
     pending = state['pending'].get(name)
-    explicit = refresh and name == PLATFORM
-    previous = {} if explicit or pending else state['skills']
+    explicit = refresh is True and name == PLATFORM
+    requirements = refresh == REQUIREMENTS and name == REQUIREMENTS
+    previous = {} if explicit or requirements or pending else state['skills']
     row, receipt = resolve_skill(client, rows, name, previous, local=local)
     if pending:
         require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,
@@ -212,10 +223,14 @@ def plan_skill(client, rows, change, source, state, refresh):
     difference = receipt.pop('difference', '') if receipt else ''
     change.package_plan = SkillPlan(client.server, client.workspace, receipt, target, len(local))
     change.assess(row, receipt['version'] if receipt else None)
+    if requirements:
+        check_requirements_refresh(change.installed, change.version, receipt['manifest'] if row else None, target)
     if pending:
         change.action, change.reason = '查回', '目标内容一致，仅补本地回执'
     elif difference and change.installed == change.version:
-        if explicit:
+        if requirements:
+            change.action, change.reason = '升级', '同版需求管理包已核定的修订，' + difference
+        elif explicit:
             change.action, change.reason = '升级', '同版平台操作包内容变化，' + difference
         else:
             hint = '请从已验主干使用 --refresh-platform-skill' if name == PLATFORM else '请核对发布版本与来源'
