@@ -148,7 +148,7 @@ def read_wait(snapshot, observed_path=None):
         try:
             history = client('issue', 'timeline', uid, '--tail', '4000')
             wait_legacy.bind(card, wait, history, fingerprint, observed_path or transitions(uid),
-                             datetime.now(timezone.utc))
+                             datetime.now(timezone.utc), snapshot[5])
         except (KeyError, TypeError, AttributeError) as error:
             raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
         if wait['digest'] != previous:

@@ -125,6 +125,47 @@ def confirm(card, runs, row, receipts, restored, legacy):
             '换列不在原席发送时间内')
 
 
+def retired_registration(read, card, runs, row, registration, restored, following):
+    """早期单键没有分键回执。只核对已被后续登记替代的历史，不产生恢复依据。"""
+    require(row['at'] is None and registration['status'] == 'completed'
+            and following['revision'] > row['revision'] + 2
+            and following['run'] != row['run'] and following['source'] != row['source']
+            and stamp(restored['created_at']) < stamp(following['registered']),
+            '旧等待未被独立新登记取代')
+    matches = [r for r in runs if r['agent_id'] == row['owner'] and r.get('completed_at') and window(r, restored)]
+    require(len(matches) == 1, '原席历史恢复运行不唯一')
+    sender = original_run(card, runs, row['owner'], matches[0]['id'])
+    require(sender['status'] == 'completed' and stamp(sender['completed_at']) < stamp(following['registered']),
+            '原席恢复未先于后续登记完成')
+    posts = read('issue', 'comment', 'list', card['id'], '--thread', row['source'], '--full')
+    roots = [p for p in posts if p['id'] == row['source']]
+    newer = original_run(card, runs, following['owner'], following['run'])
+    require(len(roots) == 1 and roots[0]['issue_id'] == card['id'] and not roots[0].get('parent_id')
+            and roots[0]['author_type'] == 'agent' and roots[0]['author_id'] == row['owner']
+            and not roots[0].get('deleted_at') and not roots[0].get('content_truncated')
+            and stamp(roots[0]['created_at']) <= stamp(row['registered']), '已取代原帖来源不符')
+    root = roots[0]
+    pristine = root['source_task_id'] == row['run'] and root['revision'] == 1
+    if sender['id'] == registration['id']:
+        # 同一次运行已原路退出阻塞，后一次同席登记可以修订旧帖。
+        # 只认原生更新者、窗口和新登记。旧帖内容绝不成为新等待的依据。
+        require(pristine or (root['revision'] > 1 and root['source_task_id'] == newer['id']
+                and newer['agent_id'] == sender['agent_id'] and newer['status'] == 'completed'
+                and stamp(sender['completed_at']) < stamp(newer['created_at'])
+                and stamp(newer['started_at']) <= stamp(root['updated_at']) < stamp(following['registered'])),
+                '旧帖修订不属于后续登记')
+        return
+    require(pristine, '跨运行恢复的旧帖已变化')
+    reply = sender.get('trigger_comment_id')
+    require(reply and sender['kind'] == 'comment' and sender.get('delivered_comment_ids') == [reply]
+            and not sender.get('coalesced_comment_ids') and not sender.get('supplement_comment_ids')
+            and stamp(sender['created_at']) > stamp(registration['completed_at'])
+            and sum(p['id'] == reply and p['issue_id'] == card['id'] and p['parent_id'] == row['source']
+                    and p['author_type'] == 'member' and p['revision'] == 1 and not p.get('deleted_at')
+                    and stamp(row['registered']) < stamp(p['created_at']) <= stamp(sender['created_at'])
+                    for p in posts) == 1, '缺少原帖直接回复和唯一实际投递')
+
+
 def pending(read, card, runs):
     """返回唯一未消费登记或 None。其他不确定状态必须可见，禁止释放或重放。"""
     try:
@@ -156,7 +197,8 @@ def pending(read, card, runs):
                          and (key == KEY or path[i-1]['id'] == row['anchor'])]
             require(len(positions) == 1, '缺少唯一原席阻塞轨迹')
             index = positions[0]
-            if not receipts:
+            retired = not receipts and key == KEY and group + 1 < len(groups)
+            if not receipts and not retired:
                 require(index == len(path)-1 and card['status'] == 'blocked' and card['assignee_id'] == row['owner']
                         and group == len(groups)-1, '未消费登记与当前轨迹不符')
                 return key, row
@@ -166,7 +208,10 @@ def pending(read, card, runs):
                     and restored['actor_id'] == row['owner'] and restored['details']['from'] == 'blocked'
                     and restored['details']['to'] == row['stage']
                     and stamp(restored['created_at']) >= stamp(path[index]['created_at']), '未核实原席恢复轨迹')
-            confirm(card, runs, row, receipts, restored, key == KEY)
+            if retired:
+                retired_registration(read, card, runs, row, first, restored, groups[group+1][1])
+            else:
+                confirm(card, runs, row, receipts, restored, key == KEY)
         return None
     except (KeyError, TypeError, IndexError, AttributeError) as exc:
         raise ValueError('等待链缺项，保留原入口') from exc
@@ -292,7 +337,7 @@ def transfer_plan(read, card, flow, target, waiting, runs, now, legacy_registrat
     thread = original_thread(read, card, row)
     if key == KEY:
         history = read('issue', 'timeline', uid, '--tail', '4000')
-        row = legacy_registration(card, card['metadata'][key], history, fingerprint, path, now, run)
+        row = legacy_registration(card, card['metadata'][key], history, fingerprint, path, now, run, flow)
         require(not row.get('answers'), '原帖已有成员答复')
     require(row['thread'] == thread and row['anchor'] == path[-2]['id'], '原帖或阶段锚点变化')
     origin = verified_origin(card, flow, key, row, row['anchor'], thread)
@@ -307,4 +352,5 @@ def transfer_plan(read, card, flow, target, waiting, runs, now, legacy_registrat
         general_owner(read, card, flow, row)
     return dict(marker=after, before=before, installed=before == after and installed == origin,
                 original=fingerprint([card['metadata'], path, row['run'], row['source'], thread]),
-                revision=card['revision'], dispatch=False)
+                revision=card['revision'], dispatch=False,
+                **({'checkpoint': row['checkpoint']} if row.get('checkpoint') else {}))

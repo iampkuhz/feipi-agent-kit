@@ -51,7 +51,19 @@ def property_matches(current, key, fields):
             and len(value) <= 120 and value == value.strip() and shown == value)
 
 
-def registration_revision(card, before):
+def revision_checkpoint(card, flow, history, block, fingerprint):
+    """管理员查验原运行的前后回执后，将完整登记前缀锁在受管工程流程。"""
+    prefix = history[:history.index(block) + 1]
+    facts = [[e.get(k) for k in ('id', 'type', 'actor_id', 'actor_type', 'action', 'details',
+              'source_task_id', 'created_at', 'updated_at', 'revision', 'content', 'parent_id')]
+             for e in prefix]
+    identity = [card[k] for k in ('workspace_id', 'project_id', 'id', 'assignee_id',
+                                  'title', 'description_revision', 'description', 'properties')]
+    proof = fingerprint([identity, flow['id'], card['metadata']['kit_external_wait'], facts])
+    return f'[workbench wait checkpoint: {proof}]'
+
+
+def registration_revision(card, before, *, pinned=False):
     # 普通字段更新只推进一次。存量记录先记录换列，再记录同一更新的描述。
     # 没有事务 ID，不能从两行时间相近或相远猜测是否独立提交。
     statuses = set()
@@ -69,7 +81,7 @@ def registration_revision(card, before):
             statuses.add(row['actor_id'])
             count += 1
         elif action == 'description_updated':
-            require(row['details'] == {} and row['actor_id'] not in statuses,
+            require(row['details'] == {} and (pinned or row['actor_id'] not in statuses),
                     '无法排除合并更新或协作编辑，须查原卡写入回执')
             descriptions += 1
         elif action == 'property_changed':
@@ -119,7 +131,7 @@ def path_signature(rows):
             for row in rows]
 
 
-def bind(card, wait, history, fingerprint, observed_path, now):
+def bind(card, wait, history, fingerprint, observed_path, now, flow=None):
     # 存量记录每次元数据变更都推进修订，但没有逐键历史。独立从创建算起，
     # 不以共享键自报的 revision 为起点，防止改写者同时把它向前挪一位。
     check_history(card, history, now)
@@ -154,7 +166,19 @@ def bind(card, wait, history, fingerprint, observed_path, now):
                 if e['type'] == 'comment' or e.get('action') in
                 ('created', 'status_changed', 'description_updated', 'property_changed')),
             '旧登记与阻塞之间有未核实写入，保留原卡查证')
-    count = registration_revision(card, before)
+    # 只为受管工程原帖接受经管理员复查并固定的修订前缀。仍须逐项算出登记修订，
+    # 不允许重复属性、增删正文、时间不明、附带定时器或已变更的原件。
+    pinned = False
+    lines = ((flow or {}).get('description') or '').rstrip().splitlines()
+    if (lines and lines[-1] == '[workbench workflow key: kit-engineering]' and not wait['at']
+            and any(s.startswith('[workbench wait checkpoint: ') for s in lines)
+            and not flow.get('is_default') and flow['workspace_id'] == card['workspace_id']
+            and card['project_id'] in flow['project_ids']):
+        marker = revision_checkpoint(card, flow, history, block, fingerprint)
+        pinned = lines.count(marker) == 1
+        if pinned:
+            wait['checkpoint'] = marker
+    count = registration_revision(card, before, pinned=pinned)
     require(not any(e.get('action') == 'property_changed' for e in after), '登记后属性已变化')
     receipts = sum(k in wait for k in ('consumed', 'dispatch', 'sealed'))
     comments = sum(e['type'] == 'comment' for e in after)
@@ -214,9 +238,9 @@ def check_registration_run(wait, old):
     return end
 
 
-def registration(card, raw, history, fingerprint, path, now, run):
+def registration(card, raw, history, fingerprint, path, now, run, flow=None):
     row = parse(raw)
-    bind(card, row, history, fingerprint, path, now)
+    bind(card, row, history, fingerprint, path, now, flow)
     check_registration_run(row, run)
     return row
 
