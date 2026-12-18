@@ -88,8 +88,7 @@ def prepare(record, sources, key, body):
             and card['assignee_type'] == 'agent' and card['assignee_id'] == owner
             and card['status'] in ('in_progress', 'in_review', 'blocked'), '核对原卡、阶段及负责人')
     run = wait.active_run(uid, ws, owner, run_id)
-    single_run(run)
-    comments(card, sources)
+    single_run(run, comments(card, sources))
     gap = one((g for g in record['gaps'] if g['key'] == key), '选定一项独立交付')
     require(gap['kind'] in MACHINE and classify(card, gap, sources) == 'locate_producer',
             '已有生产者、缺授权或非独立机器缺项')
@@ -138,7 +137,7 @@ def order(record, sources, key, body, send=None):
                 and fingerprint(inventory(pid)) == plan['inventory'],
                 '登记后同范围清单或路由变化，停止交办')
         current = wait.active_run(uid, ws, agent, run)
-        single_run(current)
+        single_run(current, comments(card, sources))
         require(wait.client('issue', 'get', uid) == card and fingerprint(wait.trigger(current)) == plan['trigger'],
                 '登记后原卡或触发发生变化，停止交办')
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as folder:

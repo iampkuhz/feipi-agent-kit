@@ -2,7 +2,6 @@
 import argparse
 from datetime import datetime, timezone
 import json
-import re
 from pathlib import Path
 import subprocess
 import sys
@@ -15,6 +14,7 @@ from wait_legacy import one
 
 MACHINE = ('implementation', 'evidence')
 MARK = wait.SPLIT_MARK
+DELIVERY = 'Kit delivery v1 '
 
 
 def thread(uid, root):
@@ -42,11 +42,41 @@ def comments(card, sources):
     return rows
 
 
-def single_run(run):
-    other = (*wait.OTHER_TRIGGERS, 'wakeup_id', 'coalesced_comment_ids', 'retry_of_task_id',
-             'rerun_of_task_id', 'delegated_from_task_id', 'rule_version_id')
-    require(run.get('attempt') == 1 and not any(run.get(k) or (run.get('attribution') or {}).get(k)
-                                               for k in other), '重试或合并触发只查原回执')
+def single_run(run, rows, *, sender=None, anchor=None):
+    """核验实际投递。正常委派指回触发帖的发帖运行，重试和混合来源不得续做。"""
+    attr = run.get('attribution') or {}
+    other = (*wait.OTHER_TRIGGERS, 'wakeup_id', 'coalesced_comment_ids', 'supplement_comment_ids',
+             'retry_of_task_id', 'rerun_of_task_id', 'rule_version_id', 'cancelled_by_comment_change')
+    require(type(run.get('attempt')) is int and run['attempt'] == 1 and attr.get('precise') is True
+            and not any(r.get(k) for r in (run, attr) for k in other)
+            and run.get('trigger', run['kind']) == run['kind'], '重试、混合触发或归属不明只查原回执')
+    cid = run.get('trigger_comment_id')
+    evidence = attr.get('evidence') or {}
+    origin = attr.get('delegated_from_task_id')
+    require(not run.get('delegated_from_task_id') or run['delegated_from_task_id'] == origin,
+            '委派来源冲突')
+    if not cid:
+        require(not sender and not anchor and run['kind'] == 'direct' and not origin
+                and not run.get('delivered_comment_ids') and attr.get('source') == 'direct_human'
+                and evidence.get('kind') == 'issue_assignment' and evidence.get('ref_id') == run['issue_id'],
+                '原卡指派归属不明')
+        return
+    require(run['kind'] == 'comment' and (not anchor or cid == anchor)
+            and run.get('delivered_comment_ids') == [cid] and run.get('trigger_comment_revision', 1) == 1
+            and evidence.get('kind') == 'comment' and evidence.get('ref_id') == cid, '须核实唯一原帖投递')
+    post = one((r for r in rows if r['id'] == cid), '缺少触发原帖')
+    require(post['issue_id'] == run['issue_id'] and post['revision'] == 1 and not post.get('deleted_at')
+            and not post.get('content_truncated')
+            and (not run.get('trigger_thread_id') or run['trigger_thread_id'] == (post.get('parent_id') or cid))
+            and run.get('trigger_author_type', post['author_type'])
+            == post['author_type'], '触发原帖已变化')
+    if post['author_type'] == 'member':
+        require(not sender and not origin and attr.get('source') == 'direct_human', '成员来源不符')
+    else:
+        require(attr.get('source') == 'delegation' and origin and origin == post.get('source_task_id')
+                and origin != run['id'] and (not sender or post['author_id'] == sender), '委派发帖运行或席位不符')
+        completed(run['issue_id'], post['author_id'], run['workspace_id'], post)
+    return post
 
 
 def completed(uid, owner, ws, post):
@@ -58,6 +88,31 @@ def completed(uid, owner, ws, post):
             and wait.instant(source['started_at']) <= wait.instant(post['created_at'])
             <= wait.instant(source['completed_at']), '发帖归属、修订或运行终态不符')
     return source
+
+
+def delivery_line(gap, evidence):
+    """生产席在交付根帖单列该项。固定 JSON 编码，禁止拼接散落在正文中的字段。"""
+    require(decision.text(evidence) and evidence == evidence.strip() and len(evidence.splitlines()) == 1,
+            '缺少生产凭证索引')
+    entry = dict(scope=gap['project'] + '/' + gap['key'], version=gap['version'], artifact=gap['artifact'],
+                 condition=gap['condition'], evidence=evidence, status='passed')
+    return DELIVERY + json.dumps(entry, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+
+
+def receipt_binding(gap, proof):
+    return fingerprint([gap['issue'], proof['revision'], proof['comment'], proof['sha256'],
+                        delivery_line(gap, proof['evidence']), proof['retest']])
+
+
+def check_delivery(gap, proof, post):
+    require(post.get('parent_id') is None and not post.get('content_truncated')
+            and decision.digest(post['content']) == proof['sha256'], '交付须为同版完整根帖')
+    scope = gap['project'] + '/' + gap['key']
+    entries = [line for line in post['content'].splitlines() if line.startswith(DELIVERY)]
+    matched = [line for line in entries if json.loads(line[len(DELIVERY):])['scope'] == scope]
+    require(matched == [delivery_line(gap, proof['evidence'])], '缺少同范围唯一交付或版本不符')
+    require(decision.text(proof['retest']) and proof['retest'] == proof['retest'].strip()
+            and proof['binding'] == receipt_binding(gap, proof), '复验与交付不匹配')
 
 
 def producer(card, gap):
@@ -84,10 +139,7 @@ def producer(card, gap):
     require(type(proof['revision']) is int and item['revision'] == proof['revision'], '上游已换版')
     post = one((c for c in thread(uid, proof['comment']) if c['id'] == proof['comment']), '上游交付帖缺失')
     completed(uid, gap['owner'], ws, post)
-    require(decision.digest(post['content']) == proof['sha256'] and decision.text(proof['retest'])
-            and all(re.search(r'(?<![\w.-])' + re.escape(gap[k]) + r'(?![\w.-])', post['content'])
-                    for k in ('version', 'artifact')),
-            '交付、版本、产物或原项目复验不足')
+    check_delivery(gap, proof, post)
     return 'verified'
 
 
@@ -131,16 +183,64 @@ def inspect(card, record, sources):
         except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError):
             # 缺权或证据不足只影响一项。不得因查询失败推断没有同范围卡。
             results[key] = 'unverified'
+    # 只在已核实的项目之间查重。另一项证据不足不能抹掉这一项的真实交付。
+    used = {}
+    for gap in record['gaps']:
+        if results[gap['key']] == 'verified':
+            used.setdefault(gap['receipt']['retest'], []).append(gap['key'])
+    for keys in used.values():
+        if len(keys) > 1:
+            results.update(dict.fromkeys(keys, 'shared_retest'))
     return results
 
 
-def review_key(card, original, record, sources):
+def complete(record, sources, results):
+    # 有效决定从原件向清单反查。即使在签出前删除整项或改版，也不能消掉门禁。
+    gaps = {(g['project'] + '/' + g['key'], g['version']): g for g in record['gaps']}
+    for source in sources:
+        for item in source['decisions']:
+            gap = gaps.get((item['scope'], item['version']))
+            if not gap or (source['author_type'] == 'member' and source['author_id'] != gap['decider']):
+                return False
+            if item['action'] == 'review':
+                if (gap['kind'] != 'human' or results[gap['key']] != 'check_reply'
+                        or item.get('artifact', gap['artifact']) != gap['artifact']
+                        or source['author_type'] not in ('member', 'policy')):
+                    return False
+            if item['action'] in ('deny', 'revise', 'prerequisite'):
+                return False
+    return 'verified' in results.values() and all(v in ('verified', 'check_reply') for v in results.values())
+
+
+def reviewer_role(card, record):
+    reviewer = record['reviewer']
+    require(reviewer != card['assignee_id'] and all(reviewer != g['owner'] for g in record['gaps']),
+            '不得由实施席或原席自批')
+    agent = wait.client('agent', 'get', reviewer)
+    bindings = agent['skills']
+    skills = {s['name'] for s in bindings if s.get('enabled') is True}
+    require(agent['id'] == reviewer and agent['workspace_id'] == card['workspace_id']
+            and not agent.get('archived_at') and agent.get('runtime_bound') is True
+            and len({s['name'] for s in bindings}) == len(bindings)
+            and 'feipi-multica-operations' in skills
+            and skills.intersection(('feipi-multica-manage-requirements', 'feitato-mode-verifier')),
+            '须使用已核权且能力启用的独立重审席')
+    return sorted(skills)
+
+
+def review_key(card, original, record, sources, run, rows):
+    roles = reviewer_role(card, record)
+    require(run['agent_id'] == record['reviewer'], '实际接收席不符')
+    request = single_run(run, rows, sender=original['owner'])
+    require(request.get('parent_id') == original['source']
+            and wait.instant(request['created_at']) > wait.instant(original['registered']),
+            '重审委派须来自登记后的原等待线程')
     return fingerprint([card['workspace_id'], card['id'], original['digest'], original['thread'],
-                        record, sources])
+                        record, sources, roles, run['id'], request['id'], request['source_task_id'],
+                        decision.digest(request['content'])])
 
 
-def verify_split(card, original, run, record, sources):
-    """独立重审只证明缺项拆分。明确待人决定仍逐项使用原帖成员答复。"""
+def review_thread(card, original, sources):
     uid = card['id']
     rows = comments(card, sources)
     post = one((c for c in rows if c['id'] == original['source']), '原帖缺失')
@@ -148,36 +248,28 @@ def verify_split(card, original, run, record, sources):
             and post.get('source_task_id') == original['run'] and post['revision'] == 1,
             '等待原帖或登记人变化')
     completed(uid, original['owner'], card['workspace_id'], post)
-    key = review_key(card, original, record, sources)
     certificates = [r for r in rows if r.get('parent_id') == original['source'] and r['author_type'] == 'agent'
                     and any(line.startswith(MARK) for line in r['content'].splitlines())]
+    return rows, certificates
+
+
+def verify_split(card, original, run, record, sources):
+    """独立重审只证明缺项拆分。明确待人决定仍逐项使用原帖成员答复。"""
+    uid = card['id']
+    rows, certificates = review_thread(card, original, sources)
     certificate = one(certificates, '缺少唯一独立重审，保留冲突原件')
+    reviewer = record['reviewer']
+    source = completed(uid, reviewer, card['workspace_id'], certificate)
+    key = review_key(card, original, record, sources, source, rows)
     require([line for line in certificate['content'].splitlines() if line.startswith(MARK)] == [MARK + key],
             '未核实同版独立重审')
-    reviewer = certificate['author_id']
-    require(reviewer != original['owner'] and reviewer == record['reviewer']
-            and all(reviewer != g['owner'] for g in record['gaps'] if g['kind'] != 'human')
-            and wait.instant(certificate['created_at']) > wait.instant(original['registered']),
-            '不能自批或沿用登记前的结论')
-    agent = wait.client('agent', 'get', reviewer)
-    skills = {s['name'] for s in agent['skills']}
-    require(agent['id'] == reviewer and agent['workspace_id'] == card['workspace_id']
-            and not agent.get('archived_at') and 'feipi-multica-operations' in skills
-            and skills.intersection(('feipi-multica-manage-requirements', 'feitato-mode-verifier')),
-            '须使用已核权的独立重审席')
-    source = completed(uid, reviewer, card['workspace_id'], certificate)
-    single_run(source)
     current = wait.active_run(uid, *wait.identity())
     require(wait.trigger(current) == wait.trigger(run)
             and current.get('delivered_comment_ids') == run.get('delivered_comment_ids'),
             '核验期间实际投递或触发变化')
-    single_run(current)
-    require(run['kind'] == 'comment' and run.get('trigger_comment_id') == certificate['id']
-            and run.get('delivered_comment_ids') == [certificate['id']]
-            and run.get('trigger_comment_revision', 1) == 1, '仅由原帖本次独立重审交回原席')
+    single_run(current, rows, sender=reviewer, anchor=certificate['id'])
     results = inspect(card, record, sources)
-    require('verified' in results.values() and all(v in ('verified', 'check_reply') for v in results.values()),
-            '仍有未核实缺项，保留原等待')
+    require(complete(record, sources, results), '仍有未核实缺项或遗漏的决定，保留原等待')
     answers = member_answers(uid, original, run, record, wait.instant(certificate['created_at']))
     return fingerprint([MARK, key, certificate['id'], certificate['source_task_id'], answers])
 
@@ -194,25 +286,28 @@ def member_answers(uid, original, run, record, until):
     return answers
 
 
-def audit(card, record, sources, run):
-    # 重审席只读，不能借原席身份。在换列入口由原席重算工作流、指派与登记指纹。
+def audit(snapshot, record, sources):
+    card, run = snapshot[0], snapshot[3]
     uid = card['id']
     original = wait.record(uid)
     require(original and not original['at'] and not original.get('reply_to') and 'legacy' not in original
+            and original['digest'] == wait.wait_digest(snapshot[2], original) and original['stage'] in snapshot[1]
             and 'consumed' not in original and card['status'] == 'blocked' and not card['blocked_count']
             and card['assignee_id'] == original['owner'] and original['stage'] in ('in_progress', 'in_review')
             and not any(w.get('enabled') is not False for w in wait.wakeups(uid)), '原等待不具备拆分条件')
     wait.check_path(uid, original, False)
-    rows = comments(card, sources)
-    require(wait.thread_proof(rows, uid, original) == original['thread'], '原帖变化')
-    require(not any(r.get('parent_id') == original['source'] and r['author_type'] == 'agent'
-                    and any(line.startswith(MARK) for line in r['content'].splitlines()) for r in rows),
-            '已有重审结论，禁止重复交回')
+    rows, certificates = review_thread(card, original, sources)
+    require(not certificates, '已有重审结论，禁止重复交回')
     results = inspect(card, record, sources)
     verdict = dict(results=results)
-    if 'verified' in results.values() and all(v in ('verified', 'check_reply') for v in results.values()):
+    if run['agent_id'] == record['reviewer'] and complete(record, sources, results):
         member_answers(uid, original, run, record, datetime.now(timezone.utc))
-        verdict['review'] = MARK + review_key(card, original, record, sources)
+        verdict['review'] = MARK + review_key(card, original, record, sources, run, rows)
+        latest = wait.current(uid, reviewer=run['agent_id'])
+        single_run(latest[3], rows, sender=original['owner'])
+        require(latest[:3] == snapshot[:3] and wait.trigger(latest[3]) == wait.trigger(run)
+                and latest[3].get('delivered_comment_ids') == run.get('delivered_comment_ids')
+                and wait.record(uid) == original, '核验期间原卡、投递或等待变化')
     return verdict
 
 
@@ -225,9 +320,11 @@ def handle(action, record, sources):
         require(card['workspace_id'] == ws and card['assignee_type'] == 'agent' and
                 (card['assignee_id'] == owner or action == 'audit' and record['reviewer'] == owner),
                 '只核对当前受派原卡或独立重审委托')
-        active = wait.active_run(uid, ws, owner, run)
         if action == 'audit':
-            return audit(card, record, sources, active)
+            snapshot = wait.current(uid, reviewer=owner if owner == record['reviewer'] else None)
+            require(snapshot[0] == card, '原卡有变化，重新核实')
+            return audit(snapshot, record, sources)
+        wait.active_run(uid, ws, owner, run)
         comments(card, sources)
         return inspect(card, record, sources)
     with wait.task_lock():

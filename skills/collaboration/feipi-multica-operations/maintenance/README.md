@@ -17,7 +17,9 @@
 
 本轮实测 CLI 0.15.0（2e230d5e4）。按[官方唤醒说明](https://multica.ai/docs/issue-wakeups)与同版内置 `multica-platform` 的 `references/dependencies.md`，手工和阶段依赖已有系统入口，取消和移除也需复验。现场 `issue update` 支持 `--blocked-by` 和 `--no-start`，`issue create` 无幂等键。仅在独占写域使用单项发送意图。目录锁只保护同一任务。标题、位置和版本都不能代替全量查重、原件核权与实际测试。最后一次读与写之间仍有竞态，冲突后查原记录，禁止重发或自动删卡。
 
-从包根运行 `python3 -B -m unittest discover -s tests -p test_upstream.py`。合成 CLI 从真实等待登记函数开始，核对同席排队、目录冲突、丢回执、拒权、过期交付、真伪回复、依赖和重入。普通成员回复不能绕过已标记的拆分，重复事件只查轨迹。再运行 `bash tests/run.sh`。脚本不能判定自由文本授权、同义需求、独立委托范围或业务实物的质量。新交办只支持已核权的 General 负责人接单，其他项目沿既有授权路由。
+本版还参照 [OpenAI Agents SDK 的逐次审批](https://openai.github.io/openai-agents-python/human_in_the_loop/)，把每个决定与具体请求对应。签出和原席消费都从有效来源反查缺项，防止删除人审项绕过未答问题。按 [Multica 评论提及](https://multica.ai/docs/mentioning-agents) 交接。CLI 0.15.0 的 `issue runs` 与 `agent tasks` 均显示单次评论委派会带 `attribution.delegated_from_task_id`，须与原帖发帖 Run 核对。提及只触发核查，不能授予权限或代签。保留原项目对实物和复验索引的核实责任。
+
+从包根运行 `python3 -B -m unittest discover -s tests -p test_upstream.py`。旧版存储行与新版只读行同帖、复用复验索引、嵌套交付、漏列预算、错源及复核能力停用都不得换列。General 须在原流程下先接回原阶段。变更流程摘要后签出或接回都应停止，不消费旧等待。合成 CLI 从真实等待登记函数开始，核对同席排队、目录冲突、丢回执、拒权、过期交付、真伪回复、依赖和重入。普通成员回复不能绕过已标记的拆分，重复事件只查轨迹。再运行 `bash tests/run.sh`。脚本不能判定自由文本授权、同义需求、独立委托范围或业务实物的质量。新交办只支持已核权的 General 负责人接单，其他项目沿既有授权路由。
 
 发布前按实际主干逐文件比对受管包，包括同版变更。独立复核原卡、全部绑定、在途及未消费记录。只预演本操作包，保持 Agent、Workflow、权限、唤醒与目录绑定。先排除共享发布冲突。遇重复投递、版本不一致或等待失效立即停止。仅在没有新增消费、没有并发写入且确认安全时，按发布前快照恢复同批文件并回读。保留 `kit_order.`、原帖和全部消费凭证。旧包不识别拆分标记，有未处理的重审时先保留现场，不切换消费入口。
 

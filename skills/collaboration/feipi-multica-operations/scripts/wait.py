@@ -40,13 +40,16 @@ def active_run(uid, ws, owner, run):
     return active[0]
 
 
-def current(key):
-    ws, owner, run = identity()
+def current(key, *, reviewer=None):
+    # 独立席只读核验原卡上下文，阶段和登记仍绑定原负责人。写入路径只认本人。
+    ws, operator, run = identity()
+    require(reviewer is None or reviewer == operator, '重审身份不符')
     issue = client('issue', 'get', key)
     uid, pid = issue['id'], issue['project_id']
-    require(issue['workspace_id'] == ws and issue['assignee_id'] == owner and
-            issue['assignee_type'] == 'agent' and issue['blocked_count'] == 0, '身份或依赖不符')
-    active = active_run(uid, ws, owner, run)
+    owner = issue['assignee_id']
+    require(issue['workspace_id'] == ws and (owner == operator or reviewer is not None)
+            and issue['assignee_type'] == 'agent' and issue['blocked_count'] == 0, '身份或依赖不符')
+    active = active_run(uid, ws, operator, run)
     flow = client('project', 'workflow', 'get', pid)['workflow']
     require(flow['workspace_id'] == ws and not flow['is_default'], '工作流归属不符')
     steps = {row['status_key']: row.get('handler') or {} for row in flow['steps']}

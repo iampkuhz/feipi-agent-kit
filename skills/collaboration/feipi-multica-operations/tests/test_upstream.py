@@ -2,6 +2,7 @@
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 import test_wait
 
@@ -37,7 +38,12 @@ class Upstream(unittest.TestCase):
         self.add_decision(self.gap, 'authorize')
         self.add_decision(self.gap, 'dispatch', owner='owner', artifact=self.gap['artifact'],
                           sha256=decision.digest(self.body))
-        self.base.trigger = dict(attempt=1, kind='direct')
+        self.base.trigger = dict(attempt=1, kind='direct', attribution=dict(
+            source='direct_human', precise=True, evidence=dict(kind='issue_assignment', ref_id='issue')))
+        self.review_trigger = {}
+        self.skills = [dict(name=name, enabled=True) for name in
+                       ('feipi-multica-operations', 'feipi-multica-manage-requirements')]
+        wait.identity.side_effect = lambda: ('ws', 'other' if self.base.run == 'assess' else 'owner', self.base.run)
         wait.client.side_effect = self.call
 
     @staticmethod
@@ -53,8 +59,7 @@ class Upstream(unittest.TestCase):
 
     def call(self, *args, **kw):
         if args[:2] == ('agent', 'get'):
-            return dict(id=args[2], workspace_id='ws', skills=[dict(name='feipi-multica-operations'),
-                        dict(name='feipi-multica-manage-requirements')], runtime_bound=True, instructions='仅受托',
+            return dict(id=args[2], workspace_id='ws', skills=deepcopy(self.skills), runtime_bound=True, instructions='仅受托',
                         invocation_targets=[], permission_mode='private', runtime_id='local')
         if args[:2] == ('project', 'get'):
             return dict(id=args[2], workspace_id='ws', lead_id='owner', lead_type='agent',
@@ -106,9 +111,11 @@ class Upstream(unittest.TestCase):
                 if args[2] == 'child':
                     return deepcopy(self.runs)
                 return self.base.call(*args)
-            return [dict(id=k, issue_id=args[2], agent_id=owner, workspace_id='ws', attempt=1,
+            rows = [dict(id=k, issue_id=args[2], agent_id=owner, workspace_id='ws', attempt=1,
                          status='completed', started_at=self.time(-20), completed_at=self.time(10))
                     for k, owner in [('first', 'owner'), ('result', 'owner'), ('assess', 'other')]]
+            rows[-1].update(deepcopy(self.review_trigger))
+            return rows
         return self.base.call(*args, **kw)
 
     def order(self, send=None):
@@ -120,10 +127,17 @@ class Upstream(unittest.TestCase):
     def delivered(self):
         self.rows = [dict(id='child', workspace_id='ws', project_id='tools', assignee_type='agent',
                           assignee_id='owner', status='done', status_category='done', blocked_count=0, revision=9)]
+        self.gap['issue'] = 'child'
         self.delivery = dict(id='proof', author_type='agent', author_id='owner', issue_id='child',
-                             content='v2 sha256-abcdef', revision=1, source_task_id='result', created_at=self.time(-3))
-        self.gap.update(issue='child', receipt=dict(comment='proof', revision=9, retest='同一用例通过',
-                                                    sha256=decision.digest(self.delivery['content'])))
+                             revision=1, source_task_id='result', created_at=self.time(-3),
+                             content=upstream.delivery_line(self.gap, 'result-index'))
+        self.bind(self.gap)
+
+    def bind(self, gap, evidence='result-index', retest='同一用例通过'):
+        proof = dict(comment='proof', revision=9, retest=retest, evidence=evidence,
+                     sha256=decision.digest(self.delivery['content']))
+        proof['binding'] = upstream.receipt_binding(gap, proof)
+        gap['receipt'] = proof
 
     def human(self, accepted):
         g = dict(key='budget', kind='human', project='project', owner='member', basis='issue', version='v2',
@@ -147,14 +161,33 @@ class Upstream(unittest.TestCase):
         self.base.run = 'second'
         self.base.writes.clear()
 
+    @staticmethod
+    def delegation(cid, sender):
+        return dict(attempt=1, kind='comment', trigger_comment_id=cid, delivered_comment_ids=[cid],
+                    attribution=dict(source='delegation', precise=True, delegated_from_task_id=sender,
+                                     evidence=dict(kind='comment', ref_id=cid)))
+
+    def start_review(self):
+        self.posts.append(dict(id='ask', parent_id='thread', issue_id='issue', author_id='owner',
+                               author_type='agent', content='核对', revision=1, source_task_id='first',
+                               created_at=self.time(0)))
+        self.base.revision += 1
+        self.base.run = 'assess'
+        self.review_trigger = self.delegation('ask', 'first')
+        self.base.trigger = dict(self.review_trigger, agent_id='other')
+
     def certify(self):
+        self.start_review()
         audit = self.plan('audit')
+        self.receive(audit.get('review', upstream.MARK + 'invalid'))
+
+    def receive(self, marker):
         self.posts.append(dict(id='audit', issue_id='issue', author_id='other', author_type='agent',
-                               parent_id='thread', revision=1, content=audit.get('review', upstream.MARK + 'invalid'), created_at=self.time(2),
+                               parent_id='thread', revision=1, content=marker, created_at=self.time(2),
                                source_task_id='assess'))
         self.base.revision += 1
-        self.base.trigger = dict(kind='comment', attempt=1, trigger_comment_id='audit',
-                                 delivered_comment_ids=['audit'])
+        self.base.run = 'receive'
+        self.base.trigger = self.delegation('audit', 'assess')
 
     def refuse(self):
         before = self.base.writes.copy()
@@ -323,16 +356,8 @@ class Upstream(unittest.TestCase):
     def test_reviewer_read_only(self):
         self.block()
         self.delivered()
-        self.base.owner = 'owner'
-        original = self.call
-
-        def review(*args, **kw):
-            if args[:3] == ('issue', 'runs', 'issue') and '--active' in args:
-                return [dict(original(*args, **kw)[0], agent_id='other')]
-            return original(*args, **kw)
-
-        wait.identity.side_effect = lambda: ('ws', 'other', self.base.run)
-        wait.client.side_effect = review
+        self.assertNotIn('review', self.plan('audit'))
+        self.start_review()
         self.assertIn('review', self.plan('audit'))
         self.refuse()
 
@@ -368,8 +393,8 @@ class Upstream(unittest.TestCase):
         self.block()
         self.delivered()
         self.gap.update(kind='evidence', condition='入口与固定仓分离，读到同一提交', artifact='read-123')
-        self.delivery['content'] = 'v2 read-123 两次只读相同，退出后目录干净'
-        self.gap['receipt'].update(sha256=decision.digest(self.delivery['content']), retest='隔离只读入口复验')
+        self.delivery['content'] = upstream.delivery_line(self.gap, '只读索引')
+        self.bind(self.gap, '只读索引', '隔离只读入口复验')
         self.human(False)
         storage = dict(key='storage', kind='external', project='project', owner='operator', basis='issue',
                        version='v2', artifact='storage-123', condition='SMB 验收', decider='member', origins=[])
@@ -408,3 +433,166 @@ class Upstream(unittest.TestCase):
         self.assertEqual(self.base.stage, 'blocked')
         self.assertEqual(self.order()['state'], 'reconcile')
         self.assertEqual(len(self.children), 1)
+
+    def test_order_delegation(self):
+        self.block()
+        self.base.trigger = self.delegation('thread', 'first')
+        preview = self.order()['preview']
+        with patch.dict(self.base.trigger['attribution'], delegated_from_task_id='unrelated'):
+            with self.assertRaises(wait.CommandError):
+                self.order(preview)
+        self.assertFalse(self.meta or self.children)
+        self.assertEqual(self.order(preview)['state'], 'created')
+        self.assertEqual(len(self.children), 1)
+
+    def test_order_delivery_changes_after_reservation(self):
+        self.block()
+        self.base.trigger = self.delegation('thread', 'first')
+
+        def drift(*args, **kw):
+            result = self.call(*args, **kw)
+            if args[:3] == ('issue', 'metadata', 'set'):
+                self.base.trigger['delivered_comment_ids'].append('joined')
+            return result
+
+        wait.client.side_effect = drift
+        with self.assertRaises(wait.CommandError):
+            self.order(self.order()['preview'])
+        self.assertTrue(self.meta)
+        self.assertFalse(self.children)
+
+    def test_review_request_bound_to_thread_sender_and_run(self):
+        self.block()
+        self.delivered()
+        self.start_review()
+        for fields in [dict(parent_id='wrong'), dict(author_id='other'), dict(revision=2),
+                       dict(source_task_id='result'), dict(created_at=self.time(-60))]:
+            with patch.dict(self.posts[-1], fields), self.assertRaises(wait.CommandError):
+                self.plan('audit')
+        for change in [dict(attempt=2), dict(coalesced_comment_ids=['extra']), dict(trigger_thread_id='other'),
+                       dict(delivered_comment_ids=[]), dict(supplement_comment_ids=['extra'])]:
+            with patch.dict(self.base.trigger, change), self.assertRaises(wait.CommandError):
+                self.plan('audit')
+        for fields in [dict(source='direct_human'), dict(precise=False), dict(delegated_from_task_id=None),
+                       dict(retry_of_task_id='old'), dict(evidence=dict(kind='comment', ref_id='thread'))]:
+            with patch.dict(self.base.trigger['attribution'], fields), self.assertRaises(wait.CommandError):
+                self.plan('audit')
+        self.assertFalse(self.base.writes)
+        marker = self.plan('audit')['review']
+        self.receive(marker)
+        with patch.dict(self.review_trigger['attribution'], delegated_from_task_id='result'):
+            self.refuse()
+        for fields in [dict(delegated_from_task_id='first'), dict(precise=False), dict(source='system'),
+                       dict(rerun_of_task_id='old'), dict(evidence=dict(kind='comment', ref_id='ask'))]:
+            with patch.dict(self.base.trigger['attribution'], fields):
+                self.refuse()
+        self.assertEqual(self.plan('restore')['status'], 'in_progress')
+
+    def test_active_review_bindings_required_at_both_ends(self):
+        self.block()
+        self.delivered()
+        self.start_review()
+        for skill in self.skills:
+            for enabled in (False, None):
+                with patch.dict(skill), self.assertRaises(wait.CommandError):
+                    skill['enabled'] = enabled
+                    if enabled is None:
+                        skill.pop('enabled')
+                    self.plan('audit')
+        self.receive(self.plan('audit')['review'])
+        for skill in self.skills:
+            with patch.dict(skill, enabled=False):
+                self.refuse()
+        self.skills.append(dict(self.skills[1], enabled=False))
+        self.refuse()
+        self.assertFalse(self.base.writes)
+
+    def test_omitted_review_before_audit_and_consumption(self):
+        self.block()
+        self.delivered()
+        self.human(False)
+        self.record['gaps'].pop()
+        self.start_review()
+        self.assertEqual(self.plan('audit'), dict(results=dict(tool='verified')))
+        # 即便有与漏项清单完全匹配的标记，原席仍须独立从来源反查。
+        card = wait.client('issue', 'get', 'issue')
+        run = wait.active_run('issue', *wait.identity())
+        key = upstream.review_key(card, wait.record('issue'), self.record, self.sources, run, self.posts)
+        self.receive(upstream.MARK + key)
+        with self.assertRaisesRegex(wait.CommandError, '遗漏'):
+            self.plan('restore')
+        self.assertFalse(self.base.writes)
+
+    def test_omitted_or_relabelled_item(self):
+        self.block()
+        self.delivered()
+        self.human(True)
+        self.start_review()
+        budget = self.record['gaps'][-1]
+        for change in [dict(version='v3'), dict(kind='implementation'), dict(decider='other')]:
+            with patch.dict(budget, change):
+                self.assertNotIn('review', self.plan('audit'))
+        self.src['decisions'].append(dict(scope='tools/second', version='v2', action='authorize'))
+        self.assertNotIn('review', self.plan('audit'))
+        self.assertFalse(self.base.writes)
+
+    def test_nested_ambiguous_or_drifted_delivery(self):
+        self.block()
+        self.delivered()
+        self.certify()
+        with patch.dict(self.delivery, parent_id='discussion'):
+            self.refuse()
+        with patch.dict(self.gap['receipt'], retest='别项复验'):
+            self.refuse()
+        line = self.delivery['content']
+        for body in ['v2 sha256-abcdef', line + '\n' + line, line.replace('v2', 'v20'),
+                     line.replace('passed', 'failed'), line.replace('返回校验值', '旧验收'),
+                     line.replace('tools/tool', 'other/tool'), line.replace('result-index', 'unrelated')]:
+            self.delivery['content'] = body
+            self.bind(self.gap)
+            self.assertEqual(self.plan()['tool'], 'unverified')
+        self.assertFalse(self.base.writes)
+
+    def test_one_post_two_scopes(self):
+        self.block()
+        self.delivered()
+        self.gap.update(kind='evidence', condition='只读入口一致', artifact='read-123')
+        storage = dict(self.gap, key='storage', kind='external', artifact='storage-123',
+                       condition='SMB 验收', origins=[])
+        self.record['gaps'].append(storage)
+        self.add_decision(storage, 'authorize')
+        self.start_review()
+        read = upstream.delivery_line(self.gap, 'read-result')
+        for other in ['旧版 v1 storage-123 已过期。', upstream.delivery_line(dict(storage, version='v1'), 'smb')]:
+            self.delivery['content'] = read + '\n' + other
+            self.bind(self.gap, 'read-result')
+            self.bind(storage, 'smb')
+            self.assertEqual(self.plan('audit'), dict(results=dict(tool='verified', storage='unverified')))
+        self.delivery['content'] = read + '\n' + upstream.delivery_line(storage, 'smb')
+        self.bind(self.gap, 'read-result')
+        self.bind(storage, 'smb')
+        self.assertEqual(self.plan('audit'), dict(results=dict(tool='shared_retest', storage='shared_retest')))
+        self.bind(storage, 'smb', '独立存储实测')
+        self.receive(self.plan('audit')['review'])
+        self.assertEqual(self.plan('restore')['status'], 'in_progress')
+
+    def test_same_general_flow_before_migration(self):
+        self.base.stage = 'in_review'
+        self.block()
+        self.delivered()
+        old = self.base.value.copy()
+        self.human(True)
+        self.start_review()
+        self.base.general = False
+        with self.assertRaises(wait.CommandError):
+            self.plan('audit')
+        self.base.general = True
+        self.receive(self.plan('audit')['review'])
+        self.base.general = False
+        self.refuse()
+        self.assertEqual(self.base.value, old)
+        self.base.general = True
+        self.assertEqual(self.plan('restore')['status'], 'in_review')
+        self.assertTrue(self.plan('restore')['read_only'])
+        self.assertEqual(self.base.writes, ['consume', 'dispatch', 'seal', 'in_review'])
+        self.assertLessEqual(old.items(), self.base.value.items())
