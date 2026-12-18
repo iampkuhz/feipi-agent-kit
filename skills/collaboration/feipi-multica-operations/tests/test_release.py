@@ -47,9 +47,10 @@ class Release(unittest.TestCase):
         self.identity.start()
         self.addCleanup(self.identity.stop)
         self.posts = []
+        self.links, self.properties = [], []
         digest = release.snapshot(*self.scope)[0]['scope']
         for i, agent in enumerate((self.verifier, self.coord)):
-            proof = dict(result=['accepted', 'released'][i], version=TAG, scope=digest, candidate='a'*40, head='a'*40,
+            proof = dict(result=['accepted', 'released'][i], version=TAG, scope=digest, candidate='a'*40,
                          evidence=f'https://evidence.example/{i}', review='post-0')
             self.posts.append(dict(author_id=agent, author_type='agent', issue_id=S, revision=1,
                                    source_task_id=f'run-{i}', id=f'post-{i}', created_at=str(i),
@@ -80,7 +81,9 @@ class Release(unittest.TestCase):
         if args[:2] == ('issue', 'get'):
             return self.cards[args[2]]
         if args[:2] == ('issue', 'pull-requests'):
-            return {'auto_complete': {'issue_disabled': True}}
+            return {'auto_complete': {'issue_disabled': True}, 'pull_requests': self.links}
+        if args[:3] == ('issue', 'property', 'list'):
+            return self.properties
         if args[:2] == ('issue', 'create'):
             self.assertEqual(value('--status'), 'backlog')
             self.assertEqual(value('--pr-auto-complete'), 'off')
@@ -210,7 +213,27 @@ class Release(unittest.TestCase):
             release.attach(*self.scope, A, P)
         self.assertEqual(len(self.writes), 1)
 
+    def declare_head(self, index, head):
+        post = self.posts[index]
+        prefix, raw = post['content'].split('Kit release v1 ')
+        post['content'] = prefix + 'Kit release v1 ' + json.dumps(dict(json.loads(raw), head=head))
+
+    def test_resume_cannot_skip_merge_checks(self):
+        for preflight in (True, False):
+            self.cards[S]['status'] = 'delivery' if preflight else 'done'
+            with patch.object(self, 'posts', deepcopy(self.posts)):
+                for index, value in ((0, 'a'), (1, 'b'), (1, 'a')):
+                    self.declare_head(index, value*40)
+                    with self.assertRaises(ValueError):
+                        release.finish(*self.scope, S, preflight=preflight)
+            for field, row in [('links', {'number': 1}), ('properties', {'name': '工程独立验收回执', 'value': '{}'})]:
+                with patch.object(self, field, [row]), self.assertRaises(ValueError):
+                    release.finish(*self.scope, S, preflight=preflight)
+        self.assertFalse(self.writes)
+
     def test_delivery_path(self):
+        self.declare_head(0, 'a'*40)
+        self.declare_head(1, 'a'*40)
         self.cards[S]['status'] = 'delivery'
         fields = dict(repository='o/r', base='main', review=json.dumps(dict(repo='o/r', base='main',
                                                                           head='a'*40, pr=1)))

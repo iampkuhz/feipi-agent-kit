@@ -9,7 +9,7 @@ import sys
 
 import mentions
 import project
-from delivery import CommandError
+from delivery import CommandError, FIELDS as DELIVERY_FIELDS
 
 
 def require(ok, message):
@@ -223,8 +223,15 @@ def receipts(read, gate, plan, seats, head=None):
             and all(x['scope'] == plan['scope'] and x['version'] == plan['version']
                     and re.fullmatch(r'https://[^\s()<>\[\]]+', x['evidence']) for x in (verified, result)),
             '候选、范围、发布时间或证据不一致')
-    if head:
-        require(verified.get('head') == result.get('head') == head, '发布证据与已验 PR head 不一致')
+    if head is None:
+        require('head' not in verified and 'head' not in result, '涉及 PR 时须用 delivery.py close 核验实际合入')
+        require(not read('issue', 'pull-requests', gate)['pull_requests']
+                and not any(r['name'] == DELIVERY_FIELDS['review']['name'] and r.get('value')
+                            for r in read('issue', 'property', 'list', gate)),
+                '有关联 PR 或独立合入回执，须用 delivery.py close 核实')
+    else:
+        require(re.fullmatch('[0-9a-f]{40}', head) and verified.get('head') == result.get('head') == head,
+                '发布证据与已验 PR head 不一致')
     return verified, result, close['id']
 
 

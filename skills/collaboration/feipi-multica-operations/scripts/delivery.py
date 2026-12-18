@@ -142,7 +142,9 @@ def close(args):
         if current['status'] != 'done':
             finish(*release_scope, preflight=True, head=receipt['head'])
     if current['status'] != 'done':
-        if client('issue', 'get', issue)['status'] != ready or context_fields(issue) != fields:
+        latest = client('issue', 'get', issue)
+        if (latest['status'] != ready or (latest.get('metadata') or {}).get('kit_release_ship') != version
+                or context_fields(issue) != fields):
             raise CommandError('合入核对期间工单状态或交付证据已变化，未结卡')
         client('issue', 'status', issue, 'done', '--no-start', output=False)
         if client('issue', 'get', issue)['status'] != 'done':
