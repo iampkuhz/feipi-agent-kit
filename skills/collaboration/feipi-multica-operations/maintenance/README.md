@@ -1,5 +1,7 @@
 # 维护入口
 
+- 研发版本共用 [登记与收尾](../references/engineering-release.md)。需求席与工程四席读取同一份约定。运行 `python3 -B -m unittest discover -s tests -p test_release.py` 验证分页、旧卡、静默归属、权限、同版回执、重放及 General 隔离。另验收打包后的 Workflow、真实四席运行与两卡终态。新版本登记须单写，CLI 不支持跨卡事务。受管升级仍须核对旧等待和状态键，禁止改线上状态绕过。
+
 - General 本地源码交付走 `references/local-delivery.md` 和 `scripts/local_delivery.py`。从包根运行 `python3 -B -m unittest discover -s tests -p test_local_delivery.py`。覆盖连续新增、改名、混合目录保护与项目历史补交。合成 CLI 验证写入时机，独立 Git 仓库验证目录和提交。隔离入口、跨卡历史、并发与恢复按 [Kit 固定副本验证](../../../../components/multica/maintenance/project-history.md)复验。实机接入另验项目绑定、原卡与目标文件。
 
 - 原始决定与当前结果沿 `references/decisions.md` 使用 `scripts/decision.py`。General 和工单交接消费同一套授权与摘要判定，旧工作流不自动切换。按 [Agents SDK 交接](https://openai.github.io/openai-agents-python/handoffs/) 分开模型交接和运行方回查，依 [逐项审批](https://openai.github.io/openai-agents-python/human_in_the_loop/) 绑定动作与当版证据。仅借用校验时点和作用域，SDK 不负责 Multica 身份或语义。合成回放运行 `python3 -m unittest discover -s tests -p test_handoff.py`。

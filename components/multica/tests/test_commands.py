@@ -214,10 +214,12 @@ class MulticaCase(unittest.TestCase):
         workflow = json.loads(self.run_cli(*workspace_cli, 'workflow', 'get', workflow_id, '--output', 'json').stdout)
         self.assertNotIn('project_ids', workflow)
         self.assertNotIn(general_id, {(step.get('handler') or {}).get('id') for step in workflow['steps']})
-        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 6]\n[workbench workflow key: kit-engineering]'))
+        self.assertTrue(workflow['description'].endswith('[workbench workflow version: 7]\n[workbench workflow key: kit-engineering]'))
         task_skill = skills['feipi-multica-operations']
         task_files = {item['path'] for item in task_skill['files']}
         self.assertTrue({'references/mentions.md', 'scripts/mentions.py', 'scripts/project.py'} <= task_files)
+        self.assertTrue({'references/engineering-release.md', 'scripts/release.py'} <= task_files)
+        self.assertNotIn('engineering-release', json.dumps(by_name['General']))
         steps = {step['status_key']: step for step in workflow['steps']}
         self.assertEqual(list(steps), ['backlog', 'todo', 'in_progress', 'in_review', 'delivery',
                                        'blocked', 'done', 'cancelled'])
@@ -254,6 +256,7 @@ class MulticaCase(unittest.TestCase):
                 else:
                     self.assertIn('按来件选路', mode_read)
 
+                self.assertIn('references/engineering-release.md', task_read)
                 self.assertIn('references/engineering-waits.md', task_files)
                 self.assertIn('scripts/project.py', task_files)
                 self.assertIn('项目核查外部结果', task_read)
@@ -873,7 +876,7 @@ class MulticaCase(unittest.TestCase):
                 self.assertIn('Workflow「工程审查与交付」缺少已登记且可用的 Agent', output)
                 self.assertIn('已取消发布', output)
                 if decision.startswith('add'):
-                    self.assertIn('工程审查与交付 · 未登记 → v6', output.split('发布计划')[1])
+                    self.assertIn('工程审查与交付 · 未登记 → v7', output.split('发布计划')[1])
                 else:
                     self.assertNotIn('确认发布', output)
                     self.assertNotIn('发布计划', output)
@@ -908,7 +911,7 @@ class MulticaCase(unittest.TestCase):
         output = self.apply('apply', stdin='none\nall\nall\nnone\nadd\ny\n').stdout
         self.assertEqual(output.count('缺少已登记且可用的 Agent'), 1)
         plan = output.split('发布计划')[1].split('确认发布')[0]
-        self.assertIn('工程审查与交付 · 未登记 → v6', plan)
+        self.assertIn('工程审查与交付 · 未登记 → v7', plan)
         self.assertIn('General', plan)
         self.assertEqual(plan.count('登记并升级'), 4)
         saved = self.state()
