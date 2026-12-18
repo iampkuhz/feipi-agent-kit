@@ -335,13 +335,80 @@ print(json.dumps(state[' '.join(sys.argv[1:3])]))
         self.assertEqual(len(self.writes), 3)
         self.assertEqual(self.card['assignee_id'], self.owner)
 
+    def check_return_delivery(self, action, target):
+        old = uid()
+        self.comments.append(dict(id=old, issue_id=self.card['id'], author_type='agent', author_id=uid(),
+                                  revision=1, content='此前的跨项目重审'))
+        self.card['revision'] = self.record['revision'] = 20
+        self.returned(action)
+        anchor = self.record['review']['evidence']
+        # 只改变 --active 的回读，完整历史始终干净。末次变化发生在读完结论后。
+        original = General.__call__
+        for when in ('always', 'last'):
+            for change in (dict(delivered_comment_ids=[anchor, old]), dict(delivered_comment_ids=[]),
+                           dict(delivered_comment_ids=[old]), dict(supplement_comment_ids=[old]),
+                           dict(coalesced_comment_ids=[old])):
+                received = False
+
+                def read(client, *args, **kwargs):
+                    nonlocal received
+                    rows = original(client, *args, **kwargs)
+                    if '--thread' in args and anchor in args:
+                        received = True
+                    if '--active' in args and (received or when == 'always'):
+                        rows[0].update(change)
+                    return rows
+
+                with self.subTest(when=when, change=change), patch.object(General, '__call__', read):
+                    with self.assertRaises(ValueError):
+                        self.advance()
+                    self.assertEqual((self.card['status'], self.card['revision'], len(self.writes)), ('in_review', 22, 2))
+        self.runs[0]['supplement_comment_ids'] = []
+        self.assertEqual(self.advance()['target'], target)
+        self.assertEqual(len(self.writes), 3)
+
+    def test_pass_rechecks_single_delivery_before_done(self):
+        self.check_return_delivery('pass', 'done')
+
+    def test_revise_rechecks_single_delivery_before_return(self):
+        self.check_return_delivery('revise', 'in_progress')
+
+    def test_supplement_rejected_at_request_receive_and_reply(self):
+        request = self.plan()
+        extra = dict(supplement_comment_ids=[uid()])
+        with patch.dict(self.runs[0], extra):
+            with self.assertRaises(ValueError):
+                self.plan()
+            with self.assertRaises(ValueError):
+                self.send(plan=request)
+        self.assertFalse(self.writes)
+        self.send()
+        self.arrival()
+        reply = self.plan('pass')
+        for run in self.runs:
+            with patch.dict(run, extra):
+                with self.assertRaises(ValueError):
+                    gate['receive'](self, gate['context'](self, self.identity(), self.record, self.reviewer))
+                with self.assertRaises(ValueError):
+                    self.send('pass', reply)
+        self.assertEqual(len(self.writes), 1)
+
+    def test_other_run_cannot_take_a_supplement_of_either_post(self):
+        self.returned()
+        for post in self.comments[-2:]:
+            other = dict(self.runs[-1], id=uid(), supplement_comment_ids=[post['id']])
+            with patch.object(self, 'runs', self.runs + [other]), self.assertRaises(ValueError):
+                self.advance()
+        self.assertEqual(len(self.writes), 2)
+
     def test_mixed_or_replayed_run_never_submits(self):
         self.returned()
         for idx in range(3):
             for change in (dict(wakeup_joined=True), dict(wakeup_id=uid()), dict(wakeup_system_rule=True),
                            dict(autopilot_id=uid()), dict(autopilot_run_id=uid()), dict(trigger='wakeup'),
                            dict(attribution=dict(rerun_of_task_id=uid())), dict(attribution=dict(retry_of_task_id=uid())),
-                           dict(retry_of_task_id=uid()), dict(rerun_of_task_id=uid()), dict(attempt=2)):
+                           dict(retry_of_task_id=uid()), dict(rerun_of_task_id=uid()), dict(attempt=2),
+                           dict(supplement_comment_ids=[uid()]), dict(attribution=dict(supplement_comment_ids=[uid()]))):
                 if 'attribution' in change:
                     change['attribution'] = dict(self.runs[idx]['attribution'], **change['attribution'])
                 with self.subTest(run=idx, change=change), patch.dict(self.runs[idx], change), self.assertRaises(ValueError):
@@ -581,7 +648,7 @@ print(json.dumps(state[' '.join(sys.argv[1:3])]))
         root, reply, first, _ = self.self_check_posts()
         reply['revision'] = 2
         for post in (root, reply):
-            for field in ('delivered_comment_ids', 'coalesced_comment_ids'):
+            for field in ('delivered_comment_ids', 'coalesced_comment_ids', 'supplement_comment_ids'):
                 other = dict(first, id=uid(), **{field: [post['id']]})
                 with patch.object(self, 'runs', self.runs + [other]), self.assertRaisesRegex(ValueError, root['id']):
                     self.plan()

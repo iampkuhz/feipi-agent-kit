@@ -14,6 +14,8 @@ from uuid import UUID
 LABEL = {'request': '请独立复核', 'pass': '复核通过', 'revise': '退回修订', 'unverified': '未能核实'}
 ACTIVE = {'queued', 'dispatched', 'waiting_local_directory', 'running'}
 OPERATIONS = 'feipi-multica-operations'
+EXTRA_DELIVERIES = ('coalesced_comment_ids', 'supplement_comment_ids')
+DELIVERIES = ('delivered_comment_ids', *EXTRA_DELIVERIES)
 
 
 def require(ok, reason):
@@ -118,7 +120,7 @@ def single_trigger(run, anchor, *, sender=None, pending=False):
             and run['kind'] == run.get('trigger', kind) == kind and run.get('trigger_comment_id') == anchor
             and not any(section.get(k) for section in (run, attr) for k in
                         ('retry_of_task_id', 'rerun_of_task_id', 'wakeup_id', 'wakeup_system_rule',
-                         'wakeup_joined', 'autopilot_id', 'autopilot_run_id', 'coalesced_comment_ids',
+                         'wakeup_joined', 'autopilot_id', 'autopilot_run_id', *EXTRA_DELIVERIES,
                          'rule_version_id', 'cancelled_by_comment_change')), '重跑、混合唤醒或非单次原生触发，核对原始执行')
     delivered = run.get('delivered_comment_ids')
     require((not anchor and not delivered) or (anchor and delivered == [anchor])
@@ -187,8 +189,8 @@ def context(read, identity, record, reviewer, successor=None):
 
 def unique_trigger(runs, anchor, task):
     matches = [r['id'] for r in runs if anchor == r.get('trigger_comment_id')
-               or anchor in (r.get('delivered_comment_ids') or []) or anchor in (r.get('coalesced_comment_ids') or [])]
-    require(matches == [task], '同帖存在其他派发、重试或合并投递，核对原回执')
+               or any(anchor in (r.get(field) or []) for field in DELIVERIES)]
+    require(matches == [task], '同帖存在其他派发、重试、合并投递或补投，核对原回执')
 
 
 def render(ctx, action, message, sender, parent, revision):
@@ -275,8 +277,7 @@ def check_self_reply(runs, workspace, parent, reply):
     for run in runs:
         evidence = (run.get('attribution') or {}).get('evidence') or {}
         require(run.get('trigger_comment_id') not in refs and evidence.get('ref_id') not in refs
-                and refs.isdisjoint(run.get('delivered_comment_ids') or [])
-                and refs.isdisjoint(run.get('coalesced_comment_ids') or []), reason)
+                and all(refs.isdisjoint(run.get(field) or []) for field in DELIVERIES), reason)
 
 
 def review_requests(runs, posts, workspace):
@@ -365,6 +366,7 @@ def revision_history(read, ctx, scope, rows=None):
             require(ref in posts, '委派原帖缺失')
             request = posts[ref]
             review = one((r for r in ctx['runs'] if r.get('trigger_comment_id') == ref), '验证 Run 缺失或重复')
+            unique_trigger(ctx['runs'], ref, review['id'])
             require(request['author_id'] == ctx['owner'] and review['agent_id'] == ctx['reviewer'],
                     '历史负责人或验证席与当前角色不符')
             reply = one((r for r in rows if r.get('parent_id') == ref and r['author_type'] == 'agent'

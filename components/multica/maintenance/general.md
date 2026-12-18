@@ -28,6 +28,8 @@ General 的 In Review 没有处理席。Todo 已要求读取操作包的 General
 
 ### 依据与复验
 
+按 [Agents SDK 的服务端恢复校验](https://openai.github.io/openai-agents-python/human_in_the_loop/#keep-approval-state-on-the-server)把待处理请求与实际执行逐一核对。独立复核使用原卡回帖和每次在途 Run 的投递记录，不改成员撤回等待的存量回执。用合成卡重放通过和退修，分别在接回前或最后一次 `issue runs --active` 加入旧重审帖的补投、多投或替换投递。即使完整历史仍只显示本轮回帖，两个方向均应零换列，恢复单一投递后各只换列一次。末次读取与远端写入之间仍存在并发窗口。
+
 [OpenAI Agents SDK 编排模式](https://openai.github.io/openai-agents-python/multi_agent/#core-sdk-patterns)说明由负责人调用专项角色并保留最终责任。这里用显式评论交给已获准的验证席，不切换项目负责人。[A2A 协议的幂等约定](https://a2a-protocol.org/latest/specification/#331-idempotency)允许按消息标识去重，未保证每次发送都幂等。[LangGraph 中断重放](https://docs.langchain.com/oss/python/langgraph/interrupts#side-effects-called-before-interrupt-must-be-idempotent)强调恢复时避免重复副作用。本实现按阶段复用同一请求键，回传绑定原请求，异常先查证。框架不能替代实际权限或保证跨系统原子性。
 
 [OpenAI Agents SDK 的待处理任务版本管理](https://openai.github.io/openai-agents-python/human_in_the_loop/#versioning-pending-tasks)要求恢复时处理定义变化。本项目用原件、角色与候选指纹核对来源。发生漂移时停止自动续接，不能按新定义套用旧结论。Multica 换列没有预期修订条件，只能在写前复核，写后核对恰好增加一次修订并复查成员输入。并发撤权可能与换列同时生效，必须报告冲突，查实当前状态，禁止重发或自动回滚。

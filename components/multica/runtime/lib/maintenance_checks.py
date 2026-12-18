@@ -17,6 +17,9 @@ from lib.maintenance_recovery import (DECISIONS, MAX_RETURNS, SKILL, WAKE, bindi
                                       review_key, verified)
 
 
+GENERAL_REVIEW = run_path(str(SKILL / 'scripts/general_review.py'))
+
+
 def update(client, *args):
     return run_json([client.cli, 'issue', *args, '--output', 'json'])
 
@@ -92,7 +95,15 @@ def verify_sources(client, card, sources, workflow):
     return comments
 
 
-def local_gate(client, card, run, record):
+def check_return_run(active, anchor):
+    """每次在途查询单独验投递，不改变撤回等待已保存的提交指纹。"""
+    try:
+        GENERAL_REVIEW['single_trigger'](active, anchor)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise CommandError(f'接回投递不符，保留原卡，核对回帖 {anchor}。{exc}') from exc
+
+
+def local_gate(client, card, run, record, *, review_anchor=None):
     """从实际项目资源找交付目标，检查点不能指定另一个仓库。"""
     if record.get('scope') != 'implement' or record.get('delivery') == 'non_code':
         return
@@ -112,6 +123,8 @@ def local_gate(client, card, run, record):
         require(len(active) == 1 and active[0]['id'] == run and active[0]['status'] == 'running'
                 and active[0]['agent_id'] == card['assignee_id'] and active[0]['issue_id'] == card['id']
                 and active[0]['workspace_id'] == card['workspace_id'], '交付运行不符')
+        if review_anchor:
+            check_return_run(active[0], review_anchor)
         require(delivery['check_launch'](repo, identity, active[0], client) == bound[0]['id'],
                 '交付资源已切换')
         return proof
@@ -119,7 +132,7 @@ def local_gate(client, card, run, record):
 
 def independent_return(client, card, run, record, sources, *, delivery=None):
     """仅允许原卡实际回传推进验收，离线 review 字段不能单独放行。"""
-    gate = run_path(str(SKILL / 'scripts/general_review.py'))
+    gate = GENERAL_REVIEW
     lead = card['assignee_id']
     require(record.get('operator') == lead and record.get('reviewer'), '缺原负责人或指定的独立验证席')
     try:
@@ -160,6 +173,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
         active = client('issue', 'runs', key, '--active')
         require(current_task() == run and len(active) == 1 and active[0]['id'] == run and active[0]['agent_id'] == lead
                 and active[0]['status'] == 'running', '只允许原卡当前唯一运行')
+        if review_anchor:
+            check_return_run(active[0], review_anchor)
         return active
 
     def wakeups():
@@ -167,6 +182,7 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
 
     card = read()
     require(card['status'] in ('todo', 'in_progress', 'in_review', 'blocked'), '原卡阶段不允许推进')
+    review_anchor = None
     active = sole_run()
     submission = submission_key(active[0])
     wakes = wakeups()
@@ -204,6 +220,10 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
                'blocked': {'resume': ('todo', 'in_progress', 'in_review')}}
     require(target in allowed[card['status']].get(decision['reason'], ()),
             '没有可自动执行的状态变更，核实决定或门禁')
+    if independent and decision['reason'] != 'revise':
+        review_anchor = (record.get('review') or {}).get('evidence')
+        require(review_anchor, '缺少原线程独立回传')
+        check_return_run(active[0], review_anchor)
     resuming = decision['reason'] == 'resume'
     if resuming:
         # 外部答复和定时事件由操作包 wait.py 独占消费，不能凭离线 event 另行恢复。
@@ -297,8 +317,8 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
                 save_intent(journal, dict(intent, state='expired_before_status'))
             raise CommandError('写入前凭证已过期，未提交换列')
     # 仅使用现场核实的本地回执。检查点不能指定回写前的修订。
-    delivery = local_gate(client, card, run, record) if target == 'done' else None
-    if independent and decision['reason'] != 'revise':
+    delivery = local_gate(client, card, run, record, review_anchor=review_anchor) if target == 'done' else None
+    if review_anchor:
         expected = 'revise' if decision['reason'] == 'independent_revision' else 'pass'
         receipt = independent_return(client, card, run, record, sources, delivery=delivery)
         require(receipt['action'] == expected, '原线程复核结论不支持本次换列')
@@ -308,8 +328,9 @@ def advance(client, checkpoint, now, scope, write=update, journal=None, *, sourc
                     f"核对回帖 {receipt['evidence']}、范围及修订依据后再继续，不新增人审")
             decision['independent_returns'] = count
         if delivery is not None:
-            require(local_gate(client, card, run, record) == delivery, '接回时本地交付发生变化')
-        require(submission_key(sole_run()[0]) == submission and read() == card, '接回时原卡或触发变化')
+            require(local_gate(client, card, run, record, review_anchor=review_anchor) == delivery,
+                    '接回时本地交付发生变化')
+        require(read() == card and submission_key(sole_run()[0]) == submission, '接回时原卡或触发变化')
     try:
         write(client, 'status', key, target, '--no-start')
     except (CommandError, OSError, subprocess.SubprocessError):
