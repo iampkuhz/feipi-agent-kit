@@ -53,6 +53,17 @@ class DefinitionWriter:
         self.workspace = reader.workspace
         self.request = request
         self.spec = spec
+        self.attempted = False
+
+    def _send(self, args):
+        verify_checkout(self.request)
+        check_operator(self.reader, self.request)
+        require(getattr(self.reader, 'cli', None), '缺少受管发布 CLI')
+        command = [self.reader.cli, *args, '--output', 'json']
+        require(not self.attempted, '禁止重复提交同一发布请求')
+        # 一旦进入 CLI，超时、非零退出或解析失败都不能证明平台未执行。
+        self.attempted = True
+        return subprocess.run(command, text=True, capture_output=True, timeout=90)
 
     def __call__(self, *args):
         if args[:3] == ('project', 'workflow', 'set'):
@@ -62,10 +73,7 @@ class DefinitionWriter:
             require(action in ('switch', 'rollback') and args[3:] == (before['project'], target)
                     and plan == preview(self.reader, before['project'], action == 'rollback'),
                     '只能关联本次预览中零迁移的项目')
-            verify_checkout(self.request)
-            check_operator(self.reader, self.request)
-            result = subprocess.run([self.reader.cli, *args, '--output', 'json'],
-                                    text=True, capture_output=True, timeout=90)
+            result = self._send(args)
             require(result.returncode == 0, '任务未获关联回执，核对实际状态，禁止切换凭据')
             return json.loads(result.stdout)
         if args[:2] != ('workflow', 'create'):
@@ -77,16 +85,25 @@ class DefinitionWriter:
             'workflow', 'create', '--name', spec['name'], '--description', description, '--steps-file')
             and json.loads(Path(args[-1]).read_text(encoding='utf-8')) == spec['steps'],
             '只能创建已复核的未绑定定义')
-        verify_checkout(self.request)
-        check_operator(self.reader, self.request)
-        result = subprocess.run([self.reader.cli, *args, '--output', 'json'], capture_output=True,
-                                text=True, timeout=90)
+        result = self._send(args)
         if result.returncode:
             message = result.stderr.lower()
             if any(word in message for word in ('forbidden', '403', 'permission denied', 'not authorized')):
                 raise CommandError('平台拒绝当前任务创建未绑定定义，保留原请求，不切换个人凭据')
             raise CommandError('定义发布未取得回执，核对平台结果后再处理')
         return json.loads(result.stdout)
+
+
+def record_rejection(db, key, attempt, plan, error):
+    """仅转存当前进程确认从未发出的意图。审计失败或结果已变化时不释放。"""
+    db.execute('BEGIN IMMEDIATE')
+    saved = db.execute('INSERT INTO unsent (operation, attempt, expected, action, reason) VALUES (?,?,?,?,?)',
+                       (key, attempt, plan['expected'], plan['action'], type(error).__name__))
+    require(saved.rowcount == 1, '撤销记录未保存，保留未决意图')
+    removed = db.execute('DELETE FROM jobs WHERE id=? AND expected=? AND result IS NULL',
+                         (key, plan['expected']))
+    require(removed.rowcount == 1, '发布记录已变化，保留原账本核查')
+    db.commit()
 
 
 def deliver(client, request, ledger, *, writer=DefinitionWriter):
@@ -118,6 +135,7 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
                 '已验前序操作与本次状态不符')
         intent.append(prior_action['operation'])
     key = fingerprint(intent)
+    attempt = fingerprint([key, plan['expected'], request['grant'], request['review']])
     require(not ledger.is_symlink() and (not ledger.exists() or
             (ledger.is_file() and ledger.stat().st_uid == os.getuid()
              and not ledger.stat().st_mode & 0o077)), '执行账本须为私有文件')
@@ -129,7 +147,11 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
     db = sqlite3.connect(ledger, timeout=10)
     try:
         db.execute('CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, expected TEXT, result TEXT)')
+        db.execute('CREATE TABLE IF NOT EXISTS unsent (operation TEXT, attempt TEXT PRIMARY KEY, '
+                   'expected TEXT, action TEXT, reason TEXT, recorded_at TEXT DEFAULT CURRENT_TIMESTAMP)')
         db.execute('BEGIN IMMEDIATE')
+        require(not db.execute('SELECT 1 FROM unsent WHERE attempt=?', (attempt,)).fetchone(),
+                '原请求已在发送前撤销，请重新核对授权、预览和独立复核')
         if prior_action:
             saved = db.execute('SELECT result FROM jobs WHERE id=?', (prior_action['operation'],)).fetchone()
             require(saved == (fingerprint(prior_action['receipt']),), '前序操作未在本账本核实')
@@ -137,30 +159,34 @@ def deliver(client, request, ledger, *, writer=DefinitionWriter):
         if prior:
             require(prior[0] == plan['expected'], '已有另一发布意图，先核实原始结果')
             db.commit()
+            after = observe(client, pid)
         else:
+            # 提交意图后必须释放 SQLite 事务才能调用平台。用同一账本的未决记录
+            # 覆盖此后的调用、读回和进程中断窗口，仅原操作可回查。
+            require(db.execute('SELECT 1 FROM jobs WHERE result IS NULL LIMIT 1').fetchone() is None,
+                    '同一工作区仍有未确认的发布，须先用原请求核对结果')
             require(preview(client, pid, action == 'rollback') == plan, '发布前态变化，未执行')
+            spec = pinned(definition(), pin) if action == 'publish' else definition()
             db.execute('INSERT INTO jobs VALUES(?,?,NULL)', (key, plan['expected']))
             db.commit()
-        if action == 'publish' and not prior:
-            spec = pinned(definition(), pin)
+            sender = None
             try:
-                apply_workflow(writer(client, request, spec), {}, spec, None)
-            except (ValueError, OSError, subprocess.SubprocessError, KeyError) as error:
+                sender = writer(client, request, spec)
+                if action == 'publish':
+                    apply_workflow(sender, {}, spec, None)
+                else:
+                    target = state['previous_flow' if action == 'rollback' else 'target_flow']
+                    sender('project', 'workflow', 'set', pid, target)
+            except (ValueError, OSError, subprocess.SubprocessError, KeyError, TypeError) as error:
+                if type(sender) is DefinitionWriter and not sender.attempted:
+                    record_rejection(db, key, attempt, plan, error)
+                    raise CommandError(f'发送前已拒绝并记录撤销。{error}') from error
                 # 丢回执亦要在本轮主动查回，结果不明保留意图。
                 after = observe(client, pid)
-                if not after['target_flow']:
+                if action == 'publish' and not after['target_flow']:
                     raise CommandError(f'未查到定义，停止重发。{error}') from None
             else:
                 after = observe(client, pid)
-        else:
-            if not prior and action in ('switch', 'rollback'):
-                target = state['previous_flow' if action == 'rollback' else 'target_flow']
-                try:
-                    writer(client, request, definition())('project', 'workflow', 'set', pid, target)
-                except (ValueError, OSError, subprocess.SubprocessError):
-                    # 只查平台，不在回执未知时重派。
-                    pass
-            after = observe(client, pid)
         if after == state and action != 'publish' and not (prior and prior[1]):
             return dict(action=action, project=pid, status='await_platform_link', expected=plan['expected'])
         result = receipt(plan, request, after)
