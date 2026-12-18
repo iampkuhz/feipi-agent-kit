@@ -189,6 +189,6 @@ python3 skills/collaboration/feipi-multica-operations/scripts/project.py handoff
 ```
 
 - **登记后退出。** 原席用任务 CLI 登记唯一的单次到期规则。按输出保存原 Run、候选、目录、规则和时限，释放工程写域，立即结束本轮。不挂起 Agent、不反复查询、不开第二条定时器。未拿到启动回执先查原目录和原规则。采集进程由 launchd 单次启动，独立 HOME，不继承任务环境。程序须使用绝对路径或系统 PATH，不得自行脱离进程组。
-- **完成和异常共用原规则。** 正常退出、失败、超时都在 `jobs/<原 Run UUID>/` 写入 `result.json`。用户侧通知程序只在发起人、工作区、项目、工单、原席、阶段、原 Run、规则和期限吻合时调用一次 `issue wakeup trigger`。不运行队列指定的命令。回执不明只查回。用户离线、停电或无法触发时，由原规则在超时后五分钟接回。主动取消时同时停用原规则，按归属清理本次作业，不能把已取消或缺失的样本计入成功。触发前最后一次读与服务端写入之间仍可能有竞争。
-- **接手先核验。** 读 `job.json`、`started.json`、`result.json` 和 `delivery.json`，只按需查私有 `output.log`。确认原候选、采集证据、停机和权限后再复算。退出码只说明进程结果。中断或数据不足时报告缺项，不自动续跑。缺少回执时按原 Run 核实 `local.multica.collection.<原 Run UUID>` 是否已停止，保留现场。
+- **完成和异常共用原规则。** 正常退出、失败、超时都在 `jobs/<原 Run UUID>/` 写入 `result.json`。用户侧通知程序只在发起人、工作区、项目、工单、原席、阶段、原 Run、规则和期限吻合时调用一次 `issue wakeup trigger`。不运行队列指定的命令。回执不明只查回。用户离线、停电或无法触发时，由原规则在超时后五分钟接回。主动取消时同时停用原规则，按归属清理本次作业，不能把已取消或缺失的样本计入成功。若采集先于启动席结束，本机保留终态，按递增间隔只读核实交接，最迟到兜底前一分钟。触发前最后一次读与服务端写入之间仍可能有竞争。
+- **接手先核验。** 读 `job.json`、`started.json`、`result.json` 和 `delivery.json`，只按需查私有 `output.log`。确认原候选、采集证据、停机和权限后再复算。退出码只说明进程结果。中断或数据不足时报告缺项，不自动续跑。缺少回执时按原 Run 核实 `local.multica.collection.<原 Run UUID>` 是否已停止，保留现场。只有确认未启动或已停止、原规则失效且无在途接手，才可把中断目录移到 jobs 之外归档，再按授权重新测量。
 - **隔离验收。** 从 Kit 根运行 `python3 -B -m unittest discover -s components/multica/tests -p 'test_collection*.py'`。有图形会话时用唯一标签实测启动端退出、独立采集和本机通知。Cloud 通过合成 CLI 回放，另核真实平台回执。停用本机入口前先核完全部在途作业，在用户终端执行 `launchctl bootout "gui/$(id -u)/local.multica.collection"`，移走本服务的 LaunchAgent 文件，保留历史结果。

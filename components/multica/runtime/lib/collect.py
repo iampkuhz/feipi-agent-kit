@@ -231,9 +231,8 @@ def notify(cli, job, folder):
     check_card(call(cli, 'get', issue), job)
     active = call(cli, 'runs', issue, '--active')
     if len(active) == 1 and active[0]['id'] == run:
-        # 快速失败可能早于启动席退出。只给原席一次交接时间。
-        sleep(20)
-        active = call(cli, 'runs', issue, '--active')
+        # 快速失败可能早于启动席退出。保留队列项，不占用 Agent。
+        return None
     require(not active, '已有接手，保留原规则')
     rows = call(cli, 'runs', issue)
     require(rows and rows[0]['id'] == run and rows[0]['agent_id'] == job['agent']
@@ -255,31 +254,44 @@ def relay():
     require(not any(os.getenv(k) for k in ('MULTICA_TASK_ID', 'MULTICA_TASK_ENV_FILE',
                                            'MULTICA_TOKEN', 'MULTICA_AGENT_ID')), '通知程序仅由用户服务运行')
     config = read(ROOT / 'binding.json')
+    delay = 10
     while True:
-        event = next((ROOT / 'queue').iterdir(), None)
-        if event is None:
+        events = list((ROOT / 'queue').iterdir())
+        if not events:
             return
-        try:
-            run = uid(event.name)
-        except ValueError:
-            event.rename(ROOT / ('invalid-' + event.name))
-            continue
-        folder = ROOT / 'jobs' / run
-        if event.is_dir():
-            event.rename(ROOT / ('invalid-' + event.name))
-            continue
+        pending = False
+        for event in events:
+            if not dispatch(event, config):
+                pending = True
+        if pending:
+            sleep(delay)
+            delay = min(300, delay * 2)
+
+
+def dispatch(event, config):
+    try:
+        run = uid(event.name)
+        require(not event.is_dir(), '无效的通知文件')
+    except ValueError:
+        event.rename(ROOT / ('invalid-' + event.name))
+        return True
+    folder = ROOT / 'jobs' / run
+    if folder.is_symlink() or not folder.is_dir() or (folder / 'delivery.json').exists():
         event.unlink()
-        if folder.is_symlink() or not folder.is_dir() or (folder / 'delivery.json').exists():
-            continue
-        try:
-            job = read(folder / 'job.json')
-            require(job['workspace'] == config['workspace'] and job['owner'] == config['owner'],
-                    '未绑定该工作区或发起人')
-            receipt = notify(config['cli'], job, folder)
-        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
-            receipt = dict(state='未确认，不补发', error=type(exc).__name__)
-        save(folder / 'delivery.json', receipt)
-        launch('bootout', DOMAIN + '/' + LABEL + '.' + run, check=False)
+        return True
+    try:
+        job = read(folder / 'job.json')
+        require(job['workspace'] == config['workspace'] and job['owner'] == config['owner'],
+                '未绑定该工作区或发起人')
+        receipt = notify(config['cli'], job, folder)
+        if receipt is None:
+            return False
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+        receipt = dict(state='未确认，不补发', error=type(exc).__name__)
+    save(folder / 'delivery.json', receipt)
+    event.unlink()
+    launch('bootout', DOMAIN + '/' + LABEL + '.' + run, check=False)
+    return True
 
 
 def main():

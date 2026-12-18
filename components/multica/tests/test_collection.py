@@ -113,6 +113,23 @@ class TestCollection(unittest.TestCase):
         self.execute('pass')
         self.assertEqual(self.sent, 0)
 
+    def test_failure_before_handoff(self):
+        self.active = [dict(self.run, status='running')]
+        waits = []
+
+        def handoff(delay):
+            waits.append(delay)
+            self.assertEqual(self.sent, 0)
+            self.assertTrue((self.root / 'queue' / self.job['run']).exists())
+            self.assertFalse((self.folder / 'delivery.json').exists())
+            if sum(waits) >= 30:
+                self.active = []
+
+        with patch.object(c, 'sleep', side_effect=handoff):
+            self.assertEqual(self.execute('raise SystemExit(7)'), '异常退出')
+        self.assertEqual(waits, [10, 20])
+        self.assertEqual(self.sent, 1)
+
     def test_unknown_delivery(self):
         (self.folder / 'sending').touch()
         self.execute('pass')
