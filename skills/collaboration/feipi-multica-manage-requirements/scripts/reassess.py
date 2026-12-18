@@ -1,6 +1,7 @@
 """工作区异常重审。平台只读，私有账本只记判断和交接凭证，不承担跨机互斥。"""
 import argparse
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from hashlib import sha256
 import json
 import os
@@ -15,6 +16,8 @@ STAGES = ('todo', 'in_progress', 'in_review', 'delivery', 'blocked')
 FINISHED = {'failed', 'cancelled', 'completed', 'succeeded'}
 FIELDS = 'workspace_id,project_id,id,status,revision,blocked_count,assignee_id,assignee_type,labels,metadata'
 ROLE = 'multica-requirements-manager'
+DAILY_TRIGGER = dict(kind='schedule', enabled=True, timezone='Asia/Hong_Kong',
+                     cron_expression='TZ=Asia/Hong_Kong 0 9 * * *')
 wait_pending = globals().get('wait_pending')
 
 
@@ -326,6 +329,26 @@ def private(path):
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def schedule_time(value):
+    check(isinstance(value, str), '缺少调度时间')
+    stamp = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    check(stamp.tzinfo is not None, '调度时间缺少时区')
+    return stamp.astimezone(timezone.utc)
+
+
+def first_due(spec, created):
+    """仅处理本包声明的香港每日定时。恰逢窗口创建时从次日开始。"""
+    check(spec == DAILY_TRIGGER, '仅支持声明的香港时间每日 09:00')
+    try:
+        local = schedule_time(created).astimezone(ZoneInfo(spec['timezone']))
+        due = local.replace(hour=9, minute=0, second=0, microsecond=0)
+        if due <= local:
+            due += timedelta(days=1)
+        return due.astimezone(timezone.utc)
+    except (ZoneInfoNotFoundError, OverflowError) as exc:
+        raise ValueError('无法核实首次计划时间') from exc
+
+
 def check_schedule(read, scope):
     spec = scope['schedule']
     rows = read('autopilot', 'list')
@@ -343,6 +366,13 @@ def check_schedule(read, scope):
           and plan['description'] == spec['instructions'] + '\n' + json.dumps(scope, ensure_ascii=False, sort_keys=True)
           and trigger['enabled'] is True and all(trigger[k] == v for k, v in spec['trigger'].items()),
           '调度已暂停或范围已变，禁止接回')
+    first = first_due(spec['trigger'], trigger.get('created_at'))
+    check('last_fired_at' in trigger, '缺少首次触发证据')
+    if trigger['last_fired_at'] is None:
+        check(schedule_time(trigger.get('next_run_at')) == first, '首次计划时间与声明不符')
+    else:
+        # 已运行后下次时间会前移，不得把它当作首次时间。
+        check(schedule_time(trigger['last_fired_at']) >= first, '触发早于首个计划窗口')
 
 
 def main():

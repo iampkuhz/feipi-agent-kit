@@ -363,6 +363,60 @@ class MonitorTests(unittest.TestCase):
         self.assertEqual(self.writes, [('autopilot', 'create'), ('autopilot', 'trigger-add')])
         self.assertEqual(len(self.triggers), 1)
 
+    def test_first_window_is_strictly_after_trigger_creation(self):
+        spec = engine['DAILY_TRIGGER']
+        for created, expected in [
+                ('2026-01-01T08:59:59.999999+08:00', '2026-01-01T01:00:00+00:00'),
+                ('2026-01-01T01:00:00Z', '2026-01-02T01:00:00+00:00'),
+                ('2026-01-01T01:00:00.001Z', '2026-01-02T01:00:00+00:00'),
+                ('2026-12-31T23:59:59+08:00', '2027-01-01T01:00:00+00:00')]:
+            with self.subTest(created=created):
+                self.assertEqual(engine['first_due'](spec, created).isoformat(), expected)
+        for created in (None, '', '2026-01-01T00:00:00'):
+            with self.assertRaises(ValueError):
+                engine['first_due'](spec, created)
+
+    def test_invalid_first_window_stays_pending_even_when_all_reads_agree(self):
+        for due in ('2026-01-01T00:00:01Z', '2026-01-01T09:00:00Z', '2026-01-02T01:00:00Z'):
+            with self.subTest(due=due), TemporaryDirectory() as folder:
+                self.rows, self.triggers, self.writes = [self.news], [], []
+                self.client.config_path = Path(folder) / 'config'
+                plan = self.apply()['after']
+                def change(row):
+                    row['next_run_at'] = due
+                    self.triggers[0]['next_run_at'] = due
+                self.change_after_write('trigger-add', change)
+                with self.assertRaisesRegex(CommandError, '首次计划'):
+                    self.apply()
+                self.assert_stopped(2)
+                with self.assertRaisesRegex(ValueError, '首次计划'):
+                    engine['check_schedule'](self.client, plan['scope'])
+
+    def test_readback_must_match_the_bound_creation_instant(self):
+        self.apply()
+        self.change_after_write('trigger-add', lambda _: self.triggers[0].update(
+            created_at='2026-01-01T00:00:02Z'))
+        with self.assertRaisesRegex(CommandError, '创建时间'):
+            self.apply()
+        self.assert_stopped(2)
+
+    def test_independent_read_recomputes_first_due_and_later_runs_do_not_reset_it(self):
+        from audit import monitor
+        self.apply()
+        after = self.apply()['after']
+        def reader(*args):
+            return self.read(*args)
+        reader.workspace = 'w'
+        skipped = '2026-01-02T01:00:00Z'
+        pin = dict(after['monitor_receipt'], first_due=skipped)
+        with patch.dict(self.triggers[0], next_run_at=skipped):
+            with self.assertRaisesRegex(CommandError, '首次计划'):
+                monitor(reader, 'verify', dict(self.request, monitor_receipt=pin), 0)
+            with patch.dict(self.triggers[0], last_fired_at=START), self.assertRaises(ValueError):
+                engine['check_schedule'](self.client, after['scope'])
+            with patch.dict(self.triggers[0], last_fired_at=after['monitor_receipt']['first_due']):
+                engine['check_schedule'](self.client, after['scope'])
+
     def test_same_due_cannot_hide_cron_or_zone_drift(self):
         self.apply()
         after = self.apply()['after']

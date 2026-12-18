@@ -4,7 +4,8 @@ import os
 from tempfile import NamedTemporaryFile
 
 from lib.bindings import require
-from lib.maintenance_recovery import fingerprint
+from lib.cli import CommandError
+from lib.maintenance_recovery import fingerprint, reassessment
 from lib.maintenance_review import instant
 
 
@@ -36,6 +37,14 @@ def save(client, record):
     os.replace(stream.name, path)
 
 
+def check_first_due(spec, created, reported):
+    try:
+        expected = reassessment()['first_due'](spec, created)
+    except ValueError as exc:
+        raise CommandError('无法核实定时规则或创建时刻') from exc
+    require(instant(reported) == expected, '首次计划时间与创建时刻和声明不符，停止发布')
+
+
 def native_receipt(action, row, prior, trigger):
     """只接受写入本身返回的标识，不能用事后按名称查到的对象代替。"""
     require(isinstance(row, dict) and isinstance(row.get('id'), str) and row['id'].strip(),
@@ -48,10 +57,10 @@ def native_receipt(action, row, prior, trigger):
         require(row.get('autopilot_id') == uid, '加时回执归属不符')
         require(all(row.get(key) == value for key, value in trigger.items()),
                 '加时回执与声明的触发器、时间或时区不符')
-        require(row.get('last_fired_at') is None
-                and instant(row.get('next_run_at')) > instant(row.get('created_at')),
-                '触发器已经触发或未核实首次计划时间')
-        return dict(autopilot_id=uid, trigger_id=row['id'], first_due=row['next_run_at'])
+        require('last_fired_at' in row and row['last_fired_at'] is None, '未确认触发器尚未触发')
+        check_first_due(trigger, row.get('created_at'), row.get('next_run_at'))
+        return dict(autopilot_id=uid, trigger_id=row['id'], created_at=row['created_at'],
+                    first_due=row['next_run_at'])
     require(action == 'expand' and row['id'] == uid, '更新回执目标不符')
     return prior
 
@@ -88,7 +97,7 @@ def observe(client, uid):
     return detail, dict(total=total, digest=fingerprint(runs), first=first.isoformat() if first else None)
 
 
-def check_identity(row, detail, history, receipt, *, launching):
+def check_identity(row, detail, history, receipt, *, launching, spec):
     task = detail['autopilot']
     triggers = detail['triggers']
     trigger = triggers[0] if triggers else {}
@@ -105,6 +114,10 @@ def check_identity(row, detail, history, receipt, *, launching):
     fields = ('workspace_id', 'project_id', 'status', 'title', 'description', 'execution_mode',
               'assignee_id', 'assignee_type', 'subscribers', 'last_run_at', 'created_at', 'updated_at')
     require(all(row.get(key) == task.get(key) for key in fields), '调度列表与详情在核对期间变化')
+    if triggers:
+        require(instant(trigger.get('created_at')) == instant(receipt.get('created_at')),
+                '触发器创建时间与加时回执不符')
+        check_first_due(spec, trigger['created_at'], receipt.get('first_due'))
     if not history['total']:
         require(row['last_run_at'] is None and not row.get('last_run_status')
                 and trigger.get('last_fired_at') is None, '已有触发或运行，停止发布，核查原记录')

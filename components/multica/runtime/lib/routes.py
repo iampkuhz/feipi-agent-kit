@@ -222,10 +222,8 @@ def review_plan(client, request, *, written=None):
     from lib.maintenance_recovery import RECOVERY, reassessment
     spec = load_json(CONFIG / 'automations.json')['reassessment']
     trigger = spec['trigger']
-    prefix, _, cron = trigger['cron_expression'].partition(' ')
-    require(trigger['timezone'] and prefix == 'TZ=' + trigger['timezone'] and len(cron.split()) == 5,
-            '定时声明须保留与独立时区一致的 TZ 前缀和五段表达式')
     engine = reassessment()
+    require(trigger == engine['DAILY_TRIGGER'], '定时表达式、独立时区或启用状态与受管声明不符')
     key = spec['assignee']
     role = agent_configs('codex')[key]
     manager = resolve_agent(client, client('agent', 'list'), key, role)
@@ -279,7 +277,8 @@ def review_plan(client, request, *, written=None):
     if candidates:
         row, = candidates
         detail, history = monitor_receipts.observe(client, row['id'])
-        monitor_receipts.check_identity(row, detail, history, pin, launching=written is not None and not proof)
+        monitor_receipts.check_identity(row, detail, history, pin, spec=trigger,
+                                        launching=written is not None and not proof)
         task, triggers = detail['autopilot'], detail['triggers']
         require(task['id'] == row['id'] and not task.get('project_id') and not task.get('subscribers')
                 and all(task[k] == v for k, v in expected.items() if k != 'description')
