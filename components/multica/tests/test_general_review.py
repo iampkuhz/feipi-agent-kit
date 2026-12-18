@@ -329,6 +329,91 @@ class General(unittest.TestCase):
         self.assertEqual(self.card['status'], 'in_review')
         self.assertEqual(len(self.writes), 8)
 
+    def test_renaming_both_posts_cannot_reset_the_limit(self):
+        self.returned('revise')
+        request, reply = self.comments[-2:]
+        self.advance()
+        self.next_candidate()
+        self.returned('revise')
+        self.assertEqual(self.advance()['independent_returns'], 2)
+        for post in (request, reply):
+            post.update(revision=2, content=post['content'].replace('**General · ', '**复核 · ', 1))
+        self.card['revision'] += 2
+        self.next_candidate()
+        # 同一故障在新进程里也必须能从平台重新定位，不能依赖内存里的计数。
+        with self.assertRaisesRegex(ValueError, request['id']):
+            self.returned('revise')
+            self.advance()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 6)  # 第三轮预览即停止，没有多发评论或换列。
+
+    def test_history_is_rechecked_after_preview_and_on_fresh_receive(self):
+        self.returned('revise')
+        request, reply = self.comments[-2:]
+        self.advance()
+        self.next_candidate()
+        plan = self.plan()
+        with patch.dict(request, revision=2, content='改写'), patch.dict(reply, revision=2, content='改写'):
+            with self.assertRaisesRegex(ValueError, request['id']):
+                self.send(plan=plan)
+        self.assertEqual(len(self.writes), 3)
+        self.returned('revise')
+        for post in (request, reply):
+            post.update(revision=2, content='替换标题及正文')
+        fresh = run_path(str(SKILL / 'scripts/general_review.py'))
+        with self.assertRaisesRegex(ValueError, request['id']):
+            fresh['verify_return'](self, self.identity(), self.record, self.reviewer)
+        self.assertEqual(len(self.writes), 5)
+
+    def test_native_runs_reveal_missing_posts_and_old_reviewer(self):
+        self.returned('revise')
+        request, reply = self.comments[-2:]
+        self.advance()
+        self.next_candidate()
+        with patch.object(self, 'comments', self.comments[:-2]), self.assertRaisesRegex(ValueError, request['id']):
+            self.plan()
+        old = uid()
+        with patch.dict(self.runs[1], agent_id=old), patch.dict(reply, author_id=old), \
+                self.assertRaisesRegex(ValueError, request['id']):
+            self.plan()
+        self.assertEqual(len(self.writes), 3)
+
+    def test_unrecoverable_history_never_approves_another_candidate(self):
+        self.returned('revise')
+        request, reply = self.comments[-2:]
+        self.advance()
+        self.next_candidate()
+        self.returned('pass')
+        for row in (request, reply):
+            row.update(revision=2, content='改写全文')
+        with self.assertRaisesRegex(ValueError, request['id']):
+            self.advance()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 5)
+
+    def test_native_history_links_must_match_the_direct_reply(self):
+        self.returned('revise')
+        request, reply = self.comments[-2:]
+        self.advance()
+        self.next_candidate()
+        self.returned('revise')
+        for row, change in ((self.runs[3]['attribution'], dict(delegated_from_task_id=uid())),
+                            (self.runs[2]['attribution'], dict(delegated_from_task_id=uid())),
+                            (self.runs[3], dict(trigger_comment_id=uid())),
+                            (reply, dict(parent_id=None)), (reply, dict(source_task_id=uid()))):
+            with self.subTest(change=change), patch.dict(row, change), self.assertRaisesRegex(ValueError, request['id']):
+                self.advance()
+        self.assertEqual(self.card['status'], 'in_review')
+        self.assertEqual(len(self.writes), 5)
+
+    def test_ordinary_comments_and_non_revision_verdicts_do_not_count(self):
+        self.comments.append(dict(id=uid(), issue_id=self.card['id'], author_type='agent',
+                                  author_id=self.owner, revision=2, content='同席自查说明'))
+        self.returned('unverified')
+        self.next_candidate()
+        self.returned('revise')
+        self.assertEqual(self.advance()['independent_returns'], 1)
+
     def test_replayed_or_changed_historical_reply_is_not_another_return(self):
         self.returned('revise')
         self.advance()

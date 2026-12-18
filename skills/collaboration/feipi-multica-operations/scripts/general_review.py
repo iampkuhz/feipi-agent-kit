@@ -65,10 +65,12 @@ def check_inputs(read, decisions, record, sources):
     observed = {}
     if card.get('creator_type') == 'member':
         observed[key] = (card['creator_id'], card['description_revision'], decisions['digest'](card['description']))
-    for row in discussion(read, key):
+    rows = list(discussion(read, key))
+    for row in rows:
         if row['author_type'] == 'member':
             observed[row['id']] = (row['author_id'], row['revision'], decisions['digest'](row['content']))
     require(observed == expected and card['revision'] == record['revision'], '成员原件有变更或遗漏，先重核')
+    return rows
 
 
 def discussion(read, key):
@@ -77,13 +79,13 @@ def discussion(read, key):
         count = root['reply_count']
         if count or root.get('content_truncated'):
             thread = read('issue', 'comment', 'list', key, '--thread', root['id'], '--tail', '30')
-            require(len(thread) == count + 1, '线程截断，先分页核对原始授权，不自动派发')
+            require(len(thread) == count + 1, '线程截断，先分页核对原帖 ' + root['id'])
         else:
             thread = [root]
         for row in thread:
             require(row['issue_id'] == key and not row.get('deleted_at') and not row.get('content_truncated'),
-                    '原件已删除或截断，重新核对原卡')
-            require(row['id'] not in seen, '原卡评论重复，重核完整线程')
+                    '原件已删除或截断，原席查证原帖 ' + row['id'])
+            require(row['id'] not in seen, '原卡评论重复，重核原帖 ' + row['id'])
             seen.add(row['id'])
             yield row
 
@@ -243,50 +245,81 @@ def receive(read, ctx):
     return dict(action=action, request=request, evidence=anchor, conclusion=message)
 
 
-def revision_history(read, ctx, scope):
-    """按原委派去重。只从同卡已投递的成对原帖恢复，不采信检查点计数或换列次数。"""
-    rows = list(discussion(read, ctx['key']))
+def review_requests(ctx, posts):
+    """从原生委派、接回和直接回复三处取并集。缺一端也要核查，不能靠可编辑标题发现历史。"""
+    tasks = {r['id']: r for r in ctx['runs']}
+    owner, reviewer = ctx['owner'], ctx['reviewer']
+    refs = set()
+    for run in ctx['runs']:
+        attr = run.get('attribution') or {}
+        sender = tasks.get(attr.get('delegated_from_task_id'), {})
+        trigger = run.get('trigger_comment_id')
+        post = posts.get(trigger, {})
+        if run['agent_id'] == reviewer and (sender.get('agent_id') == owner or post.get('author_id') == owner):
+            ref = (attr.get('evidence') or {}).get('ref_id')
+            require(trigger and trigger == ref, f'原席查证委派原帖 {trigger} 与原生归属 {ref}，Run {run["id"]}')
+            refs.add(trigger)
+        if run['agent_id'] == owner and sender:
+            origin = (sender.get('attribution') or {}).get('delegated_from_task_id')
+            if sender['agent_id'] == reviewer or tasks.get(origin, {}).get('agent_id') == owner:
+                ref = sender.get('trigger_comment_id')
+                parent = post.get('parent_id')
+                require(ref and ref == parent, f'原席查证委派原帖 {ref}、回帖 {trigger} 及回复目标 {parent}')
+                refs.add(ref)
+    for reply in posts.values():
+        ref = reply.get('parent_id')
+        if (reply['author_type'] == 'agent' and reply['author_id'] == reviewer
+                and posts.get(ref, {}).get('author_id') == owner):
+            refs.add(ref)
+    return refs
+
+
+def historical_verdict(ctx, rows, ref, reply):
+    """重建原候选并核对整对原文。只有核验通过后才按结论和范围分类。"""
+    body = reply['content']
+    action = body.rpartition('`General/')[2].partition('/')[0]
+    require(action in ('pass', 'revise', 'unverified'), '历史结论不可还原')
+    candidate = body.rpartition('。候选 `')[2].partition('`')[0]
+    parts = candidate.split(' / ')
+    require(len(parts) == 3 and parts[0] in ('proposal', 'implement'), '缺少历史候选')
+    prior = dict(ctx, candidate=candidate, binding=digest([*ctx['prefix'], *parts]))
+    # 原帖只保留修订摘要。在原卡实际修订区间内还原，再查两端原文。
+    message = body.partition('\n\n')[2].rpartition('\n\n已释放写域。')[0]
+    sender = reply['source_task_id']
+    revision = next((n for n in range(ctx['revision'] - 1, 0, -1)
+                     if body == render(prior, action, message, sender, ref, n)), None)
+    require(revision, '历史版本、角色或原件变化')
+    original(prior, rows, ref, ['request'], revision - 1)
+    original(prior, rows, reply['id'], [action], revision)
+    receiver = one((r for r in ctx['runs'] if r.get('trigger_comment_id') == reply['id']),
+                   '独立接回记录不唯一')
+    require(receiver['agent_id'] == ctx['owner'] and receiver['issue_id'] == ctx['key']
+            and receiver['workspace_id'] == ctx['run']['workspace_id']
+            and (receiver == ctx['run'] or (receiver['status'] == 'completed' and receiver['completed_at'])),
+            '未证实原席接回')
+    single_trigger(receiver, reply['id'], sender=sender)
+    unique_trigger(ctx['runs'], reply['id'], receiver['id'])
+    return action, parts[0]
+
+
+def revision_history(read, ctx, scope, rows=None):
+    """按独立委派去重，不采信检查点计数或换列次数。"""
+    if rows is None:
+        rows = list(discussion(read, ctx['key']))
+    posts = {row['id']: row for row in rows}
     evidence = {}
-    for request in rows:
-        if (request['author_type'] != 'agent' or request['author_id'] != ctx['owner']
-                or not request['content'].startswith('**General · 请独立复核。**')):
-            continue
-        ref = request['id']
-        reply = one((r for r in rows if r.get('parent_id') == ref and r['author_type'] == 'agent'
-                     and r['author_id'] == ctx['reviewer']), '独立回传缺失或重复，原席查证原委派 ' + ref)
-        require(reply['revision'] == request['revision'] == 1, '历史交接有编辑，原席查证原委派 ' + ref)
-        body = reply['content']
-        if not body.startswith('**General · 退回修订。**'):
-            continue
-        candidate = body.rpartition('。候选 `')[2].partition('`')[0]
-        parts = candidate.split(' / ')
-        require(len(parts) == 3, '缺少历史候选')
-        prior = dict(ctx, candidate=candidate, binding=digest([*ctx['prefix'], *parts]))
-        # 早期原帖只保留修订摘要。在原卡实际修订区间内还原，再查两端原文。
-        message = body.partition('\n\n')[2].rpartition('\n\n已释放写域。')[0]
-        sender = reply['source_task_id']
-        revision = next((n for n in range(ctx['revision'] - 1, 0, -1)
-                         if body == render(prior, 'revise', message, sender, ref, n)), None)
-        require(revision, '历史版本、角色或原件变化，原席重核原委派 ' + ref)
-        original(prior, rows, ref, ['request'], revision - 1)
-        original(prior, rows, reply['id'], ['revise'], revision)
-        receiver = one((r for r in ctx['runs'] if r.get('trigger_comment_id') == reply['id']),
-                       '独立退修接回记录不唯一，原席查证原委派 ' + ref)
-        require(receiver['agent_id'] == ctx['owner'] and receiver['issue_id'] == ctx['key']
-                and receiver['workspace_id'] == ctx['run']['workspace_id']
-                and (receiver == ctx['run'] or (receiver['status'] == 'completed' and receiver['completed_at'])),
-                '未证实原席接回 ' + ref)
-        single_trigger(receiver, reply['id'], sender=sender)
-        unique_trigger(ctx['runs'], reply['id'], receiver['id'])
-        if parts[0] == scope:
+    for ref in sorted(review_requests(ctx, posts)):
+        try:
+            require(ref in posts, '委派原帖缺失')
+            request = posts[ref]
+            reply = one((r for r in rows if r.get('parent_id') == ref and r['author_type'] == 'agent'
+                         and r['author_id'] == ctx['reviewer']), '独立回传缺失或重复')
+            require(reply['revision'] == request['revision'] == 1, '历史交接有编辑')
+            action, prior_scope = historical_verdict(ctx, rows, ref, reply)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f'保留 In Review，原席查证原委派 {ref}。{exc}') from exc
+        if action == 'revise' and prior_scope == scope:
             evidence[ref] = reply['id']
-    for row in rows:
-        if row['author_type'] == 'agent' and row['content'].startswith('**General · 退回修订。**'):
-            require(row['author_id'] == ctx['reviewer'] and any(
-                r['id'] == row.get('parent_id') and r['author_id'] == ctx['owner']
-                and r['content'].startswith('**General · 请独立复核。**') for r in rows),
-                '历史退修缺原委派，原席查证回帖 ' + row['id'])
-    require(ctx['anchor'] in evidence.values(), '退修历史缺少本次回传')
     return evidence
 
 
@@ -294,13 +327,15 @@ def verify_return(read, identity, record, reviewer):
     ctx = context(read, identity, record, reviewer)
     require(identity[1] == ctx['owner'], '仅原负责人能接回')
     result = receive(read, ctx)
+    evidence = revision_history(read, ctx, record['scope'])
     if result['action'] == 'revise':
-        result['independent_evidence'] = revision_history(read, ctx, record['scope'])
+        require(evidence.get(result['request']) == ctx['anchor'], '退修历史缺少本次回传')
+        result['independent_evidence'] = evidence
     return dict(reviewer=reviewer, version=record['version'], artifact=record['artifact'],
                 passed=result['action'] == 'pass', **result)
 
 
-def prepare(read, identity, record, reviewer, action, message):
+def prepare(read, identity, record, reviewer, action, message, *, rows=None):
     ctx = context(read, identity, record, reviewer)
     ws, actor, current = identity
     key, parent = ctx['key'], ctx['anchor']
@@ -313,6 +348,8 @@ def prepare(read, identity, record, reviewer, action, message):
                 and datetime.fromisoformat(last['created_at'].replace('Z', '+00:00')) >=
                 datetime.fromisoformat(ctx['run']['started_at'].replace('Z', '+00:00')),
                 '仅在本轮首次进入验收后委派，已发或中断先查原请求')
+        # 重新送验前也核对上一轮。预览复用已查的原件，发送前则重新读取。
+        revision_history(read, ctx, record['scope'], rows)
         anchor, target = last['id'], reviewer
     else:
         require(actor == reviewer and receive(read, ctx)['action'] == 'review', '只接受受派席原帖回传')
@@ -402,13 +439,14 @@ def main():
         return verify_return(client, who, record, reviewer)
     require(args.message, '请提供 UTF-8 交接正文')
     message = args.message.read_text(encoding='utf-8').strip()
+    rows = None
     if args.action == 'request':
         require(args.sources, '请先核对原始授权与复核席位')
         sources = json.loads(args.sources.read_text(encoding='utf-8'))
         authorize(vars(decision), record, sources, reviewer)
-        check_inputs(client, vars(decision), record, sources)
+        rows = check_inputs(client, vars(decision), record, sources)
     with task_lock():
-        plan = prepare(client, who, record, reviewer, args.action, message)
+        plan = prepare(client, who, record, reviewer, args.action, message, rows=rows)
         body, refs = transform(plan['body'], resolver({'id': who[0]}, client),
                                allowed={'agent/' + plan['receiver']})
         require(body == plan['body'] and sum(refs.values()) == 1, '仅允许唯一接收人')
