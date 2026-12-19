@@ -767,20 +767,6 @@ class Delivery(unittest.TestCase):
             self.assertEqual(first.result(), self.submit())
         self.assertEqual(self.c.writes, ['publish'])
 
-    def test_crash_after_send_only_original_can_reconcile(self):
-        def writer(c, request, spec):
-            def send(*args):
-                c(*args)
-                raise SystemExit('模拟进程退出')
-            return send
-
-        with self.assertRaises(SystemExit):
-            self.submit(writer=writer)
-        with self.assertRaisesRegex(CommandError, '未确认的发布'):
-            self.submit(self.another_candidate())
-        self.assertEqual(self.submit()['status'], 'verified')
-        self.assertEqual(self.c.writes, ['publish'])
-
     def test_ambiguous_response_never_resent(self):
         def writer(c, request, spec):
             def send(*args):

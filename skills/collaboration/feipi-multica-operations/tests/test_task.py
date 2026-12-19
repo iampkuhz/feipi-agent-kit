@@ -156,14 +156,11 @@ print(json.dumps(response))
                 self.assertEqual(result['wakeups'][0]['validity'], 'invalid')
                 self.assertEqual(result['wait_route'], 'mismatch')
 
-        for event in ('checks', 'checks_finished', 'merged', 'conflicts'):
+        # 完整事件组合在 test_project 中核对。这里保留每种 CLI 参数和跨类型误匹配。
+        for event in ('checks', 'merged', 'conflicts'):
             pr = dict(rule, condition=dict(type='pull_request', event=event))
-            for wanted in ('checks', 'merged', 'conflicts'):
-                result = query(['--expect-pr', wanted], [pr], status='delivery')
-                same = event == wanted or (event == 'checks_finished' and wanted == 'checks')
-                self.assertEqual(result['wait_route'], 'condition' if same else 'mismatch')
-            # 另一条关联 PR 冲突，也不能证明上游工单完成。
-            self.assertEqual(query(expected, [pr])['wait_route'], 'mismatch')
+            self.assertEqual(query(['--expect-pr', event], [pr], status='delivery')['wait_route'], 'condition')
+        self.assertEqual(query(expected, [checks])['wait_route'], 'mismatch')
         self.assertEqual(query(['--expect-pr', 'merged'], [done])['wait_route'], 'mismatch')
         first = query(expected, [done])
         self.assertEqual(first['wait_route'], 'condition')
