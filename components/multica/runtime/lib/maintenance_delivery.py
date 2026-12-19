@@ -10,7 +10,7 @@ import subprocess
 from uuid import UUID
 
 from lib.agents import agent_identity
-from lib.bindings import OPERATOR, SKILL, declarations, identity, operator_limits, require
+from lib.bindings import OPERATOR, SKILL, declarations, identity, load_state, operator_limits, require
 from lib.cli import CommandError, in_task_context
 from lib.config import concurrency_problem
 from lib.project_run import current_task
@@ -28,9 +28,13 @@ def operator_data():
 def operator_ledger(workspace):
     require(str(UUID(workspace)) == workspace, '工作区标识无效')
     root = operator_data()
-    require(Path(os.environ.get('FEIPI_DATA_DIR') or root) == root and root.is_absolute()
-            and root.resolve() == root and root.is_dir() and root.stat().st_uid == os.getuid()
-            and not root.stat().st_mode & 0o077, '无法证明使用原运维目录，禁止分账本发布')
+    require(Path(os.environ.get('FEIPI_DATA_DIR') or root) == root,
+            f'FEIPI_DATA_DIR 与原运维目录 {root} 不同，禁止分账本发布')
+    require(root.is_dir(), f'找不到原运维目录 {root}，请在运维角色绑定的原执行机上发布，勿新建空账本')
+    require(root.is_absolute() and root.resolve() == root, f'原运维目录 {root} 含路径别名，请核对真实路径')
+    info = root.stat()
+    require(info.st_uid == os.getuid(), f'原运维目录 {root} 不属于当前用户，请使用原运维账户')
+    require(not info.st_mode & 0o077, f'原运维目录 {root} 权限为 {info.st_mode & 0o777:o}，应仅限属主访问')
     return root / f'maintenance-{workspace}.sqlite3'
 
 
@@ -169,6 +173,37 @@ def admin_publication(client, scope=None, request=None):
             original['approval'].pop('recheck', None)
         approval = original['approval'] if scope == 'monitor' else original
         yield AdminJournal(db, fingerprint([client.workspace, scope, original]), approval.get('expected'))
+
+
+def requirements_ledger(client, change):
+    """同版修订必须使用原账本。普通升级只在存在独立运维登记或历史账本时共用它。"""
+    if change.action == '查回':
+        return False
+    if change.installed == change.version:
+        return True
+    saved = load_state(client)['projects']
+    if any(item['role'] == OPERATOR for item in saved.values()):
+        return True
+    agents = client('agent', 'list', '--include-archived')
+    require(isinstance(agents, list) and all(a['workspace_id'] == client.workspace for a in agents),
+            '无法核实当前工作区的运维角色')
+    if any((agent_identity(a)[0] or '').startswith(OPERATOR + '-') for a in agents):
+        return True
+    try:
+        (operator_data() / f'maintenance-{client.workspace}.sqlite3').lstat()
+    except FileNotFoundError:
+        return False
+    return True
+
+
+def preview_requirements_ledger(client):
+    try:
+        with ledger_snapshot(client.workspace) as db:
+            require(not db.execute('SELECT 1 FROM jobs WHERE result IS NULL LIMIT 1').fetchone(),
+                    '仍有未确认的发布，先在原运维账本查回')
+    except sqlite3.Error as exc:
+        raise CommandError(f'原运维账本无法读取，请核对原执行机上的发布记录。{exc}') from exc
+    writer_device(client, sole_operator(client))
 
 
 def check_operator(client, request):

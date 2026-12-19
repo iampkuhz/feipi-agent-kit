@@ -8,6 +8,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
+from lib import maintenance_delivery
 from lib.agents import (agent_identity, description_with_release, encoded, resolve_agent,
                         published_skills_match, runtime_skill_changes)
 from lib.bindings import declarations, digest, require
@@ -291,6 +292,14 @@ class Rollout:
             self.attempt(label, check_role, self.client, key, self.roles[key], self.actors[key], patch, self.before)
         if fn == self.package:
             self.attempt(label, self.check_package, *args)
+            if args[0] == REQUIREMENTS:
+                self.attempt(label, self.check_requirements_writer)
+
+    def check_requirements_writer(self):
+        guarded = maintenance_delivery.requirements_ledger(self.client, self.packages[REQUIREMENTS])
+        if guarded:
+            maintenance_delivery.preview_requirements_ledger(self.client)
+        self.facts['requirements_ledger'] = guarded
 
     def plan(self):
         c = self.client
@@ -490,9 +499,14 @@ class Rollout:
                 check_platform_package(c, ch, source, receipt)
 
             transfer = TransferCheck(digest([vars(self.before), self.flows, ch.package_plan.target]), verify)
-        from lib.maintenance_delivery import admin_publication
-        require(name != REQUIREMENTS or callable(admin_publication), '缺少共享发布账本，禁止写入')
-        with admin_publication(c) if name == REQUIREMENTS else nullcontext():
+        publication = nullcontext()
+        if name == REQUIREMENTS:
+            guarded = maintenance_delivery.requirements_ledger(c, ch)
+            require(guarded == self.facts['requirements_ledger'], '运维登记在盘点后发生变化，请重新运行 apply')
+            if guarded:
+                require(callable(maintenance_delivery.admin_publication), '缺少共享发布账本，禁止写入')
+                publication = maintenance_delivery.admin_publication(c)
+        with publication:
             confirmed = apply_skills(c, {name: ch}, {name: source}, self.path, self.receipts, transfer=transfer)
         fresh = plan_package(c, c('skill', 'list'), name, source, ch.version, self.receipts)
         require(not fresh.selected and fresh.package_plan.before == confirmed[name], '包回读不符')
@@ -511,7 +525,7 @@ class Rollout:
             change = self.packages[name]
             require(change.action == '跳过' and change.installed == change.version
                     and package == (change.package_plan.before, local_package(change, self.sources[name])),
-                    f'{name} 角色依赖未就位')
+                    f'该角色需要 {name} v{change.version}，请先处理此技能的升级失败，再运行 apply')
             ids.append(package[0]['id'])
         require(published_skills_match(prior, ids), '原技能绑定偏离声明，不覆盖未知绑定')
         latest = self.client('skill', 'list')
