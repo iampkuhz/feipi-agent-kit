@@ -84,7 +84,7 @@ cat >"$TEST_ROOT/npm-driver/npm" <<'EOF'
 case "$1" in
   root) printf '%s\n' "$TEST_NPM_PREFIX/lib/node_modules" ;;
   prefix) printf '%s\n' "$TEST_NPM_PREFIX" ;;
-  install) test -f "$TEST_NPM_PREFIX/lib/node_modules/${3%@1}/package.json" || exit 99
+  install) test "$3" = openclaw@2026.8.1 || test -f "$TEST_NPM_PREFIX/lib/node_modules/$3/package.json" || exit 99
     echo "$*" >>"$TEST_NPM_PREFIX/updates" ;;
   *) echo "不应接管已有工具：$*" >&2; exit 99 ;;
 esac
@@ -97,7 +97,7 @@ for node_mode in install upgrade; do
 done
 echo "通过：安装与升级均不接管所选 Node 前缀中的非 npm 工具。"
 
-# 新机不能跟随 --lts 漂移到尚未兼容当前 CLI 网络库的主版本。
+# 模拟 LTS 跨代，验证首次安装、默认版本迁移与重复执行。
 mkdir -p "$TEST_ROOT/fresh-nvm" "$TEST_ROOT/runtime/bin"
 cp "$TEST_ROOT/system/node" "$TEST_ROOT/runtime/bin/node"
 cp "$TEST_ROOT/npm-driver/npm" "$TEST_ROOT/runtime/bin/npm"
@@ -111,11 +111,13 @@ nvm() {
   case "$*" in
     'version default')
       if [[ -f "$TEST_NVM_STATE" ]]; then cat "$TEST_NVM_STATE"; else echo N/A; fi ;;
-    'install 24')
-      echo v24.22.3 > "$TEST_NVM_STATE"
+    'version-remote --lts') echo v28.1.2 ;;
+    'version-remote 28' | 'version-remote 28.1' | 'version-remote node' | 'version-remote 2') echo v28.1.2 ;;
+    'install v28.1.2')
+      echo v28.1.2 > "$TEST_NVM_STATE"
       export PATH="$TEST_RUNTIME_BIN:$PATH" ;;
     current) cat "$TEST_NVM_STATE" ;;
-    'alias default v24.22.3') : ;;
+    'alias default v28.1.2') : ;;
     'use --silent default')
       [[ -f "$TEST_NVM_STATE" ]] || return 3
       export PATH="$TEST_RUNTIME_BIN:$PATH" ;;
@@ -133,9 +135,9 @@ HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/fresh-nvm" \
     bash "$1/bootstrap/node.sh" install
   ' -- "$REPO_ROOT"
 [[ "$(wc -l <"$TEST_ROOT/npm-prefix/updates")" -eq 3 ]]
-grep -qx 'install 24' "$TEST_ROOT/nvm-calls"
-grep -qx 'alias default v24.22.3' "$TEST_ROOT/nvm-calls"
-echo "通过：nvm 下载后中断仍可激活环境并继续安装 Node 24.22.3，保留 nounset。"
+grep -qx 'install v28.1.2' "$TEST_ROOT/nvm-calls"
+grep -qx 'alias default v28.1.2' "$TEST_ROOT/nvm-calls"
+echo "通过：nvm 下载后中断仍可激活环境并继续安装最新 Node LTS，保留 nounset。"
 
 # 已有 default 损坏时仍须停止，不能把用户选择当成全新安装悄悄替换。
 mv "$TEST_ROOT/nvm-state" "$TEST_ROOT/nvm-state.saved"
@@ -152,14 +154,63 @@ mv "$TEST_ROOT/nvm-state.saved" "$TEST_ROOT/nvm-state"
 echo "通过：已有无效 default 仍然失败并保留原配置。"
 
 : >"$TEST_ROOT/nvm-calls"
+# 官方 URL 只允许重定向至本次临时仓库；候选版本不能抢占稳定标签。
+export GIT_ALLOW_PROTOCOL=file GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="$TEST_ROOT/gitconfig"
+origin="$TEST_ROOT/nvm-origin"
+git init -q "$origin"
+cp "$TEST_ROOT/fresh-nvm/nvm.sh" "$origin/"
+echo versions/ >"$origin/.gitignore"
+git -C "$origin" add nvm.sh .gitignore
+git -C "$origin" -c user.name=Test -c user.email=test@example.invalid commit -qm initial
+git -C "$origin" tag v0.1.0
+git config --file "$GIT_CONFIG_GLOBAL" "url.file://$origin.insteadOf" https://github.com/nvm-sh/nvm.git
+git -c advice.detachedHead=false clone -q --depth=1 --branch v0.1.0 https://github.com/nvm-sh/nvm.git "$TEST_ROOT/official"
+printf '\n# updated\n' >>"$origin/nvm.sh"
+git -C "$origin" -c user.name=Test -c user.email=test@example.invalid commit -qam stable
+git -C "$origin" tag v0.2.0
+git -C "$origin" tag v0.3.0-rc.1
+
+old_modules="$TEST_ROOT/official/versions/node/v26.13.1/lib/node_modules"
+mkdir -p "$old_modules/openclaw" "$old_modules/other-cli"
+echo '{"name":"openclaw","version":"2026.8.1"}' >"$old_modules/openclaw/package.json"
 echo v26.13.1 >"$TEST_ROOT/nvm-state"
-HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/fresh-nvm" \
+HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/official" \
   TEST_NVM_CALLS="$TEST_ROOT/nvm-calls" TEST_NVM_STATE="$TEST_ROOT/nvm-state" \
   TEST_RUNTIME_BIN="$TEST_ROOT/runtime/bin" TEST_NPM_PREFIX="$TEST_ROOT/npm-prefix" \
   bash "$REPO_ROOT/bootstrap/node.sh" install
-[[ "$(cat "$TEST_ROOT/nvm-state")" == v26.13.1 ]]
+[[ "$(git -C "$TEST_ROOT/official" describe --tags --exact-match)" == v0.2.0 ]]
+[[ "$(cat "$TEST_ROOT/nvm-state")" == v28.1.2 ]]
+grep -qx 'install -g openclaw@2026.8.1' "$TEST_ROOT/npm-prefix/updates"
+[[ -d "$old_modules/other-cli" ]]
+grep -qx 'install v28.1.2' "$TEST_ROOT/nvm-calls"
+grep -qx 'alias default v28.1.2' "$TEST_ROOT/nvm-calls"
+: >"$TEST_ROOT/nvm-calls"
+HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/official" \
+  TEST_NVM_CALLS="$TEST_ROOT/nvm-calls" TEST_NVM_STATE="$TEST_ROOT/nvm-state" \
+  TEST_RUNTIME_BIN="$TEST_ROOT/runtime/bin" TEST_NPM_PREFIX="$TEST_ROOT/npm-prefix" \
+  bash "$REPO_ROOT/bootstrap/node.sh" upgrade
+grep -qx 'version-remote --lts' "$TEST_ROOT/nvm-calls"
 if grep -Eq '^(install|alias)' "$TEST_ROOT/nvm-calls"; then
-  echo "不应替换已有 nvm default。" >&2
+  echo "不应重复安装相同版本。" >&2
   exit 1
 fi
-echo "通过：已有 nvm default 不被新机兼容基线替换。"
+[[ "$(grep -cx 'install -g yarn' "$TEST_ROOT/npm-prefix/updates")" -eq 3 ]]
+echo "通过：已有 nvm default 更新至最新 LTS，保留 OpenClaw 版本并重复检查工具。"
+
+mkdir -p "$TEST_ROOT/kit/bootstrap" "$TEST_ROOT/kit/config"
+cp "$REPO_ROOT/bootstrap/node.sh" "$TEST_ROOT/kit/bootstrap/"
+check_series() {
+  echo "$1" >"$TEST_ROOT/kit/config/node-version"
+  : >"$TEST_ROOT/nvm-calls"
+  HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/fresh-nvm" \
+    TEST_NVM_CALLS="$TEST_ROOT/nvm-calls" TEST_NVM_STATE="$TEST_ROOT/nvm-state" \
+    TEST_RUNTIME_BIN="$TEST_ROOT/runtime/bin" TEST_NPM_PREFIX="$TEST_ROOT/npm-prefix" \
+    bash "$TEST_ROOT/kit/bootstrap/node.sh" install
+}
+for series in node 28 28.x 28.1.x; do
+  check_series "$series"
+  grep -Fxq "version-remote ${series%.x}" "$TEST_ROOT/nvm-calls"
+done
+if check_series 2.x; then exit 1; fi
+if grep -Eq '^(install|alias)' "$TEST_ROOT/nvm-calls"; then exit 1; fi
+echo "通过：Node 可选最新、主版本和次版本，2.x 不匹配 28.x。"

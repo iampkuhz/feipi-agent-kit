@@ -11,10 +11,10 @@
 ./workbench install mac
 ```
 
-裸机需要系统管理员授权时，在终端运行 `sudo -v` 后重试安装。已有 Homebrew 和 CLT 时直接补装缺项。
+裸机需要系统管理员授权时，在终端运行 `sudo -v` 后重试安装。已有 Homebrew 和 CLT 时直接检查和更新清单。
 
 它使用固定提交和 SHA-256 校验的 Homebrew 官方安装器，以无交互方式准备 CLT/Homebrew，
-再安装或更新 Git/Python，不写启动文件。缺少已有 sudo 授权会在下载安装前停止。
+随后执行 `brew update` 并安装或更新 Git 与 Python。工作台入口需要 Python 3.11 或以上。缺少已有 sudo 授权会在下载安装前停止。
 已在没有 CLT/Homebrew 的干净 macOS 26.6.2 arm64 中真实完成安装与独立 check。
 完成此阶段不代表整个环境已验收。
 `check` 会激活已经发现的 Homebrew，避免非交互环境误用系统旧版 Python；不会补装软件。
@@ -37,15 +37,15 @@
 共享 `Brewfile` 对官方的 `sdkman/tap/sdkman-cli` 和 `multica-ai/tap/multica` 声明配方级信任。
 Homebrew Bundle 会在安装前将这两个配方写入本机信任记录。
 
-桌面清单按稳定渠道安装和更新，终端实时显示 Homebrew 的下载与安装输出。批量安装设置 `HOMEBREW_NO_SUDO=1`。需要 macOS 系统安装器的 PKG
+桌面清单按稳定渠道安装和更新，含自带更新器的 cask，终端实时显示 Homebrew 的下载与安装输出。批量安装设置 `HOMEBREW_NO_SUDO=1`。需要 macOS 系统安装器的 PKG
 列在 `Brewfile.apps.admin`，由本人逐项决定是否安装。查看当前缺项，以及查阅单项 cask 的安装类型：
 
 ```bash
 brew bundle check --no-upgrade --verbose --file components/mac/Brewfile.apps.admin
-brew info --cask temurin@25
+brew info --cask karabiner-elements
 ```
 
-确认某项需要安装时，例如 `brew install --cask temurin@25`，让 Homebrew 在实际运行该软件的
+确认某项需要安装时，例如 `brew install --cask karabiner-elements`，让 Homebrew 在实际运行该软件的
 系统安装器时请求授权。每项操作后用 `sudo -k` 使当前终端的 sudo 缓存失效。PKG 及其安装脚本
 可以在安装时以 root 执行，也可能安装由系统启动的后台组件。日常应用由登录用户启动。
 
@@ -57,7 +57,7 @@ brew info --cask temurin@25
 桌面清单用 `brew install jundot/omlx/omlx --with-custom-kernel` 安装 oMLX 并编译原生自定义内核。
 安装前需准备完整 Xcode 和 Metal Toolchain，用 `xcrun metal --version` 确认编译器可运行。
 缺少 Metal Toolchain 时，先运行 `xcodebuild -downloadComponent MetalToolchain`。
-`apps.sh` 会用 Homebrew 安装路径检查 CLI 版本和原生内核加载。重跑时复用通过检查的安装。
+`apps.sh` 会用 Homebrew 安装路径检查 CLI 版本和原生内核加载。重跑时先检查升级，再验证安装。
 如果已有版本无法加载内核，可用 `brew reinstall jundot/omlx/omlx --with-custom-kernel` 重装。
 
 oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或并发请求数后，运行
@@ -101,18 +101,20 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 `brew install --cask easydict`。首次启动后，在 macOS「隐私与安全性」中授权 Easydict 使用辅助功能。
 双击选中一个英文单词，再按 `⌥D`，确认查词结果出现在浮窗中。
 
-### 固定桌面应用
+### 原生桌面应用
 
-`install mac` 还会调用 `bootstrap/desktop-extras.sh install`，补齐固定官方发布包的
-FlClash for oixCloud 0.9.3 和 oMLX 0.4.4 GUI。下载后核对 SHA-256，
-DMG 检查应用身份、版本和代码签名；保留已有安装，不借初始化升级。固定来源与摘要见
-`config/desktop-extras.tsv`，只支持 Apple Silicon；oMLX 区分 macOS 15 与 26/27 包。
-DMG 缺项需要当前用户可写 `/Applications`，否则在下载前提示单独处理。
+`install mac` 调用 `bootstrap/desktop-extras.sh install`。它从 `config/desktop-extras.tsv`
+列出的官方 GitHub 仓库解析 FlClash for oixCloud 和 oMLX GUI 的最新稳定发布。
+只支持 Apple Silicon，oMLX 按 macOS 15 与 26/27 区分下载包。
+安装前核对 GitHub 发布资产的 SHA-256、应用身份、版本和代码签名。
+脚本在新安装的应用写入来源与版本标识。重跑仅升级标识匹配且有新版的应用，
+保留符号链接、其他来源及没有标识的旧安装。检查模式不联网下载。
+安装与升级需要当前用户可写 `/Applications`。
 也可在安装 CLT/Homebrew 前仅执行 `bash components/mac/bootstrap/desktop-extras.sh install flclash`；
 这个入口只用系统工具。代理首次登录、节点同步和系统权限必须在准备阶段完成。
 不要把旧机 `HTTP_PROXY=127.0.0.1:7890` 当作新机已经具备代理服务。
 
-oMLX 固定包的应用缺少随包公证票据；安装入口使用 CLT 的 Apple `stapler` 附加并验证
+oMLX 发布包若缺少随包公证票据，安装入口使用 CLT 的 Apple `stapler` 附加并验证
 原有票据，已有有效票据时保留。获取失败则停止，不关闭 Gatekeeper、不移除隔离属性。
 此步骤不影响可在 CLT 前安装 FlClash 的入口。
 安装后用 `bash components/mac/bootstrap/desktop-extras.sh check` 只读检查实际签名、
@@ -125,16 +127,19 @@ oMLX 公证票据及 CLI 入口；实际启动仍需单独验收。
 然后从加载该文件的终端运行验收。LiteLLM 的本地补全也读取同一个模型变量。
 仅创建本次隔离状态和公开验证音频，结束清理自有进程，保留私有日志、源码摘要及结果报告。
 模型不在默认位置时传 `--model-dir 路径`。
-参考：[FlClash 官方发布](https://github.com/pickrui/FlClash/releases/tag/v0.9.3)、
+参考：[FlClash 官方发布](https://github.com/pickrui/FlClash/releases/latest)、
 [代理备份范围](https://docs.dler.io/en/flclash/backup.html)、
-[oMLX 官方发布](https://github.com/jundot/omlx/releases/tag/v0.4.4)。
+[oMLX 官方发布](https://github.com/jundot/omlx/releases/latest)。
 
 ## 依赖与配置发布顺序
 
-`install mac` 依次处理 Homebrew 依赖、Node/npm、Rust、Agent CLI、oh-my-zsh、Homebrew 桌面清单和固定发布包。补全在 CLI 就绪后统一生成。
+`install mac` 依次处理 Homebrew 依赖、Node/npm、Rust、Agent CLI、oh-my-zsh、Homebrew 桌面清单和原生桌面应用。补全在 CLI 就绪后统一生成。
 安装中断时保留已完成的软件，处理报错后重跑。依赖就绪后，同一次安装会发布配置。
 
-全新 nvm 安装 Node 24 最新补丁版本（当前 Qwen 网络库兼容约束）；已有 nvm default 或系统 Node 保留。Agent CLI 的验收应检查真实请求和工具产物。
+新机和已有 nvm 的默认 Node 都跟随最新 LTS。切换时在新环境中准备受管工具和 Agent CLI。已有 npm 版 OpenClaw 按原版本补齐，其他业务依赖保留在旧 Node 目录供项目 `.nvmrc` 使用。
+安装入口更新官方干净标签检出的 nvm，保留本地开发分支和已有的系统 Node。
+通用 Yarn 由 npm 默认渠道安装，Markdown 预览构建在插件目录单独使用 Yarn Classic 读取它的锁文件。
+Agent CLI 的验收应检查真实请求和工具产物。
 安装完成后再发布应用配置。
 单独执行 ohmyzsh.sh 时，生成补全所需的工具也应已在当前 PATH；全量入口会重新激活 nvm default。
 
@@ -181,8 +186,10 @@ bash components/mac/bootstrap/verify-agents.sh --cli qwen
 bash components/mac/bootstrap/neovim.sh
 ```
 
-入口激活已有 Node/Rust，按锁文件恢复插件并保留锁文件原文，再启动恢复后的代码。
-它核实全部插件 HEAD、Markdown 构建任务、31 个解析器的实际加载、5 个 Mason 语言服务器，
+入口激活已有 Node/Rust，补齐并更新 Lazy 插件。各插件跟踪默认分支或配置指定的兼容分支、稳定发布。
+本机运行锁写入 `stdpath("state")/lazy-lock.json`，仓库中的 `lazy-lock.json` 只供手动回退参考。
+准备阶段忽略当前项目的 `.lazy.lua`，不会清理清单外的插件目录。更新后重启无界面 Neovim，核对实际提交、运行锁和本次获取的更新目标。
+它为配置内的解析器和 Mason 语言服务器检查更新，核实全部插件 HEAD、Markdown 构建任务、解析器加载和语言服务器版本，
 并在真实缓冲区检查 Lua LSP 初始化、Lua/JSON 格式化及 Markdown 本机 HTTP 页面。
 任务超时或任一检查失败返回非零，保留成功安装项，可修复后重跑；不会打开浏览器或修改业务文件。
 仍可在编辑器中用 `:checkhealth` 和实际项目检查更多功能。
@@ -203,7 +210,7 @@ python3 components/mac/bootstrap/verify-apps.py
 
 它用独立临时浏览器和 Office Profile 导出中英文 PDF，检查正文及中文字体嵌入并渲染 PNG。
 Chrome 可嵌入 Noto Sans CJK SC 或系统苹方，LibreOffice 须嵌入 Noto Sans CJK SC。
-Java 验收用本机 JDK 25 编译并运行小程序。报告、日志、源码版本和产物保存在
+Java 验收用本机默认 JDK 编译并运行小程序。报告、日志、源码版本和产物保存在
 `~/.local/state/feipi-workbench/validation/mac-apps-*`。此检查不代表各客户端登录或键盘权限已完成。
 共享清单显式包含 Fontconfig，应用清单包含 Noto Sans CJK SC；新终端默认使用 Homebrew 的
 `fonts.conf`，保留已有 `FONTCONFIG_FILE`。非交互验收也显式使用同一配置，避免 LibreOffice

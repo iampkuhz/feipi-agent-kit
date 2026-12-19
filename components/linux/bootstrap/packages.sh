@@ -48,13 +48,22 @@ command -v git >/dev/null || missing+=("$git_package")
 if ! command -v zsh >/dev/null && [[ -x "$HOME/.local/bin/zsh" ]]; then
   export PATH="$PATH:$HOME/.local/bin"
 fi
-home_zsh=false
-if ! command -v zsh >/dev/null; then
-  if [[ "$ID" == alinux && "$mode" == install && "$EUID" != 0 ]]; then
-    home_zsh=true
-  else
-    missing+=(zsh)
-  fi
+if ! command -v zsh >/dev/null && [[ "$ID" != alinux || "$mode" != install || "$EUID" == 0 ]]; then
+  missing+=(zsh)
+fi
+# 只复查由这个入口补装的系统包。
+state="$HOME/.local/state/feipi-workbench"
+record="$state/linux-packages"
+if [[ "$mode" == install && ! -L "$record" && -f "$record" && -s "$record" ]]; then
+  while IFS= read -r previous; do
+    case "$previous" in
+    curl | tar | gzip | zip | unzip | git | git-core | ca-certificates | python3 | zsh)
+      if [[ " ${missing[*]} " != *" $previous "* ]]; then
+        missing+=("$previous")
+      fi
+      ;;
+    esac
+  done <"$record"
 fi
 if ((${#missing[@]})); then
   if [[ "$mode" != install ]]; then
@@ -69,20 +78,31 @@ if ((${#missing[@]})); then
     fi
     prefix=(sudo)
   fi
-  echo "准备安装 ${missing[*]}"
+  for dir in "$HOME/.local" "$HOME/.local/state" "$state" "$record"; do
+    if [[ -L "$dir" ]]; then echo "保留外部链接：$dir" >&2; exit 1; fi
+  done
+  echo "检查并安装受管软件包 ${missing[*]}"
   if [[ "$manager" == apt-get ]]; then
     "${prefix[@]}" apt-get update
     "${prefix[@]}" apt-get install -y --no-install-recommends "${missing[@]}"
   else
-    "${prefix[@]}" "$manager" install -y "${missing[@]}"
+    "${prefix[@]}" "$manager" --refresh install -y "${missing[@]}"
   fi
+  mkdir -p "$state"
+  printf '%s\n' "${missing[@]}" >"$record"
 fi
-# 用户目录安装也需要前面的 CA 证书。
-if [[ "$home_zsh" == true ]]; then
-  bash "$(dirname "$0")/home-zsh.sh"
+if [[ "$mode" == install && "$ID" == alinux ]] && {
+  [[ -L "$HOME/.local/bin/zsh" || -e "$HOME/.local/bin/zip" || -e "$HOME/.local/bin/unzip" ]] ||
+    ! command -v zsh >/dev/null || ! command -v zip >/dev/null || ! command -v unzip >/dev/null
+}; then
+  interpreter=/usr/libexec/platform-python
+  [[ -x "$interpreter" ]] || interpreter=python3
+  "$interpreter" -IB "$(dirname "$0")/alinux.py"
 fi
-root="$HOME/.local/share/feipi-workbench/zsh-5.5.1"
-if [[ "$ID" == alinux && "$HOME/.local/bin/zsh" -ef "$root/zsh" ]]; then
+if [[ "$ID" == alinux && -L "$HOME/.local/bin/zsh" ]]; then
+  link=$(readlink "$HOME/.local/bin/zsh")
+  root="${link%/*}"
+  [[ "$root" == "$HOME"/.local/share/feipi-workbench/zsh-* && "${link##*/}" == zsh ]] || exit 0
   # 不执行用户启动文件，直接验证 RPM 二进制、行编辑模块和补全文件。
   if [[ ! -r "$root/.zshenv" ]] || ! "$root/usr/bin/zsh" -fs -- "$root" <<'ZSH'
 module_path=("$1/usr/lib64/zsh/$ZSH_VERSION")

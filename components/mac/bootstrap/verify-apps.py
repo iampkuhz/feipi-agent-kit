@@ -102,10 +102,8 @@ def main():
         inspect_pdf('office', artifacts/'sample.pdf', ('NotoSansCJKsc',))
 
     def java():
-        java_home = Path(command('java-home', ['/usr/libexec/java_home', '-v', '25']))
+        java_home = Path(command('java-home', ['/usr/libexec/java_home']))
         version = command('javac-version', [java_home/'bin/javac', '-version'])
-        if not version.startswith('javac 25.'):
-            raise RuntimeError('需要 JDK 25，实际为 '+version)
         report['javac_version'] = version
         source = artifacts/'NewMacCheck.java'
         source.write_text('public class NewMacCheck { public static void main(String[] args) {'
@@ -120,7 +118,7 @@ def main():
                                       '--untracked-files=normal', '--', 'components/mac', 'scripts/workbench/main.py']))
         stage('Chrome 导出 PDF 与渲染', browser)
         stage('LibreOffice 转换 PDF 与渲染', office)
-        stage('JDK 25 编译与执行', java)
+        stage('JDK 编译与执行', java)
     finally:
         (artifacts/'report.json').write_text(json.dumps(report, ensure_ascii=False, indent=2)+'\n')
         print('验收日志与产物：'+str(artifacts), flush=True)

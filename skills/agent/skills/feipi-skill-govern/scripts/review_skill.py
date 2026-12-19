@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["markdown-it-py==4.0.0"]
+# dependencies = ["markdown-it-py>=4"]
 # ///
 """生成离线 Skill 审阅页，核对确认所绑定的候选版本。"""
 

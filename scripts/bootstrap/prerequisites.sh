@@ -35,8 +35,8 @@ if [[ "$mode" == check ]]; then
   brew_environment="$("$brew_command" shellenv)"
   eval "$brew_environment"
   command -v git >/dev/null
-  python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' || {
-    echo "需要可用的 Python 3.10+；运行前置 install 阶段。" >&2
+  python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' || {
+    echo "需要可用的 Python 3.11+；运行前置 install 阶段。" >&2
     exit 1
   }
   echo "CLT、Homebrew、Git 与 Python 前置检查通过。"
@@ -88,6 +88,7 @@ brew_environment="$("$brew_command" shellenv)"
 eval "$brew_environment"
 # 工作台自身需要 Git/Python；最小清单先于 Python 编排运行，不重复全量安装。
 printf 'brew "git"\nbrew "python"\n' >"$bootstrap_temp/Brewfile"
+"$brew_command" update
 HOMEBREW_NO_INSTALL_CLEANUP=1 "$brew_command" bundle install --file "$bootstrap_temp/Brewfile"
-python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)'
+python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)'
 echo "裸机前置阶段完成；完整环境继续执行工作台部署与功能验收。"

@@ -14,12 +14,12 @@
 - 仓库根 `./workbench install mac` 使用 `bootstrap/run.sh` 的固定安装顺序。
 - 仓库根 `./workbench install mac` 将受管配置发布到运行目录，用 Stow 链接到 HOME。来源检查由 `bootstrap/check.sh` 调用 `bootstrap/verify-config.sh`。
 - `bash bootstrap/brew.sh check|install|upgrade`：只管理根目录共享/单机 Homebrew 清单；安装时更新受管依赖，不主动 cleanup。
-- `bash bootstrap/node.sh install|upgrade`：先准备 Node，再安装并更新 npm 工具；upgrade 只升级 npm 工具。
+- `bash bootstrap/node.sh install|upgrade`：更新官方 nvm、默认 Node LTS 与 npm 工具，保留系统 Node 和项目版本。
 - `bash bootstrap/rust.sh install|upgrade`、`bash bootstrap/ohmyzsh.sh install|upgrade`：安装同时更新稳定工具链及干净的受管仓库，不向 shell 启动文件追加内容。
 - `bash bootstrap/check.sh`：只读检查 Bash 语法、可用时的 ShellCheck、关键命令和配置来源，不联网、不加载用户启动文件、不启动服务。
-- `bash bootstrap/neovim.sh`：配置发布后联网恢复锁定插件、构建与有界等待，检查解析器、Mason、Lua LSP、格式化及 Markdown 本机 HTTP 预览；失败非零，可修复后重跑。
-- `bash bootstrap/apps.sh check|install`：检查或安装并更新桌面清单，禁用 Homebrew sudo。`Brewfile.apps.admin` 列出需要本人逐项审核的 PKG。`python3 bootstrap/verify-apps.py` 真实检查中英文 PDF 及 JDK 25。
-- `bash bootstrap/desktop-extras.sh plan|check|install [all|flclash|omlx]`：固定官方原生发布包，不依赖 Homebrew。`python3 bootstrap/verify-extras.py` 隔离验证 oMLX 文本及固定语音模型推理。
+- `bash bootstrap/neovim.sh`：配置发布后联网更新 Lazy 插件、构建与有界等待，更新解析器与 Mason 工具，检查 Lua LSP、格式化及 Markdown 本机 HTTP 预览；失败非零，可修复后重跑。
+- `bash bootstrap/apps.sh check|install`：检查或安装并更新桌面清单，禁用 Homebrew sudo。`Brewfile.apps.admin` 列出需要本人逐项审核的 PKG。`python3 bootstrap/verify-apps.py` 真实检查中英文 PDF 及默认 JDK。
+- `bash bootstrap/desktop-extras.sh plan|check|install [all|flclash|omlx]`：更新本入口管理的官方稳定发布包，不依赖 Homebrew。`python3 bootstrap/verify-extras.py` 隔离验证 oMLX 文本及固定语音模型推理。
 
 ## 编码风格与命名规范
 - Bash 脚本优先使用 `set -euo pipefail`；缩进 2 空格；函数用 `snake_case` 命名。
@@ -36,7 +36,7 @@
 - `bash bootstrap/test.sh`：统一离线入口，要求已有 Zsh/Git/ShellCheck/shfmt；在 C 与可用 UTF-8 locale 分别隔离回归，缺依赖不安装。
 - `bash bootstrap/test-bootstrap.sh`、`bash bootstrap/test-completion-cache.sh`：替身验证阶段顺序与失败传播，以及补全生成失败时保全旧缓存。
 - `bash bootstrap/test-links.sh`：在临时 HOME 中离线验证工作台发布的配置来源。
-- `bash bootstrap/test-node.sh`：离线验证 NVM/Node/npm/npx 首次懒加载后保留 nvm 函数，以及无 nvm 时的系统 Node 回退。
+- `bash bootstrap/test-node.sh`：离线验证 NVM/Node/npm/npx 首次懒加载后保留 nvm 函数，系统 Node 回退、最新 LTS 迁移与重复更新。
 - 每个脚本分别运行语法检查：`for script_file in bootstrap/*.sh; do bash -n "$script_file" || break; done`；`bash -n bootstrap/*.sh` 不会检查全部文件。
 - 格式检查：`shfmt -i 2 -d bootstrap/*.sh`；ShellCheck 可用时执行 `shellcheck bootstrap/*.sh`。
 - 日常通过仓库根 `workbench` 使用运行副本；离线测试不操作真实 HOME；用户明确要求切换时，备份后逐组件应用并做真实终端/应用验收。
@@ -48,7 +48,7 @@
 
 ## 安全与配置提示
 - 避免提交密钥、认证状态和生成物；`.env` 保存在本机，示例文件仅放占位值。
-- JSON 配置和 Neovim `lazy-lock.json` 必须可追踪，不用全局 `*.json` 隐藏真实配置。
+- JSON 配置和 Neovim 回退基线 `lazy-lock.json` 必须可追踪，不用全局 `*.json` 隐藏真实配置。
 - 可重建服务保存配置、Compose 与启动脚本，不提交或导出 Podman 镜像、容器和虚拟机。
 - 当前桌面迁移仅限 Karabiner 和 iTerm2，不扩展到其他编辑器或中优先级设置。
 - LiteLLM/PostgreSQL、SearxNG、Crawl4AI 的 Compose、启动和自启配置由 `feipi-agent-kit` 管理，不在本仓库重复维护。

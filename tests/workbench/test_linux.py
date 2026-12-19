@@ -12,6 +12,53 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'scripts/workbench'))
 import main as wb
+sys.path.insert(0, str(ROOT/'components/linux/bootstrap'))
+import releases
+
+
+class ManagerUpgrade(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='kit releases ')))
+        self.root = self.base/'.nvm'
+        releases.publish(self.source('old'), self.root, 'nvm', 'v1.9.0')
+        (self.root/'alias').mkdir()
+        (self.root/'alias/default').write_text('24\n')
+
+    def source(self, label):
+        source = self.base/label
+        source.mkdir()
+        for part in releases.CODE['nvm']:
+            (source/part).write_text('# '+label+'\n')
+        return source
+
+    def test_update_preserves_alias_and_skips_older_equal_or_unknown(self):
+        def clone(args, **kwargs):
+            if 'clone' in args:
+                self.assertIn('v1.10.0', args)
+                source = self.source('new')
+                (source/'.git').mkdir()
+                source.rename(args[-1])
+
+        with patch.object(releases.subprocess, 'run', side_effect=clone) as command:
+            releases.manager('nvm', 'v1.10.0', self.root, None)
+            command.reset_mock()
+            for tag in ('v1.9.0', 'v1.10.0', None):
+                releases.manager('nvm', tag, self.root, None)
+            command.assert_not_called()
+        self.assertEqual((self.root/'nvm.sh').read_text(), '# new\n')
+        self.assertEqual((self.root/'alias/default').read_text(), '24\n')
+
+    def test_rollback_and_preserve_local_edits(self):
+        before = releases.managed('nvm', self.root)
+        with patch.object(releases, 'fingerprint', side_effect=['expected', 'bad']):
+            with self.assertRaisesRegex(ValueError, '更新后校验失败'):
+                releases.publish(self.source('bad'), self.root, 'nvm', 'v2.0.0')
+        self.assertEqual(releases.managed('nvm', self.root), before)
+        self.assertEqual((self.root/'nvm.sh').read_text(), '# old\n')
+        (self.root/'nvm.sh').write_text('# user\n')
+        with self.assertRaisesRegex(ValueError, '保留本机修改'):
+            releases.manager('nvm', 'v2.0.0', self.root, None)
+        self.assertEqual((self.root/'nvm.sh').read_text(), '# user\n')
 
 
 class LinuxPackages(unittest.TestCase):
@@ -24,7 +71,7 @@ class LinuxPackages(unittest.TestCase):
             script = script.replace('/etc/os-release', '"$HOME/os-release"')
             script = script.replace('/etc/pki/tls/certs/ca-bundle.crt', '"$HOME/ca.crt"')
             (home/'ca.crt').write_text('fixture')
-            for name in ('uname', 'python3', 'git', 'zsh', 'curl', 'tar', 'gzip'):
+            for name in ('uname', 'python3', 'git', 'zsh', 'curl', 'tar', 'gzip', 'zip', 'unzip'):
                 path = home/name
                 path.write_text('#!/bin/bash\n' + ('echo Linux' if name == 'uname' else 'exit 1'))
                 path.chmod(0o700)
@@ -55,7 +102,7 @@ class LinuxTerminal(unittest.TestCase):
         self.component = self.root/'components/linux'
         # 避免将本机忽略的模块复制进临时 Git 仓库后当成公开配置执行。
         source = ROOT/'components/linux'
-        files = [source/'bootstrap/ohmyzsh.sh', source/'bootstrap/tools.sh',
+        files = [source/'bootstrap/ohmyzsh.sh', source/'bootstrap/tools.sh', source/'bootstrap/releases.py',
                  *(src for src, _ in wb.mappings('linux').values())]
         for item in files:
             target = self.component/item.relative_to(source)
@@ -90,16 +137,15 @@ class LinuxTerminal(unittest.TestCase):
         # 四个仓库共用一份只含入口的本地提交，保留真实的 fetch、checkout 和来源核对。
         remote = base/'remote'
         remote.mkdir()
-        entries = re.findall(r'^dependency (\S+) ([a-f0-9]{40}) \S+ (\S+)$', script, re.M)
+        entries = re.findall(r'^dependency (\S+) \S+ (\S+)$', script, re.M)
         self.assertEqual(len(entries), 4)
-        for _, _, entry in entries:
+        for _, entry in entries:
             (remote/entry).write_text('# 本地依赖\n')
-        revision = self.commit(remote)
-        for repo, sha, _ in entries:
-            script = script.replace(sha, revision)
+        self.remote = remote
+        self.commit(remote)
+        for repo, _ in entries:
             subprocess.run(['git', 'config', '--global', '--add', f'url.{remote.as_uri()}.insteadOf',
                             f'https://github.com/{repo}.git'], check=True)
-        self.dependencies.write_text(script)
         self.commit(self.root)
 
     @staticmethod
@@ -111,6 +157,24 @@ class LinuxTerminal(unittest.TestCase):
         git('add', '.')
         git('commit', '-qm', 'fixture')
         return git('rev-parse', 'HEAD')
+
+    def test_git_updates_only_on_install(self):
+        wb.install('linux')
+        plugin = self.home/'.local/share/feipi-workbench/linux/oh-my-zsh'
+        (self.remote/'oh-my-zsh.sh').write_text('# 新提交\n')
+        latest = self.commit(self.remote)
+        subprocess.run(['bash', self.dependencies, 'check'], check=True)
+        self.assertEqual((plugin/'oh-my-zsh.sh').read_text(), '# 本地依赖\n')
+        wb.install('linux')
+        self.assertEqual(subprocess.check_output(['git', '-C', plugin, 'rev-parse', 'refs/kit/installed'],
+                                                text=True).strip(), latest)
+        self.assertEqual((plugin/'oh-my-zsh.sh').read_text(), '# 新提交\n')
+        (self.remote/'oh-my-zsh.sh').unlink()
+        self.commit(self.remote)
+        failed = subprocess.run(['bash', self.dependencies, 'install'], capture_output=True, text=True)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertIn('上游缺少启动文件', failed.stderr)
+        self.assertEqual((plugin/'oh-my-zsh.sh').read_text(), '# 新提交\n')
 
     def test_login_reinstall_and_update(self):
         self.entry.write_text('旧配置\n')

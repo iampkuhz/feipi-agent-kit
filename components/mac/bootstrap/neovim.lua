@@ -19,24 +19,31 @@ local function run()
     end
   end
 
-  if vim.env.FEIPI_NVIM_PHASE == "restore" then
-    -- Lazy 会重写锁文件排版；保留受管文件原文，避免恢复成功后来源检查报漂移。
-    local original_lock = vim.fn.readfile(config.options.lockfile, "b")
-    local restored, restore_error = pcall(lazy.restore, { wait = true, show = false })
-    vim.fn.writefile(original_lock, config.options.lockfile, "b")
-    assert(restored, restore_error)
+  local git = require("lazy.manage.git")
+  local lockfile = vim.fn.stdpath("state") .. "/lazy-lock.json"
+  assert(config.options.lockfile == lockfile, "请先发布新版 Neovim 配置，避免改写配置目录下的锁文件")
+  check_tasks()
+  if vim.env.FEIPI_NVIM_PHASE == "update" then
+    -- Lazy 默认在启动时补齐缺项。update 避免 sync 清理清单外目录，来源变化时也不让它重克隆。
+    for name, plugin in pairs(config.plugins) do
+      if plugin.url and not plugin._.is_local then
+        assert(git.get_origin(plugin.dir) == plugin.url, "插件未安装或来源不符：" .. name)
+      end
+    end
+    lazy.update({ wait = true, show = false })
     check_tasks()
-    print("[通过] Lazy 锁定插件恢复")
+    print("[通过] Lazy 插件更新")
     return
   end
 
-  -- 锁文件缺项或实际 HEAD 不符都失败，防止已有缓存掩盖恢复遗漏。
-  local lock = vim.json.decode(table.concat(vim.fn.readfile(config.options.lockfile), "\n"))
+  -- 新进程核对运行锁和本轮拉取的目标，避免旧缓存或失败的 checkout 被当成更新成功。
+  local lock = vim.json.decode(table.concat(vim.fn.readfile(lockfile), "\n"))
   for name, plugin in pairs(config.plugins) do
-    if plugin.url then
+    if plugin.url and not plugin._.is_local then
       assert(lock[name], "锁文件缺少插件：" .. name)
-      local head = vim.fn.system({ "git", "-C", plugin.dir, "rev-parse", "HEAD" }):gsub("%s+$", "")
-      assert(vim.v.shell_error == 0 and head == lock[name].commit, "插件版本不符：" .. name)
+      local target = assert(git.get_target(plugin), "无法解析插件更新目标：" .. name)
+      local refs = vim.fn.systemlist({ "git", "-C", plugin.dir, "rev-parse", "HEAD", target.commit .. "^{commit}" })
+      assert(vim.v.shell_error == 0 and refs[1] == lock[name].commit and refs[1] == refs[2], "插件版本不符：" .. name)
     end
   end
 
@@ -46,7 +53,9 @@ local function run()
 
   -- 同一份清单供配置与首次安装使用；下载任务完成后逐个实际加载解析器。
   local parsers = config.plugins["nvim-treesitter"].opts.ensure_installed
-  require("nvim-treesitter").install(parsers):wait(600000)
+  local treesitter = require("nvim-treesitter")
+  assert(treesitter.install(parsers):wait(600000), "Treesitter 解析器安装失败")
+  assert(treesitter.update(parsers):wait(600000), "Treesitter 解析器更新失败")
   for _, language in ipairs(parsers) do
     assert(pcall(vim.treesitter.language.add, language), "无法加载解析器：" .. language)
   end
@@ -54,7 +63,7 @@ local function run()
 
   local registry = require("mason-registry")
   local refreshed, refresh_ok = false, false
-  registry.refresh(function(ok)
+  registry.update(function(ok)
     refresh_ok, refreshed = ok, true
   end)
   assert(vim.wait(180000, function()
@@ -65,7 +74,7 @@ local function run()
   for _, server in ipairs(require("mason-lspconfig.settings").current.ensure_installed) do
     assert(mapping[server], "Mason 不支持已配置的服务：" .. server)
     local package = registry.get_package(mapping[server])
-    if not package:is_installed() and not package:is_installing() then
+    if not package:is_installing() and package:get_installed_version() ~= package:get_latest_version() then
       package:install()
     end
     table.insert(packages, package)
@@ -82,7 +91,10 @@ local function run()
     "Mason 工具安装超时"
   )
   for _, package in ipairs(packages) do
-    assert(package:is_installed(), "Mason 安装失败：" .. package.name .. "；详见 :MasonLog")
+    assert(
+      package:is_installed() and package:get_installed_version() == package:get_latest_version(),
+      "Mason 安装或更新失败：" .. package.name .. "；详见 :MasonLog"
+    )
   end
   print("[通过] " .. #packages .. " 个 Mason 语言服务器")
 

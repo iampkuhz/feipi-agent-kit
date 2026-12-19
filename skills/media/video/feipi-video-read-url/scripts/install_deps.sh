@@ -5,7 +5,7 @@ set -euo pipefail
 # 依赖：yt-dlp、ffmpeg、Python 3、本地 oMLX 服务与 ASR 模型
 #
 # 用法：
-#   bash scripts/install_deps.sh              # 安装下载依赖并检查 oMLX 转写模型
+#   bash scripts/install_deps.sh              # 安装或更新下载依赖并检查 oMLX 转写模型
 #   bash scripts/install_deps.sh --check      # 仅检查，不安装
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -51,59 +51,47 @@ need_cmd() {
   fi
 }
 
-install_with_brew() {
-  local pkg="$1"
-  if ! command -v brew >/dev/null 2>&1; then
-    echo "未安装 Homebrew，无法自动安装 $pkg。" >&2
-    echo "请先安装 Homebrew 或手动安装 $pkg。" >&2
-    return 1
-  fi
-  brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-}
-
-install_yt_dlp() {
-  install_with_brew yt-dlp
-}
-
-install_python() {
-  install_with_brew python
-}
-
-install_ffmpeg() {
-  install_with_brew ffmpeg
-}
-
 check_and_install() {
-  local cmd="$1"
-  local installer="$2"
-
+  local cmd="$1" pkg="$2" selected prefix action=install
   if need_cmd "$cmd"; then
     echo "[OK] $cmd"
-    return 0
-  fi
-
-  echo "[MISS] $cmd"
-  if [[ "$CHECK_ONLY" -eq 1 ]]; then
+    if [[ "$CHECK_ONLY" -eq 1 ]] || ! command -v brew >/dev/null 2>&1; then
+      return 0
+    fi
+    # yt-dlp 可能优先选中 PATH 之外的版本。仅更新实际选中的 Homebrew 工具。
+    if [[ "$cmd" == yt-dlp ]]; then
+      selected="$YT_DLP_BIN"
+    else
+      selected=$(command -v "$cmd")
+    fi
+    prefix=$(brew --prefix "$pkg" 2>/dev/null) || return 0
+    if [[ -z "$prefix" || ! "$selected" -ef "$prefix/bin/$cmd" ]]; then
+      echo "保留外部工具 ${selected}，请通过原渠道更新。"
+      return 0
+    fi
+    action=upgrade
+  elif [[ "$CHECK_ONLY" -eq 1 ]]; then
+    echo "[MISS] $cmd"
+    return 1
+  elif ! command -v brew >/dev/null 2>&1; then
+    echo "未安装 Homebrew，请手动安装 ${pkg}。" >&2
     return 1
   fi
 
-  echo "正在安装 $cmd ..."
-  if "$installer"; then
-    if need_cmd "$cmd"; then
-      echo "[OK] $cmd 安装完成"
-      return 0
-    fi
+  # brew upgrade 会自行判断是否已有新版。刷新一次索引，后续只处理指定软件。
+  if [[ "$REFRESHED" -eq 0 ]]; then
+    brew update || return 1
+    REFRESHED=1
   fi
-
-  echo "[FAIL] $cmd 安装失败" >&2
-  return 1
+  HOMEBREW_NO_AUTO_UPDATE=1 brew "$action" --formula "$pkg" || return 1
+  need_cmd "$cmd"
 }
 
 FAILED=0
-
-check_and_install yt-dlp install_yt_dlp || FAILED=1
-check_and_install ffmpeg install_ffmpeg || FAILED=1
-check_and_install python3 install_python || FAILED=1
+REFRESHED=0
+check_and_install yt-dlp yt-dlp || FAILED=1
+check_and_install ffmpeg ffmpeg || FAILED=1
+check_and_install python3 python || FAILED=1
 
 python3 "$SCRIPT_DIR/lib/omlx_transcribe.py" --check || FAILED=1
 if [[ "$FAILED" -ne 0 ]]; then

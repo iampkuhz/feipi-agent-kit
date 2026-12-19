@@ -22,7 +22,7 @@ class Prerequisites(unittest.TestCase):
             'brew': '''if [ "$1" = shellenv ]; then
   echo shellenv >> "$TEST_LOG"
   printf 'export PATH="%s"\n' "${TEST_BREW_BIN:+$TEST_BREW_BIN:}$PATH"
-elif [ "$1" = bundle ]; then
+elif [ "$1" = bundle ] || [ "$1" = update ]; then
   printf '%s\n' "$*" >> "$TEST_LOG"
 else exit 97; fi''',
             'curl': 'echo forbidden-network >> "$TEST_LOG"; exit 99',
@@ -75,7 +75,7 @@ else exit 97; fi''',
     def test_existing_brew_path_uses_upgrading_bundle_and_cleans_temp(self):
         proc = self.cli('install')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn('bundle install --file', self.log.read_text())
+        self.assertIn('update\nbundle install --file', self.log.read_text())
         self.assertNotIn('forbidden', self.log.read_text())
         self.assertFalse(list(self.scratch.iterdir()))
         self.assertFalse(list(self.home.iterdir()))

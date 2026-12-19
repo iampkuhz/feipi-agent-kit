@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10,<3.15"
-# dependencies = ["tiktoken==0.12.0"]
+# dependencies = ["tiktoken>=0.12"]
 # ///
 """Count tokens in the frozen source spans used by a bilingual review."""
 

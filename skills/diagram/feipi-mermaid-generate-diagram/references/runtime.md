@@ -1,13 +1,13 @@
 # 本地渲染与依赖
 
-需要 Python 3.10+（PyYAML 6、jsonschema 4）、Node.js 22.13+、Chrome/Chromium。运行只使用固定 lockfile 中的 Mermaid CLI 12.0.0、Mermaid、Puppeteer；浏览器进程仅为本次调用创建并在结束时关闭。没有服务端口、容器或在线渲染服务。
+需要 Python 3.10+（PyYAML 6+、jsonschema 4.18+）、Node.js 22.13+、Chrome/Chromium。运行只使用固定 lockfile 中的 Mermaid CLI、Mermaid、Puppeteer；浏览器进程仅为本次调用创建并在结束时关闭。没有服务端口、容器或在线渲染服务。
 
-复用系统已安装的 Node、npm 与 Chrome，不依赖全局安装的 Mermaid/Puppeteer。npm 包按 `package.json` 和 `package-lock.json` 固定版本，`node_modules` 是本地可重建内容，不进入 Git 或技能安装副本。不要使用 `npm update` 作为运行或安装步骤。
+复用系统已安装的 Node、npm 与 Chrome，不依赖全局安装的 Mermaid/Puppeteer。npm 包按 `package.json` 声明兼容范围。渲染和证据复核共用本技能的 `package-lock.json`，`node_modules` 是本地可重建内容，不进入 Git 或技能安装副本。不要使用 `npm update` 作为运行或安装步骤。
 
 在 skill 目录准备 Python 依赖；Node 依赖可显式准备，也会在 `scripts/run.py` 的有效输入首次运行时按需准备：
 
 ```bash
-python3 -m pip install -r scripts/requirements.txt
+python3 -m pip install --upgrade -r scripts/requirements.txt
 python3 scripts/prepare_runtime.py
 python3 scripts/prepare_runtime.py --check
 node scripts/render.mjs --check

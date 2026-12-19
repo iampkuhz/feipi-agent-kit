@@ -1,6 +1,9 @@
 """隔离验证批量桌面安装的权限与清单边界。"""
 from pathlib import Path
+import hashlib
+import json
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -32,7 +35,7 @@ fi
 case "$2" in
   check) test -f "$HOME/installed" || exit "${TEST_BREW_STATUS:-0}" ;;
   install) test "${TEST_INSTALL_STATUS:-0}" = 0 && touch "$HOME/installed" ;;
-  list) echo temurin@25 ;;
+  list) echo karabiner-elements ;;
 esac''',
             'sudo': 'echo "sudo $*" >> "$TEST_LOG"; exit 98',
         }.items():
@@ -102,6 +105,94 @@ esac''',
         self.assertEqual(result.returncode, 1)
         install, = self.log.read_text().splitlines()
         self.assertTrue(install.startswith('bundle install '))
+
+
+class DesktopReleases(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix='kit desktop ')
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.log = self.base/'calls'
+        self.apps = self.base/'Applications'
+        self.apps.mkdir()
+        self.target = self.apps/'FlClash for oixCloud.app'
+        bootstrap = self.base/'bootstrap'
+        bootstrap.mkdir()
+        (self.base/'config').symlink_to(ROOT/'components/mac/config')
+        self.entry = bootstrap/'desktop-extras.sh'
+        source = (ROOT/'components/mac/bootstrap/desktop-extras.sh').read_text()
+        self.entry.write_text(source.replace('/Applications', '$HOME/Applications')
+                              .replace('/usr/libexec/PlistBuddy', 'PlistBuddy'))
+        for name, body in {
+            'uname': 'if [ "$1" = -s ]; then echo Darwin; else echo arm64; fi',
+            'id': 'echo 501', 'sw_vers': 'echo 26.0',
+            'curl': '''echo "$*" >> "$HOME/calls"
+while [ "$1" != -o ]; do shift; done
+case "$2" in
+  *.json) cp "$HOME/release.json" "$2" ;;
+  *.dmg) printf %s "$VERSION" > "$2" ;;
+esac''',
+            'hdiutil': '''if [ "$1" = attach ]; then
+  app="$6/FlClash for oixCloud.app"
+  mkdir -p "$app/Contents"
+  cp "$7" "$app/Contents/Info.plist"
+fi''',
+            'PlistBuddy': '''case "$2" in
+  Print:CFBundleIdentifier) echo com.oixcloud.clash ;;
+  Print:CFBundleShortVersionString) cat "$3" ;;
+esac''',
+            'codesign': 'exit "${SIGN_STATUS:-0}"',
+            'ditto': 'cp -R "$1" "$2"',
+            'xattr': '''case "$1" in
+  -w) echo "$3" > "$4/source" ;;
+  -p) cat "$3/source" ;;
+esac''',
+        }.items():
+            tool = bootstrap/name
+            tool.write_text('#!/bin/sh\nset -eu\n'+body+'\n')
+            tool.chmod(0o755)
+        if sys.platform != 'darwin':
+            tool = bootstrap/'plutil'
+            tool.write_text(f'''#!{sys.executable}
+import json, sys
+with open(sys.argv[-1]) as f:
+    value = json.load(f)
+for key in sys.argv[2].split('.'):
+    value = value[int(key)] if isinstance(value, list) else value[key]
+print(len(value) if isinstance(value, list) else value)
+''')
+            tool.chmod(0o755)
+
+    def cli(self, version, action='install', digest=None, sign_status='0'):
+        digest = digest or hashlib.sha256(version.encode()).hexdigest()
+        (self.base/'release.json').write_text(json.dumps({
+            'tag_name': 'v'+version,
+            'assets': [{'name': 'flclash-macos-amd64.dmg'}, {
+                'name': 'flclash-macos-arm64.dmg', 'digest': 'sha256:'+digest}],
+        }))
+        env = {'HOME': str(self.base), 'TMPDIR': str(self.base), 'VERSION': version,
+               'PATH': str(self.entry.parent)+':/usr/bin:/bin', 'SIGN_STATUS': sign_status}
+        return subprocess.run(['/bin/bash', str(self.entry), action, 'flclash'], env=env,
+                              capture_output=True, text=True, timeout=10)
+
+    def test_upgrade_preserves_other_sources_and_checks_without_network(self):
+        for version in ['1.9.0', '1.10.0', '1.10.0', '1.9.1']:
+            result = self.cli(version)
+            self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.target/'Contents/Info.plist').read_text(), '1.10.0')
+        self.assertEqual(self.log.read_text().count('download.dmg'), 2)
+        self.log.unlink()
+        self.assertEqual(self.cli('2.0.0', 'check').returncode, 0)
+        (self.target/'source').unlink()
+        self.assertEqual(self.cli('2.0.0').returncode, 0)
+        self.assertFalse(self.log.exists())
+
+    def test_invalid_digest_or_signature_never_publishes(self):
+        self.assertNotEqual(self.cli('1.0.0', sign_status='1').returncode, 0)
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.cli('1.0.0').returncode, 0)
+        self.assertNotEqual(self.cli('2.0.0', digest='0'*64).returncode, 0)
+        self.assertEqual((self.target/'Contents/Info.plist').read_text(), '1.0.0')
 
 
 if __name__ == '__main__':

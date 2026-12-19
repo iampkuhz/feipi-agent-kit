@@ -1,5 +1,3 @@
-# 固定官方发布包；字段：名称、版本、包内目标、Bundle ID、SHA-256、URL。
-# 来源与平台边界见 docs/setup.md；已有安装保留，不借初始化隐式升级。
-flclash	0.9.3	FlClash for oixCloud.app	com.oixcloud.clash	c756812b8c7b41bfe012a149a6c7e2f2f332544d326835e8a2e40ed973f222a7	https://github.com/pickrui/FlClash/releases/download/v0.9.3/flclash-macos-arm64.dmg
-omlx	0.4.4	oMLX.app	app.omlx	6df56b115426f7890a0c734ff81d89e55e4859dfca21543e124041321f5558fd	https://github.com/jundot/omlx/releases/download/v0.4.4/oMLX-0.4.4-macos26-27.dmg
-omlx-macos15	0.4.4	oMLX.app	app.omlx	b03b81f232f3a55d0eee05a79b46fe919d246ddaae81edae59880bc0f79c3fed	https://github.com/jundot/omlx/releases/download/v0.4.4/oMLX-0.4.4-macos15.dmg
+# 名称、包内目标、Bundle ID、官方 GitHub 仓库。版本与 SHA-256 来自同一次稳定发布。
+flclash	FlClash for oixCloud.app	com.oixcloud.clash	pickrui/FlClash
+omlx	oMLX.app	app.omlx	jundot/omlx

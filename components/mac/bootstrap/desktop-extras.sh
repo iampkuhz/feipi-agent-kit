@@ -14,12 +14,12 @@ case "${selection}" in all | flclash | omlx) ;; *)
   ;;
 esac
 if [[ "$(uname -s)" != Darwin || "$(uname -m)" != arm64 || "$(id -u)" == 0 ]]; then
-  echo '这些固定发布包仅供 Apple Silicon macOS 普通用户安装。' >&2
+  echo '这些发布包仅供 Apple Silicon macOS 普通用户安装。' >&2
   exit 1
 fi
 os_major="$(sw_vers -productVersion | cut -d. -f1)"
 case "${os_major}" in 15 | 26 | 27) ;; *)
-  echo '当前固定 oMLX 包只覆盖 macOS 15、26、27。' >&2
+  echo '当前 oMLX 包只覆盖 macOS 15、26、27。' >&2
   exit 1
   ;;
 esac
@@ -28,7 +28,13 @@ temp_dir=""
 mount_dir=""
 cleanup() {
   if [[ -n "${mount_dir}" ]]; then hdiutil detach -quiet "${mount_dir}" || true; fi
-  if [[ -n "${temp_dir}" ]]; then rm -rf "${temp_dir}"; fi
+  if [[ -n "$temp_dir" ]]; then
+    if [[ -e "$temp_dir/previous.app" ]]; then
+      echo "保留原应用备份：$temp_dir/previous.app" >&2
+    else
+      rm -rf "$temp_dir"
+    fi
+  fi
 }
 trap cleanup EXIT
 
@@ -53,75 +59,129 @@ check_app() {
   app_version "${app}"
 }
 
-while IFS=$'\t' read -r name version payload bundle_id sha url; do
-  [[ -n "${name}" && "${name}" != \#* ]] || continue
-  actual_name="${name}"
-  if [[ "${name}" == omlx-macos15 ]]; then
-    [[ "${os_major}" == 15 ]] || continue
-    actual_name=omlx
-  elif [[ "${name}" == omlx && "${os_major}" == 15 ]]; then
-    continue
-  fi
-  [[ "${selection}" == all || "${selection}" == "${actual_name}" ]] || continue
-  target="/Applications/${payload}"
-  if [[ "${mode}" == plan ]]; then
-    echo "${actual_name}：固定新装 ${version} → ${target}；已有安装保留。"
-    continue
-  fi
-  if [[ -e "${target}" || -L "${target}" ]]; then
-    installed_version="$(check_app "${target}" "${bundle_id}")"
-    echo "${actual_name}：保留现有版本 ${installed_version}。"
-  elif [[ "${mode}" == check ]]; then
-    echo "缺少 ${actual_name}：${target}" >&2
+resolve_release() {
+  local release="$temp_dir/release.json" tag count i asset digest
+  curl -fsSL --retry 2 --connect-timeout 15 --max-time 90 \
+    "https://api.github.com/repos/$repo/releases/latest" -o "$release"
+  tag="$(plutil -extract tag_name raw -o - "$release")"
+  [[ "$tag" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]] || {
+    echo "无法解析 $repo 的稳定版本。" >&2
     exit 1
-  else
-    # 应用目录不可写时提前停止，避免沿用调用者终端的 sudo 缓存。
-    if [[ ! -w /Applications ]]; then
-      echo "当前用户无法写入 /Applications，请单独处理 ${actual_name} 的安装。" >&2
+  }
+  version="${tag#v}"
+  count="$(plutil -extract assets raw -o - "$release")"
+  for ((i = 0; i < count; i++)); do
+    asset="$(plutil -extract "assets.$i.name" raw -o - "$release")"
+    case "$name/$os_major/$asset" in
+    flclash/*/flclash-macos-arm64.dmg | omlx/15/oMLX-"$version"-macos15.dmg | omlx/15/oMLX-"$version"-macos15-sequoia.dmg | omlx/2[67]/oMLX-"$version"-macos26-27.dmg) ;;
+    *) continue ;;
+    esac
+    digest="$(plutil -extract "assets.$i.digest" raw -o - "$release")"
+    [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || break
+    sha="${digest#sha256:}"
+    url="https://github.com/$repo/releases/download/$tag/$asset"
+    return
+  done
+  echo "$repo 未找到匹配系统且带 SHA-256 的 DMG。" >&2
+  exit 1
+}
+
+check_notarization() {
+  if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find stapler >/dev/null 2>&1; then
+    echo 'oMLX 公证票据检查需要 CLT；先运行 scripts/bootstrap/prerequisites.sh install。' >&2
+    exit 1
+  fi
+  if ! xcrun stapler validate "$1" >/dev/null 2>&1; then
+    if [[ "$2" != install ]]; then
+      echo 'oMLX 缺少有效公证票据。' >&2
       exit 1
     fi
-    mkdir -p "${cache_dir}"
-    archive="${cache_dir}/${name}-${version}.dmg"
-    if ! digest_matches "${archive}" "${sha}"; then
-      # 只发布摘要正确的完整缓存；中断留下的 .partial 下次重新下载。
-      curl -fL --retry 2 --connect-timeout 15 --max-time 1800 "${url}" -o "${archive}.partial"
-      digest_matches "${archive}.partial" "${sha}" || {
-        echo "摘要不符：${actual_name}" >&2
-        exit 1
-      }
-      mv "${archive}.partial" "${archive}"
-    fi
-    temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/feipi-desktop-extra.XXXXXX")"
-    mount_dir="${temp_dir}/mount"
-    mkdir "${mount_dir}"
-    hdiutil attach -quiet -nobrowse -readonly -mountpoint "${mount_dir}" "${archive}"
-    [[ "$(check_app "${mount_dir}/${payload}" "${bundle_id}")" == "${version}" ]] || {
-      echo "发布包版本不符：${actual_name}" >&2
+    xcrun stapler staple "$1"
+    xcrun stapler validate "$1"
+  fi
+  [[ -x "$1/Contents/MacOS/omlx-cli" ]]
+}
+
+install_release() {
+  temp_dir="$(mktemp -d "${TMPDIR:-/tmp}/feipi-desktop-extra.XXXXXX")"
+  resolve_release
+  if [[ -n "$installed_version" ]] && ! awk -v old="$installed_version" -v new="$version" 'BEGIN {
+    split(old, a, "[.]"); split(new, b, "[.]")
+    for (i=1; i<=3; i++) if (a[i]+0 != b[i]+0) exit !(a[i]+0 < b[i]+0)
+    exit 1
+  }'; then
+    echo "$name 已是 ${installed_version}，无需升级。"
+    return
+  fi
+  if [[ ! -w /Applications ]]; then
+    echo "当前用户无法写入 /Applications，请单独处理 $name 的安装。" >&2
+    exit 1
+  fi
+  mkdir -p "$cache_dir"
+  local archive="$cache_dir/$name-$version.dmg"
+  if ! digest_matches "$archive" "$sha"; then
+    curl -fL --retry 2 --connect-timeout 15 --max-time 1800 "$url" -o "$temp_dir/download.dmg"
+    digest_matches "$temp_dir/download.dmg" "$sha" || {
+      echo "摘要不符：$name" >&2
       exit 1
     }
-    # 先复制到本次唯一目录，再移动到最终路径；无需关闭 Gatekeeper 或移除隔离属性。
-    ditto "${mount_dir}/${payload}" "${temp_dir}/${payload}"
-    hdiutil detach -quiet "${mount_dir}"
-    mount_dir=""
-    mv "${temp_dir}/${payload}" "${target}"
-    rm -rf "${temp_dir}"
-    temp_dir=""
-    echo "${actual_name}：已安装 ${version}（SHA-256 已校验）。"
+    mv "$temp_dir/download.dmg" "$archive"
   fi
-  if [[ "${actual_name}" == omlx ]]; then
-    # 当前固定 DMG 的应用没有附带公证票据；从 Apple 附加原有票据，
-    # 不重新签名、不降低 Gatekeeper，也不删除隔离属性。只读 check 不修复。
-    if ! xcode-select -p >/dev/null 2>&1 || ! xcrun --find stapler >/dev/null 2>&1; then
-      echo 'oMLX 公证票据检查需要 CLT；先运行 scripts/bootstrap/prerequisites.sh install。' >&2
+  mount_dir="$temp_dir/mount"
+  mkdir "$mount_dir"
+  hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mount_dir" "$archive"
+  [[ "$(check_app "$mount_dir/$payload" "$bundle_id")" == "$version" ]] || {
+    echo "发布包版本不符：$name" >&2
+    exit 1
+  }
+  local staged="$temp_dir/$payload"
+  ditto "$mount_dir/$payload" "$staged"
+  hdiutil detach -quiet "$mount_dir"
+  mount_dir=""
+  if [[ "$name" == omlx ]]; then check_notarization "$staged" install; fi
+  # 只更新本入口写入来源标识且版本仍匹配的实例。旧机手工安装的同名应用保持原样。
+  xattr -w com.feipi.workbench.source "$repo@$version" "$staged"
+  [[ "$(check_app "$staged" "$bundle_id")" == "$version" ]]
+  if [[ -n "$installed_version" ]]; then mv "$target" "$temp_dir/previous.app"; fi
+  if ! mv "$staged" "$target"; then
+    if [[ -d "$temp_dir/previous.app" && ! -e "$target" ]]; then mv "$temp_dir/previous.app" "$target"; fi
+    exit 1
+  fi
+  rm -rf "$temp_dir/previous.app"
+  echo "$name 已安装 ${version}（SHA-256 已校验）。"
+}
+
+while IFS=$'\t' read -r name payload bundle_id repo; do
+  [[ -n "$name" && "$name" != \#* ]] || continue
+  [[ "$selection" == all || "$selection" == "$name" ]] || continue
+  target="/Applications/$payload"
+  if [[ "$mode" == plan ]]; then
+    echo "$name 从 $repo 更新至最新稳定版 → ${target}；保留外部安装。"
+    continue
+  fi
+  installed_version=""
+  action="$mode"
+  if [[ -e "$target" || -L "$target" ]]; then
+    installed_version="$(check_app "$target" "$bundle_id")"
+    [[ -n "$installed_version" ]] || {
+      echo "无法读取应用版本：$target" >&2
       exit 1
+    }
+    if [[ -L "$target" || "$(xattr -p com.feipi.workbench.source "$target" 2>/dev/null || true)" != "$repo@$installed_version" ]]; then
+      echo "$name 保留外部版本 ${installed_version}。"
+      action=check
     fi
-    if ! xcrun stapler validate "${target}" >/dev/null 2>&1; then
-      if [[ "${mode}" == check ]]; then
-        echo 'oMLX 缺少有效公证票据；运行 desktop-extras.sh install omlx 后复验。' >&2
-        exit 1
-      fi
-      xcrun stapler staple "${target}"
-    fi
+  elif [[ "$mode" == check ]]; then
+    echo "缺少 ${name}：$target" >&2
+    exit 1
+  fi
+  if [[ "$action" == install ]]; then
+    install_release
+    rm -rf "$temp_dir"
+    temp_dir=""
+  fi
+  if [[ "$name" == omlx ]]; then
+    check_notarization "$target" "$action"
     launcher="${HOME}/.local/bin/omlx"
     executable="${target}/Contents/MacOS/omlx-cli"
     [[ -x "${executable}" ]]

@@ -33,6 +33,7 @@ def pack(archive):
     sources = ['workbench', 'scripts/harness/validate_registry.py', 'tools/runtime/service_health.py',
                'components/linux/bootstrap/packages.sh', 'components/linux/bootstrap/ohmyzsh.sh',
                'components/linux/bootstrap/home-zsh.sh', 'components/linux/bootstrap/tools.sh',
+               'components/linux/bootstrap/alinux.py', 'components/linux/bootstrap/releases.py',
                'components/linux/tests/smoke.sh',
                'scripts/workbench/main.py', 'scripts/workbench/agent_config.py', 'scripts/workbench/rollback.py']
     sources.extend(str(src.relative_to(ROOT)) for src, _ in mappings('linux').values())

@@ -34,7 +34,7 @@ if [[ -L "$HOME/.local/bin/zsh" ]]; then
   echo 'export KIT_CONFIG=isolated' >"$HOME/isolated/.zshenv"
   ZDOTDIR="$HOME/isolated" "$HOME/.local/bin/zsh" -ic "[[ \$KIT_CONFIG == isolated && -z \$KIT_PROBE ]]"
   env HOME="$HOME/isolated" "$HOME/.local/bin/zsh" -c "[[ \$KIT_CONFIG == isolated ]]"
-  binary="$HOME/.local/share/feipi-workbench/zsh-5.5.1/usr/bin/zsh"
+  binary="$(dirname "$(readlink "$HOME/.local/bin/zsh")")/usr/bin/zsh"
   mv "$binary" "$binary.saved"
   if ./workbench doctor linux; then
     echo "未识别损坏的 Zsh 安装" >&2
@@ -48,9 +48,9 @@ result=$(zsh -lic '
   [[ $KIT_PROBE == ok && $aliases[gst] == "git status" ]] || exit 1
   (( $+functions[spaceship::prompt] && $+functions[_zsh_autosuggest_start] && $+functions[-fast-highlight-process] )) || exit 1
   [[ $EDITOR == nvim && $aliases[vi] == nvim && $aliases[vim] == nvim ]] || exit 1
-  [[ $(pyenv --version) == "pyenv 2.9.1" && $(pyenv version-name) == system ]] || exit 1
+  [[ $(pyenv --version) == "pyenv "* && $(pyenv version-name) == system ]] || exit 1
   pyenv install --list >/dev/null || exit 1
-  [[ $(nvm --version) == 0.42.0 && $(sdk version) == *"SDKMAN 5.24.1"* ]] || exit 1
+  [[ $(nvm --version) == <->.<->.<-> && $(sdk version) == *"SDKMAN "* ]] || exit 1
   [[ ! -e "$SDKMAN_DIR/candidates/java" && ! -e "$NVM_DIR/versions/node" ]] || exit 1
   # 用临时版本目录实测两个管理器的切换逻辑，不下载语言运行时。
   mkdir -p "$PYENV_ROOT/versions/probe/bin" "$NVM_DIR/versions/node/v22.0.0/bin"
