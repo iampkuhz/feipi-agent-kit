@@ -76,6 +76,64 @@ class Project(unittest.TestCase):
             return project.handoff(self.config, scope, 'DEMO-7', expect_issue=expect_issue,
                                    expect_pr=expect_pr, receiver=receiver)
 
+    def test_diagnostic_scope_and_evidence(self):
+        from argparse import Namespace
+        args = Namespace(issue='DEMO-7', thread=None, limit=1, full_description=False)
+        ctx = dict(workspace_id='workspace', project_id='project')
+        card = dict(ctx, id='issue', identifier=args.issue, status='blocked', status_category='blocked',
+                    blocked_count=0, blocked_by=[])
+        run = dict(workspace_id='workspace', issue_id='issue', id='run', status='failed')
+
+        def query(config, *args):
+            self.calls.append(args)
+            return {('issue', 'runs', 'issue', '--active'): [],
+                    ('issue', 'runs', 'issue'): [run],
+                    ('issue', 'wakeup', 'list', 'issue'): [],
+                    ('issue', 'comment', 'list', 'issue', '--roots-only', '--summary'): [dict(id='1'), dict(id='2')],
+                    ('project', 'get', 'project'): dict(id='project', workspace_id='workspace',
+                                                        title='demo', workflow_id='wf'),
+                    ('workflow', 'get', 'wf'): dict(id='wf', workspace_id='workspace', name='General')}[args]
+
+        with patch.object(project, 'cli', side_effect=query):
+            result = project.diagnose(args, self.config, ctx, card)
+            self.assertEqual(result['assessment'], '最近运行失败')
+            self.assertEqual(result['last_terminal']['id'], 'run')
+            self.assertEqual(result['comments_omitted'], 1)
+            self.assertEqual(result['workflow']['name'], 'General')
+            with self.assertRaises(project.ContextError):
+                project.diagnose(args, self.config, ctx, dict(card, workspace_id='another'))
+
+    def test_health_pages_and_incomplete_reads(self):
+        card = dict(id='one', workspace_id='workspace', project_id='project', status_category='done')
+        page = dict(issues=[card], total=2, has_more=True)
+        last = dict(issues=[dict(card, id='two', status_category='blocked')], total=2, has_more=False)
+
+        def query(*args):
+            if args == ('project', 'list'):
+                return [dict(id='project', workspace_id='workspace', title='Demo')]
+            self.assertEqual(args[:2], ('issue', 'list'))
+            return page if args[-1] == 0 else last
+
+        with patch.object(project, 'native_workspace', return_value=({'id': 'workspace'}, query)), \
+                patch.object(project, 'handoff', side_effect=project.ContextError('unavailable')) as get:
+            report = project.health(None, None)
+            self.assertEqual(report['scanned'], 2)
+            self.assertFalse(report['complete'])
+            self.assertEqual(get.call_count, 1)
+            last['issues'] = [card]
+            self.assertIn('error', project.health(None, None)['projects'][0])
+
+    def test_health_background_profile_rejected(self):
+        with patch.dict(os.environ, MULTICA_TASK_ID='task', MULTICA_WORKSPACE_ID='workspace'):
+            with self.assertRaises(project.ContextError):
+                project.health('personal', 'workspace')
+
+    def test_assessment_does_not_treat_absence_as_failure(self):
+        self.assertEqual(project.assessment(self.handoff()), '等待依赖')
+        self.assertEqual(project.assessment(self.handoff(active=[{'status': 'running'}])), '运行中')
+        self.assertEqual(project.assessment(self.handoff(blocked_count=2)), '依赖未知')
+        self.assertEqual(project.assessment(self.handoff(status_category='done')), '已结束')
+
     def test_native_wait_and_missing_receiver(self):
         result = self.handoff()
         self.assertEqual(result['waiting_for'][0]['id'], 'upstream')

@@ -69,7 +69,8 @@ esac''',
     def test_completed_install_verifies_omlx_without_launching_it(self):
         result = self.cli('install')
         self.assertEqual(result.returncode, 0, result.stderr)
-        check, prefix, admin_list = self.log.read_text().splitlines()
+        install, check, prefix, admin_list = self.log.read_text().splitlines()
+        self.assertIn("bundle install --verbose", install)
         self.assertTrue(check.startswith('bundle check '))
         self.assertEqual(prefix, '--prefix jundot/omlx/omlx')
         self.assertTrue(admin_list.startswith('bundle list --cask --file'))
@@ -79,10 +80,10 @@ esac''',
     def test_missing_apps_install_without_sudo_and_admin_packages_are_only_listed(self):
         result = self.cli('install', TEST_BREW_STATUS='1', HOMEBREW_NO_SUDO='0')
         self.assertEqual(result.returncode, 0, result.stderr)
-        first_check, install, final_check, prefix, admin_list = self.log.read_text().splitlines()
-        self.assertTrue(install.startswith('bundle install --no-upgrade --verbose --file'))
+        install, final_check, prefix, admin_list = self.log.read_text().splitlines()
+        self.assertTrue(install.startswith('bundle install --verbose --file'))
         self.assertTrue(install.endswith('/Brewfile.apps'))
-        self.assertEqual(first_check, final_check)
+        self.assertTrue(final_check.startswith('bundle check '))
         self.assertEqual(prefix, '--prefix jundot/omlx/omlx')
         self.assertTrue(admin_list.startswith('bundle list --cask --file'))
         self.assertTrue(admin_list.endswith('/Brewfile.apps.admin'))
@@ -92,15 +93,14 @@ esac''',
         result = self.cli('install', TEST_KERNEL_STATUS='1')
         self.assertEqual(result.returncode, 1)
         self.assertIn('brew reinstall jundot/omlx/omlx --with-custom-kernel', result.stderr)
-        check, prefix = self.log.read_text().splitlines()
+        _, check, prefix = self.log.read_text().splitlines()
         self.assertTrue(check.startswith('bundle check '))
         self.assertEqual(prefix, '--prefix jundot/omlx/omlx')
 
     def test_failed_install_does_not_retry_with_sudo(self):
         result = self.cli('install', TEST_BREW_STATUS='1', TEST_INSTALL_STATUS='1')
         self.assertEqual(result.returncode, 1)
-        check, install = self.log.read_text().splitlines()
-        self.assertTrue(check.startswith('bundle check '))
+        install, = self.log.read_text().splitlines()
         self.assertTrue(install.startswith('bundle install '))
 
 

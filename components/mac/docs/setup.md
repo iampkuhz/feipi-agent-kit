@@ -14,7 +14,7 @@
 裸机需要系统管理员授权时，在终端运行 `sudo -v` 后重试安装。已有 Homebrew 和 CLT 时直接补装缺项。
 
 它使用固定提交和 SHA-256 校验的 Homebrew 官方安装器，以无交互方式准备 CLT/Homebrew，
-再补装 Git/Python；不升级已有包，不写启动文件。缺少已有 sudo 授权会在下载安装前停止。
+再安装或更新 Git/Python，不写启动文件。缺少已有 sudo 授权会在下载安装前停止。
 已在没有 CLT/Homebrew 的干净 macOS 26.6.2 arm64 中真实完成安装与独立 check。
 完成此阶段不代表整个环境已验收。
 `check` 会激活已经发现的 Homebrew，避免非交互环境误用系统旧版 Python；不会补装软件。
@@ -37,7 +37,7 @@
 共享 `Brewfile` 对官方的 `sdkman/tap/sdkman-cli` 和 `multica-ai/tap/multica` 声明配方级信任。
 Homebrew Bundle 会在安装前将这两个配方写入本机信任记录。
 
-桌面应用按缺项补装，终端实时显示 Homebrew 的下载与安装输出。批量安装设置 `HOMEBREW_NO_SUDO=1`。需要 macOS 系统安装器的 PKG
+桌面清单按稳定渠道安装和更新，终端实时显示 Homebrew 的下载与安装输出。批量安装设置 `HOMEBREW_NO_SUDO=1`。需要 macOS 系统安装器的 PKG
 列在 `Brewfile.apps.admin`，由本人逐项决定是否安装。查看当前缺项，以及查阅单项 cask 的安装类型：
 
 ```bash
@@ -131,10 +131,10 @@ oMLX 公证票据及 CLI 入口；实际启动仍需单独验收。
 
 ## 依赖与配置发布顺序
 
-`install mac` 依次补装 Homebrew 依赖、Node/npm、Rust、Agent CLI、oh-my-zsh、Homebrew 桌面清单和固定发布包。补全在 CLI 就绪后统一生成。
+`install mac` 依次处理 Homebrew 依赖、Node/npm、Rust、Agent CLI、oh-my-zsh、Homebrew 桌面清单和固定发布包。补全在 CLI 就绪后统一生成。
 安装中断时保留已完成的软件，处理报错后重跑。依赖就绪后，同一次安装会发布配置。
 
-全新 nvm 安装 Node 24.22.3；已有 nvm default 或系统 Node 保留。Agent CLI 的验收应检查真实请求和工具产物。
+全新 nvm 安装 Node 24 最新补丁版本（当前 Qwen 网络库兼容约束）；已有 nvm default 或系统 Node 保留。Agent CLI 的验收应检查真实请求和工具产物。
 安装完成后再发布应用配置。
 单独执行 ohmyzsh.sh 时，生成补全所需的工具也应已在当前 PATH；全量入口会重新激活 nvm default。
 

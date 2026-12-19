@@ -12,7 +12,7 @@ update_completion() {
 }
 
 # 这个脚本补装 oh-my-zsh 及当前仓库 zsh 配置依赖的外部主题/插件。
-# 默认保留已有仓库，只有显式 upgrade 才更新。
+# 安装和升级均只允许受管仓库快进。
 # 同时预生成部分补全缓存，避免 zsh 启动时执行耗时的补全生成命令。
 
 ZSH_DIR="${ZSH:-$HOME/.oh-my-zsh}"
@@ -30,17 +30,15 @@ install_or_update_repo() {
   local target_dir="$2"
 
   if [[ -d "$target_dir/.git" ]]; then
-    if [[ "$MODE" == upgrade ]]; then
-      # 有本地修改时交给用户处理，不自动 stash、reset 或合并。
-      if [[ -n "$(git -C "$target_dir" status --porcelain)" ]]; then
-        echo "仓库存在本地修改，停止升级：$target_dir" >&2
-        exit 1
-      fi
-      echo "更新: $target_dir"
-      git -C "$target_dir" pull --ff-only
-    else
-      echo "保留已有仓库: $target_dir"
+    if [[ "$(git -C "$target_dir" remote get-url origin)" != "$repo_url" ]]; then
+      echo "保留其他来源的仓库：$target_dir"
+      return
     fi
+    if [[ -n "$(git -C "$target_dir" status --porcelain)" ]]; then
+      echo "仓库存在本地修改，停止升级：$target_dir" >&2
+      exit 1
+    fi
+    git -C "$target_dir" pull --ff-only
   elif [[ -e "$target_dir" || -L "$target_dir" ]]; then
     echo "目录冲突，请人工检查：$target_dir" >&2
     exit 1

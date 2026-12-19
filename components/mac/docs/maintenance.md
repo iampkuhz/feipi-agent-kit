@@ -30,16 +30,18 @@
 补全失败作为非致命警告计数，不把已安装的主题和插件判为失败；没有旧缓存时不会凭空生成可用缓存。
 桌面配置先整体检查再复制，正确副本跳过；应用侧修改不会自动回写仓库。
 
-## 安装与升级分开
+## 安装时同步更新
+
+普通工具随稳定渠道更新。新增版本限制需注明兼容原因和解除条件。Node 24 用于 Qwen 的网络库兼容，待新版真实请求及工具调用通过后解除。Yarn Classic 由 Markdown 预览构建依赖，切换构建工具后解除。需核对签名和摘要的独立 DMG、引导安装器以及项目锁文件按各自验收流程更新。安装不移除其他版本的 Python。
 
 ```bash
-# 只补装缺失项，可单独重试；前置条件见 setup.md
+# 安装或更新受管项，可单独重试；前置条件见 setup.md
 bash components/mac/bootstrap/brew.sh install
 bash components/mac/bootstrap/node.sh install
 bash components/mac/bootstrap/rust.sh install
 bash components/mac/bootstrap/ohmyzsh.sh install
 
-# 只有主动选择才升级
+# 兼容原有的单独升级入口
 bash components/mac/bootstrap/brew.sh upgrade
 brew upgrade --cask codex
 bash components/mac/bootstrap/node.sh upgrade      # 仅 npm 工具，不升级 Node/nvm
@@ -47,14 +49,14 @@ bash components/mac/bootstrap/rust.sh upgrade
 bash components/mac/bootstrap/ohmyzsh.sh upgrade
 ```
 
-Homebrew install 使用 `--no-upgrade` 并关闭自动更新；新包所需依赖仍由 Homebrew 解析。不执行 cleanup，
+安装默认跟随各管理器的最新稳定渠道。Homebrew 在安装时处理清单内已有包的升级，仅检查时关闭自动更新。保留外部渠道和用户自行选择的运行时。不主动 cleanup，
 也不要用 `brew bundle dump --force` 覆盖共享清单。Node/nvm 自身升级需按官方说明人工选择新的 default。
 oh-my-zsh upgrade 只允许干净仓库 `git pull --ff-only`。Neovim 主动升级用 `:Lazy update` 并审查 lazy-lock.json。
 
 | 工具归属 | 维护约定 |
 | --- | --- |
 | Homebrew | 多机共用放根 Brewfile；单机软件放忽略的 Brewfile.local |
-| Node/npm | 优先已有 nvm default，再用系统 Node；都没有才初装固定 nvm v0.40.8 + LTS；不抢占非 npm 管理的同名工具 |
+| Node/npm | 优先已有 nvm default，再用系统 Node；都没有才初装最新正式版 nvm 和 Node 24 最新补丁；不抢占非 npm 管理的同名工具 |
 | Rust | rustup minimal + rustfmt；安装器使用 --no-modify-path，不追加 shell 配置 |
 | Python | Homebrew Python + uv；业务项目使用自己的锁文件与环境，pyenv 按需 |
 | Java/Ruby | 不设默认依赖；JDK/SDKMAN/rbenv 按项目要求准备 |

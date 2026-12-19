@@ -11,6 +11,18 @@ spec.loader.exec_module(agents)
 
 
 class AgentInstaller(unittest.TestCase):
+    def setUp(self):
+        paths = patch.object(agents.subprocess, 'check_output', return_value='/managed')
+        paths.start()
+        self.addCleanup(paths.stop)
+
+    def test_update_only_owned_binaries(self):
+        for name, path, expected in (
+                ('codex', '/managed/codex/1/codex', ('brew', 'upgrade', '--cask', 'codex')),
+                ('qwen', '/managed/@qwen-code/qwen-code/bin/qwen', agents.INSTALL_COMMANDS['qwen']),
+                ('claude', '/other/bin/claude', None)):
+            self.assertEqual(agents.managed_update(agents.INSTALL_COMMANDS[name], path), expected)
+
     def test_existing_codex_is_preserved_while_missing_qwen_is_installed(self):
         paths = ['/brew/bin/codex', None, '/local/bin/claude', '/local/bin/qodercli', '/npm/bin/qwen']
         with patch.object(agents.shutil, 'which', side_effect=paths), \

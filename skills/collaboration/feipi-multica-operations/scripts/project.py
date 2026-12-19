@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """查询 Multica 项目与任务，定位并显式启用仓库协作。"""
 import argparse
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import os
@@ -274,7 +276,7 @@ def issue_summary(ctx, issue):
 
 
 def issue_page(query, ctx, limit, offset, status=None):
-    fields = 'id,identifier,title,status,assignee_id,parent_issue_id,updated_at,project_id,workspace_id'
+    fields = 'id,identifier,title,status,status_category,assignee_id,parent_issue_id,updated_at,project_id,workspace_id'
     args = ('--status', status) if status else ()
     page = query('issue', 'list', '--project', ctx['project_id'], '--fields', fields,
                  '--limit', limit, '--offset', offset, *args)
@@ -422,9 +424,10 @@ def wait_route(result, expect_issue, expect_pr, receiver):
     return 'mismatch'
 
 
-def handoff(config, ctx, issue, *, expect_issue=None, expect_pr=None, receiver=None):
+def handoff(config, ctx, issue, *, expect_issue=None, expect_pr=None, receiver=None, item=None, history_required=False):
     """只查本卡的原生关系与接手证据，不派发、不自动推定验收成功。"""
-    item = cli(config, 'issue', 'get', issue)
+    if item is None:
+        item = cli(config, 'issue', 'get', issue)
     result = issue_summary(ctx, item)
     key = item['id']
     if issue not in (key, item.get('identifier')):
@@ -448,7 +451,7 @@ def handoff(config, ctx, issue, *, expect_issue=None, expect_pr=None, receiver=N
                 and len({b['id'] for b in pending}) == item.get('blocked_count'))
     active = rows('runs', key, '--active')
     rules = rows('wakeup', 'list', key)
-    history = [] if active else rows('runs', key)
+    history = [] if active and not history_required else rows('runs', key)
     last = history[0] if history else {}
     now = datetime.now(timezone.utc)
     result.update(assignee_type=item.get('assignee_type'), revision=item.get('revision'),
@@ -479,6 +482,10 @@ def handoff(config, ctx, issue, *, expect_issue=None, expect_pr=None, receiver=N
             checks.append('最近一次运行重试耗尽，核对候选和失败原因后交协调席排障')
         else:
             checks.append('核对平台重试与后继，不自动补发')
+    if history_required:
+        result['last_terminal'] = next(({k: r.get(k) for k in ('id', 'agent_id', 'status', 'completed_at')}
+                                        for r in history if r.get('status') in
+                                        ('completed', 'succeeded', 'failed', 'cancelled', 'canceled')), None)
     result['checks'] = checks
     if expect_issue or expect_pr:
         result['wait_route'] = wait_route(result, expect_issue, expect_pr, receiver)
@@ -490,8 +497,9 @@ def clip(value, limit):
     return text[:limit], len(text) > limit
 
 
-def read(config, ctx, issue, thread=None, limit=5, full_description=False, with_runs=False):
-    item = cli(config, 'issue', 'get', issue)
+def read(config, ctx, issue, thread=None, limit=5, full_description=False, with_runs=False, *, item=None):
+    if item is None:
+        item = cli(config, 'issue', 'get', issue)
     value = issue_summary(ctx, item)
     value['description'], value['description_truncated'] = clip(item.get('description'),
                                                                sys.maxsize if full_description else 1600)
@@ -603,6 +611,100 @@ def explicit_project(profile, workspace_id, project_id):
                     'enabled': False, 'source': 'explicit-platform-project'}
 
 
+def assessment(data):
+    """只根据可见运行证据分类。业务验收和恢复决定由调用者处理。"""
+    if data['active_runs']:
+        return '运行中'
+    if data.get('status_category') in ('done', 'closed', 'canceled', 'cancelled'):
+        return '已结束'
+    if not data['relations_complete']:
+        return '依赖未知'
+    if data['waiting_for']:
+        return '等待依赖'
+    if any(w['validity'] in ('invalid', 'expired', 'unavailable') for w in data['wakeups']):
+        return '唤醒异常'
+    if data['wakeups']:
+        return '已配置唤醒，待核实' if any(w['validity'] != 'current' for w in data['wakeups']) else '等待事件'
+    if (data.get('last_run') or {}).get('status') == 'failed':
+        return '最近运行失败'
+    if data.get('status_category') == 'blocked':
+        return '阻塞待核实'
+    if data.get('assignee_type') in ('user', 'member'):
+        return '人工负责'
+    return '暂无在途运行，待核实'
+
+
+def diagnose(a, config, ctx, item):
+    data = handoff(config, ctx, a.issue, item=item, history_required=True)
+    details = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, item=item)
+    if not a.thread:
+        details['comments_omitted'] = max(0, len(details['comments']) - a.limit)
+        details['comments'] = details['comments'][:a.limit]
+        details['comments_may_be_incomplete'] |= bool(details['comments_omitted'])
+    project = cli(config, 'project', 'get', ctx['project_id'])
+    project_summary(project, ctx['workspace_id'], ctx['project_id'])
+    workflow = None
+    if project.get('workflow_id'):
+        wf = cli(config, 'workflow', 'get', project['workflow_id'])
+        if wf.get('workspace_id') != ctx['workspace_id'] or wf.get('id') != project['workflow_id']:
+            raise ContextError('工作流归属不符。')
+        workflow = {k: wf.get(k) for k in ('id', 'name')}
+    return dict(details, **data, project=project['title'], workflow=workflow,
+                stage=item.get('status_name'), assessment=assessment(data))
+
+
+def health(profile, workspace_id):
+    workspace, query = native_workspace(profile, workspace_id)
+    config = dict(profile=profile, workspace_id=workspace['id'], _explicit=True)
+    projects = catalog(workspace, query)['projects']
+
+    def inspect_project(project):
+        ctx = dict(project_id=project['id'], workspace_id=workspace['id'])
+        seen, counts, findings = set(), Counter(), []
+        report = dict(project=project['title'], project_id=project['id'], counts=counts, findings=findings)
+        try:
+            total = None
+            while True:
+                page = issue_page(query, ctx, 100, len(seen))
+                if total is None:
+                    total = page.get('total')
+                if page.get('total') != total:
+                    raise ContextError('分页时工单数量变化')
+                for row in page['issues']:
+                    card = issue_summary(ctx, row)
+                    if card['id'] in seen:
+                        raise ContextError('分页返回重复工单')
+                    seen.add(card['id'])
+                    category = row.get('status_category')
+                    if category in ('done', 'closed', 'canceled', 'cancelled', 'backlog'):
+                        counts[category] += 1
+                        continue
+                    try:
+                        evidence = handoff(config, ctx, card['id'])
+                        state = assessment(evidence)
+                        counts[state] += 1
+                        if state not in ('运行中', '已结束', '等待事件'):
+                            findings.append(dict(issue=evidence['identifier'], state=state,
+                                                 status=evidence['status'], last_run=evidence['last_run'],
+                                                 waiting_for=evidence['waiting_for'], wakeups=evidence['wakeups']))
+                    except (ValueError, OSError, subprocess.TimeoutExpired):
+                        counts['未知'] += 1
+                        findings.append(dict(issue=card['identifier'], state='读取失败'))
+                if not page['has_more']:
+                    break
+            if total is not None and total != len(seen):
+                raise ContextError('分页数量不符')
+        except (ValueError, OSError, subprocess.TimeoutExpired):
+            report['error'] = '项目分页失败或范围变化，需复核'
+        report['scanned'] = len(seen)
+        return report
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        reports = list(pool.map(inspect_project, projects))
+    return dict(workspace=workspace, projects=reports, scanned=sum(r['scanned'] for r in reports),
+                complete=all('error' not in r and not r['counts']['未知'] for r in reports))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='action', required=True)
@@ -630,6 +732,7 @@ def main():
             p.add_argument('--thread', help='需要展开的评论线程 ID')
             p.add_argument('--limit', type=int, default=5, choices=range(1, 21), metavar='1..20')
             p.add_argument('--full-description', action='store_true')
+            p.add_argument('--diagnose', action='store_true', help='合并读取工作流、运行、依赖、唤醒及近期评论')
             p.add_argument('--runs', action='store_true', help='按需读取活动运行')
         if action == 'enable':
             p.add_argument('--apply', action='store_true', help='默认只预览；显式追加仓库入口，不创建项目或派发任务')
@@ -644,16 +747,27 @@ def main():
     summary.add_argument('--issue-status', help='只过滤当前页的 Issue 查询，不改变项目总计')
     summary.add_argument('--resources', action='store_true', help='按需查看附加资源')
     summary.add_argument('--full-description', action='store_true')
-    for p in (projects, summary):
+    health_parser = sub.add_parser('health', help='只读检查工作区在用项目的在途工单')
+    for p in (projects, summary, health_parser):
         p.add_argument('--profile', help='本机 CLI profile，省略时沿用原生默认')
         p.add_argument('--workspace-id', type=full_uuid, help='工作区 UUID，省略时核对当前工作区')
     a = parser.parse_args()
     if getattr(a, 'offset', 0) < 0:
         raise ContextError('offset 不能为负。')
-    if a.action in ('projects', 'overview'):
+    if a.action == 'health':
+        result = health(a.profile, a.workspace_id)
+    elif a.action in ('projects', 'overview'):
         result = project_query(a)
     else:
-        if getattr(a, 'project_id', None):
+        item = None
+        if getattr(a, 'diagnose', False) and not (a.project_id or a.project) and a.directory == '.':
+            workspace, query = native_workspace(a.profile, a.workspace_id)
+            item = query('issue', 'get', a.issue)
+            if not isinstance(item, dict) or not item.get('project_id'):
+                raise ContextError('无法核实项目归属。')
+            config = dict(profile=a.profile, workspace_id=workspace['id'], _explicit=True)
+            ctx = dict(project_id=item['project_id'], workspace_id=workspace['id'])
+        elif getattr(a, 'project_id', None):
             if a.project:
                 raise ContextError('平台项目 UUID 与本机项目键二选一。')
             config, ctx = explicit_project(a.profile, a.workspace_id, a.project_id)
@@ -678,6 +792,10 @@ def main():
                 parser.error('请同时给出期望的工单条件或 PR 事件')
             result = handoff(config, ctx, a.issue, expect_issue=a.expect_issue,
                              expect_pr=a.expect_pr, receiver=a.expect_agent)
+        elif a.action == 'read' and a.diagnose:
+            if item is None:
+                item = cli(config, 'issue', 'get', a.issue)
+            result = diagnose(a, config, ctx, item)
         elif a.action == 'read':
             result = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, a.runs)
         else:

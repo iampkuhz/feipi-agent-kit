@@ -1,5 +1,7 @@
 # 维护入口
 
+- 单卡诊断和项目巡检共用 `scripts/project.py` 的归属校验与接手证据。运行 `python3 -B -m unittest discover -s tests -p test_project.py` 覆盖只读、分页、身份和异常。线上抽样只读核对单卡和项目总数。
+
 - 研发版本共用 [登记与收尾](../references/engineering-release.md)。需求席与工程四席读取同一份约定。运行 `python3 -B -m unittest discover -s tests -p test_release.py` 验证分页、旧卡、静默归属、权限、同版回执、重放及 General 隔离。另验收打包后的 Workflow、真实四席运行与两卡终态。新版本登记须单写，CLI 不支持跨卡事务。受管升级仍须核对旧等待和状态键，禁止改线上状态绕过。
 
 - General 本地源码交付走 `references/local-delivery.md` 和 `scripts/local_delivery.py`。从包根运行 `python3 -B -m unittest discover -s tests -p test_local_delivery.py`。覆盖连续新增、改名、混合目录保护与项目历史补交。合成 CLI 验证写入时机，独立 Git 仓库验证目录和提交。隔离入口、跨卡历史、并发与恢复按 [Kit 固定副本验证](../../../../components/multica/maintenance/project-history.md)复验。实机接入另验项目绑定、原卡与目标文件。

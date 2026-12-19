@@ -21,7 +21,7 @@ grep -q 'echo new' "$target"
 ln -s "$target" "$TEST_ROOT/link"
 if write_completion_cache "$TEST_ROOT/link" printf 'echo replaced\n'; then exit 1; fi
 grep -q 'echo new' "$target"
-if find "$TEST_ROOT" -name '*.tmp.*' -o -name '*.err.*' | grep -q .; then
+if [[ -n "$(find "$TEST_ROOT" \( -name '*.tmp.*' -o -name '*.err.*' \) -print -quit)" ]]; then
   echo "临时文件未清理。" >&2
   exit 1
 fi

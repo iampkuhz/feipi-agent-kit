@@ -9,13 +9,19 @@ if [[ "$MODE" != install && "$MODE" != upgrade ]]; then
 fi
 export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
 if [[ ! -s "$NVM_DIR/nvm.sh" ]] && ! command -v node >/dev/null 2>&1; then
-  # 固定 nvm 发布标签；直接克隆不运行会修改启动文件的安装器。
+  # 从官方标签解析最新稳定版；直接克隆不运行会修改启动文件的安装器。
   if [[ -e "$NVM_DIR" || -L "$NVM_DIR" ]]; then
     echo "nvm 目录存在但缺少 nvm.sh，请人工检查：$NVM_DIR" >&2
     exit 1
   fi
   mkdir -p "$(dirname "$NVM_DIR")"
-  git clone --depth=1 --branch v0.40.8 https://github.com/nvm-sh/nvm.git "$NVM_DIR"
+  nvm_url=https://github.com/nvm-sh/nvm.git
+  tag="$(git ls-remote --tags --refs --sort=-version:refname "$nvm_url" |
+    awk -F/ '$3 ~ /^v[0-9]+[.][0-9]+[.][0-9]+$/ && !found { print $3; found=1 }')"
+  [[ -n "$tag" ]] || {
+    echo "无法解析 nvm 稳定版。" >&2; exit 1
+  }
+  git clone --depth=1 --branch "$tag" "$nvm_url" "$NVM_DIR"
 fi
 if [[ -s "$NVM_DIR/nvm.sh" ]]; then
   # 只加载函数，不自动选版本；nvm 外部代码不使用本脚本的 nounset 检查。
@@ -30,7 +36,7 @@ if [[ -s "$NVM_DIR/nvm.sh" ]]; then
     fi
     # Node 26 的内置 fetch 不兼容当前 Qwen 的旧版 undici dispatcher。
     # 不追随 --lts 漂移；变更基线前须验证真实 CLI 请求及工具调用。
-    nvm install 24.22.3
+    nvm install 24
     nvm alias default "$(nvm current)"
   fi
   nvm use --silent default
@@ -42,7 +48,7 @@ if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
 fi
 
 # npm 包按当前 Node 的全局目录检查，不能用其他版本 PATH 中的同名命令代替。
-# 只补缺包；已有包升级需要显式 upgrade。Yarn classic 用于 markdown-preview 构建。
+# 跟随 npm 默认稳定渠道。Yarn classic 用于 markdown-preview 构建。
 NPM_ROOT="$(npm root -g)"
 NPM_PREFIX="$(npm prefix -g)"
 for package_spec in prettier @fsouza/prettierd yarn@1; do
@@ -55,10 +61,6 @@ for package_spec in prettier @fsouza/prettierd yarn@1; do
     echo "保留非 npm 管理的工具：$NPM_PREFIX/bin/${package_command}（请通过所属安装方式升级）"
     continue
   fi
-  if [[ "$MODE" == upgrade || ! -f "$NPM_ROOT/$package_name/package.json" ]]; then
-    npm install -g "$package_spec"
-  else
-    echo "保留 npm 工具：$package_name"
-  fi
+  npm install -g "$package_spec"
 done
 echo "Node 与 npm 工具准备完成；新装 nvm 后请新开终端。"
