@@ -1,4 +1,5 @@
 """读取当前版本的声明，拒绝未知字段和错误类型。"""
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -24,6 +25,17 @@ POLICY_FIELDS = {
     'permission_mode': str, 'public_to_workspace': bool, 'public_to_members': list,
     'environment': dict,
 }
+
+
+def config_snapshot():
+    """只绑定受管声明。Skill 实件沿用各包的清单复核。"""
+    return {path.relative_to(CONFIG).as_posix(): sha256(path.read_bytes()).hexdigest()
+            for path in CONFIG.rglob('*') if path.is_file() and path.suffix in ('.json', '.md', '.toml')}
+
+
+def check_config(snapshot):
+    if config_snapshot() != snapshot:
+        raise CommandError('本轮本地发布配置发生变化，请重新盘点。')
 
 
 def load_json(path):

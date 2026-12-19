@@ -4,6 +4,7 @@ from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -30,6 +31,26 @@ class Apply(unittest.TestCase):
             self.assertEqual(app.local_revision(), 'abc123')
         git.assert_called_once_with(['git', '-C', str(app.KIT), 'rev-parse', 'HEAD'],
                                     check=True, capture_output=True, text=True, timeout=45)
+
+    def test_local_role_change_during_confirmation_stops_before_write(self):
+        with TemporaryDirectory() as root, patch('lib.config.CONFIG', Path(root)):
+            path = Path(root) / 'agents/feitato-analyst/instructions.md'
+            path.parent.mkdir(parents=True)
+            path.write_text('local edit before launch')
+            job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
+
+            def confirm(_prompt):
+                path.write_text('different role')
+                return 'y'
+
+            with patch.object(app, 'release_lock'), patch.object(app, 'Journal') as journal, \
+                    patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')), \
+                    patch.object(app, 'local_revision', return_value='sha'), \
+                    patch.object(app, 'read_selection', side_effect=confirm), \
+                    self.assertRaisesRegex(CommandError, '本地发布配置发生变化'):
+                app.rollout(*([None] * 6))
+            journal.assert_not_called()
+            job.execute.assert_not_called()
 
     def test_default_command(self):
         import main

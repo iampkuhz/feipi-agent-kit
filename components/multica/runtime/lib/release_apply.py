@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from lib.agents import agent_identity, description_with_release, encoded, resolve_agent, published_skills_match
 from lib.bindings import declarations, digest, require
 from lib.cli import CommandError
-from lib.config import CONFIG, MAINTAINER, load_json
+from lib.config import CONFIG, MAINTAINER, check_config, config_snapshot, load_json
 from lib.device import engineering_steps
 from lib.engineering_check import READ_ERRORS, EngineeringCheck
 from lib.local_project import local_plan, install_plan, read_entry
@@ -485,6 +485,7 @@ class Rollout:
         install_plan(self.client, project, plan)
 
     def execute(self, revision):
+        snapshot = config_snapshot()
         for i, (label, function, args) in enumerate(self.steps):
             if not self.before:
                 break
@@ -496,6 +497,7 @@ class Rollout:
                     self.attempt(label, self.role_dependencies, args[0])
             self.check(full=True)
             require(local_revision() == revision, '发布期间本地提交变化')
+            check_config(snapshot)
             if len(self.errors) != count:
                 continue
             if self.journal:
@@ -548,6 +550,7 @@ class Rollout:
 
 def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, original=None,
                  started=None):
+    snapshot = config_snapshot()
     active = getattr(client, 'progress', None)
     with (nullcontext(active) if active else Progress(started=started)) as progress:
         if client:
@@ -569,6 +572,7 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=
                             and project_identity(original.projects) == project_identity(job.projects),
                             '最终盘点与首轮的原卡、执行或范围不符')
                 require(local_revision() == revision, '盘点期间本地提交发生变化')
+                check_config(snapshot)
         finally:
             if client:
                 client.progress = active
@@ -578,6 +582,7 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=
 
 
 def rollout(client, roles, sources, versions, squad, engineering, *, started=None):
+    snapshot = config_snapshot()
     c = ReleaseClient(client)
     args = (c, roles, sources, versions, squad, engineering)
     timer = ApplyProgress(c, started)
@@ -594,11 +599,13 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                     require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
                     job.stepped = answer == '分步'
                     require(local_revision() == revision, '确认期间本地提交变化，未部署')
+                    check_config(snapshot)
                     job.confirm_selection()
                     if job.before:
                         job.journal = Journal(job, revision, key)
                 else:
                     print('无待变更项，跳过写入。', flush=True)
+                check_config(snapshot)
                 job.execute(revision)
                 job.next_stage(revision, '配置验收')
             with timer.phase(3):
@@ -610,6 +617,7 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
             with timer.phase(5):
                 _, after, _ = inspect_plan(*args, final=True, original=job)
                 require(revision == after, '复盘时本地提交变化')
+                check_config(snapshot)
         success = True
     finally:
         timer.finish(success)
