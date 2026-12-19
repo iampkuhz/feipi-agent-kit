@@ -8,10 +8,26 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    name: Kit verification
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      checks: ${{ steps.select.outputs.checks }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - id: select
+        run: python3 scripts/harness/kit_ci.py plan >> "$GITHUB_OUTPUT"
+
+  check:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        check: ${{ fromJSON(needs.plan.outputs.checks) }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -19,27 +35,21 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'
-      - name: 检查仓库和 Skill
-        run: bash scripts/harness/doctor.sh
-      - name: 验证 OpenClaw 受管 Skill 安装
-        run: bash components/openclaw/tests/test-bootstrap.sh
-      - name: 验证双语阅读页和英文字幕选轨
+      - env:
+          CHECK: ${{ matrix.check }}
+        run: python3 scripts/harness/kit_ci.py "$CHECK"
+
+  verify:
+    name: Kit verification
+    needs: [plan, check]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - env:
+          PLAN_RESULT: ${{ needs.plan.result }}
+          CHECK_RESULT: ${{ needs.check.result }}
+          CANCELLED: ${{ cancelled() }}
         run: |
-          bash skills/content/feipi-reading-create-bilingual-html/tests/run.sh
-          python3 -m unittest discover -s skills/media/video/feipi-video-read-url/tests -p test_reliability.py
-      - name: 验证 Feitato 安装回归
-        run: python3 -m unittest discover -s tests/workbench -p test_feitato.py
-      - name: 验证 Multica 平台操作和 Workbench 入口
-        run: bash skills/collaboration/feipi-multica-operations/tests/run.sh
-      - name: 验证只读审阅简报和本机 Gate 入口
-        run: |
-          python3 -m unittest discover -s tests/workbench -p test_agent_config.py
-          python3 -m unittest discover -s tests/workbench -p test_local_gate.py
-      - name: 验证 Kit 项目初始化和 Feitato 装配
-        run: |
-          ./workbench project init .
-          ./workbench project doctor .
-          ./workbench install feitato .
-          ./workbench doctor feitato .
-          ./workbench session review . > /dev/null
-          git diff --exit-code -- .codex
+          echo "plan=$PLAN_RESULT check=$CHECK_RESULT cancelled=$CANCELLED"
+          test "$PLAN_RESULT" = success && test "$CHECK_RESULT" = success && test "$CANCELLED" = false
