@@ -11,6 +11,7 @@ from lib.workflow import (check_projects, step_settings, workflow_description, w
 
 OLD = 'engineering_merge_ready'
 NEW = 'delivery'
+HISTORY = '待合入（旧版）'
 
 
 def normalized(steps):
@@ -38,14 +39,34 @@ def delivery_change(flow, spec, ids, statuses):
     def routes(steps):
         return [s[:3] + s[4:] for s in step_settings(normalized(steps))]
     require(routes(prior) == routes(target), '除交付列外，工程席位或流转方向也已改变，请核对原流程')
-    if NEW in active:
-        return normalized(target)
-    require(not any(s['key'] == NEW or (not s.get('archived_at') and s['name'].casefold() == NEW)
-                    for s in statuses), 'Delivery 已被其他列占用或归档，请先核实状态身份')
-    return target
+    for row in statuses:
+        if row['key'] == NEW and not row.get('archived_at'):
+            continue
+        require(row['key'] != NEW,
+                f"工作区状态「{row['name']}」的固定标识 delivery 已归档。请联系平台管理员恢复该标识后重试")
+        if not row.get('archived_at') and row['name'].casefold() == NEW:
+            require(row['key'] == OLD,
+                    f"工作区状态「{row['name']}」的标识是 {row['key']}。请管理员为该状态另取名称，再运行 apply")
+    if active[OLD]['name'].casefold() == NEW:
+        require(not any(s['name'] == HISTORY for s in active.values()),
+                f'保留旧交付列需要用名「{HISTORY}」，请管理员先为现有同名状态改名')
+    return normalized(target) if NEW in active else target
 
 
-def switch_engineering(job, flow, spec, steps):
+def preserve_delivery_name(job, old):
+    c = job.client
+    job.verify_flow_input()
+    rows = c('issue-status', 'list', '--include-archived')
+    require({s['id']: s for s in rows} == job.facts['statuses'], '工作区状态已变化，请重新盘点')
+    c('issue-status', 'update', old['id'], '--name', HISTORY, output=False)
+    saved = c('issue-status', 'get', old['id'])
+    require(saved['id'] == old['id'] and saved['key'] == OLD and saved['name'] == HISTORY
+            and saved['category'] == old['category'] and not saved.get('archived_at'),
+            '旧交付状态改名后回读不符，请核对工作区状态')
+    print(f'旧交付状态已改名为「{HISTORY}」，保留原标识和历史')
+
+
+def switch_engineering(job, flow, spec, steps, rename=None):
     c = job.client
     fid = flow['id']
     pids = set(flow['project_ids'])
@@ -56,6 +77,8 @@ def switch_engineering(job, flow, spec, steps):
     require(all(proof[0] == 'restart' for uid, proof in job.before.waits.items()
                 if job.before.cards[uid]['project_id'] in pids),
             '仍有可续接的旧等待，需先核实新版接管凭据')
+    if rename:
+        preserve_delivery_name(job, rename)
     description = workflow_description(spec)
     with TemporaryDirectory(prefix='kit-delivery-') as folder:
         path = Path(folder) / 'steps.json'

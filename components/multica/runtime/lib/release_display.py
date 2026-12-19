@@ -7,6 +7,7 @@ import sys
 
 from lib.agents import agent_identity
 from lib.bindings import require
+from lib.release_migration import HISTORY, OLD
 from lib.skills import KIT
 from lib.squads import squad_identity
 from lib.terminal import table
@@ -43,7 +44,7 @@ def rows_for(job):
     for flow, spec in job.flow_versions:
         old = workflow_version(flow)
         if flow['id'] == job.facts.get('delivery_migration'):
-            yield 'Workflow', flow['name'], '待合入 → Delivery', '↑ 升级'
+            yield 'Workflow', flow['name'], '旧交付步骤 → delivery', '↑ 升级'
         else:
             yield version_row('Workflow', flow['name'], old, spec['version'], old != spec['version'])
     changed = {args[0] for _, fn, args in job.steps if fn == job.role}
@@ -78,26 +79,44 @@ def history_dir():
     return Path.home() / '.local/state/feipi-workbench/multica-plan'
 
 
+def skill_action(item):
+    action = '启用' if item['enabled'] else '停用'
+    path = '/'.join(filter(None, (item['root'], item['plugin'], item['key'])))
+    return f"{action} {item['name'] or item['key']}（{path}）"
+
+
 def findings(job):
     facts = getattr(job, 'facts', {})
-    for pid in facts.get('manual', {}):
-        print(f"保留 · {job.projects[pid]['title']} 使用默认流程，继续手动指派")
-    if facts.get('delivery_migration'):
-        print(color('待升级 · 工程交付列', 33))
-        print('  待合入 → Delivery。随工程流程迁移在用卡片，旧列与历史保留。')
-    if facts.get('restarts'):
-        print(color('验收后重新执行 · 旧版等待无法安全续接', 33))
-        for uid, label in facts['restarts'].items():
-            title = job.projects[job.before.cards[uid]['project_id']]['title']
-            print(f'  {title} · {label}')
-        print('  保留原卡和旧登记，从新版待办重新启动。无需手动重派。')
     problems = {}
     for label, reason in getattr(job, 'issues', []):
         problems.setdefault(reason, set()).add(label)
     if problems:
-        print(color(f'\n需要处理 {len(problems)} 个问题，尚未写入工作区', 31))
+        print(color(f'\n【阻断】{len(problems)} 个问题阻止发布，尚未写入工作区', '1;31'))
         for i, (reason, labels) in enumerate(sorted(problems.items()), 1):
-            print(f"  {i}. {'、'.join(sorted(labels))}\n     {reason}")
+            print(color(f"  【阻断 {i}】{'、'.join(sorted(labels))}", '1;31'))
+            print(color(f"    {reason}", '1;31'))
+    if facts.get('delivery_migration') or facts.get('policy_changes'):
+        print(color('\n【非阻断】确认发布后自动更新', 36))
+    if facts.get('delivery_migration'):
+        if facts.get('rename_delivery'):
+            print(f'  旧状态 Delivery（{OLD}）将改名为「{HISTORY}」，保留历史。')
+            print('  所有引用旧状态的视图都会显示新名称。若后续预演失败，改名仍会保留。')
+        print(f'  工程流程和在用卡片从 {OLD} 迁移到 Delivery（delivery）。')
+    groups = {}
+    for key, changes in facts.get('policy_changes', {}).items():
+        groups.setdefault(tuple(map(skill_action, changes)), []).append(key)
+    for actions, keys in groups.items():
+        print(f"  {'、'.join(keys)} · 仅调整角色可用的本机技能，保留本机文件")
+        for action in actions:
+            print(f'    · {action}')
+    if facts.get('restarts'):
+        print(color('\n【非阻断】仅在发布验收通过后自动重新执行', 36))
+        for uid, label in facts['restarts'].items():
+            title = job.projects[job.before.cards[uid]['project_id']]['title']
+            print(f'  {title} · {label}')
+        print('  旧版等待无法续接，保留原卡和旧登记，从新版待办重新启动。无需手动重派。')
+    for pid in facts.get('manual', {}):
+        print(f"\n【非阻断】{job.projects[pid]['title']} 保留默认流程，继续手动指派")
 
 
 def display(job, commit, key):

@@ -12,7 +12,7 @@ from lib.cli import CommandError
 from lib.engineering_check import engineering_tag, project_devices, runtime_problem
 from lib.maintenance_release import index
 from lib.projects import check_operators, maintenance_route
-from lib.release_display import display, findings
+from lib.release_display import color, display, findings
 from lib.release_migration import OLD
 from lib.release_state import general_wait, parallel, project_identity
 from lib.skills import PLATFORM, read_package
@@ -68,6 +68,7 @@ def shared_roles(job):
     checks = job.checks
     devices, runtimes, catalog = checks.inventory
     policies = {}
+    changes = job.facts['policy_changes'] = {}
     for key, role in job.roles.items():
         agent = job.actors[key]
         require(agent['visibility'] == agent['permission_mode'] == 'private'
@@ -78,7 +79,9 @@ def shared_roles(job):
         rid = agent['runtime_id']
         if rid not in policies:
             policies[rid] = job.client.for_runtime(rid).runtime_skills(rid)
-        require(not runtime_skill_changes(role, agent, rid, policies[rid]), f'{key} 本机技能策略不符')
+        pending = runtime_skill_changes(role, agent, rid, policies[rid])
+        if pending:
+            changes[key] = pending
         ids = [job.packages[name].current['id'] for name in role['workspace_skills']]
         require(published_skills_match(agent, ids) and all(
             catalog[uid]['name'] == name for uid, name in zip(ids, role['workspace_skills'])),
@@ -140,10 +143,10 @@ def report(job, commit):
     findings(job)
     if not job.before or job.errors:
         if job.steps:
-            print('已发现的部分差异（全量核对未完成，不可据此发布）')
+            print(color('\n【非阻断】已发现的部分差异（全量核对未完成，尚未应用）', 36))
             for label, _, _ in job.steps:
                 print(f'  · {label}')
-        raise CommandError('请处理上述问题后重新运行 ./workbench multica plan' if getattr(job, 'issues', [])
+        raise CommandError('请只处理标为「阻断」的项目，再运行 ./workbench multica apply' if getattr(job, 'issues', [])
                            else '未完成检查 · ' + '、'.join(job.errors))
     key = plan_identity(job, commit)
     display(job, commit, key)

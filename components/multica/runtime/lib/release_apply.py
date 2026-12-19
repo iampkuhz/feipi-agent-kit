@@ -8,12 +8,13 @@ import subprocess
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
-from lib.agents import agent_identity, description_with_release, encoded, resolve_agent, published_skills_match
+from lib.agents import (agent_identity, description_with_release, encoded, resolve_agent,
+                        published_skills_match, runtime_skill_changes)
 from lib.bindings import declarations, digest, require
 from lib.cli import CommandError
 from lib.config import CONFIG, MAINTAINER, check_config, config_snapshot, load_json
 from lib.device import engineering_steps
-from lib.release_migration import delivery_change, switch_engineering
+from lib.release_migration import NEW, OLD, delivery_change, switch_engineering
 from lib.engineering_check import READ_ERRORS, EngineeringCheck
 from lib.local_project import local_plan, install_plan, read_entry
 from lib.maintenance import release_lock
@@ -21,7 +22,7 @@ from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
 from lib.plan import Change, read_selection
 from lib.projects import projects as verify_projects
-from lib.release_display import ApplyProgress, Progress
+from lib.release_display import ApplyProgress, Progress, color, skill_action
 from lib.release_reads import stage
 from lib.release_restart import restart_tasks
 from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
@@ -119,13 +120,31 @@ def check_role(client, key, role, prior, patch, snapshot):
     return uid
 
 
-def update_role(client, key, role, prior, patch, snapshot):
+def update_role(client, key, role, prior, patch, snapshot, policy=()):
+    if policy:
+        rid = prior['runtime_id']
+        scoped = client.for_runtime(rid)
+        inventory = scoped.runtime_skills(rid)
+        require(runtime_skill_changes(role, prior, rid, inventory) == policy,
+                f'{key} 可用本机技能已变化，请重新运行 apply')
     uid = check_role(client, key, role, prior, patch, snapshot)
     flags = [arg for k, value in patch.items() for arg in ('--' + k.replace('_', '-'), encoded(value))]
-    client('agent', 'update', uid, *flags, output=False)
-    saved = client('agent', 'get', uid)
+    if flags:
+        client('agent', 'update', uid, *flags, output=False)
+    saved = client('agent', 'get', uid) if flags else prior
     require(role_signature(saved) == role_signature({**prior, **patch})
             and not agent_differences(saved, key, role), f'{key} 发布回读不符，请查回原对象')
+    if policy:
+        for item in policy:
+            try:
+                scoped.set_runtime_skill(uid, item)
+            except CommandError as exc:
+                raise CommandError(f'{key} 未能{skill_action(item)}，请核对角色管理权限后重试。{exc}') from exc
+        current = client('agent', 'get', uid)
+        expected = dict(saved, disabled_runtime_skills=current.get('disabled_runtime_skills'))
+        require(role_signature(current) == role_signature(expected)
+                and not runtime_skill_changes(role, current, rid, inventory),
+                f'{key} 同步后角色或本机技能与计划不符，请重新盘点')
 
 
 def general_target(flow, spec, snapshot):
@@ -208,7 +227,7 @@ class Rollout:
             self.issues.append((label, reason))
             return
         progress = getattr(self.client, 'progress', None)
-        message = f'未完成 · {label}\n  {reason}'
+        message = color(f'未完成 · {label}\n  {reason}', '1;31')
         if isinstance(progress, Progress):
             progress.message(message)
         else:
@@ -276,13 +295,14 @@ class Rollout:
     def plan(self):
         c = self.client
         progress = c.progress
+        patches = {}
         for key, role in self.roles.items():
             row = self.attempt(key, resolve_agent, c, self.agents, key, role)
             if row:
                 self.actors[key], self.ids[key] = row, row['id']
                 patch = self.attempt(key, role_patch, key, role, row)
-                if patch:
-                    self.add(f'{key} v{role["version"]} · {", ".join(patch)}', self.role, key, patch)
+                if patch is not None:
+                    patches[key] = patch
             else:
                 if key not in self.errors:
                     self.problem(key, '找不到原角色，请核对平台角色是否被改名或归档')
@@ -294,6 +314,13 @@ class Rollout:
                 self.scan_packages(bar)
             with progress.stage('执行机与权限'):
                 self.attempt('执行机、权限与角色挂载', shared_roles, self)
+                for key, patch in patches.items():
+                    fields = list(patch)
+                    if key in self.facts.get('policy_changes', {}):
+                        fields.append('同步本机技能')
+                    if fields:
+                        self.add(f'{key} v{self.roles[key]["version"]} · {", ".join(fields)}',
+                                 self.role, key, patch)
                 system.result()
             with progress.stage('项目与本机入口', len(self.projects)) as bar:
                 self.scan_projects(bar)
@@ -353,7 +380,11 @@ class Rollout:
             if migration:
                 require(not self.before.running(flow['project_ids']), '有工程任务仍在执行，请等执行结束后重新盘点')
                 self.facts['delivery_migration'] = flow['id']
-                self.add('工程交付列「待合入」迁移到 Delivery', self.engineering_flow, flow, spec, migration)
+                old = next(s for s in self.facts['statuses'].values()
+                           if s['key'] == OLD and not s.get('archived_at'))
+                rename = old if old['name'].casefold() == NEW else None
+                self.facts['rename_delivery'] = rename
+                self.add('工程交付步骤迁移到 delivery', self.engineering_flow, flow, spec, migration, rename)
                 return
             expected = deepcopy(spec)
             engineering_steps(self.client, expected)
@@ -420,8 +451,9 @@ class Rollout:
                 shared_roles(fresh)
             with progress.stage('确认项目绑定与资源', len(self.projects)) as bar:
                 fresh.scan_projects(bar)
-        require(not fresh.errors and all(fresh.facts[k] == self.facts[k]
-                                        for k in ('resources', 'entries', 'runtimes', 'policy')),
+        require(not fresh.errors and fresh.facts.get('policy_changes') == self.facts.get('policy_changes')
+                and all(fresh.facts[k] == self.facts[k]
+                        for k in ('resources', 'entries', 'runtimes', 'policy')),
                 '确认期间项目资源、本机入口或执行机策略变化，未部署')
 
     def package_ready(self):
@@ -488,7 +520,8 @@ class Rollout:
                 '角色依赖在核验期间变化')
 
     def role(self, key, patch):
-        update_role(self.client, key, self.roles[key], self.actors[key], patch, self.before)
+        update_role(self.client, key, self.roles[key], self.actors[key], patch, self.before,
+                    self.facts.get('policy_changes', {}).get(key))
 
     def verify_flow_input(self):
         self.check(full=True)
@@ -498,9 +531,9 @@ class Rollout:
         self.flows[flow['id']] = switch_general(self.client, flow, target, self.verify_flow_input)
         self.check(full=True)
 
-    def engineering_flow(self, flow, spec, migration=None):
+    def engineering_flow(self, flow, spec, migration=None, rename=None):
         if migration:
-            return switch_engineering(self, flow, spec, migration)
+            return switch_engineering(self, flow, spec, migration, rename)
         self.verify_flow_input()
         apply_workflow(self.client, self.ids, spec, flow, status_plan={}, verify_package=self.verify_flow_input)
         self.flows[flow['id']] = self.client('workflow', 'get', flow['id'])
