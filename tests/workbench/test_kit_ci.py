@@ -37,3 +37,40 @@ class Contract(unittest.TestCase):
                                             env=dict(PLAN_RESULT=plan, CHECK_RESULT=check, CANCELLED=cancelled))
                     self.assertEqual(result.returncode == 0, plan == check == 'success' and cancelled == 'false',
                                      (plan, check, cancelled))
+
+    def test_small_and_cross_module_changes(self):
+        self.assertEqual(ci.select(['CHANGELOG.md']), ['governance'])
+        self.assertEqual(ci.select(['components/openclaw/scripts/bootstrap.sh']), ['governance', 'openclaw'])
+        paths = ['skills/media/video/feipi-video-read-url/scripts/video.py', 'tests/workbench/test_local_gate.py']
+        self.assertCountEqual(ci.select(paths), ['governance', 'video', 'openclaw', 'gate', *ci.COMPONENTS])
+        for path in ('components/multica/runtime/main.py', ci.OPERATIONS + '/scripts/project.py'):
+            self.assertCountEqual(ci.select([path]), ['governance', 'operations', *ci.COMPONENTS])
+
+    def test_shared_unknown_or_missing_inputs_run_everything(self):
+        for path in ('workbench', '.github/workflows/kit.yml', 'scripts/harness/kit_ci.py', 'tools/runtime/progress.py',
+                     'components/multica/runtime/config/workspace-skills.json', 'README.md.bak', 'new/path'):
+            self.assertEqual(ci.select(['CHANGELOG.md', path]), list(ci.CHECKS))
+        self.assertEqual(ci.select([]), list(ci.CHECKS))
+        for event in ('schedule', 'workflow_dispatch', ''):
+            self.assertEqual(ci.changed_paths(event, 'a', 'b'), [])
+
+    def test_trial_merge_includes_both_sides_of_renames(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        with TemporaryDirectory() as directory, patch.object(ci, 'ROOT', Path(directory)):
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.org',
+                                                *args], cwd=directory).decode().strip()
+            git('init', '-q', '-b', 'main')
+            (ci.ROOT / 'README.md').write_text('example')
+            git('add', '.')
+            git('commit', '-qm', 'base')
+            base = git('rev-parse', 'HEAD')
+            git('switch', '-qc', 'change')
+            git('mv', 'README.md', 'CHANGELOG.md')
+            git('commit', '-qm', 'move')
+            head = git('rev-parse', 'HEAD')
+            git('switch', '-q', 'main')
+            git('merge', '--no-ff', '-qm', 'trial', 'change')
+            self.assertCountEqual(ci.changed_paths('pull_request', base, head), ['README.md', 'CHANGELOG.md'])
+            self.assertEqual(ci.changed_paths('pull_request', head, base), [])
