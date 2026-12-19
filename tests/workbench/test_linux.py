@@ -124,13 +124,24 @@ class LinuxTerminal(unittest.TestCase):
         self.assertEqual(self.entry.read_text(), '# 原入口')
         self.assertFalse(self.record.exists())
 
+    def test_invalid_source_stops_before_dependency_update(self):
+        (self.component/'zsh/.zshrc').write_text('if [[\n')
+        with self.assertRaises(subprocess.CalledProcessError):
+            wb.install('linux')
+        self.assertFalse((self.runtime/'linux/oh-my-zsh').exists())
+
     def test_user_bin_precedes_editor_detection(self):
         editor = self.home/'.local/bin/nvim'
         editor.parent.mkdir(parents=True)
         editor.touch(mode=0o700)
         wb.install('linux')
         command = 'print -r -- "$EDITOR $VISUAL $aliases[vi] $aliases[vim]"'
-        result = subprocess.check_output(['zsh', '--no-globalrcs', '-ic', command], text=True)
+        # 只给启动脚本提供 mkdir，避免宿主已有的 nvim 掩盖错误的探测顺序。
+        tools = self.home/'tools'
+        tools.mkdir()
+        (tools/'mkdir').symlink_to(shutil.which('mkdir'))
+        result = subprocess.check_output([shutil.which('zsh'), '--no-globalrcs', '-ic', command],
+                                         env=dict(os.environ, PATH=str(tools)), text=True)
         self.assertEqual(result.strip(), 'nvim nvim nvim nvim')
 
     def test_default_doctor_continues_after_missing_zsh(self):
@@ -175,4 +186,6 @@ class LinuxTerminal(unittest.TestCase):
             self.assertEqual(wb.doctor(None), 0)
             self.assertEqual([args.args[0][1].name for args in run.call_args_list], ['packages.sh', 'ohmyzsh.sh'])
             self.entry.unlink()
+            run.reset_mock()
             self.assertEqual(wb.doctor('linux'), 1)
+            run.assert_called_with(['bash', self.dependencies, 'check'])

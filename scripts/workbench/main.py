@@ -250,10 +250,14 @@ def install_linux():
     base = ROOT/'components/linux'
     package = RUNTIME/'linux/dotfiles'
     entry, record = HOME/'.zshrc', STATE/'linux.json'
-    linux_config_current(mappings('linux'))
+    pairs = mappings('linux')
+    linux_config_current(pairs)
     with installation_lock(STATE, '.linux.lock'), tempfile.TemporaryDirectory(prefix='linux-zsh-') as scratch:
+        # 插件更新独立于配置回滚，先排除源码中已有的语法错误。
+        for source, _ in pairs.values():
+            run(['zsh', '-fn', source])
         run(['bash', base/'bootstrap/ohmyzsh.sh', 'install'])
-        # 检查、发布和回执只用同一份内容，避免下载或校验期间的源码编辑混入发布。
+        # 下载期间源码可能已变，最终检查、发布和回执使用同一份副本。
         checked = {}
         for name, (source, target) in mappings('linux').items():
             copy = Path(scratch)/name
@@ -403,9 +407,11 @@ def doctor(component):
             try:
                 run(['bash', bootstrap/'packages.sh', 'check'])
                 if not linux_config_current(mappings(name)):
-                    raise ValueError('Linux Zsh 入口、运行副本或回执不一致，请检查后重新安装。')
+                    print('Linux Zsh 入口、运行副本或回执不一致，请检查后重新安装。', file=sys.stderr)
+                    failed = True
+                else:
+                    print('Linux Zsh 入口、运行副本和回执一致。')
                 run(['bash', bootstrap/'ohmyzsh.sh', 'check'])
-                print('Linux Zsh 入口、运行副本和回执一致。')
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 print('Linux 终端检查未通过：' + str(exc), file=sys.stderr)
                 failed = True
