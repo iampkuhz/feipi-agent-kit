@@ -63,7 +63,7 @@ class Operator(unittest.TestCase):
                      skills=[dict(id='s', name=SKILL, enabled=True)])
         runtime = dict(daemon_id='d', status='online', provider='codex', runtime_mode='local')
         client = SimpleNamespace(connections=[SimpleNamespace(daemon_id='d', runtime_ids=['r'])])
-        checks = SimpleNamespace(inventory=({'d': ({'r'}, None)}, {'r': runtime}, {}), client=client)
+        checks = SimpleNamespace(inventory=({'d': {'r'}}, {'r': runtime}, {}), client=client)
 
         def problems():
             return general_problems(checks, agent, resources, OPERATOR + '-p', ('s', None), role)
@@ -72,7 +72,7 @@ class Operator(unittest.TestCase):
         self.assertEqual(identity(project, agent, resources, role)['agent'], 'a')
         self.assertFalse(problems())
         with patch.dict(runtime, daemon_id='other'):
-            self.assertTrue(problems())
+            self.assertIn('设备与本机 daemon 回执不符', problems()[0])
         agent['max_concurrent_tasks'] = 2
         with self.assertRaises(ValueError):
             identity(project, agent, resources, role)
