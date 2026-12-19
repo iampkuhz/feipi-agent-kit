@@ -18,7 +18,7 @@ import progress
 
 
 class ReleaseReuse(unittest.TestCase):
-    def test_idle_cards_only_reused_in_intermediate_read(self):
+    def test_new_window_rereads_all_cards(self):
         calls = Counter()
         items = {uid: dict(id=uid, status='todo', project_id='p', metadata={}) for uid in ('idle', 'timer', 'wait')}
         items['wait']['metadata'] = {'kit_external_wait.a': 1}
@@ -35,33 +35,24 @@ class ReleaseReuse(unittest.TestCase):
         with patch.object(state, 'inventory', return_value=items), patch.object(
                 state, 'waiting_proof', return_value=('current', 'digest')) as proof:
             before = state.window(read, {})
-            self.assertEqual(state.window(read, {}, baseline=before), before)
             changed = True
             after = state.window(read, {})
         self.assertNotEqual(before.states['idle'], after.states['idle'])
-        self.assertEqual(proof.call_count, 3)
-        for uid, n in [('idle', 2), ('timer', 3), ('wait', 3)]:
+        self.assertEqual(proof.call_count, 2)
+        for uid, n in [('idle', 2), ('timer', 2), ('wait', 2)]:
             self.assertEqual(calls['issue', 'runs', uid, '--active'], n)
             self.assertEqual(calls['issue', 'wakeup', 'list', uid], n)
-        self.assertEqual(calls['autopilot', 'list'], 3)
+        self.assertEqual(calls['autopilot', 'list'], 2)
 
-    def test_final_must_reread_even_initially_idle_cards(self):
-        empty = state.Window({}, {}, {}, 'old')
-        original = SimpleNamespace(steps=[], before=empty, projects={}, flows={})
-        for changed in (False, True):
-            original.steps = ['更新'] if changed else []
-            job = app.Rollout.__new__(app.Rollout)
-            job.client = state.ReleaseClient(Mock())
-            job.projects, job.flows, job.before, job.plan = {}, {}, empty, Mock()
-            fresh = state.Window({}, {'card': ({'new': {}}, {})}, {}, 'old')
-            with patch.object(app, 'Rollout', return_value=job), patch.object(app, 'check_scope'), \
-                    patch.object(app, 'window', return_value=fresh) as reread, patch.object(app, 'report') as report, \
-                    patch.object(app, 'local_revision', return_value='sha'), self.assertRaisesRegex(CommandError, '原卡'):
-                app.inspect_plan(job.client, *([None] * 5), final=True, original=original)
-            job.plan.assert_called_once_with(None if changed else empty)
-            reread.assert_called_once()
-            self.assertIsNone(reread.call_args.kwargs.get('baseline'))
-            report.assert_not_called()
+    def test_full_check_detects_new_run_on_idle_card(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client = state.ReleaseClient(Mock())
+        job.projects, job.flows = {}, {}
+        job.before = state.Window({}, {'card': ({}, {})}, {}, 'old')
+        fresh = state.Window({}, {'card': ({'new': {}}, {})}, {}, 'old')
+        with patch.object(app, 'check_scope'), patch.object(app, 'window', return_value=fresh), \
+                self.assertRaisesRegex(CommandError, '原卡'):
+            job.check(full=True)
 
     def test_general_reuses_first_runs_only(self):
         query = ('issue', 'runs', 'i')
@@ -73,6 +64,32 @@ class ReleaseReuse(unittest.TestCase):
             self.assertEqual(read(*query), ['initial'])
             self.assertEqual(read(*query), ['new'])
         self.assertEqual(sum(c.args == query for c in fetch.call_args_list), 1)
+
+    def test_general_reuses_retired_thread_without_masking_current_reply(self):
+        card = dict(id='i', project_id='p')
+        old = ('issue', 'comment', 'list', 'i', '--thread', 'old', '--full')
+        current = (*old[:-2], 'new', '--full')
+        calls = Counter()
+
+        def client(*args):
+            calls[args] += 1
+            return card if args[:2] == ('issue', 'get') else calls[args]
+
+        def pending(read, card, runs):
+            read(*old)
+            return 'key', dict(source='new')
+
+        def preview(read, *args):
+            self.assertEqual(read(*old), 1)
+            self.assertEqual((read(*current), read(*current)), (1, 2))
+            return dict(dispatch=False, installed=False, marker='ok')
+
+        flow = dict(project_ids=['p'], description='[workbench workflow key: kit-general]')
+        with ThreadPoolExecutor(max_workers=4) as pool, patch.dict(state.WAIT_HISTORY, pending=pending,
+                context_digests=lambda *_: ['digest']), patch.object(state, 'workflow_version', return_value=1), \
+                patch.object(state.general_wait, 'preview', side_effect=preview):
+            state.waiting_proof(client, card, flow, (), pool)
+        self.assertEqual(calls[old], 1)
 
     def test_verify_routes_reuse_checked_objects_once(self):
         project = dict(id='p', workspace_id='ws', title='普通', workflow_id='f', lead_id='a', archived_at=None,

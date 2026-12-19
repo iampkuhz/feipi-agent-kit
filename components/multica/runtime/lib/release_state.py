@@ -134,7 +134,9 @@ def waiting_proof(client, row, flow, state, pool=None, known=None):
 
     def remember(*args):
         value = client(*args)
-        if args[:2] in (('issue', 'runs'), ('issue', 'timeline')):
+        # pending 校验已被替代的历史登记时也会读取旧帖。只交接给同卡首次预演，
+        # 当前等待原帖的前后两次读取仍独立。
+        if args[:2] in (('issue', 'runs'), ('issue', 'timeline'), ('issue', 'comment')):
             known[args] = value
         return value
 
@@ -190,7 +192,7 @@ class Window:
         parallel(confirm, self.states)
 
 
-def window(client, flows, bar=None, *, baseline=None):
+def window(client, flows, bar=None):
     cards = inventory(client)
     opened = [r for r in cards.values() if r['status'] not in ('done', 'cancelled')]
     table = {}
@@ -199,10 +201,6 @@ def window(client, flows, bar=None, *, baseline=None):
             require(pid not in table, '项目同时引用多个流程')
             table[pid] = flow
 
-    # 只在连续、无写入的复盘初查复用空结果。已知执行、唤醒和等待始终重读。
-    # 复盘结束前无条件全量复读，不能用这里的空结果放行。
-    if baseline is not None:
-        require(cards == baseline.cards, '复盘时原卡清单变化')
     # 优先处理有等待登记的卡片。
     if bar:
         bar.total = len(opened)
@@ -213,12 +211,6 @@ def window(client, flows, bar=None, *, baseline=None):
 
     def inspect(row):
         known = {} if registered(row) else None
-        if baseline is not None and known is None and not any(baseline.states[row['id']]):
-            if getattr(client, 'progress', None):
-                client.progress.count('reused', 2)
-            if bar:
-                bar.advance()
-            return row['id'], baseline.states[row['id']], None
         state = active(client, row['id'], known)
         proof = None
         if known is not None:

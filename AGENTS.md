@@ -51,7 +51,7 @@ Feitato/Pstack 交审、回看或重发按迁移 Skill 根的 `references/handof
 
 仓库改动须落到正式工作区，并能从 Git diff 审阅。独立候选用于验证。
 
-Multica 生产配置从已验主干执行一次 `./workbench multica apply`。选默认的全量范围，查看计划并在授权范围内确认变更。命令分批升级、回读，执行全量配置与功能验收，再次盘点须零差异。明确要求分步确认时在同一次发布的写入确认处选择[分步放行](components/multica/README.md#分步放行和诊断)，每步报告后等待明确确认。仅返回 0 才能结案。不要另写临时发布脚本。分批装配或单项目核对不能替代该门禁。失败时先查回已写入的对象，保留原卡与运行，不重发已生效的动作。
+Multica 生产配置从已验主干执行一次 `./workbench multica apply`。选默认的全量范围，查看计划并在授权范围内确认变更。盘点无差异时直接结束，不能据此声称已执行独立验收。有变更时分批升级、回读，执行全量配置验收、适用的功能测试和在途任务复核。明确要求分步确认时在同一次发布的写入确认处选择[分步放行](components/multica/README.md#分步放行和诊断)，部署后等待明确确认再验收。仅返回 0 才能结案。不要另写临时发布脚本。分批装配或单项目核对不能替代该门禁。失败时先查回已写入的对象，保留原卡与运行，不重发已生效的动作。
 
 已发布操作包提到的 `maintenance advance` 在 Kit 根目录用 `python3 -IB components/multica/maintenance/operate.py advance "$checkpoint" --sources "$sources"` 执行。按 [General 原卡验收](components/multica/maintenance/general.md) 核实原任务身份、检查点与来源，回执不明时先查回，禁止重发。
 

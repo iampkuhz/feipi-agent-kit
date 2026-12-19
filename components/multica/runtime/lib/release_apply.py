@@ -228,9 +228,9 @@ class Rollout:
                     self.add(f'{change.action} {name} {change.version_label()} · {change.package_plan.target[:12]}',
                              self.package, name)
 
-    def scan_window(self, label, baseline=None):
+    def scan_window(self, label):
         with self.client.progress.stage(label) as bar:
-            return window(self.client, self.flows, bar, baseline=baseline)
+            return window(self.client, self.flows, bar)
 
     def scan_projects(self, bar):
         daemon = self.client('daemon', 'status')['daemon_id']
@@ -258,7 +258,7 @@ class Rollout:
         if fn == self.package:
             self.attempt(label, self.check_package, *args)
 
-    def plan(self, baseline=None):
+    def plan(self):
         c = self.client
         progress = c.progress
         for key, role in self.roles.items():
@@ -273,8 +273,7 @@ class Rollout:
                 print(color(f'受阻 · {key} 需要核实原角色，未创建或重绑', 31))
         # 初查覆盖独立的配置读取。主线程按声明顺序收集动作，绝不并发写入。
         with ThreadPoolExecutor(max_workers=2) as pool:
-            label = '复核原卡与受保护任务' if baseline is not None else '运行与等待初查'
-            snapshot = pool.submit(self.attempt, '执行与等待', self.scan_window, label, baseline)
+            snapshot = pool.submit(self.attempt, '执行与等待', self.scan_window, '运行与等待初查')
             system = pool.submit(self.attempt, '状态与绑定', system_state, self)
             with progress.stage('核对 Skill', len(self.sources)) as bar:
                 self.scan_packages(bar)
@@ -536,20 +535,22 @@ class Rollout:
             raise CommandError('未完成发布验收，保留实际回执。' + '、'.join(self.errors))
         require(local_revision() == revision, '配置验收期间本地提交变化')
 
+    def needs_functional(self):
+        # 只有纯普通技能包更新可跳过路由和隔离回放。未知动作保守验收。
+        return any(fn != self.package or args[0] in (PLATFORM, REQUIREMENTS, SCOPE)
+                   or args[0].startswith(('feitato-', 'feipi-multica-')) for _, fn, args in self.steps)
+
     def test(self, revision):
         keys = load_json(CONFIG / 'routes.json')['engineering']['handlers']
         self.attempt('归版与隔离', functional, self.client, self.projects, self.flows,
                      [self.ids[k] for k in keys], self.routes)
-        # 连续执行时紧接着复盘，首轮取件同时承担功能测试后的原卡检查。
-        # 失败时没有复盘，分步时还有人工停顿，均在此处独立复读。
         if self.errors:
             self.attempt('在途任务与原卡', self.check, True)
         require(local_revision() == revision, '功能测试期间本地提交变化')
         require(not self.errors, '未完成功能验收，保留实际回执。' + '、'.join(self.errors))
 
 
-def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, original=None,
-                 started=None):
+def inspect_plan(client, roles, sources, versions, squad, engineering, *, started=None):
     snapshot = config_snapshot()
     active = getattr(client, 'progress', None)
     with (nullcontext(active) if active else Progress(started=started)) as progress:
@@ -559,25 +560,14 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=
             with progress.stage('读取工作区'):
                 revision = local_revision()
                 job = Rollout(client, roles, sources, versions, squad, engineering)
-            baseline = original.before if final and original is not None and not original.steps else None
-            job.plan(baseline)
-            if job.before:
-                # 最终全量复读与初查独立，包括曾经没有执行、唤醒或登记的卡片。
-                job.check(full=True)
-            with progress.stage('复核配置与本地提交'):
-                if job.before and not job.errors:
-                    job.confirm_plan()
-                if original is not None:
-                    require(original.before == job.before and original.flows == job.flows
-                            and project_identity(original.projects) == project_identity(job.projects),
-                            '最终盘点与首轮的原卡、执行或范围不符')
-                require(local_revision() == revision, '盘点期间本地提交发生变化')
-                check_config(snapshot)
+            job.plan()
+            require(local_revision() == revision, '盘点期间本地提交发生变化')
+            check_config(snapshot)
         finally:
             if client:
                 client.progress = active
     job.progress = progress
-    key = report(job, revision, final)
+    key = report(job, revision)
     return job, revision, key
 
 
@@ -593,33 +583,31 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 job, revision, key = inspect_plan(*args)
                 timer.commit = revision
                 require(key and not job.errors, '发布计划没有通过，未部署')
+            if not job.steps:
+                print('盘点无差异，未写入，跳过部署和验收。', flush=True)
+                success = True
+                return 0
             with timer.phase(2):
-                if job.steps:
-                    answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更？[y 发布并验收 / 分步 发布后暂停 / N 取消] ')
-                    require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
-                    job.stepped = answer == '分步'
-                    require(local_revision() == revision, '确认期间本地提交变化，未部署')
-                    check_config(snapshot)
-                    job.confirm_selection()
-                    if job.before:
-                        job.journal = Journal(job, revision, key)
-                else:
-                    print('无待变更项，跳过写入。', flush=True)
+                answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更？[y 发布并验收 / 分步 发布后暂停 / N 取消] ')
+                require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
+                job.stepped = answer == '分步'
+                require(local_revision() == revision, '确认期间本地提交变化，未部署')
+                check_config(snapshot)
+                job.confirm_selection()
+                if job.before:
+                    job.journal = Journal(job, revision, key)
                 check_config(snapshot)
                 job.execute(revision)
                 job.next_stage(revision, '配置验收')
             with timer.phase(3):
                 job.verify(revision)
-                job.next_stage(revision, '功能测试')
-            with timer.phase(4):
-                job.test(revision)
-                job.next_stage(revision, '最终盘点')
-            with timer.phase(5):
-                _, after, _ = inspect_plan(*args, final=True, original=job)
-                require(revision == after, '复盘时本地提交变化')
+                if job.needs_functional():
+                    job.test(revision)
+                job.check(full=True)
+                require(local_revision() == revision, '验收期间本地提交变化')
                 check_config(snapshot)
         success = True
     finally:
         timer.finish(success)
-    print(f'五步全部通过，本地提交 {revision}，本次完成 {job.changed} 批，最终零差异。')
+    print(f'发布验收通过，本地提交 {revision}，本次完成 {job.changed} 批。')
     return 0

@@ -115,11 +115,10 @@ def plan_identity(job, commit):
                    [label for label, _, _ in job.steps]])
 
 
-def report(job, commit, final=False):
+def report(job, commit):
     require(job.before and not job.errors, '未核实或受阻项未清零。' + '、'.join(job.errors))
     key = plan_identity(job, commit)
-    display(job, commit, key, final)
-    require(not final or not job.steps, '最终复盘仍有差异')
+    display(job, commit, key)
     return key
 
 
