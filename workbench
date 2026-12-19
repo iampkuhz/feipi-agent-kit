@@ -8,7 +8,21 @@ if [[ $# == 2 && "$1" == install && "$2" == mac ]]; then
   fi
   # shellcheck source=components/mac/bootstrap/environment.sh
   source "$ROOT/components/mac/bootstrap/environment.sh"
-elif [[ $# == 2 && "$1" == install && "$2" == linux ]]; then
-  /bin/bash "$ROOT/components/linux/bootstrap/packages.sh" install
+elif [[ $# == 2 && "$2" == linux && ("$1" == install || "$1" == doctor) ]]; then
+  # Python 3.6 在 C 区域设置中默认用 ASCII 读写中文回执。仅调整当前子进程。
+  case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in
+  C | POSIX) export LC_ALL=C.UTF-8 ;;
+  esac
+  # 云终端初次登录时，用户安装的 Zsh 可能尚未进入 PATH。
+  if ! command -v zsh >/dev/null; then
+    export PATH="$PATH:$HOME/.local/bin"
+  fi
+  if [[ "$1" == install ]]; then
+    /bin/bash "$ROOT/components/linux/bootstrap/packages.sh" install
+  fi
+  # Alibaba Cloud Linux 3 极简镜像自带 DNF 的解释器，保留系统 Python 的指向。
+  if ! command -v python3 >/dev/null && [[ -x /usr/libexec/platform-python ]]; then
+    exec /usr/libexec/platform-python -B "$ROOT/scripts/workbench/main.py" "$@"
+  fi
 fi
 exec python3 "$ROOT/scripts/workbench/main.py" "$@"

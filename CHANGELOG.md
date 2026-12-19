@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+- 支持在 Alibaba Cloud Linux 3 的普通账号安装 Linux 终端。新增离线摘要和可并行复验三个发行版的 Podman 命令。
+
 - 新增 `./workbench install linux` 和 `./workbench doctor linux`，支持在 Ubuntu 和 Debian 安装、更新和检查 Zsh 终端配置。
 
 - feipi-multica-operations v17：合并诊断，按项目查在途工单，拆分持续集成测试

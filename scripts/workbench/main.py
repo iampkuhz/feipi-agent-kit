@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """个人工作台：固定组件、明确方向、复用组件原有能力。"""
 import argparse
+from contextlib import suppress
 import datetime
 import hashlib
 import json
@@ -14,7 +15,8 @@ import sys
 import tempfile
 import urllib.request
 
-if sys.version_info < (3, 11):
+MIN_PYTHON = (3, 6) if sys.argv[1:] in (['install', 'linux'], ['doctor', 'linux']) else (3, 11)
+if sys.version_info < MIN_PYTHON:
     # 管理终端可能先找到 macOS 自带的 Python。仅对 Multica 复用 PATH 中可用的新版解释器。
     if sys.argv[1:2] == ['multica']:
         for minor in range(11, 16):
@@ -22,7 +24,8 @@ if sys.version_info < (3, 11):
             if candidate and not subprocess.call([candidate, '-I', '-c',
                                                   'import sys; sys.exit(sys.version_info < (3, 11))']):
                 os.execv(candidate, [candidate, '-B', *sys.argv])
-    sys.exit(f'工作台需要 Python 3.11 或更新版本（当前 {sys.version.split()[0]}）。请将新版 python3 放在 PATH 前面。')
+    sys.exit(f'工作台需要 Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} 或更新版本'
+             f'（当前 {sys.version.split()[0]}）。请将新版 python3 放在 PATH 前面。')
 
 ROOT = Path(__file__).resolve().parents[2]
 # 工作台与脱离源码运行的自启脚本共用同一就绪合同。
@@ -31,10 +34,8 @@ sys.path.insert(0, str(ROOT/'scripts/harness'))
 from validate_registry import SEGMENT, parse_registry
 from service_health import wait_service
 from rollback import rollback_on_failure
-from feitato import install_feitato, doctor_feitato
 from agent_config import (MODES, current_project, initialize_project, installation_lock,
                           profile_mappings, profile_receipt, profile_updates, session_brief, write_atomic)
-from local_gate import run_local_gate
 
 HOME = Path.home()
 STATE = HOME / '.local/state/feipi-workbench'
@@ -184,7 +185,7 @@ def snapshot(source, target, files=None):
 def receipt(component, pairs, **metadata):
     private_json(STATE/(component+'.json'), {
         'source': str(ROOT), 'component': component, **metadata,
-        'head': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], text=True).strip(),
+        'head': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], universal_newlines=True).strip(),
         'applied_at': datetime.datetime.now().astimezone().isoformat(),
         'files': {name: digest(src) for name, (src, _) in pairs.items()},
         'note': '包含未提交工作，以文件摘要为准；不代表真实功能验收通过。'})
@@ -225,7 +226,7 @@ def linux_config_current(pairs):
     if os.path.lexists(HOME/'.zshrc.zwc'):
         raise ValueError('请先移走旧的 Zsh 编译缓存：' + str(HOME/'.zshrc.zwc'))
     if entry.is_symlink():
-        if entry.readlink() != link:
+        if Path(os.readlink(entry)) != link:
             raise ValueError('保留已有的外部链接：' + str(entry))
     elif entry.exists() and not entry.is_file():
         raise ValueError('Zsh 入口冲突：' + str(entry))
@@ -244,9 +245,15 @@ def linux_config_current(pairs):
         digest(target) == wanted[name] for name, (_, target) in pairs.items())
 
 
+def check_zsh(pairs, scratch):
+    # 一次编译整组文件，不执行用户配置。用户目录安装的 Zsh 不依赖系统模块路径。
+    run(['zsh', '-fc', 'zcompile -U "$@"', 'zsh', Path(scratch)/'check.zwc',
+         *(source for source, _ in pairs.values())])
+
+
 def install_linux():
     if sys.platform != 'linux':
-        raise ValueError('请在 Ubuntu 或 Debian 上安装 Linux 终端组件')
+        raise ValueError('请在支持的 Linux 系统上安装终端组件')
     base = ROOT/'components/linux'
     package = RUNTIME/'linux/dotfiles'
     entry, record = HOME/'.zshrc', STATE/'linux.json'
@@ -254,8 +261,7 @@ def install_linux():
     linux_config_current(pairs)
     with installation_lock(STATE, '.linux.lock'), tempfile.TemporaryDirectory(prefix='linux-zsh-') as scratch:
         # 插件更新独立于配置回滚，先排除源码中已有的语法错误。
-        for source, _ in pairs.values():
-            run(['zsh', '-fn', source])
+        check_zsh(pairs, scratch)
         run(['bash', base/'bootstrap/ohmyzsh.sh', 'install'])
         # 下载期间源码可能已变，最终检查、发布和回执使用同一份副本。
         checked = {}
@@ -263,24 +269,25 @@ def install_linux():
             copy = Path(scratch)/name
             copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, copy)
-            run(['zsh', '-fn', copy])
             checked[name] = (copy, target)
+        check_zsh(checked, scratch)
         if not linux_config_current(checked):
             stage = package.with_name('dotfiles.new')
             for path in (stage, record.with_name('linux.json.new')):
                 if os.path.lexists(path):
                     raise ValueError('发布临时路径已存在：' + str(path))
             if entry.is_file() and not entry.is_symlink():
-                backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=STATE))/'.zshrc'
+                backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=str(STATE)))/'.zshrc'
                 shutil.copy2(entry, backup)
                 print('已备份原有 Zsh 配置：' + str(backup), flush=True)
             with rollback_on_failure([package, stage, entry, record, record.with_name('linux.json.new')]):
                 snapshot(base, package, {src: target.relative_to(package) for src, target in checked.values()})
                 if not entry.is_symlink():
-                    entry.unlink(missing_ok=True)
+                    with suppress(FileNotFoundError):
+                        entry.unlink()
                     entry.symlink_to((package/'.zshrc').relative_to(HOME))
                 receipt('linux', checked)
-    print('Linux 终端配置已就绪。运行 zsh -l 试用，未更改登录 Shell。')
+    print(f'Linux 终端配置已就绪。运行 {shutil.which("zsh")} -l 试用，未更改登录 Shell。')
 
 
 def install(component, agent=None, skill=None):
@@ -613,7 +620,9 @@ def main():
     doctor_parser.add_argument('component', choices=(*COMPONENTS, 'feitato'), nargs='?')
     doctor_parser.add_argument('path', nargs='?', type=Path, help='Feitato 项目目录')
     install_parser = sub.add_parser('install', help='准备依赖并发布组件配置')
-    install_components = install_parser.add_subparsers(dest='component', required=True)
+    # Python 3.6 的 add_subparsers 尚不接受 required 关键字。
+    install_components = install_parser.add_subparsers(dest='component')
+    install_components.required = True
     for component in COMPONENTS:
         parser = install_components.add_parser(component, allow_abbrev=False)
         if component == 'skills':
@@ -623,7 +632,8 @@ def main():
     feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato 和 Codex 角色，打印规约初始化提示词')
     feitato_parser.add_argument('path', nargs='?', type=Path, help='项目目录，默认当前 Git 项目')
     project_parser = sub.add_parser('project', help='初始化或检查本机项目绑定')
-    project_actions = project_parser.add_subparsers(dest='operation', required=True)
+    project_actions = project_parser.add_subparsers(dest='operation')
+    project_actions.required = True
     for operation in ('init', 'doctor'):
         project_actions.add_parser(operation).add_argument('path', nargs='?', type=Path, default=Path.cwd())
     session_parser = sub.add_parser('session', help='为指定项目生成一次性会话简报')
@@ -636,11 +646,13 @@ def main():
     verify_parser.add_argument('--head', required=True, help='待验收的本地提交或引用')
     verify_parser.add_argument('command', nargs=argparse.REMAINDER, metavar='-- 命令 [参数 ...]')
     service_parser = sub.add_parser('service', help='管理工作台托管的本地服务')
-    services = service_parser.add_subparsers(dest='component', required=True)
+    services = service_parser.add_subparsers(dest='component')
+    services.required = True
     for component, actions in SERVICE_ACTIONS.items():
         parser = services.add_parser(component, help=' / '.join(actions))
         if component == 'litellm':
-            operations = parser.add_subparsers(dest='operation', required=True)
+            operations = parser.add_subparsers(dest='operation')
+            operations.required = True
             for operation in actions:
                 operation_parser = operations.add_parser(operation)
                 if operation == 'logs':
@@ -653,12 +665,14 @@ def main():
         p.print_help()
     elif a.action == 'doctor':
         if a.component == 'feitato':
+            from feitato import doctor_feitato
             return doctor_feitato(ROOT, a.path)
         if a.path is not None:
             doctor_parser.error('项目目录只适用于 doctor feitato')
         return doctor(a.component)
     elif a.action == 'install':
         if a.component == 'feitato':
+            from feitato import install_feitato
             previous_handler = signal.signal(signal.SIGTERM, interrupt_feitato_install)
             try:
                 install_feitato(ROOT, a.path)
@@ -680,6 +694,7 @@ def main():
             session_parser.error('--base 和 --head 须在 review 模式下同时提供')
         session_brief(ROOT, a.path, a.mode, base=a.base, head=a.head)
     elif a.action == 'verify':
+        from local_gate import run_local_gate
         if len(a.command) < 2 or a.command[0] != '--':
             verify_parser.error('请在 -- 后提供项目 Gate 命令')
         return run_local_gate(a.project, a.head, a.command[1:])

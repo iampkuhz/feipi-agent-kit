@@ -25,7 +25,7 @@ def rollback_on_failure(paths, *, restore=None):
         for index, path in enumerate(dict.fromkeys(paths)):
             copy = scratch/str(index)
             if path.is_symlink():
-                copy.symlink_to(path.readlink())
+                copy.symlink_to(os.readlink(path))
             elif path.is_dir():
                 shutil.copytree(path, copy, symlinks=True)
             elif path.is_file():
@@ -37,7 +37,7 @@ def rollback_on_failure(paths, *, restore=None):
             print('安装中断，正在还原受管文件。', file=sys.stderr)
             blocked = {}
             try:
-                for path, copy in reversed(saved.items()):
+                for path, copy in reversed(list(saved.items())):
                     action = restore(path) if restore is not None else RestoreAction.REPLACE
                     if action is RestoreAction.SKIP:
                         continue
@@ -54,7 +54,7 @@ def rollback_on_failure(paths, *, restore=None):
                     try:
                         if copy.is_symlink():
                             path.parent.mkdir(parents=True, exist_ok=True)
-                            path.symlink_to(copy.readlink())
+                            path.symlink_to(os.readlink(copy))
                         elif copy.is_dir():
                             shutil.copytree(copy, path, symlinks=True)
                         elif copy.is_file():
