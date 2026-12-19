@@ -194,6 +194,18 @@ class Apply(unittest.TestCase):
         self.assertFalse(app.compatible('verifier', a, dict(b, body='two')))
         self.assertFalse(app.compatible(app.PLATFORM, a, dict(b, extra='unknown')))
 
+    def test_live_diagnostics_upgrade_is_directional_and_scoped(self):
+        before = {'agents/openai.yaml': 'version: 16', 'body': 'old'}
+        after = {'agents/openai.yaml': 'version: 17', 'body': 'diagnostics'}
+        pair = ('acaa51a21f31db97117b3551c6f66cc8035da0531075abe801f66fd20cd62f49',
+                '2811bc57d81dd43dfdc75d8d4101ba2d8212a2b6db91ed08ac4a174407e2dabe')
+        for hashes, expected in ((pair, True), (pair[::-1], False),
+                                 ((pair[0], 'changed'), False), (('other', pair[1]), False)):
+            with patch.object(app, 'digest', side_effect=hashes):
+                self.assertEqual(app.compatible(app.PLATFORM, before, after), expected)
+        with patch.object(app, 'digest', side_effect=pair):
+            self.assertFalse(app.compatible('another', before, after))
+
     def test_role_upgrade_and_repeat(self):
         key = 'feitato-verifier'
         role = agent_configs('codex')[key]

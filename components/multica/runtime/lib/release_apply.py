@@ -32,8 +32,12 @@ from lib.workflow import (apply_workflow, check_projects, last_description_line,
                           step_settings, workflow_description, workflow_marker, workflow_steps, workflow_version)
 
 # 在途运行只允许版本行变化或经独立复核的等价操作包修订。不可用版本号替代完整清单。
-LIVE_PLATFORM = ('06d0d60188919cac37dd8599a0fb700a53f63c00919f9dc26ea2a7ac06a8b613',
-                 'acaa51a21f31db97117b3551c6f66cc8035da0531075abe801f66fd20cd62f49')
+PLATFORM_V16 = 'acaa51a21f31db97117b3551c6f66cc8035da0531075abe801f66fd20cd62f49'
+LIVE_PLATFORM = {
+    ('06d0d60188919cac37dd8599a0fb700a53f63c00919f9dc26ea2a7ac06a8b613', PLATFORM_V16),
+    # v17 仅扩展只读诊断。原等待、接手与写入协议不变，不允许反向或跨版跳转。
+    (PLATFORM_V16, '2811bc57d81dd43dfdc75d8d4101ba2d8212a2b6db91ed08ac4a174407e2dabe'),
+}
 
 
 def local_revision():
@@ -43,7 +47,7 @@ def local_revision():
 
 
 def compatible(name, before, after):
-    if name == PLATFORM and (digest(before), digest(after)) == LIVE_PLATFORM:
+    if name == PLATFORM and (digest(before), digest(after)) in LIVE_PLATFORM:
         return True
     def normalized(files):
         import re
