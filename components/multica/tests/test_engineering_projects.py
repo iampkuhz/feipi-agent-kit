@@ -130,7 +130,6 @@ class EngineeringProjects(unittest.TestCase):
             (self.runtime, dict(status='offline'), '离线'),
             (self.runtime, dict(provider='other'), '执行机'),
             (self.runtime, dict(daemon_id='wrong'), '设备'),
-            (self.runtime, dict(metadata={'cli_version': '2'}), '版本'),
             (self.runtime, dict(workspace_id='wrong'), '无法核实'),
             (self.runtime, dict(status='unknown'), '状态未知'),
             (self.seats['feitato-implementer'], dict(runtime_id='other'), '设备'),
@@ -209,7 +208,7 @@ class EngineeringProjects(unittest.TestCase):
         self.route('other')
         self.check(1, '设备')
 
-    def test_profiles_on_one_device_report_versions_per_runtime(self):
+    def test_platform_binding_wins_over_local_cli_versions(self):
         second = self.second_profile()
         second.update(daemon_id='d', cli_version='2')
         self.client.connections[-1].daemon_id = 'd'
@@ -217,20 +216,14 @@ class EngineeringProjects(unittest.TestCase):
         self.runtime.update(metadata={'cli_version': '1'})
         self.seats['feitato-analyst']['runtime_id'] = 'other'
         self.check(0, '一致')
-        with patch.dict(self.other, metadata={'cli_version': '1'}):
-            self.check(1, '版本')
         second['workspaces'][0]['runtimes'].append('local')
-        self.check(0, '一致')
-        with patch.dict(self.runtime, metadata={'cli_version': '2'}):
-            self.check(0, '一致')
-        with patch.dict(self.runtime, metadata={'cli_version': '3'}):
-            self.check(1, '版本不符')
-        with patch.dict(self.runtime, metadata={}):
-            self.check(1, 'Cloud 缺少版本')
-        for seat in self.seats.values():
-            seat['runtime_id'] = 'other'
-        with patch.dict(self.runtime, metadata={}):
-            self.check(0, '一致')
+        for metadata in ({'cli_version': '2'}, {'cli_version': '3'}, {}):
+            with patch.dict(self.runtime, metadata=metadata):
+                self.check(0, '一致')
+        with patch.dict(self.runtime, status='offline'):
+            self.check(1, '离线')
+        with patch.dict(self.runtime, daemon_id='unexpected'):
+            self.check(1, '设备')
 
     def test_second_local_connection(self):
         self.second_profile()

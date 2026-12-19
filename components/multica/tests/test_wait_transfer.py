@@ -159,6 +159,21 @@ class Transfer(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.plan()
 
+    def test_full_upgrade_restarts_ambiguous_old_registration_only_after_verification(self):
+        from lib.release_state import waiting_proof
+        w = self.w
+        w.events.insert(2, old.activity('description_updated', 6))
+        w.old['revision'] += 1
+        w.card['revision'] += 1
+        w.card['description_revision'] += 1
+        w.data[wait.KEY] = json.dumps(w.old, ensure_ascii=False)
+        before = deepcopy(w.data)
+        proof = waiting_proof(w.call, w.card, self.flow, ({}, {}))
+        self.assertEqual(proof[0], 'restart')
+        self.assertEqual(w.data, before)
+        with self.assertRaises(ValueError):
+            waiting_proof(w.call, w.card, self.flow, ({'active': {}}, {}))
+
     def test_independently_pinned_revision_and_original_reply(self):
         w = self.w
         edit = old.activity('description_updated', 6)

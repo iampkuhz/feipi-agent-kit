@@ -42,7 +42,10 @@ def version_row(kind, name, before, after, changed, *, recover=False):
 def rows_for(job):
     for flow, spec in job.flow_versions:
         old = workflow_version(flow)
-        yield version_row('Workflow', flow['name'], old, spec['version'], old != spec['version'])
+        if flow['id'] == job.facts.get('delivery_migration'):
+            yield 'Workflow', flow['name'], '待合入 → Delivery', '↑ 升级'
+        else:
+            yield version_row('Workflow', flow['name'], old, spec['version'], old != spec['version'])
     changed = {args[0] for _, fn, args in job.steps if fn == job.role}
     for key, role in job.roles.items():
         yield version_row('Agent', NAMES.get(key, role['name']), agent_identity(job.actors[key])[1],
@@ -75,6 +78,28 @@ def history_dir():
     return Path.home() / '.local/state/feipi-workbench/multica-plan'
 
 
+def findings(job):
+    facts = getattr(job, 'facts', {})
+    for pid in facts.get('manual', {}):
+        print(f"保留 · {job.projects[pid]['title']} 使用默认流程，继续手动指派")
+    if facts.get('delivery_migration'):
+        print(color('待升级 · 工程交付列', 33))
+        print('  待合入 → Delivery。随工程流程迁移在用卡片，旧列与历史保留。')
+    if facts.get('restarts'):
+        print(color('验收后重新执行 · 旧版等待无法安全续接', 33))
+        for uid, label in facts['restarts'].items():
+            title = job.projects[job.before.cards[uid]['project_id']]['title']
+            print(f'  {title} · {label}')
+        print('  保留原卡和旧登记，从新版待办重新启动。无需手动重派。')
+    problems = {}
+    for label, reason in getattr(job, 'issues', []):
+        problems.setdefault(reason, set()).add(label)
+    if problems:
+        print(color(f'\n需要处理 {len(problems)} 个问题，尚未写入工作区', 31))
+        for i, (reason, labels) in enumerate(sorted(problems.items()), 1):
+            print(f"  {i}. {'、'.join(sorted(labels))}\n     {reason}")
+
+
 def display(job, commit, key):
     rows = list(rows_for(job))
     counts = Counter(r[-1] for r in rows if r[-1] != '不变')
@@ -98,6 +123,8 @@ def display(job, commit, key):
     for action, label in [('↑ 升级', '升级'), ('↻ 同版更新', '同版'), ('+ 新增', '待新增'), ('查回', '待查回')]:
         if counts[action]:
             summary.append(color(f'{label} {counts[action]}', PALETTE[action]))
+    if job.facts.get('restarts'):
+        summary.append(f"待重启 {len(job.facts['restarts'])} 张原卡")
     summary = summary or [color('无差异', 90)]
     if job.progress.origin == job.progress.start:
         summary.append(duration(record['seconds']))

@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from json import JSONDecodeError
 import subprocess
 import sys
 from time import sleep
@@ -12,8 +13,9 @@ from lib.bindings import digest, require
 from lib.cli import CommandError
 from lib.maintenance_recovery import SKILL, WAIT_HISTORY, LEGACY_REGISTRATION
 from lib.maintenance_release import index
+from lib.release_restart import ARCHIVE, restart_candidate
 from lib.release_reads import batch, first_reads, parallel, stage
-from lib.release_verify import project_identity
+from lib.release_verify import effective_flow, project_identity
 from lib.workflow import last_description_line, workflow_version, visible_projects
 
 # 仅装载 Kit 内受管脚本。业务判断和生产核对调用相同的函数。
@@ -144,8 +146,20 @@ def waiting_proof(client, row, flow, state, pool=None, known=None):
     pending = WAIT_HISTORY['pending'](remember, card, runs)
     if not pending:
         return None
-    key, record = pending
+    key, _ = pending
     require(flow and row['project_id'] in visible_projects(flow), '等待没有明确的项目流程')
+    try:
+        return resume_proof(client, card, flow, state, pool, known, runs, pending)
+    except (CommandError, JSONDecodeError, UnicodeError):
+        raise
+    except ValueError:
+        if key != WAIT_HISTORY['KEY']:
+            raise
+        return restart_candidate(card, flow, state, pending, runs)
+
+
+def resume_proof(client, card, flow, state, pool, known, runs, pending):
+    key, record = pending
     if last_description_line(flow) == '[workbench workflow key: kit-general]':
         current = WAIT_HISTORY['context_digests'](card, flow)[0]
         if (workflow_version(flow) != 1 and key != WAIT_HISTORY['KEY']
@@ -211,6 +225,8 @@ def window(client, flows, bar=None):
 
     def inspect(row):
         known = {} if registered(row) else None
+        if row['status'] == 'blocked' and known is None and any(k.startswith(ARCHIVE) for k in row['metadata']):
+            raise CommandError(f"工单 {row['id']} 已留存旧等待但仍在阻塞列，请核对上次派发记录")
         state = active(client, row['id'], known)
         proof = None
         if known is not None:
@@ -242,7 +258,12 @@ def functional(client, projects, flows, seat_ids, routes=None):
     def verify(pid):
         project = projects[pid]
         read = first_reads(client, routes[pid]) if routes is not None else client
-        flow = flows[project['workflow_id']]
+        flow = flows.get(project['workflow_id'])
+        if not flow or flow.get('is_default'):
+            binding = read('project', 'workflow', 'get', pid)
+            effective_flow(project, binding, flows)
+            require(binding['uses_default'], '默认流程关联已变化')
+            return 0
         marker = last_description_line(flow)
         if marker == '[workbench workflow key: kit-general]':
             try:

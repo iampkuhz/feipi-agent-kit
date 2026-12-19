@@ -12,7 +12,8 @@ from lib.cli import CommandError
 from lib.engineering_check import engineering_tag, project_devices, runtime_problem
 from lib.maintenance_release import index
 from lib.projects import check_operators, maintenance_route
-from lib.release_display import display
+from lib.release_display import display, findings
+from lib.release_migration import OLD
 from lib.release_state import general_wait, parallel, project_identity
 from lib.skills import PLATFORM, read_package
 from lib.squads import resolve_squad, squad_members
@@ -24,22 +25,20 @@ STATES = {'backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'delivery', 
 def check_statuses(rows):
     active = [r for r in rows if not r.get('archived_at')]
     counts = Counter(r['key'] for r in active)
-    missing = sorted(STATES - counts.keys())
+    missing = sorted(STATES - counts.keys() - ({'delivery'} if OLD in counts else set()))
     duplicates = sorted(k for k, count in counts.items() if count > 1)
-    extra = sorted(k for k in counts.keys() - STATES)
+    extra = sorted(counts.keys() - STATES - {OLD}) if missing else []
     mismatched = []
     for row in active:
         key, category = row['key'], row['category']
         if key == 'delivery':
-            if category not in ('started', 'in_progress') or row['name'] != 'Delivery':
+            if category not in ('started', 'in_progress') or row['name'] != 'Delivery' or row.get('is_system'):
                 mismatched.append(f"delivery/{row['name']}/{category}")
         elif key in STATES and category != key:
             mismatched.append(f'{key}/{category}')
     problems = [f"{label} {', '.join(keys)}" for label, keys in (
-        ('缺少', missing), ('重复', duplicates), ('未核实', extra), ('名称或类别不符', mismatched)) if keys]
-    if 'delivery' in missing and extra:
-        problems.append('须核对交付列迁移，不能直接改名或新建同名列')
-    require(not problems, '状态目录不符，' + '，'.join(problems))
+        ('缺少', missing), ('重复', duplicates), ('其他列', extra), ('名称或类别不符', mismatched)) if keys]
+    require(not problems, '请在工作区设置核对工单状态。' + '，'.join(problems))
 
 
 def system_state(job):
@@ -50,7 +49,8 @@ def system_state(job):
         lambda: resolve_squad(c, job.squad)])
     members = squad_members(c, squad['id'])
     check_statuses(rows)
-    require(all(s['status_key'] in STATES for f in job.flows.values() for s in f['steps']),
+    active = {r['key'] for r in rows if not r.get('archived_at')}
+    require(all(s['status_key'] in active for f in job.flows.values() for s in f['steps']),
             '流程仍引用未启用状态')
     require(not check_operators(job.projects, job.live_agents, job.flows, load_state(c).get('projects')),
             '独立运维角色的项目保护关系异常')
@@ -137,13 +137,14 @@ def plan_identity(job, commit):
 
 
 def report(job, commit):
+    findings(job)
     if not job.before or job.errors:
         if job.steps:
             print('已发现的部分差异（全量核对未完成，不可据此发布）')
             for label, _, _ in job.steps:
                 print(f'  · {label}')
-        print('如需单独核对组件，可运行 ./workbench multica apply 选择 2，按组件检查依赖并在确认前取消。')
-        raise CommandError('未核实或受阻项未清零。' + '、'.join(job.errors))
+        raise CommandError('请处理上述问题后重新运行 ./workbench multica plan' if getattr(job, 'issues', [])
+                           else '未完成检查 · ' + '、'.join(job.errors))
     key = plan_identity(job, commit)
     display(job, commit, key)
     return key

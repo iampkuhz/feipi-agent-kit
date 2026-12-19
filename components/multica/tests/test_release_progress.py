@@ -28,7 +28,7 @@ class PlanReads(unittest.TestCase):
         rows = [dict(key=k, category=k) for k in STATES - {'delivery'}]
         delivery = dict(key='delivery', category='started', name='Delivery')
         check_statuses(rows + [delivery, dict(delivery, archived_at='old')])
-        with self.assertRaisesRegex(CommandError, '缺少 delivery.*重复 todo.*未核实 custom'):
+        with self.assertRaisesRegex(CommandError, '缺少 delivery.*重复 todo.*其他列 custom'):
             check_statuses(rows + [dict(key=k, category=k) for k in ('todo', 'custom')])
         with self.assertRaisesRegex(CommandError, 'delivery/Delivery/done'):
             check_statuses(rows + [dict(delivery, category='done')])
