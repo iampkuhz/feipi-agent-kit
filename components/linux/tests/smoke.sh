@@ -10,12 +10,21 @@ git -c user.name=Kit -c user.email=kit@example.org commit -qm 'Linux 验证副�
 echo '# 原配置' >"$HOME/.zshrc"
 echo 'KIT_PROBE=ok' >"$HOME/.env"
 export LC_ALL=C
+export NVM_DIR="$HOME/managed/node/nvm" SDKMAN_DIR="$HOME/managed/sdk/home"
 ./workbench install linux
 ./workbench doctor linux
-# 复装时禁止 Git 联网，核对原始备份、回执和环境文件。
+# 拦截复装时的下载，保留已选版本、原始备份、回执和环境文件。
 receipt="$HOME/.local/state/feipi-workbench/linux.json"
 before=$(sha256sum "$receipt")
+mkdir -p "$NVM_DIR/alias"
+echo system >"$NVM_DIR/alias/default"
+echo system >"$HOME/.pyenv/version"
+printf '#!/bin/bash\nexit 1\n' >"$HOME/.local/bin/curl"
+chmod 700 "$HOME/.local/bin/curl"
 GIT_ALLOW_PROTOCOL='file' ./workbench install linux
+rm "$HOME/.local/bin/curl"
+grep -qx system "$HOME/.pyenv/version"
+grep -qx system "$NVM_DIR/alias/default"
 [[ "$(sha256sum "$receipt")" == "$before" ]]
 grep -qx '# 原配置' "$HOME"/.local/state/feipi-workbench/linux-backup-*/.zshrc
 grep -qx 'KIT_PROBE=ok' "$HOME/.env"
@@ -38,6 +47,17 @@ export PATH="$HOME/.local/bin:$PATH" TERM=xterm-256color LC_ALL=C.UTF-8
 result=$(zsh -lic '
   [[ $KIT_PROBE == ok && $aliases[gst] == "git status" ]] || exit 1
   (( $+functions[spaceship::prompt] && $+functions[_zsh_autosuggest_start] && $+functions[-fast-highlight-process] )) || exit 1
+  [[ $EDITOR == nvim && $aliases[vi] == nvim && $aliases[vim] == nvim ]] || exit 1
+  [[ $(pyenv --version) == "pyenv 2.9.1" && $(pyenv version-name) == system ]] || exit 1
+  pyenv install --list >/dev/null || exit 1
+  [[ $(nvm --version) == 0.42.0 && $(sdk version) == *"SDKMAN 5.24.1"* ]] || exit 1
+  [[ ! -e "$SDKMAN_DIR/candidates/java" && ! -e "$NVM_DIR/versions/node" ]] || exit 1
+  # 用临时版本目录实测两个管理器的切换逻辑，不下载语言运行时。
+  mkdir -p "$PYENV_ROOT/versions/probe/bin" "$NVM_DIR/versions/node/v22.0.0/bin"
+  ln -s /bin/true "$PYENV_ROOT/versions/probe/bin/python"
+  ln -s /bin/true "$NVM_DIR/versions/node/v22.0.0/bin/node"
+  pyenv shell probe && [[ $(pyenv version-name) == probe ]] || exit 1
+  nvm use --silent v22.0.0 && [[ $(command -v node) == "$NVM_DIR/versions/node/v22.0.0/bin/node" ]] || exit 1
   bindkey "^I"
 ' 2>&1) || {
   echo "$result" >&2; exit 1
@@ -45,4 +65,7 @@ result=$(zsh -lic '
 [[ "$result" == '"^I" expand-or-complete-prefix' ]] || {
   echo "$result" >&2; exit 1
 }
+nvim --headless -i NONE \
+  '+lua if vim.v.errmsg ~= "" or not vim.o.relativenumber or vim.o.shiftwidth ~= 2 or vim.fn.maparg(" ww", "n") == "" then vim.cmd("cquit") end' \
+  '+qa!'
 echo KIT_LINUX_OK

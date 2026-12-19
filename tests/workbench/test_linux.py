@@ -24,7 +24,7 @@ class LinuxPackages(unittest.TestCase):
             script = script.replace('/etc/os-release', '"$HOME/os-release"')
             script = script.replace('/etc/pki/tls/certs/ca-bundle.crt', '"$HOME/ca.crt"')
             (home/'ca.crt').write_text('fixture')
-            for name in ('uname', 'python3', 'git', 'zsh'):
+            for name in ('uname', 'python3', 'git', 'zsh', 'curl', 'tar', 'gzip'):
                 path = home/name
                 path.write_text('#!/bin/bash\n' + ('echo Linux' if name == 'uname' else 'exit 1'))
                 path.chmod(0o700)
@@ -32,6 +32,11 @@ class LinuxPackages(unittest.TestCase):
                 result = subprocess.run(['/bin/bash', '-s', '--', mode], input=script, text=True, capture_output=True,
                                         env={'HOME': str(home), 'PATH': str(home)})
                 self.assertEqual(result.returncode, 0, result.stderr)
+            (home/'tar').unlink()
+            result = subprocess.run(['/bin/bash', '-s', '--', 'check'], input=script, text=True, capture_output=True,
+                                    env={'HOME': str(home), 'PATH': str(home)})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('缺少依赖：tar', result.stderr)
             release.write_text('ID=alinux\nVERSION_ID=2\n')
             result = subprocess.run(['/bin/bash', '-s', '--', 'check'], input=script, text=True, capture_output=True,
                                     env={'HOME': str(home), 'PATH': str(home)})
@@ -50,7 +55,8 @@ class LinuxTerminal(unittest.TestCase):
         self.component = self.root/'components/linux'
         # 避免将本机忽略的模块复制进临时 Git 仓库后当成公开配置执行。
         source = ROOT/'components/linux'
-        files = [source/'bootstrap/ohmyzsh.sh', *(src for src, _ in wb.mappings('linux').values())]
+        files = [source/'bootstrap/ohmyzsh.sh', source/'bootstrap/tools.sh',
+                 *(src for src, _ in wb.mappings('linux').values())]
         for item in files:
             target = self.component/item.relative_to(source)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -61,7 +67,20 @@ class LinuxTerminal(unittest.TestCase):
         self.package = self.runtime/'linux/dotfiles'
         self.record = self.state/'linux.json'
         # 只允许本地文件协议。即使替身未命中，Git 也无法连接外部服务。
-        env = dict(HOME=str(self.home), PATH=os.environ['PATH'], TERM='xterm-256color',
+        self.tools = base/'tools'
+        self.tools.mkdir()
+        (self.tools/'uname').write_text('#!/bin/bash\nif [[ $1 == -m ]]; then echo aarch64; else echo Linux; fi\n')
+        (self.tools/'uname').chmod(0o700)
+        for name in ('curl', 'zip', 'unzip', 'sha256sum', 'nvim', 'pyenv'):
+            tool = self.tools/name
+            tool.write_text('#!/bin/bash\n' + ('exit 1' if name == 'curl' else 'exit 0'))
+            tool.chmod(0o700)
+        for name in ('.nvm/nvm.sh', '.sdkman/bin/sdkman-init.sh', '.sdkman/var/candidates',
+                     '.sdkman/var/platform', '.sdkman/src/sdkman-main.sh'):
+            path = self.home/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('# 已安装\n')
+        env = dict(HOME=str(self.home), PATH=str(self.tools)+os.pathsep+os.environ['PATH'], TERM='xterm-256color',
                    GIT_ALLOW_PROTOCOL='file', GIT_CONFIG_NOSYSTEM='1', LANG='C')
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.enterContext(patch.multiple(wb, HOME=self.home, STATE=self.state, RUNTIME=self.runtime, ROOT=self.root))
@@ -101,6 +120,7 @@ class LinuxTerminal(unittest.TestCase):
         (self.home/'.zsh_config/15-local.zsh').write_text('echo unexpected\n')
         wb.install('linux')
         self.assertEqual(self.entry.resolve(), self.package/'.zshrc')
+        self.assertEqual((self.home/'.config/nvim/init.lua').resolve(), self.package/'init.lua')
         before = self.record.stat().st_mtime_ns
         wb.install('linux')
         self.assertEqual(before, self.record.stat().st_mtime_ns)
@@ -135,6 +155,36 @@ class LinuxTerminal(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '本机改动'):
             wb.install('linux')
         self.assertEqual(self.entry.read_text(), '本机改动')
+
+    def test_preserve_editor_and_managers(self):
+        config = self.home/'custom config'
+        user_init = config/'nvim/init.vim'
+        user_init.parent.mkdir(parents=True)
+        user_init.write_text('set number\n')
+        default = self.home/'.nvm/alias/default'
+        default.parent.mkdir()
+        default.write_text('lts/*\n')
+        with patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config)}):
+            wb.install('linux')
+            self.assertEqual(user_init.read_text(), 'set number\n')
+            self.assertFalse((user_init.parent/'init.lua').is_symlink())
+            self.assertEqual(default.read_text(), 'lts/*\n')
+            self.assertTrue(wb.linux_config_current(wb.mappings('linux')))
+            user_init.unlink()
+            wb.install('linux')
+            self.assertEqual((user_init.parent/'init.lua').resolve(), self.package/'init.lua')
+            (self.package/'init.lua').write_text('-- 本地修改\n')
+            with self.assertRaisesRegex(ValueError, '本机改动'):
+                wb.install('linux')
+
+    def test_incomplete_manager_does_not_overwrite_or_publish(self):
+        (self.home/'.nvm/nvm.sh').unlink()
+        versions = self.home/'.nvm/versions'
+        versions.mkdir()
+        with self.assertRaises(subprocess.CalledProcessError):
+            wb.install('linux')
+        self.assertTrue(versions.is_dir())
+        self.assertFalse(self.entry.is_symlink())
 
     def test_compiled_entry_is_preserved_and_reported(self):
         wb.install('linux')
@@ -201,6 +251,7 @@ class LinuxTerminal(unittest.TestCase):
         self.assertFalse(self.entry.is_symlink())
         self.assertEqual(self.entry.read_text(), '原始配置')
         self.assertFalse(self.package.exists())
+        self.assertFalse((self.home/'.config/nvim/init.lua').is_symlink())
         wb.install('linux')
         previous = self.record.read_bytes()
         old = self.entry.read_bytes()
@@ -215,8 +266,9 @@ class LinuxTerminal(unittest.TestCase):
         wb.install('linux')
         with patch.object(wb, 'run') as run:
             self.assertEqual(wb.doctor(None), 0)
-            self.assertEqual([args.args[0][1].name for args in run.call_args_list], ['packages.sh', 'ohmyzsh.sh'])
+            self.assertEqual([args.args[0][1].name for args in run.call_args_list],
+                             ['packages.sh', 'ohmyzsh.sh', 'tools.sh'])
             self.entry.unlink()
             run.reset_mock()
             self.assertEqual(wb.doctor('linux'), 1)
-            run.assert_called_with(['bash', self.dependencies, 'check'])
+            run.assert_any_call(['bash', self.dependencies, 'check'])

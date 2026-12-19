@@ -1,6 +1,5 @@
 """默认跑离线回归。指定 --containers 时在一次性 Podman 容器内复验当前工作区。"""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,12 +11,6 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
-IMAGES = {
-    'alinux3': ('alibaba-cloud-linux-3-registry.cn-hangzhou.cr.aliyuncs.com/alinux3/alinux3'
-                '@sha256:36089366479c8e6ea40797bc527fa1bc1e3e9ebd10365e778c08ef407c9c35bd'),
-    'ubuntu': 'docker.io/library/ubuntu:24.04',
-    'debian': 'docker.io/library/debian:12-slim',
-}
 
 
 def run(args, *, timeout=180, stdin=None):
@@ -39,7 +32,8 @@ def pack(archive):
     from main import mappings
     sources = ['workbench', 'scripts/harness/validate_registry.py', 'tools/runtime/service_health.py',
                'components/linux/bootstrap/packages.sh', 'components/linux/bootstrap/ohmyzsh.sh',
-               'components/linux/bootstrap/home-zsh.sh', 'components/linux/tests/smoke.sh',
+               'components/linux/bootstrap/home-zsh.sh', 'components/linux/bootstrap/tools.sh',
+               'components/linux/tests/smoke.sh',
                'scripts/workbench/main.py', 'scripts/workbench/agent_config.py', 'scripts/workbench/rollback.py']
     sources.extend(str(src.relative_to(ROOT)) for src, _ in mappings('linux').values())
     with tarfile.open(archive, 'w') as stream:
@@ -50,10 +44,10 @@ def pack(archive):
             stream.add(path, arcname=name, recursive=False)
 
 
-def container(name, archive, context):
+def container(archive, context):
     # 缓存只含系统依赖。用镜像 ID 运行，防止并发构建改写同名标签。
-    image = run(['podman', 'build', '--pull=missing', '--layers', '--build-arg', 'BASE='+IMAGES[name],
-                 '-t', 'localhost/kit-linux-test:'+name, str(context)], timeout=900).splitlines()[-1]
+    image = run(['podman', 'build', '--pull=missing', '--layers',
+                 '-t', 'localhost/kit-linux-test:alinux3', str(context)], timeout=900).splitlines()[-1]
     instance = 'kit-linux-' + uuid.uuid4().hex
     command = 'mkdir kit && cd kit && tar -xf - && exec bash components/linux/tests/smoke.sh'
     try:
@@ -80,7 +74,8 @@ def check(name, operation):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--containers', nargs='*', choices=list(IMAGES), help='默认覆盖全部发行版，也可指定名称')
+    parser.add_argument('--containers', nargs='?', const='alinux3', choices=['alinux3'],
+                        help='用阿里云 Linux 3 官方镜像验证普通账号安装')
     args = parser.parse_args()
     if not check('Linux 与工作台离线回归', offline):
         return 1
@@ -95,10 +90,7 @@ def main():
         context = work/'build'
         context.mkdir()
         shutil.copyfile(HERE/'Containerfile', context/'Containerfile')
-        names = list(dict.fromkeys(args.containers or IMAGES))
-        with ThreadPoolExecutor(max_workers=len(names)) as pool:
-            results = list(pool.map(lambda name: check(name, lambda: container(name, archive, context)), names))
-        return int(not all(results))
+        return int(not check('alinux3', lambda: container(archive, context)))
 
 
 if __name__ == '__main__':

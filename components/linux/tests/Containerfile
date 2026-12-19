@@ -1,17 +1,9 @@
 # 构建上下文仅含本文件。复用系统依赖层，每次在新容器的空 HOME 验证工作台。
-ARG BASE
-FROM ${BASE}
-RUN set -eu; . /etc/os-release; \
-    case "$ID" in \
-      alinux) \
-        sed -i 's|http://mirrors.cloud.aliyuncs.com/|https://mirrors.aliyun.com/|g' /etc/yum.repos.d/*.repo; \
-        dnf -y --disablerepo='*' --enablerepo=alinux3-os --setopt=install_weak_deps=False install git-core tar; \
-        dnf clean all ;; \
-      ubuntu|debian) \
-        apt-get update; \
-        DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates git python3 zsh ;; \
-      *) exit 1 ;; \
-    esac; \
+FROM alibaba-cloud-linux-3-registry.cn-hangzhou.cr.aliyuncs.com/alinux3/alinux3@sha256:36089366479c8e6ea40797bc527fa1bc1e3e9ebd10365e778c08ef407c9c35bd
+RUN set -eu; \
+    sed -i 's|http://mirrors.cloud.aliyuncs.com/|https://mirrors.aliyun.com/|g' /etc/yum.repos.d/*.repo; \
+    dnf -y --disablerepo='*' --enablerepo=alinux3-os --setopt=install_weak_deps=False install git-core tar; \
+    dnf clean all; \
     useradd -m -d /home/admin admin
 USER admin
 ENV HOME=/home/admin

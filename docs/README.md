@@ -7,7 +7,7 @@
 | 要做什么 | 从哪里开始 |
 | --- | --- |
 | 新 Mac 安装工具、桌面应用和 Shell 配置 | [Mac 安装指南](../components/mac/docs/setup.md) |
-| 在 Alibaba Cloud Linux 3、Ubuntu 或 Debian 安装、验证和恢复 Zsh 配置 | [Linux 终端](../components/linux/README.md) |
+| 在 Alibaba Cloud Linux 3 安装和检查 Zsh、Neovim 和版本管理工具 | [Linux 终端](../components/linux/README.md) |
 | 在新 Mac 重建 Podman 服务和登录自启 | [新 Mac 服务重建](setup-new-mac.md) |
 | 安装或检查仓库配置 | [安装和检查](workbench.md#安装和检查) |
 | 查看 `workbench` 参数 | [命令速查](workbench.md#命令与参数) |

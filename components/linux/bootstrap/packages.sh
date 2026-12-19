@@ -32,6 +32,14 @@ if [[ -z "${HOME:-}" || "$HOME" != /* || "$HOME" == / || ! -d "$HOME" ]] ||
 fi
 
 missing=()
+for tool in curl tar gzip; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
+done
+if [[ "$manager" == apt-get ]]; then
+  for tool in zip unzip; do
+    command -v "$tool" >/dev/null || missing+=("$tool")
+  done
+fi
 if ! command -v python3 >/dev/null && [[ ! -x /usr/libexec/platform-python ]]; then
   missing+=(python3)
 fi
