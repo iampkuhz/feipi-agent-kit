@@ -4,6 +4,7 @@ from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -23,6 +24,33 @@ class Apply(unittest.TestCase):
         saved = patch('lib.release_display.save_record')
         self.saved = saved.start()
         self.addCleanup(saved.stop)
+
+    def test_revision_only_reads_local_head(self):
+        # 分支、未提交改动和远端可用性均不参与发布准入。
+        with patch.object(app.subprocess, 'run', return_value=SimpleNamespace(stdout='abc123\n')) as git:
+            self.assertEqual(app.local_revision(), 'abc123')
+        git.assert_called_once_with(['git', '-C', str(app.KIT), 'rev-parse', 'HEAD'],
+                                    check=True, capture_output=True, text=True, timeout=45)
+
+    def test_local_role_change_during_confirmation_stops_before_write(self):
+        with TemporaryDirectory() as root, patch('lib.config.CONFIG', Path(root)):
+            path = Path(root) / 'agents/feitato-analyst/instructions.md'
+            path.parent.mkdir(parents=True)
+            path.write_text('local edit before launch')
+            job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
+
+            def confirm(_prompt):
+                path.write_text('different role')
+                return 'y'
+
+            with patch.object(app, 'release_lock'), patch.object(app, 'Journal') as journal, \
+                    patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')), \
+                    patch.object(app, 'local_revision', return_value='sha'), \
+                    patch.object(app, 'read_selection', side_effect=confirm), \
+                    self.assertRaisesRegex(CommandError, '本地发布配置发生变化'):
+                app.rollout(*([None] * 6))
+            journal.assert_not_called()
+            job.execute.assert_not_called()
 
     def test_default_command(self):
         import main
@@ -82,14 +110,14 @@ class Apply(unittest.TestCase):
         job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
         with patch.object(app, 'release_lock'), patch.object(app, 'Journal') as journal, \
                 patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')), \
-                patch.object(app, 'main_revision', return_value='sha') as revision:
+                patch.object(app, 'local_revision', return_value='sha') as revision:
             args = (None,) * 6
             for answer in ('', 'n', 'all', EOFError(), KeyboardInterrupt()):
                 with patch('builtins.input', side_effect=[answer]), self.assertRaisesRegex(CommandError, '已取消'):
                     app.rollout(*args)
             with patch('builtins.input', return_value='y'):
                 revision.return_value = 'other'
-                with self.assertRaisesRegex(CommandError, '主干变化'):
+                with self.assertRaisesRegex(CommandError, '本地提交变化'):
                     app.rollout(*args)
                 revision.return_value = 'sha'
                 job.confirm_selection.side_effect = CommandError('角色发生变化')
@@ -132,7 +160,7 @@ class Apply(unittest.TestCase):
 
     def test_apply_without_changes_runs_all_checks(self):
         with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \
-                patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'report'):
+                patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'report'):
             cls.return_value.changed = 0
             cls.return_value.steps = []
             cls.return_value.errors = []
@@ -157,7 +185,7 @@ class Apply(unittest.TestCase):
         write = Mock()
         job.add('已阻断', Mock(side_effect=CommandError('保留原运行')))
         job.add('独立', write)
-        with patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'verify_projects', return_value=1):
+        with patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'verify_projects', return_value=1):
             job.execute('sha')
             with self.assertRaisesRegex(CommandError, '已阻断'):
                 job.verify('sha')
@@ -186,6 +214,18 @@ class Apply(unittest.TestCase):
         self.assertTrue(app.compatible('verifier', a, b))
         self.assertFalse(app.compatible('verifier', a, dict(b, body='two')))
         self.assertFalse(app.compatible(app.PLATFORM, a, dict(b, extra='unknown')))
+
+    def test_live_diagnostics_upgrade_is_directional_and_scoped(self):
+        before = {'agents/openai.yaml': 'version: 16', 'body': 'old'}
+        after = {'agents/openai.yaml': 'version: 17', 'body': 'diagnostics'}
+        pair = ('acaa51a21f31db97117b3551c6f66cc8035da0531075abe801f66fd20cd62f49',
+                '2811bc57d81dd43dfdc75d8d4101ba2d8212a2b6db91ed08ac4a174407e2dabe')
+        for hashes, expected in ((pair, True), (pair[::-1], False),
+                                 ((pair[0], 'changed'), False), (('other', pair[1]), False)):
+            with patch.object(app, 'digest', side_effect=hashes):
+                self.assertEqual(app.compatible(app.PLATFORM, before, after), expected)
+        with patch.object(app, 'digest', side_effect=pair):
+            self.assertFalse(app.compatible('another', before, after))
 
     def test_role_upgrade_and_repeat(self):
         key = 'feitato-verifier'
@@ -283,7 +323,7 @@ class Apply(unittest.TestCase):
         job.projects, job.flows = {}, {}
         job.ids = {k: k for k in agent_configs('codex')}
         job.client = job.engineering = job.versions = job.squad = job.roles = None
-        with patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'verify_projects',
+        with patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'verify_projects',
                 return_value=0) as verify, patch.object(app, 'functional') as functional, patch.object(app, 'system_state'):
             for _ in range(2):
                 job.execute('sha')
@@ -318,7 +358,7 @@ class Apply(unittest.TestCase):
             job.client = job.engineering = job.versions = job.squad = job.roles = None
             answers = ['分步'] + ['y'] * stop + ['n']
             with self.subTest(stop=stop), patch.object(app, 'release_lock'), patch.object(app, 'Journal'), \
-                    patch.object(app, 'main_revision', return_value='sha'), patch.object(app, 'system_state'), \
+                    patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'system_state'), \
                     patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')) as scan, \
                     patch.object(app, 'verify_projects', return_value=0) as verify, \
                     patch.object(app, 'functional') as test, patch('builtins.input', side_effect=answers):
@@ -346,7 +386,7 @@ class Apply(unittest.TestCase):
     def test_plan_only_reads_main_and_reports(self):
         import main
         with patch.object(main, 'Multica'), patch.object(app, 'Rollout') as cls, \
-                patch.object(app, 'release_lock') as lock, patch.object(app, 'main_revision', return_value='sha'), \
+                patch.object(app, 'release_lock') as lock, patch.object(app, 'local_revision', return_value='sha'), \
                 patch.object(sys, 'argv', ['main.py', 'plan']), patch.object(app, 'report') as report, \
                 patch('builtins.input', side_effect=AssertionError('计划不应要求写入确认')):
             job = cls.return_value
@@ -371,7 +411,7 @@ class Apply(unittest.TestCase):
 
     def test_final_rechecks_whole_window_before_reporting(self):
         args = [None] * 6
-        with patch.object(app, 'Rollout') as cls, patch.object(app, 'main_revision', return_value='sha'), \
+        with patch.object(app, 'Rollout') as cls, patch.object(app, 'local_revision', return_value='sha'), \
                 patch.object(app, 'report') as report:
             job = cls.return_value
             job.before, job.errors = state.Window({}, {}, {}, 'after'), []

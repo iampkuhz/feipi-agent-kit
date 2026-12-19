@@ -80,7 +80,7 @@ def display(job, commit, key, final):
     counts = Counter(r[-1] for r in rows if r[-1] != '不变')
     require(sum(counts.values()) == len(job.steps), '计划明细与执行批次不一致')
     kind = '复盘' if final else '计划'
-    ref = f'main @ {commit[:8]}'
+    ref = f'本地提交 {commit[:8]}'
     name = job.client.workspace_label
     print(f'\n{name} · {ref} · {len(job.projects)} 个在用项目 · {color("只读", 36)}')
     seats = {job.roles[k]['name'] for k in job.squad['members']}

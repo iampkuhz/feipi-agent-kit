@@ -9,7 +9,7 @@ from time import monotonic
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
 from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica, select
-from lib.config import CONFIG, agent_configs, load_json, squad_config, workflow_config
+from lib.config import CONFIG, agent_configs, check_config, config_snapshot, load_json, squad_config, workflow_config
 from lib.maintenance import release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
@@ -47,6 +47,7 @@ def apply_fields(client):
 
 
 def publish(client, roles, sources, versions, squad, workflow):
+    snapshot = config_snapshot()
     publisher = client
     path, previous = skill_receipts(publisher)
     workflow_rows = client('workflow', 'list')
@@ -129,6 +130,7 @@ def publish(client, roles, sources, versions, squad, workflow):
     if read_selection(f'\n{prompt}[y/N] ') not in ('y', 'yes'):
         print('已取消发布。')
         return
+    check_config(snapshot)
     if existing_flows:
         # 新建会得到新 ID，不能凭一次成功导入推断已有接手人已挂载它。
         if not platform.current:
@@ -271,12 +273,13 @@ def main():
     parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区',
                                      allow_abbrev=False)
     actions = parser.add_subparsers(dest='action', required=True)
-    actions.add_parser('plan', allow_abbrev=False, help='按远端主干只读盘点和生成发布计划',
+    actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
                        description='只读核对全部在用项目，列出待变更项和阻断项。')
     actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
                        description='默认升级全部在用项目并验收，也可以按组件选择安装、升级或换绑。')
     args = parser.parse_args()
     try:
+        snapshot = config_snapshot()
         roles = agent_configs('codex')
         workflow = workflow_config(roles)
         squad = squad_config(roles)
@@ -285,11 +288,15 @@ def main():
         if args.action == 'plan':
             from lib.release_apply import inspect_plan
             from lib.release_state import ReleaseClient
-            inspect_plan(ReleaseClient(Multica(purpose=None)), roles, sources, versions, squad, workflow,
+            client = ReleaseClient(Multica(purpose=None))
+            check_config(snapshot)
+            inspect_plan(client, roles, sources, versions, squad, workflow,
                          started=started)
             return 0
         client = Multica()
-        if choose_full_release():
+        full = choose_full_release()
+        check_config(snapshot)
+        if full:
             from lib.release_apply import rollout
             return rollout(client, roles, sources, versions, squad, workflow, started=started)
         publish(client, roles, sources, versions, squad, [workflow, declarations()[1]])
