@@ -572,24 +572,37 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('2. 研发（release）', result.stdout)
         self.assertNotIn(SECOND_WORKSPACE, result.stdout)
 
+    def test_workspace_discovery_uses_one_cli_and_never_fetches_details(self):
+        sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
+        self.addCleanup(sys.path.pop, 0)
+        from lib import cli
+
+        workspace = 'aaaaaaaa-0000-4000-8000-000000000001'
+        server = 'https://multica.invalid'
+        daemon = dict(status='running', server_url=server,
+                      workspaces=[dict(id=workspace, runtimes=[RUNTIME])])
+        with patch.dict(os.environ, {'HOME': str(self.directory / 'empty'), 'MULTICA_CLI_PATH': 'terminal'}, clear=True), \
+                patch.object(cli, 'daemon_cli', return_value='desktop'), patch('sys.stderr') as stderr:
+            for rows, label in (([dict(id=workspace.upper(), name='研发')], '研发'),
+                                ([], '工作区名称未取得'),
+                                (cli.CommandError('退出码 1'), '工作区名称未取得')):
+                with patch.object(cli, 'run_json', side_effect=[daemon, rows]) as run:
+                    client = cli.Multica(purpose=None)
+                    self.assertEqual(client.workspace_label, label)
+                    self.assertEqual(client.command[0], 'desktop')
+                    self.assertEqual([call.args[0] for call in run.call_args_list], [
+                        ['terminal', 'daemon', 'status', '--output', 'json'],
+                        ['terminal', '--server-url', server, 'workspace', 'list', '--output', 'json'],
+                    ])
+            self.assertIn('workspace list 失败（退出码 1）', str(stderr.write.call_args_list))
+
     def test_apply_disambiguates_workspaces_when_the_list_has_no_names(self):
         initial = self.state()
         initial.update(daemon_workspaces={'desktop': [
             {'id': WORKSPACE, 'runtimes': [RUNTIME]},
             {'id': SECOND_WORKSPACE, 'runtimes': [SECOND_RUNTIME]},
-        ]}, workspace_names=[], workspace_details={
-            WORKSPACE: {'id': WORKSPACE, 'name': '研发工作区', 'slug': 'dev'},
-            SECOND_WORKSPACE: {'id': SECOND_WORKSPACE, 'name': '发布工作区', 'slug': 'release'},
-        }, expected_workspace=SECOND_WORKSPACE)
-        self.save(initial)
+        ]}, workspace_names=[], expected_workspace=SECOND_WORKSPACE)
         picks = '1\nnone\nnone\nnone\nn\n'
-        output = self.install(workspace='2\n', stdin=picks).stdout
-        self.assertIn('1. 研发工作区 · CLI profile desktop', output)
-        self.assertIn('发布工作区：发布工作区 · CLI profile desktop', output)
-        self.assertNotIn(SECOND_WORKSPACE, output)
-        self.assertEqual(self.state(), initial)
-
-        initial['workspace_details'] = {}
         self.save(initial)
         output = self.install(workspace='2\n', stdin=picks).stdout
         self.assertIn('1. 工作区名称未取得 · multica.invalid · 标识末尾 00000001', output)

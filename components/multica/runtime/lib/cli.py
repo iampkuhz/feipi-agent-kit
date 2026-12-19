@@ -68,23 +68,32 @@ def daemon_cli(daemon, discovery_cli):
     return discovery_cli
 
 
-def workspace_labels(command):
+def workspace_labels(command, profile):
     try:
         rows = run_json([*command, 'workspace', 'list', '--output', 'json'])
-    except (ValueError, OSError, subprocess.SubprocessError):
-        # 名称只用于展示。可选范围始终以 daemon 报告的 UUID 为准。
+        if not isinstance(rows, list):
+            raise ValueError('返回值不是列表')
+    except (CommandError, OSError, subprocess.SubprocessError, ValueError) as error:
+        if isinstance(error, subprocess.TimeoutExpired):
+            reason = '查询超时'
+        elif isinstance(error, CommandError):
+            reason = str(error)
+        elif isinstance(error, OSError):
+            reason = '无法执行 CLI'
+        else:
+            reason = '返回格式异常'
+        print(f'CLI profile {profile} 的 workspace list 失败（{reason}），仅按已连接的工作区 ID 选择。', file=sys.stderr)
         return {}
-    return {row['id']: (row.get('name'), row.get('slug')) for row in rows or []}
-
-
-def workspace_label(command, workspace_id):
-    try:
-        row = run_json([*command, 'workspace', 'get', workspace_id, '--output', 'json'])
-    except (ValueError, OSError, subprocess.SubprocessError):
-        return None, None
-    if not isinstance(row, dict) or row.get('id') != workspace_id:
-        return None, None
-    return row.get('name'), row.get('slug')
+    labels = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        try:
+            workspace_id = str(UUID(str(row.get('id'))))
+        except ValueError:
+            continue
+        labels[workspace_id] = row.get('name'), row.get('slug')
+    return labels
 
 
 @dataclass
@@ -128,16 +137,15 @@ class Multica:
             daemon = run_json([*command, 'daemon', 'status', '--output', 'json'])
             if daemon.get('status') != 'running' or not daemon.get('workspaces'):
                 continue
-            command[0] = daemon_cli(daemon, cli)
             server = daemon['server_url'].rstrip('/')
             command.extend(('--server-url', server))
             config_dir = root / 'profiles' / profile if profile else root
-            labels = workspace_labels(command)
+            labels = workspace_labels(command, profile or 'default')
+            # 发现工作区后，后续管理操作仍沿用 daemon 对应的 CLI。
+            command[0] = daemon_cli(daemon, cli)
             for workspace in daemon['workspaces']:
                 workspace_id = str(UUID(workspace['id']))
                 name, slug = labels.get(workspace_id, (None, None))
-                if not (name or slug):
-                    name, slug = workspace_label(command, workspace_id)
                 connection = WorkspaceConnection(
                     [*command, '--workspace-id', workspace_id], config_dir / 'config.json',
                     profile or 'default', name, slug, set(workspace['runtimes']),
