@@ -82,12 +82,8 @@ def local_devices(client):
                 raise
             continue
         # 同一设备的多个 profile 可以分别启动不同的 Runtime。版本回执归属于具体 Runtime。
-        versions = devices[device]
         for rid in ids:
-            version = daemon.get('cli_version')
-            require(rid not in versions or versions[rid] == version,
-                    f'同一设备的同一 Runtime 版本回执冲突（profile {connection.profile}，标识末尾 {rid[-8:]}）')
-            versions[rid] = version
+            devices[device].setdefault(rid, set()).add(daemon.get('cli_version'))
     return devices
 
 
@@ -114,10 +110,13 @@ def runtime_problem(agent, runtimes, devices, tag, required_devices):
         if not tag or owners or device in devices:
             return '设备与本机 daemon 回执不符'
     else:
-        version = devices[device][rid]
+        versions = devices[device][rid]
         reported = (runtime.get('metadata') or {}).get('cli_version')
-        if reported and version and reported != version:
-            return 'Cloud 与 daemon 的执行机版本不符'
+        # 多个 profile 可能同时报告同一 Runtime，以该工作区在线记录的版本核实。
+        if len(versions) > 1 and not nonempty(reported):
+            return f'同一 Runtime 版本回执冲突，Cloud 缺少版本（标识末尾 {rid[-8:]}）'
+        if reported and versions != {None} and reported not in versions:
+            return f'Cloud 与 daemon 的执行机版本不符（标识末尾 {rid[-8:]}）'
     return ''
 
 

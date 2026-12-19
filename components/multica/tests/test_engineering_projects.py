@@ -220,7 +220,17 @@ class EngineeringProjects(unittest.TestCase):
         with patch.dict(self.other, metadata={'cli_version': '1'}):
             self.check(1, '版本')
         second['workspaces'][0]['runtimes'].append('local')
-        self.check(1, '无法核实')
+        self.check(0, '一致')
+        with patch.dict(self.runtime, metadata={'cli_version': '2'}):
+            self.check(0, '一致')
+        with patch.dict(self.runtime, metadata={'cli_version': '3'}):
+            self.check(1, '版本不符')
+        with patch.dict(self.runtime, metadata={}):
+            self.check(1, 'Cloud 缺少版本')
+        for seat in self.seats.values():
+            seat['runtime_id'] = 'other'
+        with patch.dict(self.runtime, metadata={}):
+            self.check(0, '一致')
 
     def test_second_local_connection(self):
         self.second_profile()

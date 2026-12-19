@@ -17,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib import release_display as display, release_state as state
 from lib.cli import CommandError
 from lib.release_apply import Rollout
-from lib.release_plan import STATES, check_statuses
+from lib.release_plan import STATES, check_statuses, report
 from lib.terminal import cells, table
 import main
 import progress
@@ -32,6 +32,15 @@ class PlanReads(unittest.TestCase):
             check_statuses(rows + [dict(key=k, category=k) for k in ('todo', 'custom')])
         with self.assertRaisesRegex(CommandError, 'delivery/Delivery/done'):
             check_statuses(rows + [dict(delivery, category='done')])
+
+    def test_blocked_plan_lists_differences_without_authorizing_writes(self):
+        job = SimpleNamespace(before=None, errors=['执行与等待'], steps=[('升级 示例包', None, ())])
+        with redirect_stdout(StringIO()) as out, patch('lib.release_plan.plan_identity') as identity, \
+                self.assertRaisesRegex(CommandError, '执行与等待'):
+            report(job, 'head')
+        identity.assert_not_called()
+        self.assertIn('升级 示例包', out.getvalue())
+        self.assertIn('全量核对未完成', out.getvalue())
 
     def test_missing_workflow_reports_binding_instead_of_none(self):
         job = Rollout.__new__(Rollout)

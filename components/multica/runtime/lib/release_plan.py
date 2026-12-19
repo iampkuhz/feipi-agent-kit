@@ -8,6 +8,7 @@ from tempfile import mkdtemp
 
 from lib.agents import published_skills_match, runtime_skill_changes
 from lib.bindings import declarations, digest, load_state, require
+from lib.cli import CommandError
 from lib.engineering_check import engineering_tag, project_devices, runtime_problem
 from lib.maintenance_release import index
 from lib.projects import check_operators, maintenance_route
@@ -36,6 +37,8 @@ def check_statuses(rows):
             mismatched.append(f'{key}/{category}')
     problems = [f"{label} {', '.join(keys)}" for label, keys in (
         ('缺少', missing), ('重复', duplicates), ('未核实', extra), ('名称或类别不符', mismatched)) if keys]
+    if 'delivery' in missing and extra:
+        problems.append('须核对交付列迁移，不能直接改名或新建同名列')
     require(not problems, '状态目录不符，' + '，'.join(problems))
 
 
@@ -70,7 +73,8 @@ def shared_roles(job):
         require(agent['visibility'] == agent['permission_mode'] == 'private'
                 and not agent.get('invocation_targets') and not agent.get('custom_env_key_count'),
                 f'{key} 权限或调用范围不符')
-        require(not runtime_problem(agent, runtimes, devices, '', set()), f'{key} 执行机异常')
+        problem = runtime_problem(agent, runtimes, devices, '', set())
+        require(not problem, f'{key} 执行机异常，{problem}')
         rid = agent['runtime_id']
         if rid not in policies:
             policies[rid] = job.client.for_runtime(rid).runtime_skills(rid)
@@ -113,8 +117,8 @@ def project_state(job, project, flow, resources):
             for step in flow['steps']:
                 handler = step.get('handler') or {}
                 if handler.get('type') == 'agent':
-                    require(not runtime_problem(job.live_agents[handler['id']], runtimes, local, '', devices),
-                            '项目资源与执行机不一致')
+                    problem = runtime_problem(job.live_agents[handler['id']], runtimes, local, '', devices)
+                    require(not problem, f'项目资源与执行机不一致，{problem}')
     job.facts['resources'][pid] = digest(index(job.client, resources))
 
 
@@ -133,7 +137,13 @@ def plan_identity(job, commit):
 
 
 def report(job, commit):
-    require(job.before and not job.errors, '未核实或受阻项未清零。' + '、'.join(job.errors))
+    if not job.before or job.errors:
+        if job.steps:
+            print('已发现的部分差异（全量核对未完成，不可据此发布）')
+            for label, _, _ in job.steps:
+                print(f'  · {label}')
+        print('如需单独核对组件，可运行 ./workbench multica apply 选择 2，按组件检查依赖并在确认前取消。')
+        raise CommandError('未核实或受阻项未清零。' + '、'.join(job.errors))
     key = plan_identity(job, commit)
     display(job, commit, key)
     return key
