@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.10,<3.15"
-# dependencies = ["tiktoken==0.12.0", "PyYAML==6.0.3"]
+# dependencies = ["tiktoken>=0.12", "PyYAML>=6"]
 # ///
 """统计 UTF-8 文本的 token 数，或比较同一内容的两个版本。"""
 

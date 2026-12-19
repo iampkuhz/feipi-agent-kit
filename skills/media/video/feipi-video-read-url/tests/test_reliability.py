@@ -45,6 +45,23 @@ class ReliabilityTests(unittest.TestCase):
     def select(self):
         return self.shell('yt_common_select_ytdlp || exit 1; echo "$YT_DLP_BIN|$YT_DLP_VERSION"')
 
+    def test_install_upgrades_selected_formula_only_and_check_is_read_only(self):
+        log = self.root / 'updates'
+        self.program(self.formula / 'bin/yt-dlp', 'echo 2026.08.19')
+        self.program(self.bin / 'ffmpeg', 'exit 0')
+        (self.bin / 'python3').unlink()
+        self.program(self.bin / 'python3', 'exit 0')
+        self.program(self.bin / 'brew', f'''
+if [[ "$1" == --prefix ]]; then echo "{self.formula}"; exit 0; fi
+echo "$*" >> "{log}"
+''')
+        command = ['/bin/bash', SCRIPTS / 'install_deps.sh']
+        subprocess.run([*command, '--check'], env=self.env, capture_output=True, check=True)
+        self.assertFalse(log.exists())
+        result = subprocess.run(command, env=self.env, capture_output=True, text=True, errors="replace")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(log.read_text().splitlines(), ['update', 'upgrade --formula yt-dlp'])
+
     def test_skip_broken_and_unrecognized_candidates(self):
         good = self.formula / "bin/yt-dlp"
         self.program(good, "echo 2026.08.19")

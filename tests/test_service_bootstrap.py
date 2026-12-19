@@ -312,10 +312,12 @@ class ComposePortabilityTests(unittest.TestCase):
                             self.assertEqual(Path(gateway["build"]["context"]), ROOT / "runtimes/fastmcp")
                         if "postgres" in services:
                             self.assertEqual(services["postgres"]["volumes"][0]["source"], str(expected/"postgres"))
+                            self.assertEqual(services["postgres"]["image"], "docker.io/postgres:17")
                             proxy = services["litellm"]
                             mounts = {mount["target"]: mount["source"] for mount in proxy["volumes"]}
-                            self.assertEqual(mounts, {"/app/config.yaml":
-                                str(ROOT / "tools/gateway/litellm/config/config.yaml")})
+                            self.assertEqual(mounts, {"/app/" + name: str(ROOT / "tools/gateway/litellm/config" / name)
+                                                      for name in ("config.yaml", "dictation_cleanup.py")})
+                            self.assertTrue(all(mount["read_only"] for mount in proxy["volumes"]))
                             self.assertEqual(proxy["command"][:2], ["--config", "/app/config.yaml"])
                         if "otel-collector" in services:
                             collector = services["otel-collector"]

@@ -51,6 +51,8 @@ export HOMEBREW_NO_INSTALL_CLEANUP=1
 if [[ "$MODE" == check ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1
   export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+else
+  brew update
 fi
 
 # 共享清单和单机清单使用同一模式处理，避免两套安装逻辑逐渐分叉。

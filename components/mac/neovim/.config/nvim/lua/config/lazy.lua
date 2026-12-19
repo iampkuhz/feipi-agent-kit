@@ -12,7 +12,9 @@ if not (vim.uv or vim.loop).fs_stat(lazypath) then
       { out, "WarningMsg" },
       { "\nPress any key to exit..." },
     }, true, {})
-    vim.fn.getchar()
+    if not vim.env.FEIPI_NVIM_BOOTSTRAP then
+      vim.fn.getchar()
+    end
     os.exit(1)
   end
 end
@@ -33,13 +35,11 @@ vim.keymap.set("n", "<leader>lz", "<cmd>Lazy<cr>", { noremap = true, silent = tr
 
 -- Setup lazy.nvim（插件加载入口）
 require("lazy").setup({
+  -- 运行锁记录本机更新结果，显式准备编辑器时不加载当前项目的 .lazy.lua。
+  lockfile = vim.fn.stdpath("state") .. "/lazy-lock.json",
+  local_spec = not vim.env.FEIPI_NVIM_BOOTSTRAP,
   spec = {
     -- 插件清单入口，统一从 lua/plugins/ 目录导入
     { import = "plugins" },
   },
-  -- Configure any other settings here. See the documentation for more details.
-  -- colorscheme that will be used when installing plugins.
-  -- install = { colorscheme = { "habamax" } },
-  -- automatically check for plugin updates
-  -- checker = { enabled = true },
 })

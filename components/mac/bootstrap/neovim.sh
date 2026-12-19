@@ -3,19 +3,19 @@
 set -euo pipefail
 BOOTSTRAP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ $# != 0 ]]; then
-  echo "用法：bash bootstrap/neovim.sh（联网恢复锁定插件、构建并验收）" >&2
+  echo "用法：bash bootstrap/neovim.sh（联网更新插件、构建并验收）" >&2
   exit 2
 fi
 # shellcheck source=bootstrap/environment.sh
 source "$BOOTSTRAP_DIR/environment.sh"
-for required in nvim git node npm yarn python3; do
+for required in nvim git node npm python3; do
   command -v "$required" >/dev/null 2>&1 || {
     echo "缺少 ${required}；请先完成依赖安装和 workbench install mac。" >&2
     exit 1
   }
 done
 export FEIPI_NVIM_BOOTSTRAP="$BOOTSTRAP_DIR/neovim.lua" GIT_TERMINAL_PROMPT=0
-# 两次启动分开：先恢复锁文件，再用恢复后的插件代码进行配置、构建和真实能力检查。
+# 两次启动分开：先安装并更新插件，再用新启动的编辑器进行配置、构建和真实能力检查。
 # 外层限制整个阶段；超时清理本次进程组，不留下后台下载或编辑器。
 python3 - <<'PY'
 import os
@@ -23,7 +23,7 @@ import signal
 import subprocess
 import sys
 
-for phase in ('restore', 'prepare'):
+for phase in ('update', 'prepare'):
     env = dict(os.environ, FEIPI_NVIM_PHASE=phase)
     process = subprocess.Popen(['nvim', '--headless', '--cmd',
         'lua dofile(vim.env.FEIPI_NVIM_BOOTSTRAP)'], env=env, start_new_session=True)

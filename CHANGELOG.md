@@ -2,6 +2,14 @@
 
 ## 2026-12-20
 
+- Mac 和 Linux 显式安装会检查并更新受管工具。Mac 的 Node 默认跟随最新 LTS，Linux 保留项目选择。
+- Playwright MCP 跟随 npm 最新版，容器构建放宽 Python、FastMCP 和 Playwright 版本限制。
+- feipi-video-read-url v30：显式安装时更新下载工具
+- feipi-mermaid-generate-diagram v7：按本地锁文件核对渲染器
+- feipi-techreport-ppt-skill v9：放宽压缩库补丁版本限制
+- feipi-skill-govern v23：允许更新计数和审阅依赖
+- feipi-pstack-migrate-agent-skills-tmp v6：允许更新计数和审阅依赖
+
 - feipi-video-read-url v29：按证据选取首帧外最多二十四张画面。
 
 ## 2026-12-19

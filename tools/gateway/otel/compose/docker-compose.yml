@@ -13,7 +13,7 @@ services:
     restart: unless-stopped
 
   otel-cleaner:
-    image: docker.io/library/python:3.13-slim
+    image: docker.io/library/python:3-slim
     container_name: otel-cleaner
     volumes:
       - ${AGENT_SERVICE_DATA_DIR:-${HOME}/Documents/service-data}/otel:/data:rw

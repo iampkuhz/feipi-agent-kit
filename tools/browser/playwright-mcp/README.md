@@ -4,7 +4,7 @@
 
 ## 从 Kit 项目启用
 
-确认当前 checkout 已受信任，本机有 Node.js 20 或更新版本、`npx` 和 Chrome。第一次启动要能取得配置中锁定的 npm 包。从 Kit 项目内启动：
+确认当前 checkout 已受信任，本机有 Node.js 20 或更新版本、`npx` 和 Chrome。显式启用时 npx 查询 npm 的 latest 版本。从 Kit 项目内启动：
 
 ```bash
 codex -c 'mcp_servers.playwright.enabled=true'
@@ -15,6 +15,6 @@ codex -c 'mcp_servers.playwright.enabled=true'
 ## 维护
 
 - [Kit 项目配置](../../../.codex/config.toml) 是启动命令、版本和工具清单的唯一配置源。平时保持关闭，只在本次网页验收开启。个人 MCP、登录资料和浏览器状态由本机管理。
-- 升级时核对 [上游发布记录](https://github.com/microsoft/playwright-mcp/releases)，更新项目配置中的精确包版本。新开 CLI 会话检查 `/mcp`，复跑「打开 → 快照 → 点击 → 回读」并核对实际所需工具仍可用。
-- 如果首次启动受网络限制，在有授权网络的环境预热锁定包缓存后重试。Chrome 缺失时先补齐本机依赖。加载正常但目标打不开时，先核项目实例、地址和 Codex 运行环境。
-- 回滚时恢复上一版项目配置并重开会话。结束一次验收后，正常启动 Codex 即恢复默认关闭。
+- 遇到版本变化时核对 [上游发布记录](https://github.com/microsoft/playwright-mcp/releases)。新开 CLI 会话检查 `/mcp`，复跑「打开 → 快照 → 点击 → 回读」并核对实际所需工具仍可用。
+- 如果首次启动受网络限制，在有授权网络的环境预热 npm 缓存后重试。Chrome 缺失时先补齐本机依赖。加载正常但目标打不开时，先核项目实例、地址和 Codex 运行环境。
+- 临时回退时在单次会话中指定已验证的 npm 包版本。结束一次验收后，正常启动 Codex 即恢复默认关闭。

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["markdown-it-py==4.0.0"]
+# dependencies = ["markdown-it-py>=4"]
 # ///
 """检查单文件 Markdown 审阅稿是否依赖本地跳转或资源。"""
 

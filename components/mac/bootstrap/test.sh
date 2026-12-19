@@ -27,7 +27,7 @@ if [[ -z "$utf8_locale" ]]; then
   exit 2
 fi
 for test_locale in C "$utf8_locale"; do
-  for suite in test-links test-node test-bootstrap test-completion-cache; do
+  for suite in test-links test-node test-bootstrap test-completion-cache test-neovim; do
     echo "验证：${suite}（${test_locale}）"
     # 只给测试子进程传入隔离目录；清除凭据、代理、BASH_ENV 与 Git 用户钩子配置。
     env -i HOME="$TEST_ROOT/home" TMPDIR="$TEST_ROOT/tmp" PATH="$PATH" \

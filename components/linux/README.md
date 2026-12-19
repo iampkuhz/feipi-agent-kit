@@ -14,8 +14,8 @@
 用安装完成时打印的命令启动。系统已安装 Zsh 时运行 `zsh -l`，用户目录安装时运行 `~/.local/bin/zsh -l`。
 
 - Alibaba Cloud Linux 3 优先复用现有 Git、Zsh 和 Python。没有 `python3` 命令时使用系统的 `/usr/libexec/platform-python`，不替换 DNF 的解释器。
-- 阿里云普通账号缺 Zsh 时，从阿里云官方镜像下载 x86_64 或 aarch64 的 Zsh RPM，校验固定的 SHA-256 后解包到 `~/.local/share/feipi-workbench/zsh-5.5.1`。这一步使用 `curl`、`sha256sum`、`rpm2archive` 和 `tar`，无需 sudo。
-- 缺少其他系统包时，脚本按发行版使用 DNF、YUM 或 APT。仅安装系统包时可能需要 sudo。云终端跨实例保留文件还取决于 HOME 的持久化设置。
+- 阿里云普通账号缺少 Zsh、zip 或 unzip 时，从官方 OS 和 updates 索引选取当前架构的最新包。校验索引摘要、RPM 签名和软件包身份，解包到 `~/.local/share/feipi-workbench/` 的独立版本目录，通过 `~/.local/bin` 切换入口。需要系统的 RPM Python 模块、`rpmkeys` 和 `rpm2archive`，无需 sudo。
+- 缺少其他系统包时，脚本按发行版使用 DNF、YUM 或 APT。再次安装只复查本入口补装并记录的包。仅安装或更新系统包时可能需要 sudo。云终端跨实例保留文件还取决于 HOME 的持久化设置。
 
 若提示存在 `~/.zshrc.zwc`，请先将这份编译缓存移到备份位置再重试。Zsh 可能优先执行它，导致新配置无法生效。
 
@@ -47,7 +47,8 @@ Neovim 复用已有的可执行文件。缺失时从 [Neovim 兼容构建](https
 - 安装 Zsh 时接管 `~/.zshrc`。原来的普通文件先备份到 `~/.local/state/feipi-workbench/linux-backup-*/.zshrc`，安装时打印准确位置。已有外部链接会中止发布。已有 `~/.zsh_config` 和 `~/.oh-my-zsh` 保持原样。使用自定义 `ZDOTDIR` 时，先确认 Zsh 实际读取的是 HOME 下的入口。
 - 入口通过相对链接指向 `~/.local/share/feipi-workbench/linux/dotfiles/.zshrc`。它在交互启动时读取本机可信的 `~/.env`，按 Shell 代码执行并导出变量，再加载运行副本下的编号模块。安装与检查都不执行或复制 `~/.env`。不要把凭据写入 Kit。
 - 插件只启用 Git、zsh-autosuggestions、fast-syntax-highlighting。保留本机的语言和编辑器环境变量。
-- 在 [zsh](zsh) 和 [neovim](neovim) 中修改公开配置，在 [tools.sh](bootstrap/tools.sh) 中维护工具下载版本和摘要，在 [ohmyzsh.sh](bootstrap/ohmyzsh.sh) 中维护四个上游 Git 提交。再次执行安装命令发布更新。启动时关闭自动更新。`doctor linux` 离线核对依赖版本、入口、运行文件和回执。运行副本有本机修改时先保留现场，核对后再更新。
+- 在 [zsh](zsh) 和 [neovim](neovim) 中修改公开配置。再次执行安装时，[ohmyzsh.sh](bootstrap/ohmyzsh.sh) 检查四个同源 Git 仓库的默认分支，[releases.py](bootstrap/releases.py) 查询四个工具的官方稳定版。下载包按发布资产校验 SHA-256，pyenv 和 nvm 按正式标签取回 Git 对象。已有工具在上游不可达时可离线复用，输出会标明未核实更新。
+- 管理器只替换受管代码。用户安装的运行时、SDK、项目选择及其他来源的安装会保留。发现受管程序文件被手工修改时，升级会停止。登录和 `doctor linux` 不查询更新。
 - 配置发布失败会尝试还原原入口、配置副本和回执。已安装的软件包和下载的依赖会保留。需要手动还原时，先运行 `readlink ~/.zshrc` 确认仍指向上述工作台入口，移走该链接，再从安装时打印的备份位置复制原文件到 `~/.zshrc`。原先没有该文件时只移走链接。
 
 ## 维护者回归

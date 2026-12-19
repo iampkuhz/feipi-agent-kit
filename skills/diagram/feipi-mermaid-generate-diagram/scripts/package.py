@@ -84,7 +84,9 @@ def verify(folder, allow_pending=False):
     ev = json.loads((folder/'render-evidence.json').read_text())
     require(ev['svg_sha256'] == sha((folder/'diagram.svg').read_bytes()), '几何证据未绑定当前 SVG')
     require(ev['source_sha256'] == sha(source.encode()) and ev['renderer'] == r['renderer'], '渲染证据身份不同')
-    require(ev['renderer']['cli'] == '12.0.0' and ev['renderer']['browser'], 'renderer 身份缺失')
+    packages = json.loads((ROOT/'package-lock.json').read_text())['packages']
+    cli = packages['node_modules/@mermaid-js/mermaid-cli']['version']
+    require(ev['renderer']['cli'] == cli and ev['renderer']['browser'], '渲染器与本技能的锁文件不符或缺少浏览器信息')
     check_visible_text(b,ev)
     if b['diagram_type'] in TYPES:
         require(len(ev['edges']) == r['metrics']['edges'], '关系线几何数量与源码不一致，不能跳过布局检查')
