@@ -107,17 +107,32 @@ def verify_waits(client, projects):
     parallel(confirm, waiting, limit=8)
 
 
+def effective_flow(project, binding, flows):
+    pid = project['id']
+    observed = binding.get('workflow') or {}
+    flow = flows.get(observed.get('id'))
+    require(binding.get('project_id') == pid and flow and observed == flow, '项目实际流程与工作区清单不一致')
+    if binding.get('uses_default') is True:
+        require(flow.get('is_default') and project.get('workflow_id') in (None, flow['id'])
+                and flow.get('steps') and all(not s.get('route_by_instructions')
+                    and (s.get('handler') or {}).get('type', 'none') == 'none' for s in flow['steps']),
+                '默认流程包含自动指派或绑定已改变，请核对项目工作流')
+    else:
+        require(binding.get('uses_default') is False and project.get('workflow_id') == flow['id']
+                and pid in flow['project_ids'], '项目未明确关联原流程')
+    return flow
+
+
 def verify_release(checks, items, agents, flows, rows, squad, *, routes=None):
     """复用项目核对本次从 Cloud 获取的文件哈希。缺失、仅展示、未核实均不能通过。"""
     client = checks.client
-    require(items and len(rows) == len(items) and all(row[-1] == '一致' for row in rows),
+    require(items and len(rows) == len(items) and all(row[-1] in ('一致', '手动指派') for row in rows),
             '在用项目未全部核实，不能通过发布验收')
     general = {}
     bindings = batch(client, '核对项目绑定', items, lambda pid: client('project', 'workflow', 'get', pid))
-    for project, binding in zip(items.values(), bindings):
-        flow = flows[project['workflow_id']]
-        require(binding['project_id'] == project['id'] and not binding['uses_default']
-                and binding['workflow'] == flow and project['id'] in flow['project_ids']
+    for project, binding, row in zip(items.values(), bindings, rows):
+        flow = effective_flow(project, binding, flows)
+        require((row[-1] == '手动指派') == binding['uses_default']
                 and not any(step.get('route_by_instructions') or step.get('new_status') for step in flow['steps']),
                 '项目绑定、受管流程或固定路由不一致')
         if (flow.get('description') or '').endswith('[workbench workflow key: kit-general]'):

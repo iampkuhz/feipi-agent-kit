@@ -102,6 +102,19 @@ class ScopeRelease(unittest.TestCase):
         self.assertEqual(self.plan(), '受阻')
         self.imports(1)
 
+    def test_known_v1_amendment_requires_the_entire_main_package(self):
+        first = 'ad787604a8d151f93ed3c3ac0557e059b491e9ca'
+        amendment = '3133c78893649b5b1884bd884ee492f6a0d8d7ff'
+        amended = {**self.old, 'SKILL.md': '已核对的历史补订'}
+        packages = {first: self.old, amendment: amended, self.release: self.target}
+        with patch('lib.skills.first_version', side_effect=lambda root, path, v: first if v == 1 else self.release), \
+                patch('lib.skills.scope_baseline', side_effect=lambda path, rev: packages[rev]):
+            self.cloud.store(SCOPE, amended)
+            self.assertEqual(self.plan(), '升级')
+            self.cloud.store(SCOPE, {**amended, 'extra': '未确认'})
+            self.assertEqual(self.plan(), '受阻')
+        self.imports(0)
+
     def test_revised_target_with_older_cloud_stops_before_selection(self):
         (self.source / 'maintenance/note').write_text('维护材料')
         self.assertEqual(self.plan(), '升级')

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 import main
 from lib.cli import CommandError
 from lib.release_apply import Rollout, plan_package
-from lib.skills import PLATFORM, VERSION_PATH, manifest, skill_receipts, stage_skill
+from lib.skills import PLATFORM, REQUIREMENTS, VERSION_PATH, manifest, skill_receipts, stage_skill
 
 
 class Cloud:
@@ -268,10 +268,13 @@ class Publication(unittest.TestCase):
         job = Rollout.__new__(Rollout)
         job.client, job.sources, job.flows = self.cloud, {name: source}, {}
         job.path, job.receipts = skill_receipts(self.cloud)
-        job.before, job.check = SimpleNamespace(states={}, waits=[]), Mock()
+        job.before, job.check = SimpleNamespace(states={}, waits={}), Mock()
         rows = self.cloud('skill', 'list')
         change = plan_package(self.cloud, rows, name, source, version, job.receipts)
         job.packages = {name: change}
+        job.facts = {}
+        if change.selected and name == REQUIREMENTS:
+            job.check_requirements_writer()
         if change.selected and (answer(None) if callable(answer) else answer) == 'y':
             job.package(name)
 
@@ -296,6 +299,45 @@ class Publication(unittest.TestCase):
             self.release_package(name, source, version)
         self.counts(0, 0)
 
+    def test_requirements_upgrade_without_operator_preserves_receipt_on_retry(self):
+        from lib import maintenance_delivery as delivery
+        source = self.add(REQUIREMENTS)
+        self.existing(REQUIREMENTS, 1)
+        root = self.root / 'absent'
+        with patch.object(delivery, 'operator_data', return_value=root), patch.object(delivery, 'admin_publication') as admin:
+            self.release_package(REQUIREMENTS, source)
+            self.release_package(REQUIREMENTS, source)
+            admin.assert_not_called()
+        self.counts(1, 0)
+        self.assertFalse(root.exists())
+        self.assertEqual(self.state['skills'][REQUIREMENTS]['version'], 2)
+
+    def test_requirements_upgrade_detects_operator_before_any_import(self):
+        from lib import maintenance_delivery as delivery
+        source = self.add(REQUIREMENTS)
+        self.existing(REQUIREMENTS, 1)
+        self.cloud.agent = dict(workspace_id=self.cloud.workspace,
+                                description='[workbench agent key: multica-operator-p version: 1]')
+        with patch.object(delivery, 'preview_requirements_ledger', side_effect=CommandError('原运维目录')):
+            with self.assertRaisesRegex(CommandError, '原运维目录'):
+                self.release_package(REQUIREMENTS, source)
+        self.counts(0, 0)
+
+    def test_requirements_upgrade_stops_if_ledger_appears_after_plan(self):
+        from lib import maintenance_delivery as delivery
+        source = self.add(REQUIREMENTS)
+        self.existing(REQUIREMENTS, 1)
+        ledger = self.root / f'maintenance-{self.cloud.workspace}.sqlite3'
+
+        def confirm(_):
+            ledger.touch()
+            return 'y'
+
+        with patch.object(delivery, 'operator_data', return_value=self.root):
+            with self.assertRaisesRegex(CommandError, '运维登记在盘点后发生变化'):
+                self.release_package(REQUIREMENTS, source, answer=confirm)
+        self.counts(0, 0)
+
     def requirements_refresh(self):
         from contextlib import nullcontext
         from lib import maintenance_delivery, skills
@@ -309,6 +351,7 @@ class Publication(unittest.TestCase):
         with TemporaryDirectory() as directory:
             new = stage_skill(source, Path(directory) / name)
         self.enterContext(patch.object(skills, 'REQUIREMENTS_PAIR', (manifest(old), manifest(new))))
+        self.enterContext(patch.object(maintenance_delivery, 'preview_requirements_ledger'))
         self.enterContext(patch.object(maintenance_delivery, 'admin_publication',
                                        return_value=nullcontext(), create=True))
         def refresh(answer='y'):

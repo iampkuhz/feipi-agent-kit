@@ -7,6 +7,7 @@ import sys
 
 from lib.agents import agent_identity
 from lib.bindings import require
+from lib.release_migration import HISTORY, OLD
 from lib.skills import KIT
 from lib.squads import squad_identity
 from lib.terminal import table
@@ -42,7 +43,10 @@ def version_row(kind, name, before, after, changed, *, recover=False):
 def rows_for(job):
     for flow, spec in job.flow_versions:
         old = workflow_version(flow)
-        yield version_row('Workflow', flow['name'], old, spec['version'], old != spec['version'])
+        if flow['id'] == job.facts.get('delivery_migration'):
+            yield 'Workflow', flow['name'], '旧交付步骤 → delivery', '↑ 升级'
+        else:
+            yield version_row('Workflow', flow['name'], old, spec['version'], old != spec['version'])
     changed = {args[0] for _, fn, args in job.steps if fn == job.role}
     for key, role in job.roles.items():
         yield version_row('Agent', NAMES.get(key, role['name']), agent_identity(job.actors[key])[1],
@@ -75,6 +79,46 @@ def history_dir():
     return Path.home() / '.local/state/feipi-workbench/multica-plan'
 
 
+def skill_action(item):
+    action = '启用' if item['enabled'] else '停用'
+    path = '/'.join(filter(None, (item['root'], item['plugin'], item['key'])))
+    return f"{action} {item['name'] or item['key']}（{path}）"
+
+
+def findings(job):
+    facts = getattr(job, 'facts', {})
+    problems = {}
+    for label, reason in getattr(job, 'issues', []):
+        problems.setdefault(reason, set()).add(label)
+    if problems:
+        print(color(f'\n【阻断】{len(problems)} 个问题阻止发布，尚未写入工作区', '1;31'))
+        for i, (reason, labels) in enumerate(sorted(problems.items()), 1):
+            print(color(f"  【阻断 {i}】{'、'.join(sorted(labels))}", '1;31'))
+            print(color(f"    {reason}", '1;31'))
+    if facts.get('delivery_migration') or facts.get('policy_changes'):
+        print(color('\n【非阻断】确认发布后自动更新', 36))
+    if facts.get('delivery_migration'):
+        if facts.get('rename_delivery'):
+            print(f'  旧状态 Delivery（{OLD}）将改名为「{HISTORY}」，保留历史。')
+            print('  所有引用旧状态的视图都会显示新名称。若后续预演失败，改名仍会保留。')
+        print(f'  工程流程和在用卡片从 {OLD} 迁移到 Delivery（delivery）。')
+    groups = {}
+    for key, changes in facts.get('policy_changes', {}).items():
+        groups.setdefault(tuple(map(skill_action, changes)), []).append(key)
+    for actions, keys in groups.items():
+        print(f"  {'、'.join(keys)} · 仅调整角色可用的本机技能，保留本机文件")
+        for action in actions:
+            print(f'    · {action}')
+    if facts.get('restarts'):
+        print(color('\n【非阻断】仅在发布验收通过后自动重新执行', 36))
+        for uid, label in facts['restarts'].items():
+            title = job.projects[job.before.cards[uid]['project_id']]['title']
+            print(f'  {title} · {label}')
+        print('  旧版等待无法续接，保留原卡和旧登记，从新版待办重新启动。无需手动重派。')
+    for pid in facts.get('manual', {}):
+        print(f"\n【非阻断】{job.projects[pid]['title']} 保留默认流程，继续手动指派")
+
+
 def display(job, commit, key):
     rows = list(rows_for(job))
     counts = Counter(r[-1] for r in rows if r[-1] != '不变')
@@ -98,6 +142,8 @@ def display(job, commit, key):
     for action, label in [('↑ 升级', '升级'), ('↻ 同版更新', '同版'), ('+ 新增', '待新增'), ('查回', '待查回')]:
         if counts[action]:
             summary.append(color(f'{label} {counts[action]}', PALETTE[action]))
+    if job.facts.get('restarts'):
+        summary.append(f"待重启 {len(job.facts['restarts'])} 张原卡")
     summary = summary or [color('无差异', 90)]
     if job.progress.origin == job.progress.start:
         summary.append(duration(record['seconds']))

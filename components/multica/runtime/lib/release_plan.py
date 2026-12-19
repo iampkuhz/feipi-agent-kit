@@ -1,4 +1,5 @@
 """只读发布计划的证据、变更前态和分步执行回执。"""
+from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
 import json
@@ -7,16 +8,37 @@ from tempfile import mkdtemp
 
 from lib.agents import published_skills_match, runtime_skill_changes
 from lib.bindings import declarations, digest, load_state, require
+from lib.cli import CommandError
 from lib.engineering_check import engineering_tag, project_devices, runtime_problem
 from lib.maintenance_release import index
 from lib.projects import check_operators, maintenance_route
-from lib.release_display import display
+from lib.release_display import color, display, findings
+from lib.release_migration import OLD
 from lib.release_state import general_wait, parallel, project_identity
 from lib.skills import PLATFORM, read_package
 from lib.squads import resolve_squad, squad_members
 from lib.workflow import last_description_line, workflow_version
 
 STATES = {'backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'delivery', 'done', 'cancelled'}
+
+
+def check_statuses(rows):
+    active = [r for r in rows if not r.get('archived_at')]
+    counts = Counter(r['key'] for r in active)
+    missing = sorted(STATES - counts.keys() - ({'delivery'} if OLD in counts else set()))
+    duplicates = sorted(k for k, count in counts.items() if count > 1)
+    extra = sorted(counts.keys() - STATES - {OLD}) if missing else []
+    mismatched = []
+    for row in active:
+        key, category = row['key'], row['category']
+        if key == 'delivery':
+            if category not in ('started', 'in_progress') or row['name'] != 'Delivery' or row.get('is_system'):
+                mismatched.append(f"delivery/{row['name']}/{category}")
+        elif key in STATES and category != key:
+            mismatched.append(f'{key}/{category}')
+    problems = [f"{label} {', '.join(keys)}" for label, keys in (
+        ('缺少', missing), ('重复', duplicates), ('其他列', extra), ('名称或类别不符', mismatched)) if keys]
+    require(not problems, '请在工作区设置核对工单状态。' + '，'.join(problems))
 
 
 def system_state(job):
@@ -26,12 +48,9 @@ def system_state(job):
         lambda: c('project', 'list', '--archived'),
         lambda: resolve_squad(c, job.squad)])
     members = squad_members(c, squad['id'])
-    active = [r for r in rows if not r.get('archived_at')]
-    require({r['key'] for r in active} == STATES and len(active) == len(STATES)
-            and all(r['category'] == r['key'] if r['key'] != 'delivery'
-                    else r['category'] in ('started', 'in_progress') and r['name'] == 'Delivery' for r in active),
-            '状态目录不符，有重复、未核实或缺失的状态')
-    require(all(s['status_key'] in STATES for f in job.flows.values() for s in f['steps']),
+    check_statuses(rows)
+    active = {r['key'] for r in rows if not r.get('archived_at')}
+    require(all(s['status_key'] in active for f in job.flows.values() for s in f['steps']),
             '流程仍引用未启用状态')
     require(not check_operators(job.projects, job.live_agents, job.flows, load_state(c).get('projects')),
             '独立运维角色的项目保护关系异常')
@@ -49,16 +68,20 @@ def shared_roles(job):
     checks = job.checks
     devices, runtimes, catalog = checks.inventory
     policies = {}
+    changes = job.facts['policy_changes'] = {}
     for key, role in job.roles.items():
         agent = job.actors[key]
         require(agent['visibility'] == agent['permission_mode'] == 'private'
                 and not agent.get('invocation_targets') and not agent.get('custom_env_key_count'),
                 f'{key} 权限或调用范围不符')
-        require(not runtime_problem(agent, runtimes, devices, '', set()), f'{key} 执行机异常')
+        problem = runtime_problem(agent, runtimes, devices, '', set())
+        require(not problem, f'{key} 执行机异常，{problem}')
         rid = agent['runtime_id']
         if rid not in policies:
             policies[rid] = job.client.for_runtime(rid).runtime_skills(rid)
-        require(not runtime_skill_changes(role, agent, rid, policies[rid]), f'{key} 本机技能策略不符')
+        pending = runtime_skill_changes(role, agent, rid, policies[rid])
+        if pending:
+            changes[key] = pending
         ids = [job.packages[name].current['id'] for name in role['workspace_skills']]
         require(published_skills_match(agent, ids) and all(
             catalog[uid]['name'] == name for uid, name in zip(ids, role['workspace_skills'])),
@@ -80,6 +103,7 @@ def project_state(job, project, flow, resources):
             definition['version'] = 1
             definition['steps'][1]['instructions'] = definition['steps'][1]['instructions'].removesuffix(
                 general_wait.ADDITION)
+        require(PLATFORM in job.packages and job.packages[PLATFORM].current, '未取得已发布的平台操作包')
         sid = job.packages[PLATFORM].current['id']
         role, _ = maintenance_route(job.client, project, flow, job.live_agents, job.checks,
                                     templates, definition, (sid, ''), resources=resources)
@@ -96,8 +120,8 @@ def project_state(job, project, flow, resources):
             for step in flow['steps']:
                 handler = step.get('handler') or {}
                 if handler.get('type') == 'agent':
-                    require(not runtime_problem(job.live_agents[handler['id']], runtimes, local, '', devices),
-                            '项目资源与执行机不一致')
+                    problem = runtime_problem(job.live_agents[handler['id']], runtimes, local, '', devices)
+                    require(not problem, f'项目资源与执行机不一致，{problem}')
     job.facts['resources'][pid] = digest(index(job.client, resources))
 
 
@@ -116,7 +140,14 @@ def plan_identity(job, commit):
 
 
 def report(job, commit):
-    require(job.before and not job.errors, '未核实或受阻项未清零。' + '、'.join(job.errors))
+    findings(job)
+    if not job.before or job.errors:
+        if job.steps:
+            print(color('\n【非阻断】已发现的部分差异（全量核对未完成，尚未应用）', 36))
+            for label, _, _ in job.steps:
+                print(f'  · {label}')
+        raise CommandError('请只处理标为「阻断」的项目，再运行 ./workbench multica apply' if getattr(job, 'issues', [])
+                           else '未完成检查 · ' + '、'.join(job.errors))
     key = plan_identity(job, commit)
     display(job, commit, key)
     return key

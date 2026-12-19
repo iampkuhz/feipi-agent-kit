@@ -37,7 +37,7 @@ class Apply(unittest.TestCase):
             path = Path(root) / 'agents/feitato-analyst/instructions.md'
             path.parent.mkdir(parents=True)
             path.write_text('local edit before launch')
-            job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
+            job = Mock(steps=[('升级', None, ())], facts={}, errors=[], changed=1)
 
             def confirm(_prompt):
                 path.write_text('different role')
@@ -107,7 +107,7 @@ class Apply(unittest.TestCase):
             self.assertEqual(choose_rebind(client, {'role': agent}), ((), False))
 
     def test_confirm_before_writes_and_recheck_after_input(self):
-        job = Mock(steps=[('升级', None, ())], errors=[], changed=1)
+        job = Mock(steps=[('升级', None, ())], facts={}, errors=[], changed=1)
         with patch.object(app, 'release_lock'), patch.object(app, 'Journal') as journal, \
                 patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')), \
                 patch.object(app, 'local_revision', return_value='sha') as revision:
@@ -163,6 +163,7 @@ class Apply(unittest.TestCase):
                 patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'report'):
             cls.return_value.changed = 0
             cls.return_value.steps = []
+            cls.return_value.facts = {}
             cls.return_value.errors = []
             args = (None,) * 6
             with patch('builtins.input', side_effect=AssertionError('无变更无需写入确认')):
@@ -321,6 +322,7 @@ class Apply(unittest.TestCase):
         job.steps, job.errors, job.changed, job.journal = [], [], 0, None
         job.before, job.check = object(), Mock()
         job.projects, job.flows = {}, {}
+        job.facts = {}
         job.ids = {k: k for k in agent_configs('codex')}
         job.client = job.engineering = job.versions = job.squad = job.roles = None
         with patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'verify_projects',
@@ -351,6 +353,7 @@ class Apply(unittest.TestCase):
     def test_explicit_step_confirmation_can_stop_after_each_stage(self):
         for stop in range(2):
             job = app.Rollout.__new__(app.Rollout)
+            job.facts = {}
             job.steps, job.errors, job.changed = [('更新', None, ())], [], 1
             job.before, job.check, job.confirm_selection, job.execute = object(), Mock(), Mock(), Mock()
             job.projects, job.flows = {}, {}
@@ -415,6 +418,7 @@ class Apply(unittest.TestCase):
     def test_package_change_verifies_once_and_detects_new_activity(self):
         for drift in (False, True):
             job = app.Rollout.__new__(app.Rollout)
+            job.facts = {}
             job.errors, job.changed, job.receipts, job.flows = [], 0, {}, {}
             job.before, job.client = object(), None
             job.package, job.verify, job.confirm_selection, job.test = Mock(), Mock(), Mock(), Mock()

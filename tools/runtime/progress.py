@@ -65,6 +65,13 @@ class Progress:
         if self.live and self.active:
             print('\r\033[K', end='', file=self.stream, flush=True)
 
+    def message(self, text):
+        with self.lock:
+            clear = '\r\033[K' if self.live else ''
+            print(clear + text, file=self.stream, flush=True)
+            if self.live and self.active:
+                self._show()
+
     def count(self, key, n=1):
         with self.lock:
             self.counts[key] += n

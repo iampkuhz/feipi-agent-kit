@@ -130,7 +130,6 @@ class EngineeringProjects(unittest.TestCase):
             (self.runtime, dict(status='offline'), '离线'),
             (self.runtime, dict(provider='other'), '执行机'),
             (self.runtime, dict(daemon_id='wrong'), '设备'),
-            (self.runtime, dict(metadata={'cli_version': '2'}), '版本'),
             (self.runtime, dict(workspace_id='wrong'), '无法核实'),
             (self.runtime, dict(status='unknown'), '状态未知'),
             (self.seats['feitato-implementer'], dict(runtime_id='other'), '设备'),
@@ -208,6 +207,23 @@ class EngineeringProjects(unittest.TestCase):
         self.check(0, '一致')
         self.route('other')
         self.check(1, '设备')
+
+    def test_platform_binding_wins_over_local_cli_versions(self):
+        second = self.second_profile()
+        second.update(daemon_id='d', cli_version='2')
+        self.client.connections[-1].daemon_id = 'd'
+        self.other.update(daemon_id='d', metadata={'cli_version': '2'})
+        self.runtime.update(metadata={'cli_version': '1'})
+        self.seats['feitato-analyst']['runtime_id'] = 'other'
+        self.check(0, '一致')
+        second['workspaces'][0]['runtimes'].append('local')
+        for metadata in ({'cli_version': '2'}, {'cli_version': '3'}, {}):
+            with patch.dict(self.runtime, metadata=metadata):
+                self.check(0, '一致')
+        with patch.dict(self.runtime, status='offline'):
+            self.check(1, '离线')
+        with patch.dict(self.runtime, daemon_id='unexpected'):
+            self.check(1, '设备')
 
     def test_second_local_connection(self):
         self.second_profile()
