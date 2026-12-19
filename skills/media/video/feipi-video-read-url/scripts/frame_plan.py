@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 POLICY = "opening_plus_transcript_v1"
-MAX_EXTRA = 5
+MAX_EXTRA = 24
 STAMP = re.compile(r"\[(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)\]")
 
 
@@ -32,7 +32,7 @@ def validate_plan(root, manifest, plan):
         raise ValueError("frame_plan_decision_required")
     rows = plan.get("frames")
     if not isinstance(rows, list) or len(rows) > MAX_EXTRA:
-        raise ValueError("at_most_five_extra_frames")
+        raise ValueError("extra_frame_budget_exceeded")
     texts = {key: data.decode("utf-8") for key, data in transcript_sources(root, manifest).items()}
     duration = manifest.get("metadata", {}).get("duration_seconds")
     visual_sampling = plan.get("mode") == "visual_sampling"
@@ -120,7 +120,7 @@ def build(root, selections_path):
     previous=json.loads((root/'frame_sources.json').read_text())
     if previous!=packet:raise ValueError('frame_sources_changed_prepare_again')
     choice=json.loads(Path(selections_path).read_text());rows=[]
-    if not isinstance(choice.get('frames'),list) or len(choice['frames'])>MAX_EXTRA:raise ValueError('at_most_five_extra_frames')
+    if not isinstance(choice.get('frames'),list) or len(choice['frames'])>MAX_EXTRA:raise ValueError('extra_frame_budget_exceeded')
     visual_sampling = choice.get("mode") == "visual_sampling"
     for item in choice['frames']:
         if visual_sampling:
