@@ -1,5 +1,7 @@
 """只读计划的终端摘要与本地耗时记录。"""
 from collections import Counter
+from contextlib import contextmanager
+from time import monotonic
 from pathlib import Path
 import sys
 
@@ -96,7 +98,10 @@ def display(job, commit, key, final):
     for action, label in [('↑ 升级', '升级'), ('↻ 同版更新', '同版'), ('+ 新增', '待新增'), ('查回', '待查回')]:
         if counts[action]:
             summary.append(color(f'{label} {counts[action]}', PALETTE[action]))
-    print('\n' + ' · '.join([*(summary or [color('无差异', 90)]), duration(record['seconds'])]))
+    summary = summary or [color('无差异', 90)]
+    if job.progress.origin == job.progress.start:
+        summary.append(duration(record['seconds']))
+    print('\n' + ' · '.join(summary))
     full = False
     states = job.before.states.values()
     scope = (f'{len(job.projects)} 个在用项目 · {len(job.facts["archive"])} 个归档项目仅核对关联 · '
@@ -111,3 +116,47 @@ def display(job, commit, key, final):
             print('本机计时历史保存失败，以下为完整摘要。', file=sys.stderr)
             full = True
     print(f'本次盘点未写入 Multica · {kind} {key if full else key[:12]}')
+
+
+class ApplyProgress:
+    """总表包括工作区发现与人工选择。各阶段只计本阶段，盘点可单独保存。"""
+    phases = [('Plan', '发布前检查'), ('Apply', '分批更新并逐项回读'), ('Verify', '独立核对配置'),
+              ('Test', '线上只读路由与隔离场景'), ('Plan', '最终复盘')]
+
+    def __init__(self, client, started):
+        self.client = client
+        self.started = started if started is not None else monotonic()
+        self.records = []
+        self.commit = None
+
+    @contextmanager
+    def phase(self, number):
+        name, label = self.phases[number - 1]
+        print(f'\n{number}/5 {name} · {label}', flush=True)
+        done = False
+        try:
+            with Progress(overall_started=self.started) as progress:
+                self.client.progress = progress
+                yield
+                done = True
+        finally:
+            self.client.progress = None
+            self.records.append(dict(progress.record(), phase=number, name=name, done=done))
+            elapsed = monotonic() - self.started
+            mark = '结束' if done else '中断'
+            print(f'{number}/5 {name} {mark} · 本阶段 {duration(progress.elapsed)} · 累计 {duration(elapsed)}',
+                  flush=True)
+
+    def finish(self, success):
+        elapsed = monotonic() - self.started
+        counts = Counter()
+        for record in self.records:
+            counts.update(record['counts'])
+        print(f'\n全程总耗时 {duration(elapsed)}（含启动和选择） · 发布阶段 CLI 调用 {counts["cli"]} 次'
+              f' · 复用 {counts["reused"]} 次 · 重试 {counts["retries"]} 次', flush=True)
+        try:
+            save_record(history_dir().with_name('multica-apply'), dict(
+                seconds=round(elapsed, 3), phases=self.records, counts=dict(counts),
+                commit=self.commit, success=success))
+        except OSError:
+            print('本机发布计时记录保存失败。', file=sys.stderr)

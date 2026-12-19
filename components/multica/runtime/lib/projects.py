@@ -43,7 +43,9 @@ def operation_package(checks):
         elif actual != expected:
             reason = f'平台操作包版本不同（Kit v{expected}，Cloud v{actual}），请核对发布批次'
         else:
-            reason = checks.package(SKILL, skill)
+            if skill['id'] not in checks.packages:
+                checks.packages[skill['id']] = checks.package(SKILL, skill)
+            reason = checks.packages[skill['id']]
         return skill['id'], reason
     except READ_ERRORS:
         return None, '无法核实平台操作包，请复查版本和发布回执'
@@ -101,7 +103,7 @@ def maintenance_route(client, p, flow, agents, checks, templates, definition, pa
     require(not problems, '；'.join(problems))
     if key == 'general-task-executor':
         from lib.routes import executor
-        executor(client, p, agent, resources, 'daily' if resources else 'news')
+        executor(client, p, agent, resources, 'daily' if resources else 'news', runtimes=checks.inventory[1])
         return f'{key} v{version}', None
     if key == MAINTAINER:
         role = roles[key]
@@ -133,7 +135,7 @@ def read_reason(exc):
     return '数据或本机目录异常'
 
 
-def maintenance_row(client, p, flow, agents, checks, templates, definition, package, details):
+def maintenance_row(client, p, flow, agents, checks, templates, definition, package, details, resources=None):
     skill_id, problem = package
     lead = agents.get(p.get('lead_id'), {}).get('name', '见平台')
     row = p['title'], flow['name'], lead
@@ -141,7 +143,8 @@ def maintenance_row(client, p, flow, agents, checks, templates, definition, pack
     binding = skill_id, None if skill_id else '操作包身份无法核实'
     reasons = ['共享操作包 · ' + problem if problem else f'共享操作包一致（v{checks.versions[SKILL]}）']
     try:
-        role, local = maintenance_route(client, p, flow, agents, checks, templates, definition, binding)
+        role, local = maintenance_route(client, p, flow, agents, checks, templates, definition, binding,
+                                        resources=resources)
     except READ_ERRORS as exc:
         reason = read_reason(exc)
         reasons.extend(['项目路由待核对 · ' + reason, '本机入口跳过，项目路由未通过'])
@@ -231,7 +234,7 @@ def check_operators(items, agents, flows, saved):
     return problems
 
 
-def projects(client, args, roles, engineering, versions, *, verify_squad=None):
+def projects(client, args, roles, engineering, versions, *, verify_squad=None, routes=None):
     items = scoped(client, client('project', 'list'))
     chosen = [select(items.values(), n, ('id', 'title'), '项目') for n in args.names]
     require(len({p['id'] for p in chosen}) == len(chosen), '项目重复')
@@ -241,17 +244,34 @@ def projects(client, args, roles, engineering, versions, *, verify_squad=None):
         return prepare(client, p, client('project', 'resource', 'list', p['id']),
                        client('daemon', 'status')['daemon_id'])
     templates, definition = declarations()
-    agents = scoped(client, client('agent', 'list'))
-    flows = scoped(client, client('workflow', 'list'))
+    if verify_squad is not None:
+        from lib.release_reads import batch, parallel, stage
+        from lib.release_verify import verify_packages, verify_release
+        agents, flows = parallel(lambda kind: scoped(client, client(kind, 'list')), ['agent', 'workflow'])
+    else:
+        agents = scoped(client, client('agent', 'list'))
+        flows = scoped(client, client('workflow', 'list'))
     unsafe = check_operators(items, agents, flows, load_state(client).get('projects'))
     default = next((w for w in flows.values() if w['is_default']), None)
     package = None
     checks = EngineeringCheck(client, roles, engineering, versions)
     scope = chosen or list(items.values())
-    print(f'正在核对 {len(scope)} 个项目的实际关联…', flush=True)
+    resources = {}
+    if verify_squad is not None:
+        if unsafe:
+            raise CommandError('；'.join(sorted(set().union(*unsafe.values()))))
+        with stage(client, '读取执行机与 Skill 目录'):
+            catalog = checks.inventory[2]
+        verify_packages(checks, catalog.values())
+        values = batch(client, '读取项目资源', items, lambda pid: client('project', 'resource', 'list', pid))
+        require(all(isinstance(value, list) for value in values), '项目资源应为列表')
+        resources = dict(zip(items, values))
+    else:
+        print(f'正在核对 {len(scope)} 个项目的实际关联…', flush=True)
     rows, general = [], {}
     for index, p in enumerate(scope, 1):
-        checking(index, len(scope), p['title'])
+        if verify_squad is None:
+            checking(index, len(scope), p['title'])
         flow = flows.get(p['workflow_id']) if p['workflow_id'] else default
         try:
             if p['id'] in unsafe:
@@ -261,23 +281,24 @@ def projects(client, args, roles, engineering, versions, *, verify_squad=None):
             if marker == workflow_marker(definition):
                 if package is None:
                     package = operation_package(checks)
-                row = maintenance_row(client, p, flow, agents, checks, templates, definition, package, general)
+                row = maintenance_row(client, p, flow, agents, checks, templates, definition, package, general,
+                                      resources.get(p['id']))
             else:
                 tag = engineering_tag(flow, engineering)
                 if tag is None:
                     row = existing_row(p, flow, agents)
                 else:
-                    row = checks.row(p, flow, agents, tag)
+                    row = checks.row(p, flow, agents, tag, resources=resources.get(p['id']))
         except READ_ERRORS as exc:
             reason = read_reason(exc)
             lead = agents.get(p.get('lead_id'), {}).get('name', '见平台')
             row = p['title'], (flow or {}).get('name', '未知'), lead, '待核对', reason
         rows.append(row)
-    summary(rows, checks.details, general)
+    if verify_squad is None or any(row[-1] != '一致' for row in rows):
+        summary(rows, checks.details, general)
     # 单查未受影响项目也要报告全局异常，保留原有非零退出与调用方的拒绝语义。
     if unsafe:
         raise CommandError('；'.join(sorted(set().union(*unsafe.values()))))
     if verify_squad is not None:
-        from lib.release_verify import verify_release
-        verify_release(checks, items, agents, flows, rows, verify_squad)
+        verify_release(checks, items, agents, flows, rows, verify_squad, routes=routes)
     return int(any(row[-1] not in ('一致', '手动指派', '仅展示') for row in rows))

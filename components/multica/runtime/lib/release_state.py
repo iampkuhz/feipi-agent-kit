@@ -12,6 +12,7 @@ from lib.bindings import digest, require
 from lib.cli import CommandError
 from lib.maintenance_recovery import SKILL, WAIT_HISTORY, LEGACY_REGISTRATION
 from lib.maintenance_release import index
+from lib.release_reads import batch, first_reads, parallel, stage
 from lib.release_verify import project_identity
 from lib.workflow import last_description_line, workflow_version, visible_projects
 
@@ -61,11 +62,6 @@ class ReleaseClient:
         return self.client(*args, **kwargs)
 
 
-def parallel(function, inputs, *, limit=4):
-    with ThreadPoolExecutor(max_workers=limit) as workers:
-        return list(workers.map(function, inputs))
-
-
 def inventory(client):
     seen, total = {}, None
     while True:
@@ -92,7 +88,7 @@ def wake_signature(rule):
     return item
 
 
-def active(client, uid):
+def active(client, uid, known=None):
     runs = client('issue', 'runs', uid, '--active')
     fields = ('workspace_id', 'id', 'issue_id', 'agent_id', 'runtime_id', 'status', 'started_at',
               'kind', 'trigger_comment_id', 'delivered_comment_ids', 'wakeup_id')
@@ -100,12 +96,15 @@ def active(client, uid):
     require(len(running) == len(runs) and all(r['issue_id'] == uid and r['workspace_id'] == client.workspace
                                              for r in runs), '原卡执行身份异常')
     rules = client('issue', 'wakeup', 'list', uid)
+    if known is not None:
+        known['issue', 'runs', uid, '--active'] = runs
+        known['issue', 'wakeup', 'list', uid] = rules
     enabled = [r for r in rules if r.get('enabled') is not False or r.get('paused_reason')]
     require(all(r['issue_id'] == uid for r in enabled), '原卡唤醒归属不符')
     return running, {r['id']: wake_signature(r) for r in enabled}
 
 
-def general_reads(client, card, record, pool):
+def general_reads(client, card, record, pool, known=None):
     """只为这张已确认等待的卡并发获取第一组原件。每项只取一次，复读直达 CLI。"""
     uid = card['id']
     queries = [
@@ -118,20 +117,29 @@ def general_reads(client, card, record, pool):
         ('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed', '--tail', '3'),
         ('issue', 'comment', 'list', uid, '--thread', record['source'], '--full'),
     ]
-    first = {args: pool.submit(client, *args) for args in queries}
+    known = known or {}
+    first = {args: pool.submit(client, *args) for args in queries if args not in known}
 
     def read(*args):
         future = first.pop(args, None)
         return future.result() if future else client(*args)
-    return read
+    return first_reads(client, known, read)
 
 
-def waiting_proof(client, row, flow, state, pool=None):
+def waiting_proof(client, row, flow, state, pool=None, known=None):
     uid = row['id']
     card = client('issue', 'get', uid)
     require(all(card[k] == row[k] for k in row), '原卡在盘点中有变化')
-    runs = client('issue', 'runs', uid)
-    pending = WAIT_HISTORY['pending'](client, card, runs)
+    known = known or {}
+
+    def remember(*args):
+        value = client(*args)
+        if args[:2] in (('issue', 'runs'), ('issue', 'timeline')):
+            known[args] = value
+        return value
+
+    runs = remember('issue', 'runs', uid)
+    pending = WAIT_HISTORY['pending'](remember, card, runs)
     if not pending:
         return None
     key, record = pending
@@ -141,7 +149,7 @@ def waiting_proof(client, row, flow, state, pool=None):
         if (workflow_version(flow) != 1 and key != WAIT_HISTORY['KEY']
                 and record['digest'] == WAIT_HISTORY['wait_digest'](current, record)):
             return ('current', record['digest'])
-        read = general_reads(client, card, record, pool) if pool else client
+        read = general_reads(client, card, record, pool, known) if pool else client
         proof = general_wait.preview(read, card, flow, thread_proof)
         require(not proof['dispatch'] and proof['installed'] == (workflow_version(flow) == 2),
                 'General 接管凭据不符')
@@ -182,7 +190,7 @@ class Window:
         parallel(confirm, self.states)
 
 
-def window(client, flows, bar=None):
+def window(client, flows, bar=None, *, baseline=None):
     cards = inventory(client)
     opened = [r for r in cards.values() if r['status'] not in ('done', 'cancelled')]
     table = {}
@@ -191,7 +199,11 @@ def window(client, flows, bar=None):
             require(pid not in table, '项目同时引用多个流程')
             table[pid] = flow
 
-    # 优先处理有等待登记的卡片，原件与确认分开读取，不跨轮缓存。
+    # 只在连续、无写入的复盘初查复用空结果。已知执行、唤醒和等待始终重读。
+    # 复盘结束前无条件全量复读，不能用这里的空结果放行。
+    if baseline is not None:
+        require(cards == baseline.cards, '复盘时原卡清单变化')
+    # 优先处理有等待登记的卡片。
     if bar:
         bar.total = len(opened)
 
@@ -200,16 +212,23 @@ def window(client, flows, bar=None):
                    for k in row['metadata'])
 
     def inspect(row):
-        state = active(client, row['id'])
+        known = {} if registered(row) else None
+        if baseline is not None and known is None and not any(baseline.states[row['id']]):
+            if getattr(client, 'progress', None):
+                client.progress.count('reused', 2)
+            if bar:
+                bar.advance()
+            return row['id'], baseline.states[row['id']], None
+        state = active(client, row['id'], known)
         proof = None
-        if registered(row):
-            proof = waiting_proof(client, row, table.get(row['project_id']), state, pool if bar else None)
+        if known is not None:
+            proof = waiting_proof(client, row, table.get(row['project_id']), state, pool, known)
         if bar:
             bar.advance()
         return row['id'], state, proof
 
     with ThreadPoolExecutor(max_workers=8) as pool:
-        results = parallel(inspect, sorted(opened, key=registered, reverse=True), limit=12 if bar else 4)
+        results = parallel(inspect, sorted(opened, key=registered, reverse=True), limit=12)
     states = {uid: state for uid, state, _ in results}
     waits = {uid: proof for uid, _, proof in results if proof}
     pilots = client('autopilot', 'list')
@@ -223,24 +242,35 @@ def check_scope(client, projects, flows):
             and observed == flows, '项目范围或流程配置已变化')
 
 
-def functional(client, projects, flows, seat_ids):
+def functional(client, projects, flows, seat_ids, routes=None):
     """逐项目走发布入口。写卡、发布回填和幂等性只在隔离用例运行。"""
-    allowed = 0
-    for pid, project in projects.items():
+    def verify(pid):
+        project = projects[pid]
+        read = first_reads(client, routes[pid]) if routes is not None else client
         flow = flows[project['workflow_id']]
         marker = last_description_line(flow)
         if marker == '[workbench workflow key: kit-general]':
             try:
-                release.route(client, client.workspace, pid)
+                release.route(read, client.workspace, pid)
             except release.CommandError as error:
                 require('只允许在当前项目绑定的受管工程流程' in str(error), '普通项目归版拒绝原因不符')
             else:
                 raise CommandError('普通项目错误启用了 Release 父卡')
         else:
-            fid, seats, stage = release.route(client, client.workspace, pid)
+            fid, seats, stage = release.route(read, client.workspace, pid)
             require(fid == flow['id'] and stage == 'delivery' and (marker != '[workbench workflow key: kit-engineering]'
                     or seats == seat_ids), '工程 Release 路由与声明不符')
-            allowed += 1
+            return 1
+        return 0
+
+    allowed = sum(batch(client, '核对 Release 路由', projects, verify))
+    print(f'线上只读检查通过，{allowed} 个工程项目可归版，{len(projects)-allowed} 个普通项目拒绝归版。', flush=True)
+    with stage(client, '隔离回放父卡与等待'):
+        isolated_tests()
+    print('隔离回放通过，覆盖父卡关联、回填关闭、Delivery、原帖与嵌套等待和重复事件。', flush=True)
+
+
+def isolated_tests():
     # 与通过全量哈希检查的原件同源。拒绝缺失或未实际执行的验收。
     cases = SKILL / 'tests/test_release.py'
     require(cases.is_file(), '缺少归版验收用例')
@@ -257,5 +287,3 @@ def functional(client, projects, flows, seat_ids):
     for name in ('test_nested_reply_and_replay', 'test_direct_reply_and_duplicate_marker'):
         require(any(line.startswith(name + ' ') and line.endswith(' ... ok') for line in waits.stderr.splitlines()),
                 f'缺少成功的等待接续验收 {name}')
-    print(f'线上只读检查通过，{allowed} 个工程项目可归版，{len(projects)-allowed} 个普通项目拒绝归版。')
-    print('隔离回放通过，覆盖父卡关联、回填关闭、Delivery、原帖与嵌套等待和重复事件。')

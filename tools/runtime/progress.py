@@ -45,10 +45,11 @@ class Stage:
 
 class Progress:
     """with Progress() as p, p.stage('读取', total=10) as bar: ... bar.advance()"""
-    def __init__(self, *, started=None, stream=None):
+    def __init__(self, *, started=None, stream=None, overall_started=None):
         self.stream = stream or sys.stderr
         self.live = interactive(self.stream)
         self.start = monotonic() if started is None else started
+        self.origin = self.start if overall_started is None else overall_started
         self.stop, self.lock = Event(), Lock()
         self.active, self.stages, self.counts = [], [], Counter()
         self.worker = Thread(target=self._tick, daemon=True)
@@ -84,12 +85,11 @@ class Progress:
                 self.active.remove(bar)
                 self.stages.append(dict(name=name, seconds=round(now - bar.start, 3),
                                         done=bar.done, total=bar.total))
-                if self.live:
-                    # 先把结束的阶段写成独立一行，再在下一行刷新仍在运行的阶段。
-                    mark = color('结束', 90, self.stream) if ended else color('中断', 31, self.stream)
-                    print(f'\r\033[K{mark} · {bar.label(now)}', file=self.stream, flush=True)
-                    if self.active:
-                        self._show()
+                mark = color('结束', 90, self.stream) if ended else color('中断', 31, self.stream)
+                clear = '\r\033[K' if self.live else ''
+                print(f'{clear}{mark} · {bar.label(now)}', file=self.stream, flush=True)
+                if self.live and self.active:
+                    self._show()
 
     def _tick(self):
         while not self.stop.wait(1 if self.live else 10):
@@ -99,7 +99,7 @@ class Progress:
 
     def _show(self):
         now = monotonic()
-        line = ' · '.join([f'累计 {duration(now - self.start)}', *(s.label(now) for s in self.active)])
+        line = ' · '.join([f'累计 {duration(now - self.origin)}', *(s.label(now) for s in self.active)])
         if self.live:
             width = get_terminal_size().columns - 1
             for i, char in enumerate(line):
@@ -112,8 +112,9 @@ class Progress:
             print(line, file=self.stream, flush=True)
 
     def record(self):
+        elapsed = self.elapsed if hasattr(self, 'elapsed') else monotonic() - self.start
         return dict(time=datetime.now().astimezone().isoformat(timespec='seconds'),
-                    seconds=round(self.elapsed, 3), stages=self.stages, counts=dict(self.counts))
+                    seconds=round(elapsed, 3), stages=self.stages, counts=dict(self.counts))
 
 
 def save_record(directory, record, limit=20):

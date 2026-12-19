@@ -19,6 +19,11 @@ from lib.workflow import workflow_description
 
 
 class Apply(unittest.TestCase):
+    def setUp(self):
+        saved = patch('lib.release_display.save_record')
+        self.saved = saved.start()
+        self.addCleanup(saved.stop)
+
     def test_default_command(self):
         import main
         with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run, \
@@ -27,7 +32,8 @@ class Apply(unittest.TestCase):
             self.assertEqual(main.main(), 0)
         prompt.assert_called_once()
         run.assert_called_once()
-        self.assertEqual(run.call_args.kwargs, {})
+        self.assertEqual(set(run.call_args.kwargs), {'started'})
+        self.assertIsInstance(run.call_args.kwargs['started'], float)
         install.assert_not_called()
 
     def test_scope_selection_or_cancel_never_starts_full_release(self):
@@ -98,6 +104,7 @@ class Apply(unittest.TestCase):
             journal.assert_called_once_with(job, 'sha', 'key')
             job.execute.assert_called_once_with('sha')
             job.verify.assert_called_once_with('sha')
+            job.test.assert_called_once_with('sha')
 
     def test_selection_rechecks_resource_content_bindings_and_runtime(self):
         job = app.Rollout.__new__(app.Rollout)
@@ -135,6 +142,10 @@ class Apply(unittest.TestCase):
             lock.assert_called_once()
             cls.return_value.execute.assert_called_once_with('sha')
             cls.return_value.verify.assert_called_once_with('sha')
+            cls.return_value.test.assert_called_once_with('sha')
+            record = self.saved.call_args.args[1]
+            self.assertTrue(record['success'])
+            self.assertEqual([p['phase'] for p in record['phases']], [1, 2, 3, 4, 5])
 
     def test_independent_batches_continue_and_fail_closed(self):
         job = app.Rollout.__new__(app.Rollout)
@@ -277,13 +288,14 @@ class Apply(unittest.TestCase):
             for _ in range(2):
                 job.execute('sha')
                 job.verify('sha')
+                job.test('sha')
                 self.assertEqual(job.changed, 0)
             self.assertEqual((verify.call_count, functional.call_count), (2, 2))
 
     def test_new_activity_blocks_first_write(self):
         job = app.Rollout.__new__(app.Rollout)
         write = Mock()
-        job.steps = [('包', write, ())]
+        job.steps, job.errors = [('包', write, ())], []
         job.client, job.flows, job.projects, job.journal = Mock(), {}, {}, None
         job.before = state.Window({'a': {'revision': 1}}, {'a': ({}, {})}, {}, 'same')
         for field, replacement in [('cards', {'a': {'revision': 2}}),
@@ -318,6 +330,9 @@ class Apply(unittest.TestCase):
                 job.execute.assert_called_once()
                 self.assertEqual(verify.call_count, int(stop >= 1))
                 self.assertEqual(test.call_count, int(stop >= 2))
+                if test.called:
+                    self.assertIsNone(test.call_args.args[-1])
+                self.assertEqual(self.saved.call_args.args[1]['success'], stop == 3)
                 self.assertEqual(scan.call_count, 1 + int(stop == 3))
 
     def test_final_requires_fresh_zero_difference(self):
@@ -360,7 +375,7 @@ class Apply(unittest.TestCase):
                 patch.object(app, 'report') as report:
             job = cls.return_value
             job.before, job.errors = state.Window({}, {}, {}, 'after'), []
-            earlier = SimpleNamespace(before=state.Window({}, {}, {}, 'before'))
+            earlier = SimpleNamespace(steps=[], before=state.Window({}, {}, {}, 'before'))
             with self.assertRaisesRegex(CommandError, '最终盘点'):
                 app.inspect_plan(*args, final=True, original=earlier)
             job.check.assert_called_once_with(full=True)
