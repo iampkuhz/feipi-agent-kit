@@ -80,7 +80,7 @@ class MulticaCase(unittest.TestCase):
             executable.chmod(0o700)
         self.add_profile('desktop')
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('MULTICA_')}
-        self.env.update(HOME=str(self.directory), MULTICA_FIXTURE=str(self.path), MULTICA_FIXTURE_API='1',
+        self.env.update(HOME=str(self.directory), MULTICA_FIXTURE=str(self.path), MULTICA_FIXTURE_API='inline',
                         PYTHONPATH=str(FIXTURE.parent), PATH=str(self.directory) + os.pathsep + os.environ['PATH'])
         self.save({'agents': {}, 'skills': {}, 'properties': {}, 'workflows': {},
                    'squads': {}, 'squad_members': {}, 'writes': [],
@@ -137,6 +137,7 @@ class MulticaCase(unittest.TestCase):
         return self.run_cli(sys.executable, str(DELIVERY), *args, '--issue', 'T-1', status=status)
 
     def test_apply_publishes_workspace_workflows_without_project_binding(self):
+        self.env['MULTICA_FIXTURE_API'] = '1'
         output = self.install().stdout
         self.assertTrue(output.startswith('发布工作区：Kit 测试工作区 · CLI profile desktop\n'))
         self.assertNotIn('选择要发布的工作区', output)
@@ -1322,6 +1323,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(self.state(), initial)
 
     def test_apply_stops_before_writes_when_skill_inventory_fails(self):
+        self.env['MULTICA_FIXTURE_API'] = '1'
         initial = self.state()
         initial['fail_inventory'] = True
         self.save(initial)
@@ -1329,6 +1331,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(self.state(), initial)
 
     def test_gate_refuses_wrong_branch_or_role_and_open_candidate_cannot_close(self):
+        self.env['MULTICA_FIXTURE_API'] = '1'
         self.env.update(MULTICA_TASK_ENV_FILE=str(self.directory / 'task-env'),
                         MULTICA_WORKSPACE_ID=WORKSPACE, MULTICA_AGENT_ID=AGENT)
         review = ('review', '--pr', '9', '--head', HEAD)
