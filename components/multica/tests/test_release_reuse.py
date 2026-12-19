@@ -56,7 +56,7 @@ class ReleaseReuse(unittest.TestCase):
             fresh = state.Window({}, {'card': ({'new': {}}, {})}, {}, 'old')
             with patch.object(app, 'Rollout', return_value=job), patch.object(app, 'check_scope'), \
                     patch.object(app, 'window', return_value=fresh) as reread, patch.object(app, 'report') as report, \
-                    patch.object(app, 'main_revision', return_value='sha'), self.assertRaisesRegex(CommandError, '原卡'):
+                    patch.object(app, 'local_revision', return_value='sha'), self.assertRaisesRegex(CommandError, '原卡'):
                 app.inspect_plan(job.client, *([None] * 5), final=True, original=original)
             job.plan.assert_called_once_with(None if changed else empty)
             reread.assert_called_once()
