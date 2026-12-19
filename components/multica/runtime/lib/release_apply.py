@@ -297,6 +297,7 @@ class Rollout:
         self.steps.sort(key=lambda row: order.index(row[1]))
 
     def project_plan(self, pid, project, daemon, binding, resources):
+        require(project.get('workflow_id') in self.flows, '项目未显式绑定可见的工作流，请核对项目设置')
         flow = self.flows[project['workflow_id']]
         require(project['status'] in ('planned', 'in_progress') and not project.get('archived_at')
                 and not binding['uses_default'] and binding['project_id'] == pid and binding['workflow'] == flow

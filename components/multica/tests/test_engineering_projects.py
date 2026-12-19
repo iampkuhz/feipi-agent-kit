@@ -209,6 +209,19 @@ class EngineeringProjects(unittest.TestCase):
         self.route('other')
         self.check(1, '设备')
 
+    def test_profiles_on_one_device_report_versions_per_runtime(self):
+        second = self.second_profile()
+        second.update(daemon_id='d', cli_version='2')
+        self.client.connections[-1].daemon_id = 'd'
+        self.other.update(daemon_id='d', metadata={'cli_version': '2'})
+        self.runtime.update(metadata={'cli_version': '1'})
+        self.seats['feitato-analyst']['runtime_id'] = 'other'
+        self.check(0, '一致')
+        with patch.dict(self.other, metadata={'cli_version': '1'}):
+            self.check(1, '版本')
+        second['workspaces'][0]['runtimes'].append('local')
+        self.check(1, '无法核实')
+
     def test_second_local_connection(self):
         self.second_profile()
         self.seats['feitato-analyst']['runtime_id'] = 'other'

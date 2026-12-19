@@ -1,4 +1,5 @@
 """只读发布计划的证据、变更前态和分步执行回执。"""
+from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
 import json
@@ -19,6 +20,25 @@ from lib.workflow import last_description_line, workflow_version
 STATES = {'backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'delivery', 'done', 'cancelled'}
 
 
+def check_statuses(rows):
+    active = [r for r in rows if not r.get('archived_at')]
+    counts = Counter(r['key'] for r in active)
+    missing = sorted(STATES - counts.keys())
+    duplicates = sorted(k for k, count in counts.items() if count > 1)
+    extra = sorted(k for k in counts.keys() - STATES)
+    mismatched = []
+    for row in active:
+        key, category = row['key'], row['category']
+        if key == 'delivery':
+            if category not in ('started', 'in_progress') or row['name'] != 'Delivery':
+                mismatched.append(f"delivery/{row['name']}/{category}")
+        elif key in STATES and category != key:
+            mismatched.append(f'{key}/{category}')
+    problems = [f"{label} {', '.join(keys)}" for label, keys in (
+        ('缺少', missing), ('重复', duplicates), ('未核实', extra), ('名称或类别不符', mismatched)) if keys]
+    require(not problems, '状态目录不符，' + '，'.join(problems))
+
+
 def system_state(job):
     c = job.client
     rows, archive, squad = parallel(lambda read: read(), [
@@ -26,11 +46,7 @@ def system_state(job):
         lambda: c('project', 'list', '--archived'),
         lambda: resolve_squad(c, job.squad)])
     members = squad_members(c, squad['id'])
-    active = [r for r in rows if not r.get('archived_at')]
-    require({r['key'] for r in active} == STATES and len(active) == len(STATES)
-            and all(r['category'] == r['key'] if r['key'] != 'delivery'
-                    else r['category'] in ('started', 'in_progress') and r['name'] == 'Delivery' for r in active),
-            '状态目录不符，有重复、未核实或缺失的状态')
+    check_statuses(rows)
     require(all(s['status_key'] in STATES for f in job.flows.values() for s in f['steps']),
             '流程仍引用未启用状态')
     require(not check_operators(job.projects, job.live_agents, job.flows, load_state(c).get('projects')),
@@ -80,6 +96,7 @@ def project_state(job, project, flow, resources):
             definition['version'] = 1
             definition['steps'][1]['instructions'] = definition['steps'][1]['instructions'].removesuffix(
                 general_wait.ADDITION)
+        require(PLATFORM in job.packages and job.packages[PLATFORM].current, '未取得已发布的平台操作包')
         sid = job.packages[PLATFORM].current['id']
         role, _ = maintenance_route(job.client, project, flow, job.live_agents, job.checks,
                                     templates, definition, (sid, ''), resources=resources)

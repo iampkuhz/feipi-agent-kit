@@ -17,12 +17,35 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib import release_display as display, release_state as state
 from lib.cli import CommandError
 from lib.release_apply import Rollout
+from lib.release_plan import STATES, check_statuses
 from lib.terminal import cells, table
 import main
 import progress
 
 
 class PlanReads(unittest.TestCase):
+    def test_status_diagnostics_keep_unverified_catalog_blocked(self):
+        rows = [dict(key=k, category=k) for k in STATES - {'delivery'}]
+        delivery = dict(key='delivery', category='started', name='Delivery')
+        check_statuses(rows + [delivery, dict(delivery, archived_at='old')])
+        with self.assertRaisesRegex(CommandError, '缺少 delivery.*重复 todo.*未核实 custom'):
+            check_statuses(rows + [dict(key=k, category=k) for k in ('todo', 'custom')])
+        with self.assertRaisesRegex(CommandError, 'delivery/Delivery/done'):
+            check_statuses(rows + [dict(delivery, category='done')])
+
+    def test_missing_workflow_reports_binding_instead_of_none(self):
+        job = Rollout.__new__(Rollout)
+        job.flows = {}
+        with self.assertRaisesRegex(CommandError, '项目未显式绑定'):
+            job.project_plan('p', dict(workflow_id=None), 'device', {}, [])
+
+    def test_ambiguous_wait_identifies_original_card(self):
+        row = dict(id='card-1', project_id='p', status='blocked', metadata={'kit_external_wait': 'old'})
+        with patch.object(state, 'inventory', return_value={'card-1': row}), patch.object(state, 'active'), \
+                patch.object(state, 'waiting_proof', side_effect=CommandError('须查原卡写入回执')), \
+                self.assertRaisesRegex(CommandError, '工单 card-1 · 须查原卡写入回执'):
+            state.window(Mock(), {})
+
     def test_one_resource_query_per_project_ordered_merge(self):
         job = Rollout.__new__(Rollout)
         job.projects = {k: dict(title=k) for k in ('a', 'b')}

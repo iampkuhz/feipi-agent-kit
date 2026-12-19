@@ -188,9 +188,13 @@ def check_scope_source(source, prior, receipt, version, target):
     installed = receipt['version']
     commit = first_version(KIT, source.relative_to(KIT), installed)
     baseline = scope_baseline(source, commit)
+    # 主干 #90 在 v1 首发后补过决定规则。仅接受该次完整实包向 v2 迁移。
+    if (installed == 1 and version == 2 and commit == 'ad787604a8d151f93ed3c3ac0557e059b491e9ca'
+            and receipt['manifest'] != manifest(baseline)):
+        baseline = scope_baseline(source, '3133c78893649b5b1884bd884ee492f6a0d8d7ff')
     require(skill_version(baseline.get(VERSION_PATH, '')) == installed
             and manifest(baseline) == receipt['manifest'],
-            f'{SCOPE} 线上内容与 v{installed} 首次交付不符，禁止覆盖')
+            f"{SCOPE} 线上内容与 v{installed} 已核实来源不符（摘要 {receipt['manifest'][:12]}），禁止覆盖")
     # 即使 Cloud 落后多个版本，也不能把主线上后来改写的同版包作为升级目标。
     release = first_version(KIT, source.relative_to(KIT), version)
     require(manifest(scope_baseline(source, release)) == target,

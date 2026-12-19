@@ -214,7 +214,10 @@ def window(client, flows, bar=None):
         state = active(client, row['id'], known)
         proof = None
         if known is not None:
-            proof = waiting_proof(client, row, table.get(row['project_id']), state, pool, known)
+            try:
+                proof = waiting_proof(client, row, table.get(row['project_id']), state, pool, known)
+            except ValueError as error:
+                raise CommandError(f"工单 {row['id']} · {error}") from error
         if bar:
             bar.advance()
         return row['id'], state, proof

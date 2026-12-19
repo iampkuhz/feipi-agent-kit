@@ -59,8 +59,7 @@ def project_devices(client, project, rows=None):
 
 def local_devices(client):
     # 发现阶段只保留设备身份。失效的本机设备不能落入独立远端设备的分支。
-    devices = {c.daemon_id: (set(), None) for c in client.connections if c.daemon_id}
-    fresh = {}
+    devices = {c.daemon_id: {} for c in client.connections if c.daemon_id}
     for position, connection in enumerate(client.connections):
         source = copy(client)
         source.use_connection(connection)
@@ -71,7 +70,7 @@ def local_devices(client):
             device = daemon['daemon_id']
             require(nonempty(device), '无法核实本机 daemon')
             if device != connection.daemon_id:
-                devices.setdefault(device, (set(), None))
+                devices.setdefault(device, {})
                 continue
             ws = select(daemon['workspaces'], client.workspace, ('id',), '本机工作区')
             ids = ws['runtimes']
@@ -82,10 +81,14 @@ def local_devices(client):
             if position == 0:
                 raise
             continue
-        receipt = set(ids), daemon.get('cli_version')
-        require(device not in fresh or fresh[device] == receipt, '同一设备的回执冲突')
-        fresh[device] = receipt
-    return devices | fresh
+        # 同一设备的多个 profile 可以分别启动不同的 Runtime。版本回执归属于具体 Runtime。
+        versions = devices[device]
+        for rid in ids:
+            version = daemon.get('cli_version')
+            require(rid not in versions or versions[rid] == version,
+                    f'同一设备的同一 Runtime 版本回执冲突（profile {connection.profile}，标识末尾 {rid[-8:]}）')
+            versions[rid] = version
+    return devices
 
 
 def runtime_problem(agent, runtimes, devices, tag, required_devices):
@@ -106,12 +109,12 @@ def runtime_problem(agent, runtimes, devices, tag, required_devices):
     if tag and device_tag(rid) != tag:
         return '独立设备标记不符'
     # 标准角色可分别绑定不同的本机连接。独立流程还允许另一台设备。
-    owners = {key for key, (ids, _) in devices.items() if rid in ids}
+    owners = {key for key, versions in devices.items() if rid in versions}
     if owners != {device}:
         if not tag or owners or device in devices:
             return '设备与本机 daemon 回执不符'
     else:
-        _, version = devices[device]
+        version = devices[device][rid]
         reported = (runtime.get('metadata') or {}).get('cli_version')
         if reported and version and reported != version:
             return 'Cloud 与 daemon 的执行机版本不符'
