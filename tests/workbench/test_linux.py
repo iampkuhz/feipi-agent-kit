@@ -16,13 +16,13 @@ import main as wb
 
 class LinuxPackages(unittest.TestCase):
     def test_alinux3_existing_tools_do_not_require_sudo_or_python311(self):
-        with tempfile.TemporaryDirectory(prefix='kit-alinux-') as directory:
+        with tempfile.TemporaryDirectory(prefix='kit alinux ') as directory:
             home = Path(directory)
             release = home/'os-release'
             release.write_text('ID=alinux\nVERSION_ID="3"\nPRETTY_NAME="Alibaba Cloud Linux 3 (Soaring Falcon)"\n')
             script = (ROOT/'components/linux/bootstrap/packages.sh').read_text()
-            script = script.replace('/etc/os-release', str(release)).replace('/etc/pki/tls/certs/ca-bundle.crt',
-                                                                             str(home/'ca.crt'))
+            script = script.replace('/etc/os-release', '"$HOME/os-release"')
+            script = script.replace('/etc/pki/tls/certs/ca-bundle.crt', '"$HOME/ca.crt"')
             (home/'ca.crt').write_text('fixture')
             for name in ('uname', 'python3', 'git', 'zsh'):
                 path = home/name
@@ -48,7 +48,13 @@ class LinuxTerminal(unittest.TestCase):
         self.home.mkdir()
         self.root = base/'kit'
         self.component = self.root/'components/linux'
-        shutil.copytree(ROOT/'components/linux', self.component)
+        # 避免将本机忽略的模块复制进临时 Git 仓库后当成公开配置执行。
+        source = ROOT/'components/linux'
+        files = [source/'bootstrap/ohmyzsh.sh', *(src for src, _ in wb.mappings('linux').values())]
+        for item in files:
+            target = self.component/item.relative_to(source)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(item, target)
         self.entry = self.home/'.zshrc'
         self.state = self.home/'.local/state/feipi-workbench'
         self.runtime = self.home/'.local/share/feipi-workbench'

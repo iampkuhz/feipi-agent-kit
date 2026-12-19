@@ -34,17 +34,20 @@ def offline():
 
 
 def pack(archive):
-    # 仅传入 Linux 启动需要的公开源码，不挂载真实 HOME、Git 历史或工作区。
+    # 沿用正式发布的 Git 忽略规则，避免把私有模块带入测试容器。
+    sys.path.insert(0, str(ROOT/'scripts/workbench'))
+    from main import mappings
     sources = ['workbench', 'scripts/harness/validate_registry.py', 'tools/runtime/service_health.py',
-               'components/linux/bootstrap/*.sh', 'components/linux/zsh/.zshrc',
-               'components/linux/zsh/.zsh_config/*.zsh', 'components/linux/tests/smoke.sh',
+               'components/linux/bootstrap/packages.sh', 'components/linux/bootstrap/ohmyzsh.sh',
+               'components/linux/bootstrap/home-zsh.sh', 'components/linux/tests/smoke.sh',
                'scripts/workbench/main.py', 'scripts/workbench/agent_config.py', 'scripts/workbench/rollback.py']
+    sources.extend(str(src.relative_to(ROOT)) for src, _ in mappings('linux').values())
     with tarfile.open(archive, 'w') as stream:
-        for pattern in sources:
-            for path in sorted(ROOT.glob(pattern)):
-                if path.is_symlink() or not path.is_file():
-                    raise ValueError(f'测试源码必须是普通文件 {path}')
-                stream.add(path, arcname=str(path.relative_to(ROOT)), recursive=False)
+        for name in sources:
+            path = ROOT/name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f'测试源码必须是普通文件 {path}')
+            stream.add(path, arcname=name, recursive=False)
 
 
 def container(name, archive, context):

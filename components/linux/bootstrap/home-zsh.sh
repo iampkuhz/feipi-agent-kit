@@ -11,7 +11,7 @@ aarch64) sha=bca96859624e3ea4d8d6e5fb0f9be54d43f5f6c9181929a3b4dc36309b58b320 ;;
   exit 1
   ;;
 esac
-for cmd in curl sha256sum rpm2archive tar; do
+for cmd in curl sha256sum rpm2archive tar realpath; do
   if ! command -v "$cmd" >/dev/null; then
     echo "缺少 $cmd，无法在 HOME 安装 Zsh。请先安装 $cmd 或使用已安装的 Zsh。" >&2
     exit 1
@@ -47,12 +47,22 @@ if [[ ! -e "$target" ]]; then
     cat >release/.zshenv <<'ZSH'
 module_path=("$ZDOTDIR/usr/lib64/zsh/$ZSH_VERSION" $module_path)
 fpath=("$ZDOTDIR/usr/share/zsh/$ZSH_VERSION/functions" $fpath)
-unset ZDOTDIR
-if [[ -r "$HOME/.zshenv" ]]; then source "$HOME/.zshenv"; fi
+if (( ${+_FEIPI_CALLER_ZDOTDIR} )); then
+  export ZDOTDIR="$_FEIPI_CALLER_ZDOTDIR"
+  unset _FEIPI_CALLER_ZDOTDIR
+else
+  unset ZDOTDIR
+fi
+if [[ -r "${ZDOTDIR-$HOME}/.zshenv" && ! "${ZDOTDIR-$HOME}/.zshenv" -ef "${(%):-%N}" ]]; then
+  source "${ZDOTDIR-$HOME}/.zshenv"
+fi
 ZSH
     cat >release/zsh <<'SH'
 #!/bin/bash
-export ZDOTDIR="$HOME/.local/share/feipi-workbench/zsh-5.5.1"
+launcher=$(realpath "$0") || exit 1
+unset _FEIPI_CALLER_ZDOTDIR
+if [[ -v ZDOTDIR ]]; then export _FEIPI_CALLER_ZDOTDIR="$ZDOTDIR"; fi
+export ZDOTDIR="${launcher%/*}"
 exec "$ZDOTDIR/usr/bin/zsh" "$@"
 SH
     chmod 700 release/zsh

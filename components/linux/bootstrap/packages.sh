@@ -37,6 +37,9 @@ if ! command -v python3 >/dev/null && [[ ! -x /usr/libexec/platform-python ]]; t
 fi
 command -v git >/dev/null || missing+=("$git_package")
 [[ -s "$bundle" ]] || missing+=(ca-certificates)
+if ! command -v zsh >/dev/null && [[ -x "$HOME/.local/bin/zsh" ]]; then
+  export PATH="$PATH:$HOME/.local/bin"
+fi
 home_zsh=false
 if ! command -v zsh >/dev/null; then
   if [[ "$ID" == alinux && "$mode" == install && "$EUID" != 0 ]]; then
@@ -69,4 +72,17 @@ fi
 # 用户目录安装也需要前面的 CA 证书。
 if [[ "$home_zsh" == true ]]; then
   bash "$(dirname "$0")/home-zsh.sh"
+fi
+root="$HOME/.local/share/feipi-workbench/zsh-5.5.1"
+if [[ "$ID" == alinux && "$HOME/.local/bin/zsh" -ef "$root/zsh" ]]; then
+  # 不执行用户启动文件，直接验证 RPM 二进制、行编辑模块和补全文件。
+  if [[ ! -r "$root/.zshenv" ]] || ! "$root/usr/bin/zsh" -fs -- "$root" <<'ZSH'
+module_path=("$1/usr/lib64/zsh/$ZSH_VERSION")
+fpath=("$1/usr/share/zsh/$ZSH_VERSION/functions")
+zmodload zsh/zle && autoload -Uz +X compinit
+ZSH
+  then
+    echo "用户 Zsh 不可用，请将 $root 和 $HOME/.local/bin/zsh 移到备份位置后重新执行 ./workbench install linux。" >&2
+    exit 1
+  fi
 fi
