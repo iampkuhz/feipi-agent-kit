@@ -29,7 +29,7 @@ class LinuxTerminal(unittest.TestCase):
         self.runtime = self.home/'.local/share/feipi-workbench'
         self.package = self.runtime/'linux/dotfiles'
         self.record = self.state/'linux.json'
-        # 只允许从临时目录下载。即使替身未命中，Git 也无法连接外部服务。
+        # 只允许本地文件协议。即使替身未命中，Git 也无法连接外部服务。
         env = dict(HOME=str(self.home), PATH=os.environ['PATH'], TERM='xterm-256color',
                    GIT_ALLOW_PROTOCOL='file', GIT_CONFIG_NOSYSTEM='1', LANG='C')
         self.enterContext(patch.dict(os.environ, env, clear=True))
@@ -84,12 +84,14 @@ class LinuxTerminal(unittest.TestCase):
         self.root.rename(self.root.with_name('moved'))
         command = ('print -r -- "$EDITOR $LANG $KIT_REFRESH $plugins"; '
                    'print -r -- "$path[1]"; printenv FEIPI_FIXTURE; bindkey "^I"')
-        result = subprocess.run(['zsh', '-ic', command], cwd=self.home, capture_output=True, text=True, check=True)
+        # Ubuntu 的全局 zshrc 可能在加载用户配置前要求从终端确认补全目录。
+        shell = ['zsh', '--no-globalrcs']
+        result = subprocess.run([*shell, '-ic', command], cwd=self.home, capture_output=True, text=True, check=True)
         self.assertEqual(result.stderr, '')
         self.assertEqual(result.stdout.splitlines(), [
             'custom C yes git zsh-autosuggestions fast-syntax-highlighting',
             str(self.home/'.local/bin'), 'ok', '"^I" expand-or-complete-prefix'])
-        self.assertEqual(subprocess.check_output(['zsh', '-c', 'echo "$FEIPI_FIXTURE"'], text=True), '\n')
+        self.assertEqual(subprocess.check_output([*shell, '-c', 'echo "$FEIPI_FIXTURE"'], text=True), '\n')
 
     def test_preserve_unmanaged_links_and_local_changes(self):
         self.entry.symlink_to('other')
@@ -102,6 +104,42 @@ class LinuxTerminal(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '本机改动'):
             wb.install('linux')
         self.assertEqual(self.entry.read_text(), '本机改动')
+
+    def test_compiled_entry_is_preserved_and_reported(self):
+        wb.install('linux')
+        cache = self.home/'.zshrc.zwc'
+        cache.write_bytes(b'old')
+        with self.assertRaisesRegex(ValueError, 'zshrc.zwc'):
+            wb.install('linux')
+        with patch.object(wb, 'run'):
+            self.assertEqual(wb.doctor('linux'), 1)
+        self.assertEqual(cache.read_bytes(), b'old')
+
+    def test_publish_checks_content_after_dependency_install(self):
+        self.entry.write_text('# 原入口')
+        with self.dependencies.open('a') as script:
+            script.write('echo "if [[" > "$(dirname "$0")/../zsh/.zshrc"\n')
+        with self.assertRaises(subprocess.CalledProcessError):
+            wb.install('linux')
+        self.assertEqual(self.entry.read_text(), '# 原入口')
+        self.assertFalse(self.record.exists())
+
+    def test_user_bin_precedes_editor_detection(self):
+        editor = self.home/'.local/bin/nvim'
+        editor.parent.mkdir(parents=True)
+        editor.touch(mode=0o700)
+        wb.install('linux')
+        command = 'print -r -- "$EDITOR $VISUAL $aliases[vi] $aliases[vim]"'
+        result = subprocess.check_output(['zsh', '--no-globalrcs', '-ic', command], text=True)
+        self.assertEqual(result.strip(), 'nvim nvim nvim nvim')
+
+    def test_default_doctor_continues_after_missing_zsh(self):
+        self.state.mkdir(parents=True)
+        (self.state/'services.json').write_text('{}')
+        with patch.object(wb, 'run', side_effect=subprocess.CalledProcessError(1, 'packages.sh')), \
+                patch.object(wb, 'differences', return_value=[]), patch.object(wb, 'services_ready') as services:
+            self.assertEqual(wb.doctor(None), 1)
+            services.assert_called_once_with()
 
     def test_missing_dependency_and_modified_checkout(self):
         wb.install('linux')

@@ -221,6 +221,9 @@ def linux_config_current(pairs):
                       runtime/'custom', runtime/'custom/themes', runtime/'custom/plugins', package):
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             raise ValueError('Linux 发布目录冲突：' + str(directory))
+    # Zsh 可能优先执行编译缓存，即使入口已链接到工作台。
+    if os.path.lexists(HOME/'.zshrc.zwc'):
+        raise ValueError('请先移走旧的 Zsh 编译缓存：' + str(HOME/'.zshrc.zwc'))
     if entry.is_symlink():
         if entry.readlink() != link:
             raise ValueError('保留已有的外部链接：' + str(entry))
@@ -247,14 +250,18 @@ def install_linux():
     base = ROOT/'components/linux'
     package = RUNTIME/'linux/dotfiles'
     entry, record = HOME/'.zshrc', STATE/'linux.json'
-    pairs = mappings('linux')
-    linux_config_current(pairs)
-    with installation_lock(STATE, '.linux.lock'):
-        for source, _ in pairs.values():
-            run(['zsh', '-fn', source])
+    linux_config_current(mappings('linux'))
+    with installation_lock(STATE, '.linux.lock'), tempfile.TemporaryDirectory(prefix='linux-zsh-') as scratch:
         run(['bash', base/'bootstrap/ohmyzsh.sh', 'install'])
-        # 下载期间可能出现新的用户配置，在发布前重新核对。
-        if not linux_config_current(pairs):
+        # 检查、发布和回执只用同一份内容，避免下载或校验期间的源码编辑混入发布。
+        checked = {}
+        for name, (source, target) in mappings('linux').items():
+            copy = Path(scratch)/name
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, copy)
+            run(['zsh', '-fn', copy])
+            checked[name] = (copy, target)
+        if not linux_config_current(checked):
             stage = package.with_name('dotfiles.new')
             for path in (stage, record.with_name('linux.json.new')):
                 if os.path.lexists(path):
@@ -264,11 +271,11 @@ def install_linux():
                 shutil.copy2(entry, backup)
                 print('已备份原有 Zsh 配置：' + str(backup), flush=True)
             with rollback_on_failure([package, stage, entry, record, record.with_name('linux.json.new')]):
-                snapshot(base, package, {src: target.relative_to(package) for src, target in pairs.values()})
+                snapshot(base, package, {src: target.relative_to(package) for src, target in checked.values()})
                 if not entry.is_symlink():
                     entry.unlink(missing_ok=True)
                     entry.symlink_to((package/'.zshrc').relative_to(HOME))
-                receipt('linux', pairs)
+                receipt('linux', checked)
     print('Linux 终端配置已就绪。运行 zsh -l 试用，未更改登录 Shell。')
 
 
@@ -393,13 +400,15 @@ def doctor(component):
             failed |= bool(differences(name))
         if name == 'linux':
             bootstrap = ROOT/'components/linux/bootstrap'
-            run(['bash', bootstrap/'packages.sh', 'check'])
-            if not linux_config_current(mappings(name)):
-                print('Linux Zsh 入口、运行副本或回执不一致，请检查后重新安装。')
-                failed = True
-            else:
+            try:
+                run(['bash', bootstrap/'packages.sh', 'check'])
+                if not linux_config_current(mappings(name)):
+                    raise ValueError('Linux Zsh 入口、运行副本或回执不一致，请检查后重新安装。')
+                run(['bash', bootstrap/'ohmyzsh.sh', 'check'])
                 print('Linux Zsh 入口、运行副本和回执一致。')
-            run(['bash', bootstrap/'ohmyzsh.sh', 'check'])
+            except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+                print('Linux 终端检查未通过：' + str(exc), file=sys.stderr)
+                failed = True
         elif name == 'codex':
             target = codex_home()
             record = STATE/'codex.json'

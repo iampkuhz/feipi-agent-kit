@@ -1,5 +1,5 @@
 #!/bin/bash
-# 仓库地址、提交和安装位置固定。检查和重复安装无需连接 GitHub。
+# 检查离线运行。安装时只有依赖缺失或版本变化才访问 GitHub。
 set -euo pipefail
 mode="${1:-check}"
 root="$HOME/.local/share/feipi-workbench/linux"
