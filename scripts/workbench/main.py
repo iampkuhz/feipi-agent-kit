@@ -94,6 +94,10 @@ def mappings(component):
             if not src.is_file() or src.resolve() != package.resolve()/src.relative_to(package):
                 raise ValueError('Linux 配置来源无效：' + str(src))
             result[str(src.relative_to(base))] = (src, RUNTIME/'linux/dotfiles'/src.relative_to(package))
+        editor = base/'neovim/init.lua'
+        if not editor.is_file() or editor.resolve() != base.resolve()/'neovim/init.lua':
+            raise ValueError('Linux Neovim 配置来源无效：' + str(editor))
+        result['neovim/init.lua'] = (editor, RUNTIME/'linux/dotfiles/init.lua')
     elif component == 'mac':
         result['zsh/.zshrc'] = (base/'zsh/.zshrc', HOME/'.zshrc')
         for package, directory in [('zsh', '.zsh_config'), ('neovim', '.config'), ('qwen', '.qwen')]:
@@ -212,6 +216,21 @@ def install_codex():
     print('Codex 命名档位已就绪：feipi-develop、feipi-review。')
 
 
+def linux_nvim_entry():
+    """已有 Neovim 配置由用户维护。只在空入口发布默认配置。"""
+    config = Path(os.environ.get('XDG_CONFIG_HOME') or HOME/'.config')
+    directory = config/'nvim'
+    entry = directory/'init.lua'
+    if not config.is_absolute():
+        raise ValueError('XDG_CONFIG_HOME 必须是绝对路径')
+    if config.is_symlink() or directory.is_symlink() or os.path.lexists(directory/'init.vim'):
+        return None
+    if os.path.lexists(entry):
+        if not entry.is_symlink() or Path(os.readlink(entry)) != RUNTIME/'linux/dotfiles/init.lua':
+            return None
+    return entry
+
+
 def linux_config_current(pairs):
     """只接管入口及有回执的运行副本，避免覆盖用户手改的模块。"""
     runtime = RUNTIME/'linux'
@@ -237,18 +256,19 @@ def linux_config_current(pairs):
     for path in package.rglob('*'):
         if path == package/'.zsh_config' and path.is_dir() and not path.is_symlink():
             continue
-        name = 'zsh/' + str(path.relative_to(package))
+        name = 'neovim/init.lua' if path == package/'init.lua' else 'zsh/' + str(path.relative_to(package))
         if path.is_symlink() or not path.is_file() or digest(path) != known.get(name):
             raise ValueError('保留运行目录中的本机改动：' + str(path))
     wanted = {name: digest(src) for name, (src, _) in pairs.items()}
-    return entry.is_symlink() and known == wanted and all(
+    editor = linux_nvim_entry()
+    return entry.is_symlink() and (editor is None or editor.is_symlink()) and known == wanted and all(
         digest(target) == wanted[name] for name, (_, target) in pairs.items())
 
 
 def check_zsh(pairs, scratch):
     # 一次编译整组文件，不执行用户配置。用户目录安装的 Zsh 不依赖系统模块路径。
     run(['zsh', '-fc', 'zcompile -U "$@"', 'zsh', Path(scratch)/'check.zwc',
-         *(source for source, _ in pairs.values())])
+         *(source for name, (source, _) in pairs.items() if name.startswith('zsh/'))])
 
 
 def install_linux():
@@ -263,6 +283,7 @@ def install_linux():
         # 插件更新独立于配置回滚，先排除源码中已有的语法错误。
         check_zsh(pairs, scratch)
         run(['bash', base/'bootstrap/ohmyzsh.sh', 'install'])
+        run(['bash', base/'bootstrap/tools.sh', 'install'])
         # 下载期间源码可能已变，最终检查、发布和回执使用同一份副本。
         checked = {}
         for name, (source, target) in mappings('linux').items():
@@ -271,6 +292,9 @@ def install_linux():
             shutil.copy2(source, copy)
             checked[name] = (copy, target)
         check_zsh(checked, scratch)
+        editor = linux_nvim_entry()
+        if editor is None:
+            print('保留本机 Neovim 配置。')
         if not linux_config_current(checked):
             stage = package.with_name('dotfiles.new')
             for path in (stage, record.with_name('linux.json.new')):
@@ -280,12 +304,18 @@ def install_linux():
                 backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=str(STATE)))/'.zshrc'
                 shutil.copy2(entry, backup)
                 print('已备份原有 Zsh 配置：' + str(backup), flush=True)
-            with rollback_on_failure([package, stage, entry, record, record.with_name('linux.json.new')]):
+            paths = [package, stage, entry, record, record.with_name('linux.json.new')]
+            if editor is not None and not editor.is_symlink():
+                paths.append(editor)
+            with rollback_on_failure(paths):
                 snapshot(base, package, {src: target.relative_to(package) for src, target in checked.values()})
                 if not entry.is_symlink():
                     with suppress(FileNotFoundError):
                         entry.unlink()
                     entry.symlink_to((package/'.zshrc').relative_to(HOME))
+                if editor is not None and not editor.is_symlink():
+                    editor.parent.mkdir(parents=True, exist_ok=True)
+                    editor.symlink_to(package/'init.lua')
                 receipt('linux', checked)
     print(f'Linux 终端配置已就绪。运行 {shutil.which("zsh")} -l 试用，未更改登录 Shell。')
 
@@ -414,11 +444,12 @@ def doctor(component):
             try:
                 run(['bash', bootstrap/'packages.sh', 'check'])
                 if not linux_config_current(mappings(name)):
-                    print('Linux Zsh 入口、运行副本或回执不一致，请检查后重新安装。', file=sys.stderr)
+                    print('Linux 终端入口、运行副本或回执不一致，请检查后重新安装。', file=sys.stderr)
                     failed = True
                 else:
-                    print('Linux Zsh 入口、运行副本和回执一致。')
+                    print('Linux 终端入口、运行副本和回执一致。')
                 run(['bash', bootstrap/'ohmyzsh.sh', 'check'])
+                run(['bash', bootstrap/'tools.sh', 'check'])
             except (OSError, ValueError, subprocess.CalledProcessError) as exc:
                 print('Linux 终端检查未通过：' + str(exc), file=sys.stderr)
                 failed = True
