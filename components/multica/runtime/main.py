@@ -253,11 +253,11 @@ def publish(client, roles, sources, versions, squad, workflow):
                            transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
             detail = f'{workflow_change.name} · {workflow_change.version_label()}'
             print(f'Workflow  {action_line(workflow_change.action, detail)}')
-    print('本批写入已回读。全量验收请运行 ./workbench multica apply 并选择默认范围。')
+    print('本批写入已回读。默认范围可盘点全部项目，无差异时不执行独立验收。')
 
 
 def choose_full_release():
-    print('\n1. 升级全部在用项目并验收（默认）\n2. 按组件选择安装、升级或切换执行机')
+    print('\n1. 盘点全部在用项目，有变更时升级并验收（默认）\n2. 按组件选择安装、升级或切换执行机')
     while True:
         choice = read_selection('选择发布范围 [1/2]，回车选 1，q 取消：')
         if choice in ('', '1', '2'):
@@ -276,7 +276,7 @@ def main():
     actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
                        description='只读核对全部在用项目，列出待变更项和阻断项。')
     actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
-                       description='默认升级全部在用项目并验收，也可以按组件选择安装、升级或换绑。')
+                       description='默认盘点全部在用项目，有变更时升级并验收，也可以按组件选择安装、升级或换绑。')
     args = parser.parse_args()
     try:
         snapshot = config_snapshot()
