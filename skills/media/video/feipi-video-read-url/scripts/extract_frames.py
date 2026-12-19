@@ -15,13 +15,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
 from content_manifest import (artifact, channel, finite_seconds, new_manifest, prepare_output,
                               resolve_media, run_logged, visual_pending, finish, write_json, safe_path)
 from validate_extraction import validate
-from frame_plan import POLICY, validate_plan
+from frame_plan import MAX_EXTRA, POLICY, validate_plan
 
 
 def frame_times(duration, requested=None):
     values = sorted(set(finite_seconds(v) for v in (requested if requested is not None else [0])))
-    if len([t for t in values if t > 0]) > 5:
-        raise ValueError("at_most_five_extra_frames")
+    if len([t for t in values if t > 0]) > MAX_EXTRA:
+        raise ValueError("extra_frame_budget_exceeded")
     if duration and any(t >= duration for t in values):
         raise ValueError("timestamp_outside_duration")
     return sorted(set([0.0] + values))
@@ -106,7 +106,7 @@ def extract_frames(url, root, manifest, scripts, info=None, times=None, plan=Non
     previous = [a for a in manifest["artifacts"] if a["kind"] == "frame"]
     old = manifest["channels"]["frames"].get("sampling", {})
     previous_times = {a["anchor"]["seconds"] for a in previous}
-    if len(previous_times - {0}) > 5:
+    if len(previous_times - {0}) > MAX_EXTRA:
         raise ValueError("legacy_frames_exceed_budget_start_new_extraction")
     requested = frame_times(manifest.get("metadata", {}).get("duration_seconds"), [r["seconds"] for r in selected])
     sample = [t for t in requested if t not in previous_times]
@@ -114,13 +114,13 @@ def extract_frames(url, root, manifest, scripts, info=None, times=None, plan=Non
     failures, saved = [], []
     attempted = set(old.get("attempted_extra_times_seconds", [])) | (previous_times - {0})
     attempted.update(t for t in sample if t > 0)
-    if len(attempted) > 5:
+    if len(attempted) > MAX_EXTRA:
         raise ValueError("cumulative_extra_frame_budget_exceeded")
     choices = {r["seconds"]: r for r in old.get("selections", [])}
     choices.update({r["seconds"]: r for r in selected})
     sampling = {"strategy": POLICY, "requested_times_seconds": requested,
                 "range_seconds": old.get("range_seconds"), "coverage": "sampled_only",
-                "max_extra_frames": 5, "attempted_extra_times_seconds": sorted(attempted),
+                "max_extra_frames": MAX_EXTRA, "attempted_extra_times_seconds": sorted(attempted),
                 "selection_status": "decided" if plan is not None else old.get("selection_status", "pending"),
                 "decision": plan["decision"] if plan is not None else old.get("decision"),
                 "selections": list(choices.values()), "failures": failures}
@@ -170,7 +170,7 @@ def main():
     parser.add_argument("url")
     parser.add_argument("output_dir")
     parser.add_argument("--times", help="仅兼容首帧0；额外帧必须使用 --plan")
-    parser.add_argument("--plan", help="字幕依据、选帧理由与0至5个额外时间点的JSON")
+    parser.add_argument("--plan", help="字幕依据、选帧理由与0至24个额外时间点的JSON")
     parser.add_argument("--base-dir", help="已验证的同一来源提取目录；复制其证据到新目录后补帧，不重新转写")
     args = parser.parse_args()
     m = new_manifest(args.url, content_type="video")

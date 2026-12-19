@@ -12,7 +12,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path[:0] = [str(SCRIPTS), str(SCRIPTS / "lib")]
 import content_manifest as cm
 import extract_frames as frames
-from frame_plan import POLICY, validate_plan, source_hashes, check_policy
+from frame_plan import MAX_EXTRA, POLICY, validate_plan, source_hashes, check_policy
 
 
 class FramePlanTests(unittest.TestCase):
@@ -55,10 +55,15 @@ class FramePlanTests(unittest.TestCase):
         check_policy(self.m, require_decision=True)
         self.assertEqual(len([a for a in self.m["artifacts"] if a["kind"] == "frame"]), 1)
 
-    def test_five_allowed_six_rejected(self):
-        self.assertEqual(len(validate_plan(self.root, self.m, self.plan([1,11,21,31,41]))), 5)
-        with self.assertRaisesRegex(ValueError, "five"):
-            validate_plan(self.root, self.m, self.plan([1,11,21,31,41,51]))
+    def test_frame_plan_and_extractor_share_budget(self):
+        self.assertEqual(MAX_EXTRA, 24)
+        times = list(range(1, MAX_EXTRA + 1))
+        self.assertEqual(len(validate_plan(self.root, self.m, self.plan(times))), 24)
+        self.assertEqual(frames.frame_times(80, times), [0] + times)
+        with self.assertRaisesRegex(ValueError, "extra_frame_budget"):
+            validate_plan(self.root, self.m, self.plan(times + [25]))
+        with self.assertRaisesRegex(ValueError, "extra_frame_budget"):
+            frames.frame_times(80, times + [25])
 
     def test_quote_hash_time_and_decision_are_checked(self):
         mutations = [("quote", "not_found"), ("hash", "changed"), ("time", "window"), ("decision", "decision_required")]
@@ -72,7 +77,7 @@ class FramePlanTests(unittest.TestCase):
                 validate_plan(self.root, self.m, plan)
 
     def test_failed_attempts_consume_cumulative_budget(self):
-        self.m["channels"]["frames"]["sampling"]["attempted_extra_times_seconds"] = [1,11,21,31,41]
+        self.m["channels"]["frames"]["sampling"]["attempted_extra_times_seconds"] = list(range(1, MAX_EXTRA + 1))
         validate_plan(self.root, self.m, self.plan([11]))
         with self.assertRaisesRegex(ValueError, "cumulative"):
             validate_plan(self.root, self.m, self.plan([51]))

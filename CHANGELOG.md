@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2026-12-20
+
+- feipi-video-read-url v29：按证据选取首帧外最多二十四张画面。
+
 ## 2026-12-19
 
 - Linux 终端新增 Neovim、pyenv、nvm 和 SDKMAN!，沿用一期安装入口。容器回归只运行 Alibaba Cloud Linux 3。
