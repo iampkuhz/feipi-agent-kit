@@ -1,6 +1,6 @@
 # Feipi Agent Kit
 
-> 统一个人工作台：Mac 配置、Skills 与工具服务、Codex、Multica、OpenClaw、OpenClash。沿用本仓库 Git；源码集中维护，日常环境显式应用。
+> 统一个人工作台，管理 Mac 配置、[Linux 终端](components/linux/README.md)、Skills 与工具服务、Codex、Multica、OpenClaw、OpenClash。源码集中维护，日常环境显式应用。
 
 ## 工作台入口
 
