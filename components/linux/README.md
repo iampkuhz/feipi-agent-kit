@@ -1,20 +1,25 @@
 # Linux 终端
 
-适用于 Ubuntu 和 Debian。已在 Ubuntu 24.04、Debian 12 的 arm64 容器中验证。工作台需要 Python 3.11 或更新版本。若发行版默认版本较旧，先让 `python3` 指向满足要求的版本。
+支持 Alibaba Cloud Linux 3、Ubuntu 和 Debian。`install linux` 和 `doctor linux` 可用 Python 3.6 及以上版本。其他工作台命令仍需要 Python 3.11 或更新版本。
 
 ## 安装与验证
 
-在 Kit 的 Git 工作区根目录，以日常使用的账号运行。首次需要访问 GitHub，缺少系统依赖时还需要访问 APT 软件源。脚本按需安装 Git、Zsh、Python 3 和 CA 证书。普通用户只在安装系统包时用到 sudo。没有 sudo 时，可请管理员按脚本提示补齐缺项。
+将 Kit 的 Git 工作区放到能持久保存的用户目录，例如 `/home/admin`。以日常账号从仓库根目录运行。首次下载主题和插件需要访问 GitHub。
 
 ```bash
 ./workbench install linux
 ./workbench doctor linux
-zsh -l
 ```
+
+用安装完成时打印的命令启动。系统已安装 Zsh 时运行 `zsh -l`，用户目录安装时运行 `~/.local/bin/zsh -l`。
+
+- Alibaba Cloud Linux 3 优先复用现有 Git、Zsh 和 Python。没有 `python3` 命令时使用系统的 `/usr/libexec/platform-python`，不替换 DNF 的解释器。
+- 阿里云普通账号缺 Zsh 时，从阿里云官方镜像下载 x86_64 或 aarch64 的 Zsh RPM，校验固定的 SHA-256 后解包到 `~/.local/share/feipi-workbench/zsh-5.5.1`。这一步使用 `curl`、`sha256sum`、`rpm2archive` 和 `tar`，无需 sudo。
+- 缺少其他系统包时，脚本按发行版使用 DNF、YUM 或 APT。仅安装系统包时可能需要 sudo。云终端跨实例保留文件还取决于 HOME 的持久化设置。
 
 若提示存在 `~/.zshrc.zwc`，请先将这份编译缓存移到备份位置再重试。Zsh 可能优先执行它，导致新配置无法生效。
 
-工作台保留原登录 Shell。SSH 登录后可先运行 `zsh -l` 试用，输入 `exit` 返回。若希望以后登录自动进入 Zsh，在系统允许时自行运行 `chsh -s "$(command -v zsh)"`，重新登录生效。
+工作台保留原登录 Shell。试用后输入 `exit` 返回。若希望以后登录自动进入 Zsh，在系统允许时自行运行 `chsh -s "$(command -v zsh)"`，重新登录生效。
 
 在 Kit 根目录的新 Zsh 中检查以下行为。
 
@@ -30,6 +35,14 @@ zsh -l
 - 在 [zsh](zsh) 中修改公开配置，在 [ohmyzsh.sh](bootstrap/ohmyzsh.sh) 中维护四个上游 Git 提交。再次执行安装命令发布更新。启动时关闭自动更新。`doctor linux` 离线核对依赖版本、入口、运行文件和回执。运行副本有本机修改时先保留现场，核对后再更新。
 - 配置发布失败会尝试还原原入口、配置副本和回执。已安装的软件包和下载的依赖会保留。需要手动还原时，先运行 `readlink ~/.zshrc` 确认仍指向上述工作台入口，移走该链接，再从安装时打印的备份位置复制原文件到 `~/.zshrc`。原先没有该文件时只移走链接。
 
-## 离线回归
+## 维护者回归
 
-已有 Git、Zsh 和 Python 3.11+ 时，在 Kit 根目录运行 `python3 scripts/harness/kit_ci.py linux`。测试使用临时 HOME 和本地 Git 仓库，覆盖重复安装、升级、链接冲突、依赖变更和失败恢复。真实主题、插件和键盘操作用上面的交互步骤验收。
+在已有 Git、Zsh 和 Python 3.11+ 的开发机运行。每次选一条命令，容器验证已包含离线回归。
+
+| 场景 | 仓库根目录命令 |
+| --- | --- |
+| 日常修改和 Kit CI，临时 HOME、本地 Git 依赖、失败回滚 | `python3 scripts/harness/kit_ci.py linux` |
+| 复现阿里云环境，使用官方镜像、普通账号和系统 Python | `python3 components/linux/tests/verify.py --containers alinux3` |
+| 并行实测阿里云、Ubuntu 24.04、Debian 12 | `python3 components/linux/tests/verify.py --containers` |
+
+容器模式需要联网和已启动的 Podman。只复用 `localhost/kit-linux-test` 系统依赖镜像。每轮使用新容器和独立 Git 副本，检查首次安装、原文件备份、禁止 Git 联网后重装、登录与插件。成功按环境输出一行，失败显示末尾诊断并返回非零。真实按键可按上面的步骤复验。

@@ -13,8 +13,7 @@ COMPONENTS = tuple(f'multica-{i}' for i in range(1, GROUPS + 1))
 CHECKS = {
     'governance': ['python3 -m unittest discover -s tests/workbench -p test_kit_ci.py',
                    'bash scripts/harness/doctor.sh'],
-    'linux': ['python3 -m unittest discover -s tests/workbench -p test_linux.py',
-              'python3 -m unittest discover -s tests/workbench -p test_workbench.py'],
+    'linux': ['python3 components/linux/tests/verify.py'],
     'openclaw': ['bash components/openclaw/tests/test-bootstrap.sh'],
     'reading': ['bash skills/content/feipi-reading-create-bilingual-html/tests/run.sh'],
     'video': ['python3 -m unittest discover -s skills/media/video/feipi-video-read-url/tests -p test_reliability.py'],
