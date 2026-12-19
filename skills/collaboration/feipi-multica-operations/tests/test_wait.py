@@ -150,6 +150,9 @@ class Wait(unittest.TestCase):
             with patch.dict(self.reply, {field: wrong}):
                 self.reject()
         self.recovered()
+        with patch.dict(self.trigger):
+            self.run_change('in_review', lambda: self.trigger.update(wakeup_joined=True))
+            self.assertEqual(self.writes.count('in_review'), 1)
         self.stage = 'blocked'
         self.reject()
 
@@ -432,12 +435,6 @@ class Wait(unittest.TestCase):
 
     def test_join_during_success_check(self):
         self.start()
-        self.run_change('in_review', lambda: self.trigger.update(wakeup_joined=True))
-        self.assertEqual(self.writes.count('in_review'), 1)
-
-    def test_join_during_read_only_check(self):
-        self.start()
-        self.recovered()
         self.run_change('in_review', lambda: self.trigger.update(wakeup_joined=True))
         self.assertEqual(self.writes.count('in_review'), 1)
 

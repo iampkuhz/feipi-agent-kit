@@ -2,7 +2,7 @@
 
 ## 2026-12-19
 
-- feipi-multica-operations v17：合并单卡诊断，按项目检查在途工单
+- feipi-multica-operations v17：合并诊断，按项目查在途工单，拆分持续集成测试
 - Mac 安装同步更新受管工具，清理旧机额外的 Python 版本要求。
 
 - workbench multica collection 支持 macOS 本机独立采集，完成或异常时触发原席的一次性唤醒。

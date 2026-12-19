@@ -166,6 +166,16 @@ class Project(unittest.TestCase):
                 self.assertEqual(entry['source_task_id'], SOURCE)
                 self.assertEqual(entry['on_timeout'], 'wake')
                 self.assertNotIn('private', json.dumps(result))
+                self.assertEqual(entry['validity'], 'invalid')
+                rule['condition'] = dict(type='pull_request', event=event)
+                for wanted in ('checks', 'merged', 'conflicts'):
+                    result = self.handoff(rules=[rule], status='delivery', expect_pr=wanted,
+                                          blocked_by=[], blocked_count=0)
+                    same = event == wanted or (event == 'checks_finished' and wanted == 'checks')
+                    self.assertEqual(result['wait_route'], 'condition' if same else 'mismatch')
+                result = self.handoff(rules=[rule], status='in_progress', expect_issue=(UPSTREAM, 'done'),
+                                      blocked_by=[], blocked_count=0)
+                self.assertEqual(result['wait_route'], 'mismatch')
 
     def test_incomplete_or_inactive_conditions_cannot_match(self):
         target = str(uuid.UUID(int=6))

@@ -17,11 +17,12 @@ class FixtureOpener:
     def open(self, request, timeout):
         url = urlsplit(request.full_url)
         path = Path(os.environ['MULTICA_FIXTURE'])
-        state = json.loads(path.read_text())
+        state = shared if shared is not None else json.loads(path.read_text())
         method = request.get_method()
         if 'admin_requests' in state:
             state['admin_requests'].append([method, url.path])
-            path.write_text(json.dumps(state), encoding='utf-8')
+            if shared is None:
+                path.write_text(json.dumps(state), encoding='utf-8')
         assert url.scheme == 'https' and url.hostname == state.get('expected_host', 'multica.invalid')
         workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
         assert request.get_header('X-workspace-id') == workspace
@@ -35,7 +36,8 @@ class FixtureOpener:
         if method == 'POST' and url.path == endpoint:
             if agent_id := state.get('change_agent_during_inventory'):
                 state['agents'][agent_id]['updated_at'] = '清单查询期间更新'
-                path.write_text(json.dumps(state), encoding='utf-8')
+                if shared is None:
+                    path.write_text(json.dumps(state), encoding='utf-8')
             result = {'id': REQUEST, 'runtime_id': runtime, 'status': 'pending'}
         elif method == 'GET' and url.path == f'{endpoint}/{REQUEST}':
             result = {'id': REQUEST, 'runtime_id': runtime,
@@ -55,7 +57,8 @@ class FixtureOpener:
             if not enabled:
                 stored.append(item)
             state['writes'].append(['enable-skill' if enabled else 'disable-skill', agent_id, item['key']])
-            path.write_text(json.dumps(state), encoding='utf-8')
+            if shared is None:
+                path.write_text(json.dumps(state), encoding='utf-8')
             response = FixtureResponse()
             response.status = 204
             return response
@@ -64,11 +67,39 @@ class FixtureOpener:
         return FixtureResponse(json.dumps(result).encode())
 
 
-# 模拟 CLI 只访问本轮夹具文件。仅宿主进程需要安装管理 API 替身。
-if os.environ.get('MULTICA_FIXTURE_API') == '1' and Path(sys.argv[0]).name not in ('multica', 'gh'):
+def inline_cli():
+    """同一次 Workbench 调用共用合成工作区，保留参数解析、归档读写和 JSON 边界。"""
+    import atexit
+    import subprocess
+    from native_cli import multica
+
+    path = Path(os.environ['MULTICA_FIXTURE'])
+    state = json.loads(path.read_text())
+    atexit.register(lambda: path.write_text(json.dumps(state, ensure_ascii=False), encoding='utf-8'))
+    original = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if not isinstance(command, list) or command[0] != 'multica':
+            return original(command, *args, **kwargs)
+        assert not args and kwargs.get('input') is None and kwargs['capture_output'] and kwargs['text']
+        try:
+            _, response = multica(command[1:], state)
+        except SystemExit as exc:
+            code = exc.code if isinstance(exc.code, int) else 1
+            return subprocess.CompletedProcess(command, code, '', str(exc.code))
+        return subprocess.CompletedProcess(command, 0, json.dumps(response, ensure_ascii=False), '')
+
+    subprocess.run = run
+    return state
+
+
+if os.environ.get('MULTICA_FIXTURE_API') in ('1', 'inline') and Path(sys.argv[0]).name not in ('multica', 'gh'):
     from urllib.parse import urlsplit
     import urllib.request
 
+    # 外层 Workbench 只负责转发，不能在子进程退出后覆盖它写回的状态。
+    host = sys.argv[0].endswith(('multica/runtime/main.py', 'multica/maintenance/operate.py'))
+    shared = inline_cli() if host and os.environ['MULTICA_FIXTURE_API'] == 'inline' else None
     urllib.request.build_opener = lambda *handlers: FixtureOpener()
     if os.environ.get('MULTICA_FIXTURE_TTY') == '1':
         sys.stdout.isatty = lambda: True
