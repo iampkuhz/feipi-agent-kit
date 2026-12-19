@@ -1,4 +1,4 @@
-version: 16
+version: 17
 interface:
   display_name: "Multica 平台操作"
   short_description: "管理 Multica 项目和工单，核验原生引用、提及与执行结果。"

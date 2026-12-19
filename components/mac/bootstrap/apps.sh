@@ -24,18 +24,20 @@ if [[ -z "$brew_command" ]]; then
   echo "缺少 Homebrew。" >&2
   exit 1
 fi
-export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+export HOMEBREW_NO_INSTALL_CLEANUP=1
+if [[ "$MODE" == check ]]; then
+  export HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+fi
 export HOMEBREW_NO_SUDO=1
 check_apps() {
   # 和安装使用相同的版本策略，列出实际缺少的应用。
   "$brew_command" bundle check --no-upgrade --verbose --file "$REPO_ROOT/Brewfile.apps"
 }
-if ! check_apps; then
-  [[ "$MODE" == install ]] || exit 1
+if [[ "$MODE" == install ]]; then
   # 让 Homebrew 实时显示下载和安装子命令的输出。
-  "$brew_command" bundle install --no-upgrade --verbose --file "$REPO_ROOT/Brewfile.apps"
-  check_apps
+  "$brew_command" bundle install --verbose --file "$REPO_ROOT/Brewfile.apps"
 fi
+check_apps
 
 # 用 Homebrew 配方的绝对路径验证，避免误用菜单栏应用的同名 CLI。
 omlx_prefix="$("$brew_command" --prefix jundot/omlx/omlx)"

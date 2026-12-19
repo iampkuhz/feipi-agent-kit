@@ -24,7 +24,7 @@ bash components/mac/bootstrap/brew.sh check
 ```
 
 默认顺序：**Homebrew → Node/npm → Rust → Agent CLI → oh-my-zsh → 桌面应用**。
-安装前预检受管路径。安装保留已有版本，并在发现路径冲突时停止。
+安装前预检受管路径。安装同步更新受管工具，保留外部渠道，并在发现路径冲突时停止。
 
 `install mac` 包含 Homebrew 应用清单，以及固定官方发布包的 FlClash for oixCloud 和 oMLX。
 Agent CLI 的安装渠道、升级方式及账号准备见 [首次安装](docs/setup.md)。

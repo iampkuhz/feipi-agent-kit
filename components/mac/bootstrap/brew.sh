@@ -12,7 +12,7 @@ MODE="${1:-install}"
 usage() {
   cat <<'USAGE'
 用法：
-  bash bootstrap/brew.sh install  # 补装缺失依赖，不主动升级
+  bash bootstrap/brew.sh install  # 安装并更新清单内依赖
   bash bootstrap/brew.sh check    # 检查依赖是否齐全
   bash bootstrap/brew.sh upgrade  # 显式升级清单内依赖
 USAGE
@@ -46,10 +46,10 @@ if ! command -v brew >/dev/null 2>&1; then
   fi
 fi
 
-# 安装与检查不触发 Homebrew 自动更新；显式 upgrade 才允许更新元数据。
-if [[ "$MODE" != "upgrade" ]]; then
+# 只读检查使用本地元数据。安装和升级跟随上游稳定版。
+export HOMEBREW_NO_INSTALL_CLEANUP=1
+if [[ "$MODE" == check ]]; then
   export HOMEBREW_NO_AUTO_UPDATE=1
-  # 补装不连带刷新其他已装软件；显式 upgrade 保留 Homebrew 的升级检查。
   export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
 fi
 
@@ -61,7 +61,7 @@ run_bundle() {
   echo "==> $label: $brewfile"
   case "$MODE" in
   install)
-    brew bundle install --no-upgrade --file "$brewfile"
+    brew bundle install --file "$brewfile"
     ;;
   check)
     brew bundle check --no-upgrade --verbose --file "$brewfile"

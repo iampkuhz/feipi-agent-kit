@@ -21,6 +21,10 @@ color: blue
 
 **研发版本。** 仅目标项目实际绑定 Kit 工程四席流程时，登记或补挂版本需求、组织发布及验收收尾前，先从本包根读 `references/engineering-release.md` 对应章节。汇总父卡不派工。General 和普通审查沿原流程。
 
+## 只读诊断
+
+查询单卡进展、阻塞或唤醒时，从本 Skill 根执行 `python3 -B scripts/project.py read 工单编号 --diagnose`。排查工作区全部项目用 `python3 -B scripts/project.py health`。个人终端按已有绑定传 `--profile` 和 `--workspace-id`。后台沿用注入身份。优先一次取回证据，仅在结果不全或需要进一步判断时继续查。范围见 `references/operations.md`「查询工单与执行」。
+
 ## 工单操作
 
 General 流程（包括会议纪要）录卡、接手、换列和续接前，先完整读本包根的 `references/general.md`。

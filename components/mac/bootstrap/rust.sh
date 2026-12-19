@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 安装只补缺失项；升级必须显式传入 upgrade，不写入任何 shell 启动文件。
+# 安装时刷新稳定工具链，不写入任何 shell 启动文件。
 set -euo pipefail
 
 MODE="${1:-install}"
@@ -13,10 +13,8 @@ if ! command -v rustup >/dev/null 2>&1; then
   # 禁止安装器改写 .zshrc/.profile；PATH 已由受管的 50-dev-paths.zsh 提供。
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
     sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
-elif [[ "$MODE" == upgrade ]]; then
-  rustup update
 else
-  echo "保留已有 rustup 和工具链版本。"
+  rustup update stable
 fi
 
 # 从 HOME 运行以免业务目录的 rust-toolchain 覆盖文件触发隐式下载。

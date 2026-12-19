@@ -72,10 +72,10 @@ else exit 97; fi''',
         self.assertNotEqual(proc.returncode, 0)
         self.assertFalse(self.log.exists())
 
-    def test_existing_brew_path_uses_no_upgrade_bundle_and_cleans_temp(self):
+    def test_existing_brew_path_uses_upgrading_bundle_and_cleans_temp(self):
         proc = self.cli('install')
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertIn('bundle install --no-upgrade --file', self.log.read_text())
+        self.assertIn('bundle install --file', self.log.read_text())
         self.assertNotIn('forbidden', self.log.read_text())
         self.assertFalse(list(self.scratch.iterdir()))
         self.assertFalse(list(self.home.iterdir()))

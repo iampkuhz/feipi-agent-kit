@@ -84,6 +84,8 @@ cat >"$TEST_ROOT/npm-driver/npm" <<'EOF'
 case "$1" in
   root) printf '%s\n' "$TEST_NPM_PREFIX/lib/node_modules" ;;
   prefix) printf '%s\n' "$TEST_NPM_PREFIX" ;;
+  install) test -f "$TEST_NPM_PREFIX/lib/node_modules/${3%@1}/package.json" || exit 99
+    echo "$*" >>"$TEST_NPM_PREFIX/updates" ;;
   *) echo "不应接管已有工具：$*" >&2; exit 99 ;;
 esac
 EOF
@@ -109,7 +111,7 @@ nvm() {
   case "$*" in
     'version default')
       if [[ -f "$TEST_NVM_STATE" ]]; then cat "$TEST_NVM_STATE"; else echo N/A; fi ;;
-    'install 24.22.3')
+    'install 24')
       echo v24.22.3 > "$TEST_NVM_STATE"
       export PATH="$TEST_RUNTIME_BIN:$PATH" ;;
     current) cat "$TEST_NVM_STATE" ;;
@@ -130,7 +132,8 @@ HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/fresh-nvm" \
     [[ "$-" == *u* ]]
     bash "$1/bootstrap/node.sh" install
   ' -- "$REPO_ROOT"
-grep -qx 'install 24.22.3' "$TEST_ROOT/nvm-calls"
+[[ "$(wc -l <"$TEST_ROOT/npm-prefix/updates")" -eq 3 ]]
+grep -qx 'install 24' "$TEST_ROOT/nvm-calls"
 grep -qx 'alias default v24.22.3' "$TEST_ROOT/nvm-calls"
 echo "通过：nvm 下载后中断仍可激活环境并继续安装 Node 24.22.3，保留 nounset。"
 

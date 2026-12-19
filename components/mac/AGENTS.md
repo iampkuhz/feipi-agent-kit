@@ -13,12 +13,12 @@
 ## 构建、测试与开发命令
 - 仓库根 `./workbench install mac` 使用 `bootstrap/run.sh` 的固定安装顺序。
 - 仓库根 `./workbench install mac` 将受管配置发布到运行目录，用 Stow 链接到 HOME。来源检查由 `bootstrap/check.sh` 调用 `bootstrap/verify-config.sh`。
-- `bash bootstrap/brew.sh check|install|upgrade`：只管理根目录共享/单机 Homebrew 清单；安装默认不升级、不 cleanup。
-- `bash bootstrap/node.sh install|upgrade`：先准备 Node，再补装 npm 工具；upgrade 只升级 npm 工具。
-- `bash bootstrap/rust.sh install|upgrade`、`bash bootstrap/ohmyzsh.sh install|upgrade`：补装和升级分离，不向 shell 启动文件追加内容。
+- `bash bootstrap/brew.sh check|install|upgrade`：只管理根目录共享/单机 Homebrew 清单；安装时更新受管依赖，不主动 cleanup。
+- `bash bootstrap/node.sh install|upgrade`：先准备 Node，再安装并更新 npm 工具；upgrade 只升级 npm 工具。
+- `bash bootstrap/rust.sh install|upgrade`、`bash bootstrap/ohmyzsh.sh install|upgrade`：安装同时更新稳定工具链及干净的受管仓库，不向 shell 启动文件追加内容。
 - `bash bootstrap/check.sh`：只读检查 Bash 语法、可用时的 ShellCheck、关键命令和配置来源，不联网、不加载用户启动文件、不启动服务。
 - `bash bootstrap/neovim.sh`：配置发布后联网恢复锁定插件、构建与有界等待，检查解析器、Mason、Lua LSP、格式化及 Markdown 本机 HTTP 预览；失败非零，可修复后重跑。
-- `bash bootstrap/apps.sh check|install`：检查或批量补装桌面清单，禁用 Homebrew sudo。`Brewfile.apps.admin` 列出需要本人逐项审核的 PKG。`python3 bootstrap/verify-apps.py` 真实检查中英文 PDF 及 JDK 25。
+- `bash bootstrap/apps.sh check|install`：检查或安装并更新桌面清单，禁用 Homebrew sudo。`Brewfile.apps.admin` 列出需要本人逐项审核的 PKG。`python3 bootstrap/verify-apps.py` 真实检查中英文 PDF 及 JDK 25。
 - `bash bootstrap/desktop-extras.sh plan|check|install [all|flclash|omlx]`：固定官方原生发布包，不依赖 Homebrew。`python3 bootstrap/verify-extras.py` 隔离验证 oMLX 文本及固定语音模型推理。
 
 ## 编码风格与命名规范
