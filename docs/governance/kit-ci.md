@@ -1,0 +1,15 @@
+# Kit 持续集成
+
+## 测试清理记录
+
+[主干基线](https://github.com/iampkuhz/feipi-agent-kit/actions/runs/50452844704/job/155674697501) 的单个验证任务约 646 秒。Multica 组件 700 项约 476 秒，操作 Skill 235 项约 42 秒。仓库治理约 53 秒，Feitato 安装约 42 秒。
+
+按输入、触发动作和可观察结果比对两个测试目录，保留独立的身份、异常时机和端到端路径。清理后组件 698 项，Skill 234 项。
+
+| 去掉的独立用例 | 剩余覆盖 |
+| --- | --- |
+| `test_crash_after_send_only_original_can_reconcile` | `test_split_ledgers_cannot_duplicate_or_bypass_pending_operation` 同样在发送后退出，拒绝另一候选，原请求查回后断言只有一次发布。还验证第二本账本不能绕过未决操作。 |
+| `test_apply_updates_field_description_without_recreating_the_field` | 在 `test_device_stays_on_new_local_runtime` 首次装配中放入旧字段，检查 ID 不变、说明更新，省去一次全量安装。空工作区首次创建仍由工作流发布用例覆盖。 |
+| `test_join_during_read_only_check` | 在 `test_reply` 已恢复的同一张卡上注入唤醒合并，确认拒绝且仅换列一次，恢复触发信息再查重新阻塞。首次换列期间出现合并的用例仍独立运行。 |
+
+清理后在 Linux arm64、Python 3.13 的隔离容器中计时，启用 init 回收孤儿进程。临时按测试 ID 分五个进程运行组件，另一个进程运行 Skill，合计 76.1 秒。组件 698 项含仅 macOS 运行的跳过项 1 个，Skill 234 项耗时 29.8 秒。此处计时用于分组，不能与 GitHub 串行基线直接相减。

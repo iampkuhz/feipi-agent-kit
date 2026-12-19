@@ -723,8 +723,17 @@ class MulticaCase(unittest.TestCase):
             return self.run_cli(sys.executable, '-B', str(ROOT / 'components/multica/maintenance/operate.py'),
                                 'device', stdin=answers, status=status)
 
+        state = self.state()
+        state['properties']['工程交付分支'] = {
+            'id': 'existing-field', 'name': '工程交付分支', 'type': 'text',
+            'description': '旧字段说明',
+        }
+        self.save(state)
         self.install()
         base = self.state()
+        field = base['properties']['工程交付分支']
+        self.assertEqual(field['id'], 'existing-field')
+        self.assertEqual(field['description'], '工单确认的实际 PR 目标分支')
         for flow in base['workflows'].values():
             flow['is_default'] = False
         self.save(base)
@@ -1301,18 +1310,6 @@ class MulticaCase(unittest.TestCase):
             instructions = instructions.read_text(encoding='utf-8')
             self.assertLess(instructions.index(WORKER_CONTRACT), instructions.index(mode), role)
         self.assertLessEqual(original_principles, routed)
-
-    def test_apply_updates_field_description_without_recreating_the_field(self):
-        state = self.state()
-        state['properties']['工程交付分支'] = {
-            'id': 'existing-field', 'name': '工程交付分支', 'type': 'text',
-            'description': '旧字段说明',
-        }
-        self.save(state)
-        self.install()
-        field = self.state()['properties']['工程交付分支']
-        self.assertEqual(field['id'], 'existing-field')
-        self.assertEqual(field['description'], '工单确认的实际 PR 目标分支')
 
     def test_apply_requires_an_admin_terminal_and_running_daemon(self):
         initial = self.state()
