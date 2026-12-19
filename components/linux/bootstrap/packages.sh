@@ -32,8 +32,11 @@ if [[ -z "${HOME:-}" || "$HOME" != /* || "$HOME" == / || ! -d "$HOME" ]] ||
 fi
 
 missing=()
+for tool in curl tar gzip; do
+  command -v "$tool" >/dev/null || missing+=("$tool")
+done
 if [[ "$manager" == apt-get ]]; then
-  for tool in curl tar gzip zip unzip; do
+  for tool in zip unzip; do
     command -v "$tool" >/dev/null || missing+=("$tool")
   done
 fi

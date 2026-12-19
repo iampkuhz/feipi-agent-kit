@@ -10,20 +10,21 @@ git -c user.name=Kit -c user.email=kit@example.org commit -qm 'Linux 验证副�
 echo '# 原配置' >"$HOME/.zshrc"
 echo 'KIT_PROBE=ok' >"$HOME/.env"
 export LC_ALL=C
+export NVM_DIR="$HOME/managed/node/nvm" SDKMAN_DIR="$HOME/managed/sdk/home"
 ./workbench install linux
 ./workbench doctor linux
 # 拦截复装时的下载，保留已选版本、原始备份、回执和环境文件。
 receipt="$HOME/.local/state/feipi-workbench/linux.json"
 before=$(sha256sum "$receipt")
-mkdir -p "$HOME/.nvm/alias"
-echo system >"$HOME/.nvm/alias/default"
+mkdir -p "$NVM_DIR/alias"
+echo system >"$NVM_DIR/alias/default"
 echo system >"$HOME/.pyenv/version"
 printf '#!/bin/bash\nexit 1\n' >"$HOME/.local/bin/curl"
 chmod 700 "$HOME/.local/bin/curl"
 GIT_ALLOW_PROTOCOL='file' ./workbench install linux
 rm "$HOME/.local/bin/curl"
 grep -qx system "$HOME/.pyenv/version"
-grep -qx system "$HOME/.nvm/alias/default"
+grep -qx system "$NVM_DIR/alias/default"
 [[ "$(sha256sum "$receipt")" == "$before" ]]
 grep -qx '# 原配置' "$HOME"/.local/state/feipi-workbench/linux-backup-*/.zshrc
 grep -qx 'KIT_PROBE=ok' "$HOME/.env"

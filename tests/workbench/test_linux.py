@@ -24,7 +24,7 @@ class LinuxPackages(unittest.TestCase):
             script = script.replace('/etc/os-release', '"$HOME/os-release"')
             script = script.replace('/etc/pki/tls/certs/ca-bundle.crt', '"$HOME/ca.crt"')
             (home/'ca.crt').write_text('fixture')
-            for name in ('uname', 'python3', 'git', 'zsh'):
+            for name in ('uname', 'python3', 'git', 'zsh', 'curl', 'tar', 'gzip'):
                 path = home/name
                 path.write_text('#!/bin/bash\n' + ('echo Linux' if name == 'uname' else 'exit 1'))
                 path.chmod(0o700)
@@ -32,6 +32,11 @@ class LinuxPackages(unittest.TestCase):
                 result = subprocess.run(['/bin/bash', '-s', '--', mode], input=script, text=True, capture_output=True,
                                         env={'HOME': str(home), 'PATH': str(home)})
                 self.assertEqual(result.returncode, 0, result.stderr)
+            (home/'tar').unlink()
+            result = subprocess.run(['/bin/bash', '-s', '--', 'check'], input=script, text=True, capture_output=True,
+                                    env={'HOME': str(home), 'PATH': str(home)})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('缺少依赖：tar', result.stderr)
             release.write_text('ID=alinux\nVERSION_ID=2\n')
             result = subprocess.run(['/bin/bash', '-s', '--', 'check'], input=script, text=True, capture_output=True,
                                     env={'HOME': str(home), 'PATH': str(home)})

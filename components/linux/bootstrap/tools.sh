@@ -14,6 +14,7 @@ fail() { echo "$*" >&2; exit 1; }
 require_new() {
   [[ "$mode" == install ]] || fail "缺少 $1，请运行 ./workbench install linux。"
   [[ "$1" == /* && ! -e "$1" && ! -L "$1" ]] || fail "保留已有或不完整的安装，请检查 $1。"
+  mkdir -p "$(dirname "$1")"
 }
 download() {
   echo "下载 $1"
@@ -60,7 +61,7 @@ archive_tool() {
   download "$rpm" "https://mirrors.aliyun.com/alinux/3/os/$arch/Packages/$rpm" "$3"
   (cd "$stage" && rpm2archive "$rpm" && tar -xzf "$rpm.tgz" "./usr/bin/$cmd")
   "$stage/usr/bin/$cmd" -v >/dev/null
-  ln "$stage/usr/bin/$cmd" "$bin/$cmd"
+  mv -nT "$stage/usr/bin/$cmd" "$bin/$cmd"
 }
 archive_tool zip zip-3.0-23.2.al8 "$zip_sha"
 archive_tool unzip unzip-6.0-43.1.al8 "$unzip_sha"
