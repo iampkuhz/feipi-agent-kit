@@ -158,7 +158,7 @@ class Apply(unittest.TestCase):
                 fresh.scan_projects.assert_called_once()
         self.assertEqual(job.facts['resources'], {'p': 'path-a'})
 
-    def test_apply_without_changes_runs_all_checks(self):
+    def test_apply_without_changes_only_plans_once(self):
         with patch.object(app, 'Rollout') as cls, patch.object(app, 'release_lock') as lock, \
                 patch.object(app, 'local_revision', return_value='sha'), patch.object(app, 'report'):
             cls.return_value.changed = 0
@@ -168,12 +168,12 @@ class Apply(unittest.TestCase):
             with patch('builtins.input', side_effect=AssertionError('无变更无需写入确认')):
                 self.assertEqual(app.rollout(*args), 0)
             lock.assert_called_once()
-            cls.return_value.execute.assert_called_once_with('sha')
-            cls.return_value.verify.assert_called_once_with('sha')
-            cls.return_value.test.assert_called_once_with('sha')
+            cls.return_value.plan.assert_called_once_with()
+            for method in ('confirm_plan', 'check', 'execute', 'verify', 'test'):
+                getattr(cls.return_value, method).assert_not_called()
             record = self.saved.call_args.args[1]
             self.assertTrue(record['success'])
-            self.assertEqual([p['phase'] for p in record['phases']], [1, 2, 3, 4, 5])
+            self.assertEqual([p['phase'] for p in record['phases']], [1])
 
     def test_independent_batches_continue_and_fail_closed(self):
         job = app.Rollout.__new__(app.Rollout)
@@ -349,7 +349,7 @@ class Apply(unittest.TestCase):
             write.assert_not_called()
 
     def test_explicit_step_confirmation_can_stop_after_each_stage(self):
-        for stop in range(4):
+        for stop in range(2):
             job = app.Rollout.__new__(app.Rollout)
             job.steps, job.errors, job.changed = [('更新', None, ())], [], 1
             job.before, job.check, job.confirm_selection, job.execute = object(), Mock(), Mock(), Mock()
@@ -362,26 +362,29 @@ class Apply(unittest.TestCase):
                     patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')) as scan, \
                     patch.object(app, 'verify_projects', return_value=0) as verify, \
                     patch.object(app, 'functional') as test, patch('builtins.input', side_effect=answers):
-                if stop == 3:
+                if stop == 1:
                     self.assertEqual(app.rollout(*([None] * 6)), 0)
                 else:
                     with self.assertRaisesRegex(CommandError, '已停止'):
                         app.rollout(*([None] * 6))
                 job.execute.assert_called_once()
                 self.assertEqual(verify.call_count, int(stop >= 1))
-                self.assertEqual(test.call_count, int(stop >= 2))
+                self.assertEqual(test.call_count, int(stop >= 1))
                 if test.called:
                     self.assertIsNone(test.call_args.args[-1])
-                self.assertEqual(self.saved.call_args.args[1]['success'], stop == 3)
-                self.assertEqual(scan.call_count, 1 + int(stop == 3))
+                self.assertEqual(self.saved.call_args.args[1]['success'], stop == 1)
+                scan.assert_called_once()
 
-    def test_final_requires_fresh_zero_difference(self):
-        job = Mock(errors=[], steps=[('updated', None, ())], packages={}, before=state.Window({}, {}, {}, ''))
-        job.facts = dict(archive={}, entries={})
-        job.projects = job.live_agents = {}
-        with patch('lib.release_plan.plan_identity', return_value='key'), patch('lib.release_plan.display'), \
-                self.assertRaisesRegex(CommandError, '最终复盘仍有差异'):
-            app.report(job, 'sha', final=True)
+    def test_functional_scope(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.steps = [('普通包', job.package, ('feipi-reading-create-bilingual-html',))]
+        self.assertFalse(job.needs_functional())
+        for name in (app.PLATFORM, app.REQUIREMENTS, app.SCOPE, 'feitato-worker-contract'):
+            job.steps.append(('机制', job.package, (name,)))
+            self.assertTrue(job.needs_functional())
+            job.steps.pop()
+        job.steps.append(('工作流', job.general, ()))
+        self.assertTrue(job.needs_functional())
 
     def test_plan_only_reads_main_and_reports(self):
         import main
@@ -392,7 +395,7 @@ class Apply(unittest.TestCase):
             job = cls.return_value
             job.errors = []
             self.assertEqual(main.main(), 0)
-            report.assert_called_once_with(job, 'sha', False)
+            report.assert_called_once_with(job, 'sha')
             report.side_effect = CommandError('受阻')
             self.assertEqual(main.main(), 1)
             lock.assert_not_called()
@@ -409,21 +412,32 @@ class Apply(unittest.TestCase):
         job.before.states['issue'] = ({'run': {}}, {})
         self.assertNotEqual(first, plan_identity(job, 'A'))
 
-    def test_final_rechecks_whole_window_before_reporting(self):
-        args = [None] * 6
-        with patch.object(app, 'Rollout') as cls, patch.object(app, 'local_revision', return_value='sha'), \
-                patch.object(app, 'report') as report:
-            job = cls.return_value
-            job.before, job.errors = state.Window({}, {}, {}, 'after'), []
-            earlier = SimpleNamespace(steps=[], before=state.Window({}, {}, {}, 'before'))
-            with self.assertRaisesRegex(CommandError, '最终盘点'):
-                app.inspect_plan(*args, final=True, original=earlier)
-            job.check.assert_called_once_with(full=True)
-            report.assert_not_called()
-            job.check.side_effect = CommandError('新增执行')
-            with self.assertRaisesRegex(CommandError, '新增执行'):
-                app.inspect_plan(*args, final=True)
-            report.assert_not_called()
+    def test_package_change_verifies_once_and_detects_new_activity(self):
+        for drift in (False, True):
+            job = app.Rollout.__new__(app.Rollout)
+            job.errors, job.changed, job.receipts, job.flows = [], 0, {}, {}
+            job.before, job.client = object(), None
+            job.package, job.verify, job.confirm_selection, job.test = Mock(), Mock(), Mock(), Mock()
+            job.steps = [('普通包', job.package, ('reading',))]
+            job.check = Mock(side_effect=[None, None, CommandError('新增执行') if drift else None])
+            with self.subTest(drift=drift), patch.object(app, 'release_lock'), patch.object(app, 'Journal'), \
+                    patch.object(app, 'local_revision', return_value='sha'), patch('builtins.input', return_value='y'), \
+                    patch.object(app, 'inspect_plan', return_value=(job, 'sha', 'key')) as scan:
+                if drift:
+                    with self.assertRaisesRegex(CommandError, '新增执行'):
+                        app.rollout(*([None] * 6))
+                else:
+                    self.assertEqual(app.rollout(*([None] * 6)), 0)
+                scan.assert_called_once()
+                job.confirm_selection.assert_called_once()
+                job.package.assert_called_once_with('reading')
+                job.verify.assert_called_once_with('sha')
+                job.test.assert_not_called()
+                job.check.assert_called_with(full=True)
+                self.assertEqual(job.changed, 1)
+                record = self.saved.call_args.args[1]
+                self.assertEqual(record['success'], not drift)
+                self.assertEqual([p['phase'] for p in record['phases']], [1, 2, 3])
 
     def test_default_refuses_failed_preflight_before_journal(self):
         job = Mock(errors=['权限异常'], steps=[('包', None, ())])

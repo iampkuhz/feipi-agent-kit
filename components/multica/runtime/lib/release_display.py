@@ -75,11 +75,11 @@ def history_dir():
     return Path.home() / '.local/state/feipi-workbench/multica-plan'
 
 
-def display(job, commit, key, final):
+def display(job, commit, key):
     rows = list(rows_for(job))
     counts = Counter(r[-1] for r in rows if r[-1] != '不变')
     require(sum(counts.values()) == len(job.steps), '计划明细与执行批次不一致')
-    kind = '复盘' if final else '计划'
+    kind = '计划'
     ref = f'本地提交 {commit[:8]}'
     name = job.client.workspace_label
     print(f'\n{name} · {ref} · {len(job.projects)} 个在用项目 · {color("只读", 36)}')
@@ -108,20 +108,18 @@ def display(job, commit, key, final):
              f'{len(job.live_agents)} 个角色 · {len(job.packages)} 个包 · {len(job.entries)} 个本机入口')
     protection = (f'核对 {len(job.before.cards)} 张卡 · {sum(len(r) for r, _ in states)} 个执行 · '
                   f'{sum(len(w) for _, w in states)} 条唤醒 · {len(job.before.waits)} 条未消费等待')
-    if not (final and job.steps):
-        try:
-            save_record(history_dir(), dict(record, workspace=name, commit=commit, key=key,
-                                            changes=len(job.steps), kind=kind, scope=scope, protection=protection))
-        except OSError:
-            print('本机计时历史保存失败，以下为完整摘要。', file=sys.stderr)
-            full = True
+    try:
+        save_record(history_dir(), dict(record, workspace=name, commit=commit, key=key,
+                                        changes=len(job.steps), kind=kind, scope=scope, protection=protection))
+    except OSError:
+        print('本机计时历史保存失败，以下为完整摘要。', file=sys.stderr)
+        full = True
     print(f'本次盘点未写入 Multica · {kind} {key if full else key[:12]}')
 
 
 class ApplyProgress:
     """总表包括工作区发现与人工选择。各阶段只计本阶段，盘点可单独保存。"""
-    phases = [('Plan', '发布前检查'), ('Apply', '分批更新并逐项回读'), ('Verify', '独立核对配置'),
-              ('Test', '线上只读路由与隔离场景'), ('Plan', '最终复盘')]
+    phases = [('Plan', '发布前检查'), ('Apply', '分批更新并逐项回读'), ('Verify', '独立验收')]
 
     def __init__(self, client, started):
         self.client = client
@@ -132,7 +130,7 @@ class ApplyProgress:
     @contextmanager
     def phase(self, number):
         name, label = self.phases[number - 1]
-        print(f'\n{number}/5 {name} · {label}', flush=True)
+        print(f'\n{number}/{len(self.phases)} {name} · {label}', flush=True)
         done = False
         try:
             with Progress(overall_started=self.started) as progress:
@@ -144,7 +142,7 @@ class ApplyProgress:
             self.records.append(dict(progress.record(), phase=number, name=name, done=done))
             elapsed = monotonic() - self.started
             mark = '结束' if done else '中断'
-            print(f'{number}/5 {name} {mark} · 本阶段 {duration(progress.elapsed)} · 累计 {duration(elapsed)}',
+            print(f'{number}/{len(self.phases)} {name} {mark} · 本阶段 {duration(progress.elapsed)} · 累计 {duration(elapsed)}',
                   flush=True)
 
     def finish(self, success):

@@ -160,7 +160,7 @@ class Presentation(unittest.TestCase):
                                   progress=p, before=state.Window({}, {}, {}, ''))
             output = StringIO()
             with redirect_stdout(output):
-                display.display(job, 'a' * 40, 'b' * 64, False)
+                display.display(job, 'a' * 40, 'b' * 64)
             self.assertIn('本地提交 aaaaaaaa', output.getvalue())
             self.assertIn('待更新 4 项 · 升级 3 · 同版 1', output.getvalue())
             self.assertIn('未写入 Multica', output.getvalue())
