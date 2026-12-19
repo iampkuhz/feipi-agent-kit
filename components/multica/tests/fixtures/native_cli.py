@@ -43,7 +43,7 @@ agents = state['agents']
 workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
 runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
 runtime_profiles = state.get('expected_runtime_profiles', {})
-if command not in (('daemon', 'status'), ('workspace', 'list'), ('workspace', 'get')):
+if command not in (('daemon', 'status'), ('workspace', 'list')):
     assert requested_workspace == workspace, (command, requested_workspace, workspace)
     if command == ('runtime', 'list'):
         assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
@@ -64,10 +64,6 @@ if command == ('daemon', 'status'):
                 'workspaces': reported if running else []}
 elif command == ('workspace', 'list'):
     response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
-elif command == ('workspace', 'get'):
-    response = state.get('workspace_details', {}).get(args[2])
-    if response is None:
-        sys.exit('Fixture 无法读取工作区信息')
 elif command == ('runtime', 'list'):
     if profile in state.get('failed_runtime_profiles', []):
         sys.exit('Fixture 无法列出 runtime')
