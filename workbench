@@ -8,5 +8,7 @@ if [[ $# == 2 && "$1" == install && "$2" == mac ]]; then
   fi
   # shellcheck source=components/mac/bootstrap/environment.sh
   source "$ROOT/components/mac/bootstrap/environment.sh"
+elif [[ $# == 2 && "$1" == install && "$2" == linux ]]; then
+  /bin/bash "$ROOT/components/linux/bootstrap/packages.sh" install
 fi
 exec python3 "$ROOT/scripts/workbench/main.py" "$@"

@@ -32,6 +32,7 @@
 | --- | --- |
 | CHANGELOG.md | 无 |
 | README.md、Mac 安装文档 | 项目装配 |
+| Linux 终端组件、Linux 和工作台入口测试 | `linux` 组运行 Linux 离线发布、Zsh 启动及工作台回归。Actions 先准备 Zsh 等系统依赖 |
 | OpenClaw、双语阅读 | 各自回归 |
 | 视频 Skill | 视频选轨、OpenClaw 分发和 Multica 组件内的工作区打包 |
 | Multica 组件、三个协作 Skill、Multica 项目文档 | 操作 Skill 与组件四组 |

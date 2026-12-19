@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import urllib.request
 
 if sys.version_info < (3, 11):
@@ -39,7 +40,7 @@ HOME = Path.home()
 STATE = HOME / '.local/state/feipi-workbench'
 RUNTIME = HOME / '.local/share/feipi-workbench'
 ENV_HISTORY_LABEL = 'com.feipi.env-history'
-COMPONENTS = ('mac', 'skills', 'services', 'openclaw', 'openclash', 'codex')
+COMPONENTS = ('mac', 'linux', 'skills', 'services', 'openclaw', 'openclash', 'codex')
 SERVICE_SCRIPTS = {'litellm': 'gateway/litellm/scripts/litellm.sh',
                    'searxng': 'search/searxng/scripts/searxng.sh',
                    'crawl4ai': 'crawl/crawl4ai/scripts/crawl4ai.sh',
@@ -82,7 +83,17 @@ def mappings(component):
     base = ROOT / 'components' / component
     if component == 'codex':
         return profile_mappings(ROOT, codex_home())
-    if component == 'mac':
+    if component == 'linux':
+        package = base/'zsh'
+        modules = [src for src in source_files(package/'.zsh_config')
+                   if src.parent == package/'.zsh_config' and src.match('[0-9][0-9]-*.zsh')]
+        if not modules:
+            raise ValueError('缺少 Linux Zsh 配置模块')
+        for src in [package/'.zshrc', *modules]:
+            if not src.is_file() or src.resolve() != package.resolve()/src.relative_to(package):
+                raise ValueError('Linux 配置来源无效：' + str(src))
+            result[str(src.relative_to(base))] = (src, RUNTIME/'linux/dotfiles'/src.relative_to(package))
+    elif component == 'mac':
         result['zsh/.zshrc'] = (base/'zsh/.zshrc', HOME/'.zshrc')
         for package, directory in [('zsh', '.zsh_config'), ('neovim', '.config'), ('qwen', '.qwen')]:
             for src in source_files(base/package/directory):
@@ -200,6 +211,67 @@ def install_codex():
     print('Codex 命名档位已就绪：feipi-develop、feipi-review。')
 
 
+def linux_config_current(pairs):
+    """只接管入口及有回执的运行副本，避免覆盖用户手改的模块。"""
+    runtime = RUNTIME/'linux'
+    package = runtime/'dotfiles'
+    entry = HOME/'.zshrc'
+    link = (package/'.zshrc').relative_to(HOME)
+    for directory in (HOME/'.local', RUNTIME.parent, RUNTIME, runtime, STATE.parent, STATE,
+                      runtime/'custom', runtime/'custom/themes', runtime/'custom/plugins', package):
+        if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
+            raise ValueError('Linux 发布目录冲突：' + str(directory))
+    if entry.is_symlink():
+        if entry.readlink() != link:
+            raise ValueError('保留已有的外部链接：' + str(entry))
+    elif entry.exists() and not entry.is_file():
+        raise ValueError('Zsh 入口冲突：' + str(entry))
+    record = profile_receipt(STATE/'linux.json')
+    if record and record.get('component') != 'linux':
+        raise ValueError('Linux 组件安装回执不符')
+    known = record.get('files', {})
+    for path in package.rglob('*'):
+        if path == package/'.zsh_config' and path.is_dir() and not path.is_symlink():
+            continue
+        name = 'zsh/' + str(path.relative_to(package))
+        if path.is_symlink() or not path.is_file() or digest(path) != known.get(name):
+            raise ValueError('保留运行目录中的本机改动：' + str(path))
+    wanted = {name: digest(src) for name, (src, _) in pairs.items()}
+    return entry.is_symlink() and known == wanted and all(
+        digest(target) == wanted[name] for name, (_, target) in pairs.items())
+
+
+def install_linux():
+    if sys.platform != 'linux':
+        raise ValueError('请在 Ubuntu 或 Debian 上安装 Linux 终端组件')
+    base = ROOT/'components/linux'
+    package = RUNTIME/'linux/dotfiles'
+    entry, record = HOME/'.zshrc', STATE/'linux.json'
+    pairs = mappings('linux')
+    linux_config_current(pairs)
+    with installation_lock(STATE, '.linux.lock'):
+        for source, _ in pairs.values():
+            run(['zsh', '-fn', source])
+        run(['bash', base/'bootstrap/ohmyzsh.sh', 'install'])
+        # 下载期间可能出现新的用户配置，在发布前重新核对。
+        if not linux_config_current(pairs):
+            stage = package.with_name('dotfiles.new')
+            for path in (stage, record.with_name('linux.json.new')):
+                if os.path.lexists(path):
+                    raise ValueError('发布临时路径已存在：' + str(path))
+            if entry.is_file() and not entry.is_symlink():
+                backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=STATE))/'.zshrc'
+                shutil.copy2(entry, backup)
+                print('已备份原有 Zsh 配置：' + str(backup), flush=True)
+            with rollback_on_failure([package, stage, entry, record, record.with_name('linux.json.new')]):
+                snapshot(base, package, {src: target.relative_to(package) for src, target in pairs.values()})
+                if not entry.is_symlink():
+                    entry.unlink(missing_ok=True)
+                    entry.symlink_to((package/'.zshrc').relative_to(HOME))
+                receipt('linux', pairs)
+    print('Linux 终端配置已就绪。运行 zsh -l 试用，未更改登录 Shell。')
+
+
 def install(component, agent=None, skill=None):
     if (agent is not None or skill is not None) and component != 'skills':
         raise ValueError('--agent/--skill 只适用于 install skills')
@@ -212,6 +284,9 @@ def install(component, agent=None, skill=None):
         skill_args += ['--skill', skill]
     if component == 'codex':
         install_codex()
+        return
+    if component == 'linux':
+        install_linux()
         return
     if component == 'openclash':
         run([sys.executable, ROOT/'components/openclash/router.py', 'apply'])
@@ -304,13 +379,28 @@ def install(component, agent=None, skill=None):
 
 def doctor(component):
     failed = False
-    chosen = ([name for name in COMPONENTS if name != 'codex' or (STATE/'codex.json').exists()]
-              if component is None else [component])
+    if component is not None:
+        chosen = [component]
+    elif sys.platform == 'linux':
+        chosen = [name for name in COMPONENTS if name == 'linux' or
+                  (name != 'mac' and (STATE/(name+'.json')).exists())]
+    else:
+        chosen = [name for name in COMPONENTS if name != 'linux' and
+                  (name != 'codex' or (STATE/'codex.json').exists())]
     for name in chosen:
         print('\n['+name+']', flush=True)
         if name in ('mac', 'openclaw', 'services'):
             failed |= bool(differences(name))
-        if name == 'codex':
+        if name == 'linux':
+            bootstrap = ROOT/'components/linux/bootstrap'
+            run(['bash', bootstrap/'packages.sh', 'check'])
+            if not linux_config_current(mappings(name)):
+                print('Linux Zsh 入口、运行副本或回执不一致，请检查后重新安装。')
+                failed = True
+            else:
+                print('Linux Zsh 入口、运行副本和回执一致。')
+            run(['bash', bootstrap/'ohmyzsh.sh', 'check'])
+        elif name == 'codex':
             target = codex_home()
             record = STATE/'codex.json'
             installed = profile_receipt(record)

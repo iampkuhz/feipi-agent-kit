@@ -2,6 +2,8 @@
 
 ## 2026-12-19
 
+- 新增 `./workbench install linux` 和 `./workbench doctor linux`，支持在 Ubuntu 和 Debian 安装、更新和检查 Zsh 终端配置。
+
 - feipi-multica-operations v17：合并诊断，按项目查在途工单，拆分持续集成测试
 - Mac 安装同步更新受管工具，清理旧机额外的 Python 版本要求。
 
