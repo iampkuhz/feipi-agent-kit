@@ -19,7 +19,7 @@ from lib.workflow import resolve_workflow
 ROUTES = load_json(CONFIG / 'routes.json')
 
 
-def executor(client, project, agent, resources, kind):
+def executor(client, project, agent, resources, kind, *, runtimes=None):
     route = ROUTES[kind]
     key = route['role']
     spec = agent_configs('codex')[key]
@@ -32,7 +32,9 @@ def executor(client, project, agent, resources, kind):
             and agent['instructions'] == spec['instructions']
             and sorted(s['name'] for s in agent['skills'] if s['enabled']) == sorted(spec['workspace_skills']),
             '通用执行者身份、权限或能力不符')
-    runtime = index(client, client('runtime', 'list'))[agent['runtime_id']]
+    if runtimes is None:
+        runtimes = index(client, client('runtime', 'list'))
+    runtime = runtimes[agent['runtime_id']]
     require(runtime['status'] == 'online' and runtime['provider'] == 'codex'
             and [r['resource_type'] for r in resources] == ([route['resource']] if route['resource'] else [])
             and all(r['workspace_id'] == client.workspace and r['project_id'] == project['id']

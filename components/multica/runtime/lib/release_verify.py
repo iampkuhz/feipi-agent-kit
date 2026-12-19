@@ -8,6 +8,7 @@ from lib.config import AGENT_FIELDS
 from lib.engineering_check import runtime_problem
 from lib.maintenance_recovery import SKILL, WAIT_HISTORY
 from lib.maintenance_release import index
+from lib.release_reads import batch, parallel, stage
 from lib.squads import resolve_squad, squad_identity, squad_members
 
 
@@ -48,10 +49,11 @@ def verify_packages(checks, rows):
             require(row['name'] not in by_name, '受管 Skill 重名')
             by_name[row['name']] = row
     require(by_name.keys() == checks.sources.keys(), '声明中的 Skill 未全部安装')
-    for name, row in by_name.items():
-        sid = row['id']
-        if sid not in checks.packages:
-            checks.packages[sid] = checks.package(name, row)
+    pending = [row for row in by_name.values() if row['id'] not in checks.packages]
+    if pending:
+        results = batch(getattr(checks, 'client', None), '比对 Skill 文件哈希', pending,
+                        lambda row: checks.package(row['name'], row))
+        checks.packages.update((row['id'], result) for row, result in zip(pending, results))
     errors = [checks.packages[r['id']] for r in by_name.values() if checks.packages[r['id']]]
     require(not errors, '；'.join(errors))
     return {name: (row['id'], row['updated_at']) for name, row in by_name.items()}
@@ -59,7 +61,7 @@ def verify_packages(checks, rows):
 
 def project_identity(items):
     fields = ('workspace_id', 'title', 'workflow_id', 'lead_id', 'lead_type', 'visibility', 'resource_count')
-    return {uid: tuple(p[k] for k in fields) for uid, p in items.items()}
+    return {uid: tuple(p[k] for k in fields) + (p.get('status'), p.get('archived_at')) for uid, p in items.items()}
 
 
 def verify_wait(client, card, flow):
@@ -80,7 +82,7 @@ def verify_waits(client, projects):
     if not projects:
         return
     # 流程说明中即使没有指纹也检查，防止凭据被整个删除后仍通过。
-    seen = set()
+    seen, waiting = set(), []
     while True:
         page = client('issue', 'list', '--status', 'blocked', '--limit', '100', '--offset', str(len(seen)),
                       '--fields', 'id,workspace_id,project_id,status,revision,metadata')
@@ -90,25 +92,29 @@ def verify_waits(client, projects):
             pid = row['project_id']
             require(row['status'] == 'blocked', '等待阶段不符')
             if pid in projects and any(k.startswith('kit_external_wait.') for k in row['metadata']):
-                card = client('issue', 'get', uid)
-                require(all(card[k] == row[k] for k in row), '等待原卡有变化')
-                verify_wait(client, card, projects[pid])
+                waiting.append(row)
         seen.update(batch)
         if not page['has_more']:
             require(len(seen) == page['total'], '等待清单不完整')
-            return
+            break
         require(batch, '等待清单分页为空')
 
+    def confirm(row):
+        card = client('issue', 'get', row['id'])
+        require(all(card[k] == row[k] for k in row), '等待原卡有变化')
+        verify_wait(client, card, projects[row['project_id']])
 
-def verify_release(checks, items, agents, flows, rows, squad):
+    parallel(confirm, waiting, limit=8)
+
+
+def verify_release(checks, items, agents, flows, rows, squad, *, routes=None):
     """复用项目核对本次从 Cloud 获取的文件哈希。缺失、仅展示、未核实均不能通过。"""
-    from lib.projects import scoped
     client = checks.client
     require(items and len(rows) == len(items) and all(row[-1] == '一致' for row in rows),
             '在用项目未全部核实，不能通过发布验收')
     general = {}
-    for project in items.values():
-        binding = client('project', 'workflow', 'get', project['id'])
+    bindings = batch(client, '核对项目绑定', items, lambda pid: client('project', 'workflow', 'get', pid))
+    for project, binding in zip(items.values(), bindings):
         flow = flows[project['workflow_id']]
         require(binding['project_id'] == project['id'] and not binding['uses_default']
                 and binding['workflow'] == flow and project['id'] in flow['project_ids']
@@ -116,7 +122,24 @@ def verify_release(checks, items, agents, flows, rows, squad):
                 '项目绑定、受管流程或固定路由不一致')
         if (flow.get('description') or '').endswith('[workbench workflow key: kit-general]'):
             general[project['id']] = flow
-    verify_waits(client, general)
+    with stage(client, '核对历史等待与原帖'):
+        verify_waits(client, general)
+    with stage(client, '核对角色、执行机与小队'):
+        ids = verify_roles(checks, agents, squad)
+    baseline = verify_packages(checks, checks.inventory[2].values())
+    with stage(client, '复核工作区配置'):
+        current = confirm_settings(client, checks, items, agents, flows, baseline)
+    # 路由函数只读取这两份原件。只交给紧邻的只读测试，不跨分步确认。
+    if routes is not None:
+        for pid, binding in zip(items, bindings):
+            routes[pid] = {('project', 'workflow', 'get', pid): binding}
+            if {'archived_at', 'status'} <= current[pid].keys():
+                routes[pid]['project', 'get', pid] = current[pid]
+    print(f'配置一致 · {len(items)} 个在用项目 · {len(ids)} 个共享角色 · {len(baseline)} 个受管 Skill', flush=True)
+
+
+def verify_roles(checks, agents, squad):
+    client = checks.client
     devices, runtimes, catalog = checks.inventory
     ids, inventories = {}, {}
     for key, role in checks.roles.items():
@@ -138,15 +161,19 @@ def verify_release(checks, items, agents, flows, rows, squad):
         problems.extend(checks.skill_problems(row, role['workspace_skills'], catalog))
         require(not problems, f'{key} 与声明不符，{"、".join(problems)}')
     verify_squad(client, squad, ids)
-    baseline = verify_packages(checks, catalog.values())
+    return ids
+
+
+def confirm_settings(client, checks, items, agents, flows, baseline):
+    from lib.projects import scoped
     # 排除工作状态、在线时间等瞬时字段，复查发布身份，防止前后读取来自不同配置。
     def settings(records):
         return {uid: {k: r.get(k) for k in ('updated_at', 'skills', 'runtime_id', 'disabled_runtime_skills',
                                             'max_concurrent_tasks', 'archived_at', 'instructions', 'description')}
                 for uid, r in records.items()}
-    require(project_identity(items) == project_identity(scoped(client, client('project', 'list')))
-            and flows == scoped(client, client('workflow', 'list'))
-            and settings(agents) == settings(scoped(client, client('agent', 'list')))
-            and baseline == verify_packages(checks, scoped(client, client('skill', 'list')).values()),
+    current, workflows, roles, skills = parallel(lambda kind: scoped(client, client(kind, 'list')),
+                                                 ['project', 'workflow', 'agent', 'skill'])
+    require(project_identity(items) == project_identity(current) and flows == workflows
+            and settings(agents) == settings(roles) and baseline == verify_packages(checks, skills.values()),
             '核对期间配置发生变化，请重新验收')
-    print(f'发布验收通过，{len(items)} 个在用项目、{len(ids)} 个共享角色、{len(baseline)} 个受管 Skill 与声明一致。')
+    return current

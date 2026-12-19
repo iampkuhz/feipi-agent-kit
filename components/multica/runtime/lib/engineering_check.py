@@ -124,13 +124,14 @@ class EngineeringCheck:
     def __init__(self, client, roles, spec, versions):
         self.client, self.roles, self.spec, self.versions = client, roles, spec, versions
         self.packages = {}
+        self.catalog = None
         self.details = {}
 
     @cached_property
     def inventory(self):
         devices = local_devices(self.client)
         runtimes = index(self.client, self.client('runtime', 'list'))
-        catalog = index(self.client, self.client('skill', 'list'))
+        catalog = self.catalog if self.catalog is not None else index(self.client, self.client('skill', 'list'))
         return devices, runtimes, catalog
 
     @cached_property

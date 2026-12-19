@@ -291,7 +291,7 @@ def main():
         client = Multica()
         if choose_full_release():
             from lib.release_apply import rollout
-            return rollout(client, roles, sources, versions, squad, workflow)
+            return rollout(client, roles, sources, versions, squad, workflow, started=started)
         publish(client, roles, sources, versions, squad, [workflow, declarations()[1]])
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
         action = '只读计划未通过' if args.action == 'plan' else '配置发布失败'

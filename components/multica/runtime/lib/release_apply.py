@@ -20,7 +20,8 @@ from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
 from lib.plan import Change, read_selection
 from lib.projects import projects as verify_projects
-from lib.release_display import Progress, color
+from lib.release_display import ApplyProgress, Progress, color
+from lib.release_reads import stage
 from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
 from lib.release_state import ReleaseClient, check_scope, functional, general_wait, parallel, window
 from lib.release_verify import agent_differences, check_squad, project_identity, verify_squad
@@ -211,6 +212,7 @@ class Rollout:
     def scan_packages(self, bar):
         c = self.client
         catalog = c('skill', 'list')
+        self.checks.catalog = index(c, catalog)
         require(not self.receipts['pending'].keys() - self.sources.keys(), '有未知包的导入结果待核实')
         names = sorted(self.sources, key=lambda k: (k != PLATFORM, k))
 
@@ -227,9 +229,9 @@ class Rollout:
                     self.add(f'{change.action} {name} {change.version_label()} · {change.package_plan.target[:12]}',
                              self.package, name)
 
-    def scan_window(self, label):
+    def scan_window(self, label, baseline=None):
         with self.client.progress.stage(label) as bar:
-            return window(self.client, self.flows, bar)
+            return window(self.client, self.flows, bar, baseline=baseline)
 
     def scan_projects(self, bar):
         daemon = self.client('daemon', 'status')['daemon_id']
@@ -257,7 +259,7 @@ class Rollout:
         if fn == self.package:
             self.attempt(label, self.check_package, *args)
 
-    def plan(self):
+    def plan(self, baseline=None):
         c = self.client
         progress = c.progress
         for key, role in self.roles.items():
@@ -272,7 +274,8 @@ class Rollout:
                 print(color(f'受阻 · {key} 需要核实原角色，未创建或重绑', 31))
         # 初查覆盖独立的配置读取。主线程按声明顺序收集动作，绝不并发写入。
         with ThreadPoolExecutor(max_workers=2) as pool:
-            snapshot = pool.submit(self.attempt, '执行与等待', self.scan_window, '运行与等待初查')
+            label = '复核原卡与受保护任务' if baseline is not None else '运行与等待初查'
+            snapshot = pool.submit(self.attempt, '执行与等待', self.scan_window, label, baseline)
             system = pool.submit(self.attempt, '状态与绑定', system_state, self)
             with progress.stage('核对 Skill', len(self.sources)) as bar:
                 self.scan_packages(bar)
@@ -374,7 +377,8 @@ class Rollout:
     def confirm_selection(self):
         # 交互等待没有时限。重取绑定、资源和设备策略，不能沿用首次盘点的执行机缓存。
         # 在独立对象中核对，避免重复添加本机安装动作。包实件和运行仍由写前门禁复读。
-        with Progress() as progress:
+        active = getattr(self.client, 'progress', None)
+        with (nullcontext(active) if active else Progress()) as progress:
             with progress.stage('确认工作区与执行机'):
                 self.confirm_plan()
                 fresh = Rollout(self.client, self.roles, self.sources, self.versions, self.squad, self.engineering)
@@ -431,7 +435,7 @@ class Rollout:
         require(not fresh.selected and fresh.package_plan.before == confirmed[name], '包回读不符')
         self.packages[name] = fresh
 
-    def role(self, key, patch):
+    def role_dependencies(self, key):
         role = self.roles[key]
         prior = self.actors[key]
         catalog = self.client('skill', 'list')
@@ -451,8 +455,9 @@ class Rollout:
         require(all(catalog_skill(self.client, catalog, name) == catalog_skill(self.client, latest, name)
                     for name in role['workspace_skills']),
                 '角色依赖在核验期间变化')
-        self.check(full=True)
-        update_role(self.client, key, role, prior, patch, self.before)
+
+    def role(self, key, patch):
+        update_role(self.client, key, self.roles[key], self.actors[key], patch, self.before)
 
     def verify_flow_input(self):
         self.check(full=True)
@@ -484,14 +489,21 @@ class Rollout:
         for i, (label, function, args) in enumerate(self.steps):
             if not self.before:
                 break
+            print(f'处理 {i + 1}/{len(self.steps)} · {label}', flush=True)
+            count = len(self.errors)
+            # 先读依赖，紧邻写入统一检查全量窗口，角色自身和任务仍由 update_role 现查。
+            if function == self.role:
+                with stage(self.client, '核对角色依赖'):
+                    self.attempt(label, self.role_dependencies, args[0])
             self.check(full=True)
             require(main_revision() == revision, '发布期间主干变化')
-            print('处理 · ' + label, flush=True)
-            count = len(self.errors)
+            if len(self.errors) != count:
+                continue
             if self.journal:
                 self.journal.add(f'{i}-intent', dict(label=label, commit=revision))
-            self.attempt(label, function, *args)
-            self.check()
+            with stage(self.client, '写入与回读'):
+                self.attempt(label, function, *args)
+                self.check()
             if self.journal:
                 self.journal.add(f'{i}-result', dict(label=label, verified=len(self.errors) == count,
                                                    receipts=digest(self.receipts), flows=digest(self.flows)))
@@ -511,67 +523,96 @@ class Rollout:
         self.check(full=True)
 
     def verify(self, revision):
-        print('3/5 Verify · 从工作区独立取件验收', flush=True)
         c = self.client
+        self.routes = None if self.stepped else {}
         result = self.attempt('全量配置验收', verify_projects, c, SimpleNamespace(prepare=False, names=[]),
-                              self.roles, self.engineering, self.versions, verify_squad=self.squad)
+                              self.roles, self.engineering, self.versions, verify_squad=self.squad, routes=self.routes)
         if result == 0:
-            self.attempt('独立状态与项目核对', system_state, self)
-            self.next_stage(revision, '功能测试')
-            print('4/5 Test · 线上只读路由与隔离场景', flush=True)
-            keys = load_json(CONFIG / 'routes.json')['engineering']['handlers']
-            self.attempt('归版与隔离', functional, c, self.projects, self.flows, [self.ids[k] for k in keys])
-        self.attempt('在途任务与原卡', self.check, True)
-        require(main_revision() == revision, '验收期间主干变化')
-        require(result == 0 and not self.errors, '未完成发布验收，保留实际回执。' + '、'.join(self.errors))
-        print(f'配置与功能核对通过，本次完成 {self.changed} 批变更，原卡、执行和调度均未改变。')
+            with stage(c, '核对状态与归档关联'):
+                self.attempt('独立状态与项目核对', system_state, self)
+        if result != 0 or self.errors:
+            self.attempt('在途任务与原卡', self.check, True)
+            raise CommandError('未完成发布验收，保留实际回执。' + '、'.join(self.errors))
+        require(main_revision() == revision, '配置验收期间主干变化')
+
+    def test(self, revision):
+        keys = load_json(CONFIG / 'routes.json')['engineering']['handlers']
+        self.attempt('归版与隔离', functional, self.client, self.projects, self.flows,
+                     [self.ids[k] for k in keys], self.routes)
+        # 连续执行时紧接着复盘，首轮取件同时承担功能测试后的原卡检查。
+        # 失败时没有复盘，分步时还有人工停顿，均在此处独立复读。
+        if self.errors:
+            self.attempt('在途任务与原卡', self.check, True)
+        require(main_revision() == revision, '功能测试期间主干变化')
+        require(not self.errors, '未完成功能验收，保留实际回执。' + '、'.join(self.errors))
 
 
 def inspect_plan(client, roles, sources, versions, squad, engineering, *, final=False, original=None,
                  started=None):
-    with Progress(started=started) as progress:
+    active = getattr(client, 'progress', None)
+    with (nullcontext(active) if active else Progress(started=started)) as progress:
         if client:
             client.progress = progress
-        with progress.stage('读取工作区'):
-            revision = main_revision()
-            job = Rollout(client, roles, sources, versions, squad, engineering)
-        job.plan()
-        if job.before:
-            job.check(full=True)
-        with progress.stage('复核配置与主干'):
-            if job.before and not job.errors:
-                job.confirm_plan()
-            if original is not None:
-                require(original.before == job.before and original.flows == job.flows
-                        and original.projects.keys() == job.projects.keys(), '最终盘点与首轮的原卡、执行或范围不符')
-            require(main_revision() == revision, '盘点期间主干发生变化')
-    if client:
-        client.progress = None
+        try:
+            with progress.stage('读取工作区'):
+                revision = main_revision()
+                job = Rollout(client, roles, sources, versions, squad, engineering)
+            baseline = original.before if final and original is not None and not original.steps else None
+            job.plan(baseline)
+            if job.before:
+                # 最终全量复读与初查独立，包括曾经没有执行、唤醒或登记的卡片。
+                job.check(full=True)
+            with progress.stage('复核配置与主干'):
+                if job.before and not job.errors:
+                    job.confirm_plan()
+                if original is not None:
+                    require(original.before == job.before and original.flows == job.flows
+                            and project_identity(original.projects) == project_identity(job.projects),
+                            '最终盘点与首轮的原卡、执行或范围不符')
+                require(main_revision() == revision, '盘点期间主干发生变化')
+        finally:
+            if client:
+                client.progress = active
     job.progress = progress
     key = report(job, revision, final)
     return job, revision, key
 
 
-def rollout(client, roles, sources, versions, squad, engineering):
-    with release_lock(client):
-        args = (ReleaseClient(client), roles, sources, versions, squad, engineering)
-        job, revision, key = inspect_plan(*args)
-        require(key and not job.errors, '发布计划没有通过，未部署')
-        if job.steps:
-            answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更？[y 发布并验收 / 分步 发布后暂停 / N 取消] ')
-            require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
-            job.stepped = answer == '分步'
-            # 等待人确认期间可能有其他管理员更新配置。只执行刚才展示过的计划。
-            require(main_revision() == revision, '确认期间主干变化，未部署')
-            job.confirm_selection()
-        print('2/5 Apply · 分批更新并逐项回读', flush=True)
-        if job.steps and job.before:
-            job.journal = Journal(job, revision, key)
-        job.execute(revision)
-        job.next_stage(revision, '配置验收')
-        job.verify(revision)
-        job.next_stage(revision, '最终盘点')
-        _, after, _ = inspect_plan(*args, final=True, original=job)
-        require(revision == after, '复盘时主干变化')
-        print(f'五步全部通过，主干 {revision}，本次完成 {job.changed} 批，最终零差异。')
-        return 0
+def rollout(client, roles, sources, versions, squad, engineering, *, started=None):
+    c = ReleaseClient(client)
+    args = (c, roles, sources, versions, squad, engineering)
+    timer = ApplyProgress(c, started)
+    success = False
+    try:
+        with release_lock(client):
+            with timer.phase(1):
+                job, revision, key = inspect_plan(*args)
+                timer.commit = revision
+                require(key and not job.errors, '发布计划没有通过，未部署')
+            with timer.phase(2):
+                if job.steps:
+                    answer = read_selection(f'确认发布以上 {len(job.steps)} 项变更？[y 发布并验收 / 分步 发布后暂停 / N 取消] ')
+                    require(answer in ('y', 'yes', '分步'), '已取消发布，未写入')
+                    job.stepped = answer == '分步'
+                    require(main_revision() == revision, '确认期间主干变化，未部署')
+                    job.confirm_selection()
+                    if job.before:
+                        job.journal = Journal(job, revision, key)
+                else:
+                    print('无待变更项，跳过写入。', flush=True)
+                job.execute(revision)
+                job.next_stage(revision, '配置验收')
+            with timer.phase(3):
+                job.verify(revision)
+                job.next_stage(revision, '功能测试')
+            with timer.phase(4):
+                job.test(revision)
+                job.next_stage(revision, '最终盘点')
+            with timer.phase(5):
+                _, after, _ = inspect_plan(*args, final=True, original=job)
+                require(revision == after, '复盘时主干变化')
+        success = True
+    finally:
+        timer.finish(success)
+    print(f'五步全部通过，主干 {revision}，本次完成 {job.changed} 批，最终零差异。')
+    return 0
