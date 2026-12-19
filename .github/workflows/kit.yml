@@ -53,10 +53,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
+      - if: cancelled()
+        run: exit 1
       - env:
           PLAN_RESULT: ${{ needs.plan.result }}
           CHECK_RESULT: ${{ needs.check.result }}
-          CANCELLED: ${{ cancelled() }}
         run: |
-          echo "plan=$PLAN_RESULT check=$CHECK_RESULT cancelled=$CANCELLED"
-          test "$PLAN_RESULT" = success && test "$CHECK_RESULT" = success && test "$CANCELLED" = false
+          echo "plan=$PLAN_RESULT check=$CHECK_RESULT"
+          test "$PLAN_RESULT" = success && test "$CHECK_RESULT" = success

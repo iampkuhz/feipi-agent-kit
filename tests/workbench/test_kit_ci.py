@@ -27,16 +27,14 @@ class Contract(unittest.TestCase):
         workflow = (ROOT / '.github/workflows/kit.yml').read_text()
         gate = workflow.split('  verify:\n', 1)[1]
         for marker in ('name: Kit verification', 'needs: [plan, check]', 'if: always()',
-                       'needs.plan.result', 'needs.check.result', 'cancelled()'):
+                       'needs.plan.result', 'needs.check.result', 'if: cancelled()\n        run: exit 1'):
             self.assertIn(marker, gate)
         script = gate.split('run: |\n', 1)[1]
         for plan in ('success', 'failure', 'skipped', 'cancelled', ''):
             for check in ('success', 'failure', 'skipped', 'cancelled', ''):
-                for cancelled in ('true', 'false'):
-                    result = subprocess.run(['bash', '-e', '-c', script], capture_output=True,
-                                            env=dict(PLAN_RESULT=plan, CHECK_RESULT=check, CANCELLED=cancelled))
-                    self.assertEqual(result.returncode == 0, plan == check == 'success' and cancelled == 'false',
-                                     (plan, check, cancelled))
+                result = subprocess.run(['bash', '-e', '-c', script], capture_output=True,
+                                        env=dict(PLAN_RESULT=plan, CHECK_RESULT=check))
+                self.assertEqual(result.returncode == 0, plan == check == 'success', (plan, check))
 
     def test_small_and_cross_module_changes(self):
         self.assertEqual(ci.select(['CHANGELOG.md']), ['governance'])
