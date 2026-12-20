@@ -126,26 +126,6 @@ def matches(snapshot, wait):
     return wait_history.matches(snapshot[0], snapshot[5], wait, snapshot[2])
 
 
-def original_registration(card, wait):
-    """旧分键没有动作摘要。只在原卡接回时用平台原件核实，不改登记或回执。"""
-    uid = card['id']
-    try:
-        rows = wait_history.registrations(card['metadata'])
-        require(rows and rows[-1][0] != KEY and rows[-1][1]['digest'] == wait['digest']
-                and all(wait.get(k) == v for k, v in rows[-1][1].items()), '原登记已变化')
-        origin = wait_history.original_run(card, client('issue', 'runs', uid), wait['owner'], wait['run'])
-        events = client('issue', 'timeline', uid, '--action',
-                        'created,status_changed,assignee_changed,project_changed', '--tail', '3')
-        path = events[-3:] if 'dispatch' in wait else events[-2:]
-        require(origin['status'] == 'completed' and path[0]['id'] == wait['anchor']
-                and path[1]['action'] == 'status_changed' and path[1]['details']['to'] == 'blocked'
-                and wait_history.window(origin, path[1])
-                and wait_history.window(origin, {'created_at': wait['registered']})
-                and instant(wait['registered']).replace(microsecond=0) <= instant(path[1]['created_at']), '无法核实原登记运行和换列')
-    except (KeyError, TypeError, ValueError, IndexError) as error:
-        raise CommandError('无法从原卡核实原登记及运行，请补查原交接') from error
-
-
 def transferred(snapshot, wait):
     card, flow = snapshot[0], snapshot[5]
     lines = (flow.get('description') or '').splitlines()
@@ -162,7 +142,9 @@ def transferred(snapshot, wait):
             return installed(client, card, flow, keys[0], wait)
         if general(flow):
             wait_history.general_owner(client, card, flow, wait)
-        return wait_history.transfer_origin(card, flow, keys[0], wait['anchor'], wait['thread'])
+        def origin(source):
+            return wait_history.transfer_origin(card, source, keys[0], wait['anchor'], wait['thread'])
+        return origin(flow) or origin(wait_history.prior_input(flow))
     except (ValueError, KeyError, TypeError) as exc:
         raise CommandError('无法核实本卡对应的接管凭证') from exc
 
@@ -182,8 +164,9 @@ def read_wait(snapshot, observed_path=None):
         except (KeyError, TypeError, AttributeError) as error:
             raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
         if wait['digest'] != previous:
-            # bind 已用原卡、原流程 ID、旧登记原串与完整阻塞前轨迹独立复算 checkpoint。
-            origin = wait.get('checkpoint') or transferred(snapshot, wait)
+            # 旧修订凭据只证明原卡轨迹。还要核实旧登记或接管凭据覆盖的流程和路由。
+            source, registered = context_digests(card, wait_history.prior_input(snapshot[5]))
+            origin = source if wait['digest'] == registered else transferred(snapshot, wait)
             require(origin, '无法核实原登记及阻塞轨迹')
             wait['original_proof'] = wait_digest(origin, wait)
         wait['digest'] = wait_digest(digest, wait)
@@ -509,8 +492,7 @@ def resume(args, before, wait):
     if 'action' in wait:
         require(matches(before, wait), '原等待的目标、负责人、路由或依据发生变化')
     elif not matches(before, wait):
-        if not transferred(before, wait):
-            original_registration(card, wait)
+        require(transferred(before, wait), '无法核实原登记的流程、路线或依据')
         args.require_origin = True
     if 'dispatch' in wait:
         require(wait.get('consumed'), '缺少消费记录，禁止重发')

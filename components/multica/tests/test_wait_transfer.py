@@ -198,6 +198,8 @@ class Transfer(unittest.TestCase):
             with patch.dict(row, update), self.assertRaises(ValueError):
                 self.plan()
         definition = load_json(CONFIG / 'workflows/engineering.json')
+        self.target = wait.wait_history.prior_input(dict(steps=self.target))['steps']
+        plan = self.plan()
         markers = [pinned, plan['marker']]
         description = workflow_description(definition, markers)
         self.assertLessEqual(len(description.encode()), 256)
@@ -218,6 +220,12 @@ class Transfer(unittest.TestCase):
         self.flow.update(steps=next_steps, description=workflow_description(
             dict(definition, version=definition['version'] + 1), retained))
         with patch.dict(w.card, title='更换候选'):
+            w.reject()
+        for change in (dict(next_status_key='done'), dict(route_by_instructions=True),
+                       dict(back_status_key='todo')):
+            with patch.dict(next_steps[3], change):
+                w.reject()
+        with patch.dict(self.flow, id='another'):
             w.reject()
         self.assertFalse(w.resume()['read_only'])
         next_steps[3]['instructions'] = '再更新说明'
