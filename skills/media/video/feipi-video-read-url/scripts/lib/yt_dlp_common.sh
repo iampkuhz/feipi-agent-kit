@@ -182,7 +182,6 @@ yt_common_print_diagnostic() {
 
 yt_common_init() {
   local out_dir="$1"
-  local chrome_profile="${2:-}"
 
   mkdir -p "$out_dir"
 
@@ -205,9 +204,6 @@ yt_common_init() {
   fi
 
   YT_COMMON_AUTH_ARGS=()
-  if [[ -n "$chrome_profile" ]]; then
-    YT_COMMON_AUTH_ARGS+=(--cookies-from-browser "$chrome_profile")
-  fi
 }
 
 # 由来源适配器的 EXIT trap 调用；元数据失败不能覆盖下载/转写退出码。

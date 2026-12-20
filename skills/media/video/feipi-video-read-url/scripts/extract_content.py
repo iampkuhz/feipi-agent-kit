@@ -129,21 +129,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url")
     parser.add_argument("output_dir")
+    parser.add_argument("--opencli", action="store_true", help="小红书使用 OpenCLI 可见页面取证")
     parser.add_argument("--frame-times", help="仅兼容首帧0；提取后用字幕选帧计划追加0至24帧")
     parser.add_argument("--resume-from", help="同一 YouTube 视频的待授权清单目录，使用本机 AGENT_YOUTUBE_COOKIE_FILE")
     args = parser.parse_args()
     source = platform(args.url)
+    if args.opencli and source != "xiaohongshu":
+        parser.error("--opencli 取证仅用于小红书。视频详情查询用 opencli_media.py")
     if args.resume_from:
         if args.frame_times or source != "youtube":
             parser.error("--resume-from 只恢复同一 YouTube 视频的文字提取")
         root, manifest = resume_youtube(args.url, args.resume_from, args.output_dir)
     elif source == "xiaohongshu":
         # 图文/视频判断、文案证据和登录诊断均复用笔记入口。
-        entry = SCRIPTS.parent.parent / "feipi-xiaohongshu-read-note/scripts/extract_note.py"
+        from opencli_bridge import note_scripts
+        entry = note_scripts() / "extract_note.py"
         if not entry.is_file():
             parser.error("小红书请同时安装 feipi-xiaohongshu-read-note")
         import subprocess
         command = [sys.executable, str(entry), args.url, args.output_dir]
+        if args.opencli:
+            command.append("--opencli")
         if args.frame_times:
             command += ["--frame-times", args.frame_times]
         return subprocess.call(command)

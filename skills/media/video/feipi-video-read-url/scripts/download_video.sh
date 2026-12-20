@@ -8,10 +8,11 @@ MODE="${3:-video}"
 usage() {
   cat <<'USAGE'
 用法:
-  bash scripts/download_video.sh <url> [output_dir] [mode]
+  bash scripts/download_video.sh <url> [output_dir] [mode] [--opencli]
 
 参数:
   mode: dryrun | video | audio | subtitle | whisper
+  --opencli：仅明确要求 video 时，先核对站点详情再独立下载
 USAGE
 }
 
@@ -40,12 +41,15 @@ detect_source() {
   return 1
 }
 
-if [[ -z "$URL" || $# -gt 3 ]]; then
+if [[ -z "$URL" || $# -gt 4 || ( $# -eq 4 && ( "$4" != --opencli || "$MODE" != video ) ) ]]; then
   usage
   exit 1
 fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ $# -eq 4 ]]; then
+  exec python3 "$SCRIPT_DIR/opencli_media.py" download "$URL" "$OUT_DIR"
+fi
 if [[ ! "$URL" =~ ^https?:// ]]; then
   exec python3 "$SCRIPT_DIR/lib/read_local_media.py" "$URL" "$OUT_DIR" "$MODE"
 fi

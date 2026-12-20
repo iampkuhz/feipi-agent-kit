@@ -14,7 +14,7 @@
 
 1. 旧 YouTube 读取链路
 - 历史 skill：`feipi-read-youtube-video`
-- 继承内容：YouTube 下载、代理回退、Cookie 或浏览器认证回退、字幕与 whisper 转写策略。
+- 继承内容：YouTube 下载、代理回退、本机独立授权回退、字幕与 whisper 转写策略。
 
 2. 旧 Bilibili 读取链路
 - 历史 skill：`feipi-read-bilibili-video`

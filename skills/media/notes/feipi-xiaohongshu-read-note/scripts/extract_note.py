@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""匿名读取小红书笔记及顺序原图，视频转写和关键帧复用同级视频 skill。"""
+"""读取小红书笔记及顺序原图，视频转写和关键帧复用同级视频 skill。"""
 
 import argparse
 from datetime import datetime, timezone
@@ -117,10 +117,12 @@ def parse_note(html, note_id):
 def missing_note_reason(html, final_url):
     title = re.search(r"<title>(.*?)</title>", html, re.S)
     title = title[1] if title else ""
+    if "访问频繁" in title or "请求过于频繁" in html:
+        return "rate_limited"
+    if urlsplit(final_url).path.startswith("/website-login/error") or "安全限制" in title or "安全验证" in title or "请完成验证" in html or "验证码" in title:
+        return "verification_required"
     if any(x in urlsplit(final_url).path for x in ("/login", "/website-login")) or "登录后查看" in html:
         return "login_required"
-    if any(x in title for x in ("验证码", "安全验证")) or "请完成验证" in html:
-        return "verification_required"
     if any(x in html for x in ("笔记不存在", "笔记已删除", "当前笔记暂时无法浏览", "页面不见了")):
         return "note_unavailable"
     return "note_data_unavailable"
@@ -157,7 +159,8 @@ def published_at(value):
     return value if isinstance(value, str) and value else None
 
 
-def extract(url, root, times=None, rendered=None):
+def extract(url, root, times=None, rendered=None, opencli=False):
+    from opencli_bridge import Failure, diagnosis, visible_note
     from content_manifest import (artifact, channel, finish, new_manifest, visual_pending, write_json)
     from xiaohongshu_url import resolve, SourceError, NOTE_PATH
     from extract_content import collect_video
@@ -170,6 +173,12 @@ def extract(url, root, times=None, rendered=None):
         m["canonical_url"] = "https://www.xiaohongshu.com/explore/" + note_id
         media_info = None
         audio_url = None
+        if opencli:
+            try:
+                rendered = visible_note(access_url, Path(__file__).with_name("xiaohongshu_visible_note.js"))
+            except Failure as error:
+                m["opencli"] = diagnosis("xiaohongshu", str(error))
+                raise FetchError(m["opencli"]["reason"]) from None
         if rendered is not None:
             # 仅接受宿主从可见 DOM/页面资源取得的明确取证包，不接受 Cookie。
             if not isinstance(rendered, dict) or rendered.get("schema") != "feipi-xiaohongshu-rendered-note-v1":
@@ -182,7 +191,7 @@ def extract(url, root, times=None, rendered=None):
             source = root / "rendered-source.json"
             write_json(source, rendered)
             artifact(m, root, "note-source", "source", source, {"type": "note", "content_id": note_id},
-                     provenance="browser_dom")
+                     provenance="opencli_browser_dom" if opencli else "browser_dom")
             video = rendered.get("video")
             if isinstance(video, dict):
                 formats = []
@@ -238,8 +247,11 @@ def extract(url, root, times=None, rendered=None):
                              source_url=target, role="video_cover" if m["content_type"] == "video_note" else "note_image")
                 except (FetchError, ValueError, TypeError) as e:
                     failures.append({"index": i, "reason": str(e)})
-            channel(m, "images", "partial" if failures else "complete",
-                    *(["image_download_incomplete"] if failures else []), expected_count=len(image_list), failures=failures)
+            reasons = ["image_download_incomplete"] if failures else []
+            if m["content_type"] == "image_note" and (note.get("imageOrderUnconfirmed") or (opencli and not image_list)):
+                reasons.append("image_order_unconfirmed")
+            channel(m, "images", "partial" if reasons else "complete",
+                    *reasons, expected_count=len(image_list), failures=failures)
         else:
             channel(m, "images", "unavailable", "image_list_not_exposed")
         visual_pending(m)
@@ -273,7 +285,8 @@ def extract(url, root, times=None, rendered=None):
     except (SourceError, FetchError, ValueError) as e:
         reason = str(e)
         blocked = reason in ("login_required", "verification_required", "access_denied", "rate_limited", "note_unavailable",
-                             "xiaohongshu_login_required")
+                             "xiaohongshu_login_required", "resource_access_unconfirmed", "bridge_disconnected",
+                             "daemon_not_ready", "extension_outdated")
         channel(m, "source", "blocked" if blocked else "unavailable", reason)
         channel(m, "body", "unavailable", "body_not_read")
     code = finish(m, root)
@@ -286,14 +299,18 @@ def main():
     p.add_argument("output_dir")
     p.add_argument("--video-skill", help="已安装 feipi-video-read-url 目录；默认从安装树或 Kit 源码定位")
     p.add_argument("--frame-times", help="视频按指定秒数抽帧，逗号分隔")
-    p.add_argument("--rendered-note", help="宿主通过已有浏览器会话保存的可见 DOM 取证 JSON；不含凭据")
+    browser = p.add_mutually_exclusive_group()
+    browser.add_argument("--opencli", action="store_true", help="用 OpenCLI 打开同一笔记，读取可见正文、图序和播放器")
+    browser.add_argument("--rendered-note", help="宿主通过已有浏览器会话保存的可见 DOM 取证 JSON；不含凭据")
     a = p.parse_args()
     load_video_skill(a.video_skill)
     from content_manifest import prepare_output, MANIFEST
     root = prepare_output(a.output_dir)
     rendered = json.loads(Path(a.rendered_note).read_text(encoding="utf-8")) if a.rendered_note else None
-    code, m = extract(a.url, root, a.frame_times.split(",") if a.frame_times else None, rendered=rendered)
+    code, m = extract(a.url, root, a.frame_times.split(",") if a.frame_times else None, rendered=rendered, opencli=a.opencli)
     print(f"manifest_path={root / MANIFEST}\nstatus={m['status']}")
+    if m.get("opencli"):
+        print(json.dumps(m["opencli"], ensure_ascii=False), file=sys.stderr)
     return code
 
 

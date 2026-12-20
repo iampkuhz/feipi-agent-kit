@@ -16,11 +16,11 @@ color: red
 python3 <本 skill>/scripts/extract_note.py '<URL>' '<OUTPUT_DIR>'
 ```
 
-安装路径不同可传 `--video-skill '<feipi-video-read-url 目录>'`。视频优先提取字幕，缺少字幕时使用本地 oMLX 的 `Qwen3-ASR-1.7B-8bit` 转写。默认只截首帧；额外截图按`feipi-video-read-url` 的 参考文档 `frame-selection.md`，由 AI 阅读全部字幕后提交 0–5 个时间点及字幕依据，使用 --plan 追加，累计最多首帧加5帧。完整视频从不作为提取回退，只有独立音频流才能转写；只有合流视频而无独立音频时明确保留部分结果。结果写入非空目录或 skill 安装目录会被拒绝。
+安装路径不同可传 `--video-skill '<feipi-video-read-url 目录>'`。视频优先提取字幕，缺少字幕时使用本地 oMLX 的 `Qwen3-ASR-1.7B-8bit` 转写。默认只截首帧；额外截图按`feipi-video-read-url` 的 参考文档 `frame-selection.md`，由 AI 阅读全部字幕后提交 0–24 个时间点及字幕依据，使用 --plan 追加，累计最多首帧加24帧。完整视频从不作为提取回退，只有独立音频流才能转写；只有合流视频而无独立音频时明确保留部分结果。结果写入非空目录或 skill 安装目录会被拒绝。
 
 脚本 stdout 返回 `manifest_path` 和 `status`。退出码 0=complete、2=partial、1=failed/blocked。即使返回非零也先读取 manifest；错误参数、目录不可写或缺少视频 skill 时可能尚无 manifest。输出合同由同级 `feipi-video-read-url` 中的 `content-extraction.md` 提供；路径也可由 `--video-skill` 确认。
 
-匿名请求受限但正常浏览器会话可读时，保留失败目录，然后按 [浏览器可见页面取证](references/rendered-note.md) 生成最小取证包，以 `--rendered-note` 导入新目录；不导出凭据。
+匿名请求出现登录墙、应用外壳或用户指定使用 OpenCLI 时，保留首次目录，从本 Skill 根读 `references/rendered-note.md`。按需在新目录用 `--opencli` 读取同一笔记，或导入已有 `--rendered-note` 取证包。限流、人工验证、明确拒绝或笔记失效时停止。登录提示与续跑按同级 `feipi-video-read-url` 的参考文档 `opencli.md`「诊断与续跑」处理。不得导出或转交凭据。
 
 ## 实际读图与 OCR
 

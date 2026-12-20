@@ -1,6 +1,6 @@
 ---
 name: feipi-video-read-url
-description: 处理 YouTube、Bilibili、小红书视频、严道回放及本地音视频。按请求验证链接、下载视频、提取音轨或带时间戳的字幕、转写语音、生成摘要或补充背景。小红书整篇笔记交由笔记读取。
+description: 处理 YouTube、Bilibili、小红书视频、严道回放及本地音视频。按请求验证链接、下载视频、提取音轨或带时间戳的字幕、转写语音、生成摘要或补充背景。也可搜索小红书、YouTube、B 站和抖音，核对登录及下载单条视频。小红书整篇笔记交由笔记读取。
 disable-model-invocation: false
 icon: play-circle
 color: blue
@@ -30,6 +30,10 @@ color: blue
 - 当前统一入口已覆盖 YouTube、Bilibili、小红书视频笔记及分享短链、严道医声网单讲（`/v2/speaker/<编号>`）及文章内视频（`/v2/article/<编号>`）。
 - 后续新增站点时，只在当前 skill 内新增来源适配脚本，不再新建平行 skill。
 
+## 网站检索与登录
+
+用户要查找视频、使用 OpenCLI 下载、核对网站登录或遇到访问限制时，先从本 Skill 根读 `references/opencli.md`。按已装版能力查询、核对身份和原资源，按需引导本人登录并续跑。仅明确下载整片时用 `scripts/download_video.sh` 的 `video --opencli`。小红书取证入口 `scripts/extract_content.py` 可加 `--opencli`，复用笔记 Skill 的可见页面取证。已通过其他入口获取的证据按原规则复用。禁止导出或转交浏览器登录凭据。
+
 ## 本地视频与音频
 
 本地文件复用原有文字提取、oMLX 和摘要请求入口，不经过 yt-dlp、Cookie 或代理：
@@ -58,7 +62,7 @@ python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 
 调用方必须指定独立输出目录，不得写入 skill 安装目录。结果为 `extraction_manifest.json`（`schema=feipi-content-extraction-v1`），包含来源、正文/字幕/ASR、图片/帧及 OCR/视觉观察独立清单。退出码 0=complete、2=partial、1=failed/blocked；先读 manifest 判断已有证据。字段、读图登记、失败边界及安装依赖见 [通用提取合同](references/content-extraction.md)。
 
-获得图片/帧后，宿主必须实际打开每张需要使用的图，记录图号或时间点、可见文字、视觉观察与不确定性，再执行 `scripts/record_observations.py`。未读图保持 pending；仅保存文件不能宣称完成读图。抽帧仅覆盖 sampling 所列采样点，不代表逐帧阅读。额外时间点必须按 [字幕选帧规则](references/frame-selection.md) 由 AI 读完整字幕后选择 0–24 帧，通过 frame_plan.py prepare/build 从字幕编号生成 frame_plan.json；包含首帧累计最多 6 帧。Range/HLS 不可用时明确 partial，保留文字；不回退下载原片。可用 `scripts/validate_extraction.py '<OUTPUT_DIR>'` 校验清单与本地证据引用。
+获得图片/帧后，宿主必须实际打开每张需要使用的图，记录图号或时间点、可见文字、视觉观察与不确定性，再执行 `scripts/record_observations.py`。未读图保持 pending；仅保存文件不能宣称完成读图。抽帧仅覆盖 sampling 所列采样点，不代表逐帧阅读。额外时间点必须按 [字幕选帧规则](references/frame-selection.md) 由 AI 读完整字幕后选择 0–24 帧，通过 frame_plan.py prepare/build 从字幕编号生成 frame_plan.json；包含首帧累计最多 25 帧。Range/HLS 不可用时明确 partial，保留文字；不回退下载原片。可用 `scripts/validate_extraction.py '<OUTPUT_DIR>'` 校验清单与本地证据引用。
 
 摘要、关键词由宿主基于实际正文、转写与读过的图片生成，并分别标注来源；脚本不生成伪摘要。模糊品牌/数字/尺寸保留不确定，笔记文案、标题、封面或搜索结果都不能冒充视频转写。
 
@@ -254,7 +258,7 @@ python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 - `scripts/install_deps.sh --check` 或 `scripts/extract_video_text.sh --check-deps` 校验依赖及固定模型；安装检查与真实执行共用 yt-dlp 候选解析器。字幕转换依赖 Python 3 标准库，由安装入口统一检查。
 - 先判断用户意图属于直接读取还是总结模式。
 - 再判断背景阶段是否明确要求“相关新闻/最新进展”；未明确时默认 `--news off`。
-- 若检测到 YouTube 在 Cookie、浏览器认证或风控相关失败，会自动以“无 Cookie”重试，并输出 `*-noauth.log` 便于排查；若日志不含认证/风控信号，不把普通字幕缺失或转写失败误报为 Cookie 问题。
+- 若检测到 YouTube 在独立授权或风控相关失败，会自动以“无 Cookie”重试，并输出 `*-noauth.log` 便于排查；若日志不含认证/风控信号，不把普通字幕缺失或转写失败误报为 Cookie 问题。
 - 若转写失败，只能回到当前 skill 的本地脚本排查网络、认证或模型缺失；禁止切换转写工具。
 - 每次运行先枚举 `$PATH` 中的 `yt-dlp` 与已安装的 Homebrew formula，跳过版本命令失败或格式不可识别的候选，再比较日期版本与 nightly 构建号，自动选取最新有效版本；若版本相同则保留 `$PATH` 优先级。脚本不修改用户的 `$PATH`、pyenv 或已安装包。
 - 下载失败时先读 `failure_log` 指向的本次最终尝试日志（含实际执行的 `*-noauth.log`），结合 `failure_stage` 判断失败阶段；`attempt_log` 保留本轮尝试清单，不读取旧重试残留。核对本次日志：核对 `yt_dlp_candidate`、`yt_dlp_path`、`yt_dlp_version`、`yt_dlp_selection_reason`、`yt_dlp_release_date`、`yt_dlp_age_days` 与 `yt_dlp_stale`，再按 `yt_dlp_attempt_exit` 和 client/format 回退信息追踪首次及后续错误。

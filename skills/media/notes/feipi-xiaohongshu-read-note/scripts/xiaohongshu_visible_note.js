@@ -1,17 +1,38 @@
 () => {
-  const container = document.querySelector('.note-container');
-  const match = location.pathname.match(/\/(?:explore|discovery\/item)\/([a-f0-9]{24})/i);
+  const container = document.querySelector('#noteContainer, .note-container');
+  const match = location.pathname.match(/\/(?:explore|discovery\/item)\/([a-f0-9]{24})\/?$/i);
   if (!['www.xiaohongshu.com', 'xiaohongshu.com'].includes(location.hostname)
       || !container || !match || !container.getClientRects().length) {
+    const wall = document.body?.innerText || '';
+    if (/访问频繁|请求过于频繁/.test(wall)) return { error: 'rate_limited' };
+    if (/安全限制|验证码|安全验证|请完成验证/.test(wall)) return { error: 'verification_required' };
+    if (/笔记不存在|页面不见了|笔记已删除/.test(wall)) return { error: 'note_unavailable' };
+    if (/无权访问|没有权限/.test(wall)) return { error: 'access_denied' };
+    if (/登录后查看|请登录|扫码登录/.test(wall)) return { error: 'login_required' };
     return { error: 'note_detail_not_visible' };
   }
   const text = selector => container.querySelector(selector)?.innerText;
   const desc = text('#detail-desc');
   const author = text('.author .username') || text('.author-container .username') || text('.author-wrapper .username');
   const date = text('.date');
-  const images = Array.from(container.querySelectorAll(
-    '.swiper-slide:not(.swiper-slide-duplicate) .note-slider-img img'
-  )).map(img => ({ url: img.currentSrc || img.src }));
+  // 轮播可能只渲染部分图片。按原槽位保留空缺，避免把第三张登记为第二张。
+  const slides = Array.from(container.querySelectorAll('.swiper-slide:not(.swiper-slide-duplicate)'));
+  const total = Number(text('.swiper-pagination-total') || text('.fraction')?.split('/')[1]
+    || container.querySelectorAll('.swiper-pagination-bullet').length);
+  const indexed = slides.map(slide => slide.getAttribute?.('data-swiper-slide-index'));
+  const explicit = indexed.some(i => i != null);
+  const images = [];
+  for (const [i, slide] of slides.entries()) {
+    const index = explicit ? Number(indexed[i]) : i;
+    if ((explicit && !/^\d+$/.test(indexed[i])) || index >= 100 || images[index]) {
+      return { error: 'image_order_unconfirmed' };
+    }
+    const img = slide.querySelector?.('.note-slider-img img, img') || slide;
+    images[index] = { url: img.currentSrc || img.src };
+  }
+  const counted = Number.isInteger(total) && total > 0 && total <= 100;
+  const uncertain = !counted || images.length > total || (!explicit && slides.length !== total);
+  if (counted && images.length < total) images.length = total;
   const player = container.querySelector('video');
   const streamUrl = /^https:\/\/sns-video(?:-[a-z0-9]+)?\.xhscdn\.com\/stream\/[^?#]+\.(mp4|m4s|m4a)(?:[?#]|$)/i;
   const isVideoStream = url => ['mp4', 'm4s'].includes(streamUrl.exec(url)?.[1].toLowerCase());
@@ -38,6 +59,7 @@
       ...(desc === undefined ? {} : { desc }),
       ...(author ? { user: { nickname: author } } : {}),
       ...(date ? { timeDisplay: date } : {}),
+      ...(uncertain && !player ? { imageOrderUnconfirmed: true } : {}),
       imageList: images
     },
     ...(video ? { video } : {})

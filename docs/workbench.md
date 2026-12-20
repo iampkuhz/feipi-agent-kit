@@ -17,6 +17,21 @@
 | 含持久数据或成套发布的应用 | PostgreSQL 跟随 17 系列，跨大版本要迁移数据。OpenClaw 和插件按组件清单成套验证，版本要求只作用于该组件 |
 | 项目构建及验收 | Mermaid、PPT 的 npm 锁文件、draw.io 渲染源码、状态机验证工具和 CI 镜像用于各自的构建或验收，独立准备。服务镜像属于部署定义，安装工作台不会重启或迁移运行中的服务 |
 
+## 用户级 CLI
+
+一次安装供各项目和宿主复用。先准备当前 Node.js LTS 与 npm，Shell 的 PATH 应包含 `~/.local/bin`。首个受管工具是 [OpenCLI](https://github.com/jackwener/OpenCLI)，使用 npm 的 `@jackwener/opencli`。
+
+```bash
+./workbench install cli opencli
+./workbench install cli opencli 2.1.0
+./workbench upgrade cli opencli '2.x'
+./workbench upgrade cli opencli '2.1.*'
+./workbench doctor cli opencli
+opencli doctor
+```
+
+安装、升级使用同一套版本选择，省略版本取 npm 全部正式版本中最高的语义版本，指定完整版本可回退，通配范围取该系列最高稳定版。重复命中健康版本时跳过。工作台在 `~/.local/share/feipi-workbench/cli` 隔离安装，不运行 npm 生命周期脚本。候选版本自检通过后原子替换工作台链接，不覆盖其他来源的入口。启动器使用安装时的 Node，删除旧 Node 后重装即可修复。工作台 doctor 检查入口、版本和 PATH，浏览器连接与站点登录另按[媒体查询与登录](../skills/media/video/feipi-video-read-url/references/opencli.md)检查。
+
 ## 安装后怎样生效
 
 | 安装目标 | 行为和生效方式 |

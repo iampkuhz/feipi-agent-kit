@@ -4,6 +4,8 @@
 
 先运行原提取命令。通用提取入口默认匿名。只有单个 YouTube 视频的终态明确要求登录，且尚无带时间戳的正文时，才发起授权交互。读取 `extraction_manifest.json` 中的 `continuation.action=authorize_youtube`（以及原链接和语言）。没有正文但已有画面时，清单可能为 `partial`。CLI 返回 `youtube_rate_limited` 时停下重试，告知此次为限流。普通 403、JS 运行时、媒体格式和无字幕按各自诊断处理。
 
+浏览器查询受限时按本 Skill 根的 `references/opencli.md`「诊断与续跑」复查站点身份。浏览器授权与下述下载器授权分开判断。禁止导出或转交浏览器凭据。
+
 ## 请求授权
 
 - 已有本任务可用的授权时直接续跑。否则明确说出当前视频需要登录验证，以及 Skill 需要在执行机使用已授权的 YouTube Cookie 文件。文件由用户或运行环境通过可用的本机凭据渠道配置为 `AGENT_YOUTUBE_COOKIE_FILE`。聊天、任务评论和附件只传「已配置／已授权」等状态。文件保留在执行机的私有位置。
