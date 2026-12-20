@@ -5,8 +5,8 @@
 - Mac 和 Linux 显式安装会检查并更新受管工具。Mac 的 Node 默认跟随最新 LTS，Linux 保留项目选择。
 - Playwright MCP 跟随 npm 最新版，容器构建放宽 Python、FastMCP 和 Playwright 版本限制。
 - 工作台按用户安装、升级和检查 OpenCLI，支持稳定版、精确版本及通配范围。
-- feipi-video-read-url v30：补帧24张，更新工具，清音频，接入OpenCLI
-- feipi-xiaohongshu-read-note v10：接入OpenCLI验身份和图序
+- feipi-video-read-url v30：补帧24张，更新工具，清音频，接入OpenCLI搜索链接
+- feipi-xiaohongshu-read-note v10：接入OpenCLI验身份和图序，识别实况照片
 - feipi-mermaid-generate-diagram v7：按本地锁文件核对渲染器
 - feipi-techreport-ppt-skill v9：放宽压缩库补丁版本限制
 - feipi-skill-govern v23：更新依赖，兼容照护手动命令并校验发布

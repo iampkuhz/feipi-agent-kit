@@ -8,7 +8,7 @@ color: red
 
 # 小红书笔记读取
 
-给定小红书 `/explore/<ID>`、`/discovery/item/<ID>` 长链或 xhslink.com / xhslink.cn 分享短链，将原链接、页面来源、笔记文案、原图及视频证据保存在调用方指定目录。两个 Skill 在客户端按 ID 同级安装；在 Kit 源码按媒体子领域归类；视频依赖 `feipi-video-read-url`，不引入外部解析服务。
+给定小红书 `/explore/<ID>`、`/discovery/item/<ID>`、`/search_result/<ID>` 长链或 xhslink.com / xhslink.cn 分享短链，将原链接、页面来源、笔记文案、原图及视频证据保存在调用方指定目录。两个 Skill 在客户端按 ID 同级安装；在 Kit 源码按媒体子领域归类；视频依赖 `feipi-video-read-url`，不引入外部解析服务。
 
 ## 执行
 

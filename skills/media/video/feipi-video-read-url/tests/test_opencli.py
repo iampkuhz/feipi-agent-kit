@@ -66,6 +66,16 @@ class OpenCli(unittest.TestCase):
             with self.assertRaisesRegex(bridge.Failure, "unsupported_command"):
                 bridge.read("youtube", "search", "词")
 
+    def test_xhs_search_link_reaches_detail_with_same_identity_and_query(self):
+        query = "?xsec_token=test%2Bvalue"
+        link = XHS.replace("/explore/", "/search_result/") + query
+        with patch.object(media, "read", return_value=[{"url": link}]):
+            candidate = media.search("xiaohongshu", "测试")["candidates"][0]
+        with patch.object(media, "visible_note", return_value={"note": {"type": "normal"}}) as visible:
+            with self.assertRaisesRegex(bridge.Failure, "not_a_video"):
+                media.detail("xiaohongshu", candidate["url"])
+            self.assertEqual(visible.call_args.args[0], XHS + query)
+
     def test_youtube_does_not_download_or_forward_playlist(self):
         with patch.object(media, "read", return_value=rows(videoId="BaW_jenozKc", playabilityStatus="OK",
                                                          title="标题", duration="15s")) as cmd:

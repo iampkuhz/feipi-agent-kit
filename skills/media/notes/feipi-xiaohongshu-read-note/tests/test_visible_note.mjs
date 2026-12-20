@@ -7,19 +7,23 @@ const source = readFileSync(new URL('../scripts/xiaohongshu_visible_note.js', im
 const noteId = '6adc39ca000000002a0381a5';
 const stream = 'https://sns-video-v6.xhscdn.com/stream/78/observed.mp4';
 
-function capture({ slides, total, player, resources = [], playerCount = 1, hostname = 'www.xiaohongshu.com' } = {}) {
+function capture({ slides, total, player, resources = [], playerCount = 1, hostname = 'www.xiaohongshu.com',
+                   route = 'explore', livePhoto = false } = {}) {
   const container = {
     getClientRects: () => [{}],
     querySelector: selector => ({
       '.swiper-pagination-total': { innerText: total },
       '#detail-title': { innerText: '笔记标题' },
       '#detail-desc': { innerText: '可见文案' },
-      video: player,
     })[selector],
-    querySelectorAll: selector => selector.includes('pagination') ? [] : slides || (player ? [] : [{ currentSrc: 'https://sns-webpic-qc.xhscdn.com/note.webp' }]),
+    querySelectorAll: selector => {
+      if (selector === 'video') return player ? [{ ...player, closest: s => livePhoto && s === '.live-photo-contain' }] : [];
+      if (selector.includes('pagination')) return [];
+      return slides || (player ? [] : [{ currentSrc: 'https://sns-webpic-qc.xhscdn.com/note.webp' }]);
+    },
   };
   const environment = {
-    location: { hostname, origin: 'https://' + hostname, pathname: '/explore/' + noteId },
+    location: { hostname, origin: 'https://' + hostname, pathname: '/' + route + '/' + noteId },
     document: { querySelector: () => container, querySelectorAll: () => Array(playerCount).fill(player) },
     performance: { getEntriesByType: () => resources.map(name => ({ name })) },
   };
@@ -32,6 +36,16 @@ test('captures the visible post on the expected site', () => {
   assert.equal(evidence.note.desc, '可见文案');
   assert.equal(evidence.note.imageList.length, 1);
   assert.equal(capture({ hostname: 'example.com' }).error, 'note_detail_not_visible');
+});
+
+test('搜索结果中的实况照片保留图序，不作为视频笔记取流', () => {
+  const slides = [1, 0].map(i => ({ getAttribute: () => String(i), currentSrc: String(i) }));
+  const data = capture({ route: 'search_result', slides, total: '2', livePhoto: true,
+    player: { currentSrc: stream, duration: 3 } });
+  assert.equal(data.note.noteId, noteId);
+  assert.equal(data.note.type, 'normal');
+  assert.deepEqual(data.note.imageList, [{ url: '0' }, { url: '1' }]);
+  assert.equal(data.video, undefined);
 });
 
 test('uses the visible player stream or an unambiguous observed resource', () => {

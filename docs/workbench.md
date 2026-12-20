@@ -41,6 +41,21 @@ OpenCLI 2.1.0 在扩展断开时也可能返回退出码 0 和顶层 `ok: true`�
 | 服务版本过旧或扩展已启用仍断开 | 等正在执行的浏览器任务结束后运行 `opencli daemon restart`，再检查连接。扩展过旧时先在 Chrome 更新扩展 |
 | 小红书明确要求登录 | 运行 `opencli xiaohongshu login`，在打开的官方页面自行完成登录。重跑 `opencli xiaohongshu whoami` 后回到原对话。限流、验证码或资源无权访问时停止重试，说明实际提示 |
 
+### 选择 Chrome 个人资料
+
+首次使用建议沿用已登录小红书的 Chrome 个人资料。运行 `opencli profile list`，只有一个资料连接时，OpenCLI 会自动选中它。`default: false` 表示没有手动指定默认值。保持 `OPENCLI_PROFILE` 未设置即可。
+
+需要区分多个账号时，先在 Chrome 中确认各自登录的网站。日常资料的 OpenCLI 别名可用 `personal`。如果希望把自动化和日常浏览分开，可另建名为 `Feipi Media` 的 Chrome 个人资料，在其中单独启用扩展并登录所需网站，别名用 `feipi-media`。无需按网站或项目分别创建资料。
+
+以日常资料为例，将下方的 `<contextId>` 换成列表中已确认的标识。起别名只影响本机 OpenCLI。第二条命令仅为这一次身份检查指定资料，账号信息留在本机。
+
+```bash
+opencli profile rename '<contextId>' personal
+opencli --profile personal xiaohongshu whoami
+```
+
+多个资料同时连接且希望 Kit 默认使用其中一个时，运行 `opencli profile use personal` 或 `opencli profile use feipi-media`，再用 `opencli profile list` 核对目标的 `connected` 和 `default`。未指定资料的其他 OpenCLI 命令也会沿用这一选择。详见[官方个人资料说明](https://github.com/jackwener/OpenCLI#4-optional-name-your-chrome-profile)。
+
 ### 试一次只读查询
 
 想自己试用时，可以搜索三条公开笔记。看到候选列表，说明这次查询成功。交接前可以跳过此步。
