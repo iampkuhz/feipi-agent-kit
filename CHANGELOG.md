@@ -9,7 +9,7 @@
 - feipi-xiaohongshu-read-note v10：接入OpenCLI验身份和图序，识别实况照片
 - feipi-mermaid-generate-diagram v7：按本地锁文件核对渲染器
 - feipi-techreport-ppt-skill v9：放宽压缩库补丁版本限制
-- feipi-skill-govern v23：允许更新计数和审阅依赖
+- feipi-skill-govern v23：更新依赖，兼容照护手动命令并校验发布
 - feipi-pstack-migrate-agent-skills-tmp v6：允许更新计数和审阅依赖
 
 ## 2026-12-19

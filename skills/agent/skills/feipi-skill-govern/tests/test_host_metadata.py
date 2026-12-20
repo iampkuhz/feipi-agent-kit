@@ -55,6 +55,18 @@ policy:
         self.config.write_text(self.config_text if config is None else config, encoding="utf-8")
         validate_host_metadata(self.skill)
 
+    def test_workshop_compatibility_is_manual_only(self):
+        for command in ("child-ledger-backfill", "child-care-summary"):
+            target = self.skill.parent / command
+            shutil.copytree(self.skill, target)
+            entry = target / "SKILL.md"
+            entry.write_text(self.entry_text.replace(self.skill.name, command))
+            with self.assertRaisesRegex(ValueError, "显式调用"):
+                validate_host_metadata(target)
+            entry.write_text(entry.read_text().replace("invocation: false", "invocation: true"))
+            (target / "agents/openai.yaml").write_text(self.config_text.replace("invocation: true", "invocation: false"))
+            validate_host_metadata(target)
+
     def test_both_invocation_policies_and_quoted_color(self):
         self.validate()
         self.validate(

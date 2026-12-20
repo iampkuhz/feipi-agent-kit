@@ -316,4 +316,4 @@ git --git-dir="$HOME/.local/state/feipi-workbench/env-history.git" \
 
 在新机仓库根运行 `bash tmp/copy-data.sh`，输入旧 Mac 的用户名和 IP。脚本用 SSH 和 rsync 列出过滤前后的普通文件数和逻辑大小，按 B、KB、MB、GB 等单位显示。任一目录过滤后为空即停止。输入 `y` 后才复制到新机 HOME 的对应位置。传输排除临时文件、密钥、设备身份、登录状态和模型权重，复制后按同一过滤规则核对内容。
 
-成长资料库的 `10-Diary/` 和 `20-Originals/` 保存日记和原件，`40-Daily-Care/` 保存年度照护台账、原始记录和展示入口。换机后核对年度 Excel 的最近登记日期。离线页落后台账时，在 `40-Daily-Care/` 运行 `python3 可视化/dashboard.py`。
+家庭私仓用 00-Inbox 保留原件、10-Diary 保存日记、40-Records/care 保存按日照护记录。换机应恢复私仓 main 与独立备份，核对历史、原件和来源引用。由共享 Python 环境在家庭仓根运行 `python3 -B -m growth.reader --root "$PWD" --full` 重建离线页。

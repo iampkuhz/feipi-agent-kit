@@ -52,7 +52,7 @@ Telegram 提供 `/housing`、`/growth` 和 `/health`，没有 `housing_review`�
 
 记忆检索使用本机 SQLite 全文索引。迁入工作区记忆文件后，运行 `openclaw memory index --force --agent main` 更新索引，再用 `openclaw memory status --agent main` 核对。
 
-日常照护工作簿、原件和展示入口随 `~/Documents/life/child-growth-diary/40-Daily-Care/` 迁移。日常照护查询读年度 Excel，`/growth` 查询读同一资料库下的 `10-Diary/`。用照护目录中的 `打开宝宝日常.command` 查看本机台账页面。
+照护查询从家庭仓根读取 40-Records/care 中的按日记录，成长日记读取 10-Diary。原始收件在 00-Inbox。用家庭仓的「打开家庭记录.command」查看两个页面。旧工作簿仅作迁移和恢复依据。
 
 工作区规则要求微信中的宝宝照护日报和阶段汇总直接采用资料库查询脚本生成的 Markdown，保留日期标题、两列表格和睡眠归属日。
 
@@ -62,8 +62,8 @@ Telegram 提供 `/housing`、`/growth` 和 `/health`，没有 `housing_review`�
 
 `/health` 定向使用 Agent Kit 中的 `feipi-health-maintain-family-records`，维护 `~/Documents/life/家庭健康`。示例：`/health 更新奶奶头疼的进展：……`、`/health 归档这些体检报告`（附文件）、`/health 查询某成员历年报告`。照片说明或文件说明中带上命令，保留原消息与附件；持续事件在同一记录追加，监测数据按需记录。该入口走 Agent 读取 skill 并操作本地资料，不新增收件插件。源码修改后用工作台按 skill 定向实拷到 Codex/OpenClaw；用 `./workbench install openclaw` 发布配置后重启 Gateway。资料和来源只在健康库维护，不进本配置仓库。
 
-`feipi-growth-diary` 插件代码随独立成长资料库的 skill 安装，配置仅在本仓库 `openclaw.json` 声明。收件走 Gateway 官方 `before_dispatch` 接入点，先调用日记脚本保存原件，再独立分析图片或用本地 large-v3 转写。具体用法与原件限制维护在 `~/Documents/life/child-growth-diary/README.md`。
+`feipi-growth-diary` 插件代码随独立成长资料库的 skill 安装，配置仅在本仓库 `openclaw.json` 声明。收件走 Gateway 官方 `before_dispatch` 接入点，先调用日记脚本保存原件，再独立分析图片或用本地语音服务转写并自动整理。具体用法与原件限制维护在 `~/Documents/life/child-growth-diary/README.md`。
 
-该本地 Git skill 显式启用 `setup.useLocalWorkingTree`：安装器要求当前分支与 manifest ref 相同，记录基准 commit 和运行源码树 SHA-256，不自动提交 Git；其他 manifests 仍按锁定 Git ref 克隆安装。tests/evals/缓存不安装进 live skill。
+四个 Skill 均从家庭仓已提交的 main 安装。使用 `bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life/child-growth-diary" --dry-run` 检查版本、来源及差异，授权后改用 `--yes`。安装不包含业务资料、维护文件、测试和缓存。
 
-原件字节校验、分维度字段、语音确认、错误与恢复测试入口：独立 skill 的 `tests/run.sh`。Telegram `/growth 测试开始` 将当前会话隔离到资料库 `99-System/acceptance/`，`/growth 测试结束` 恢复正式收件。正式记录与验收材料均不进本配置仓库。
+从各 Skill 目录运行 `bash tests/run.sh`。新版 `/growth 测试开始` 使用家庭仓的 `.cache/diary/acceptance/`，不运行分析或留版，`/growth 测试结束` 恢复正式收件。获准进行正式验收时，以标明测试用途的日记核对渠道回执、原件哈希、Git 留版和阅读页。正式记录与验收材料不进本配置仓库。

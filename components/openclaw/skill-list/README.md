@@ -55,7 +55,7 @@ bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life
 已在仓库提交 `94fcd48` 删除的专利创新交底 skill 不再列入新机安装清单；旧清单残留会使
 冷安装因不存在的子目录整体失败。此处移除失效声明，不卸载旧机器可能保留的副本。
 
-`feipi-growth-record-diary`、`feipi-baby-care-query`、`child-care-summary` 和 `child-ledger-backfill` 从 `~/Documents/life/child-growth-diary` 的 `main` 提取已提交的源码，安装时可以保持当前检出的开发分支。先恢复源码仓库，再从独立备份恢复日记、媒体和照护台账。后两项保留原 Workshop 调用名且不参与自动匹配，日报委托给 `feipi-baby-care-query`，补录要求明确的本次授权。首次迁移已存在的 Workshop 副本时，在受管安装成功后用 `openclaw skills workshop archive` 归档旧副本。
+`feipi-growth-record-diary`、`feipi-baby-care-query`、`child-care-summary` 和 `child-ledger-backfill` 从 `~/Documents/life/child-growth-diary` 的 `main` 提取已提交的源码，安装时可以保持当前检出的开发分支。四项均启用受管发布检查。先验证家庭私仓及其独立备份，程序与资料共同留版，只安装声明的 Skill 运行文件。后两项保留原 Workshop 调用名且不参与自动匹配，日报委托给 `feipi-baby-care-query`，补录要求明确的本次授权。首次迁移已存在的 Workshop 副本时，在受管安装成功后用 `openclaw skills workshop archive` 归档旧副本。
 
 本地 Git 来源可显式设置 `setup.useLocalWorkingTree: true`，要求当前分支与 ref 一致，并记录运行源码树 SHA-256；安装不触发 Git 提交。未启用该选项的来源仍按 Git ref 克隆。
 
