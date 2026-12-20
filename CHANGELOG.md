@@ -2,6 +2,7 @@
 
 ## 2026-12-21
 
+- feipi-xiaohongshu-read-note v11：保留作者主页，区分发布、编辑及采集时间
 - 工程四席保留原生 Skill 调用、Worker 和路线，产品版本随项目发行安排启用。
 - feipi-multica-operations v18：修正正文传输和隔离导入，按需诊断与归版
 - feipi-multica-manage-requirements v3：普通工程需求不再默认查产品版本

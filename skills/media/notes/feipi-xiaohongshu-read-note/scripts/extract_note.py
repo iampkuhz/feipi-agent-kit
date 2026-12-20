@@ -156,7 +156,37 @@ def published_at(value):
             return datetime.fromtimestamp(value / 1000 if value > 10**11 else value, timezone.utc).isoformat()
         except (ValueError, OSError, OverflowError):
             return None
-    return value if isinstance(value, str) and value else None
+    if isinstance(value, str):
+        value = value.strip()
+        if re.fullmatch(r"\d{10}|\d{13}", value):
+            return published_at(int(value))
+        try:
+            datetime.fromisoformat(value.replace("Z", "+00:00"))
+            return value
+        except ValueError:
+            pass
+    return None
+
+
+def note_metadata(note):
+    user = note.get("user")
+    author = {}
+    if isinstance(user, dict):
+        nickname = user.get("nickname") or user.get("nickName")
+        if isinstance(nickname, str) and nickname.strip():
+            author["nickname"] = nickname.strip()
+        uid = user.get("userId") or user.get("user_id")
+        if isinstance(uid, str) and re.fullmatch(r"[a-fA-F0-9]{24}", uid):
+            author.update(userId=uid, profile_url="https://www.xiaohongshu.com/user/profile/" + uid)
+    meta = {"title": note.get("title"), "author": author or None,
+            "captured_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "published_at": published_at(note.get("time")),
+            "updated_at": published_at(note.get("lastUpdateTime") or note.get("last_update_time"))}
+    display = note.get("timeDisplay")
+    if isinstance(display, str) and display.strip():
+        key = "updated_at_display" if re.search("编辑于|修改于|更新于", display) else "published_at_display"
+        meta[key] = display.strip()
+    return meta
 
 
 def extract(url, root, times=None, rendered=None, opencli=False):
@@ -214,10 +244,7 @@ def extract(url, root, times=None, rendered=None, opencli=False):
             note = parse_note(html, note_id)
             if note is None:
                 raise FetchError(missing_note_reason(html, final_url))
-        m["metadata"] = {"title": note.get("title"), "author": note.get("user"),
-                          "published_at": published_at(note.get("time"))}
-        if note.get("timeDisplay"):
-            m["metadata"]["published_at_display"] = note["timeDisplay"]
+        m["metadata"] = note_metadata(note)
         m["content_type"] = {"video": "video_note", "normal": "image_note"}.get(note.get("type"), "unknown")
         write_json(root / "note-source.json", note)
         artifact(m, root, "note-data", "source", root / "note-source.json", {"type": "note", "content_id": note_id})

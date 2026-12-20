@@ -7,12 +7,14 @@ const source = readFileSync(new URL('../scripts/xiaohongshu_visible_note.js', im
 const noteId = '6adc39ca000000002a0381a5';
 const stream = 'https://sns-video-v6.xhscdn.com/stream/78/observed.mp4';
 
-function capture({ slides, total, player, resources = [], playerCount = 1, hostname = 'www.xiaohongshu.com',
+function capture({ profile, date, slides, total, player, resources = [], playerCount = 1, hostname = 'www.xiaohongshu.com',
                    route = 'explore', livePhoto = false } = {}) {
   const container = {
     getClientRects: () => [{}],
     querySelector: selector => ({
       '.swiper-pagination-total': { innerText: total },
+      '.author .username': { innerText:'博主', closest:()=>({ href:profile }) },
+      '.date': date,
       '#detail-title': { innerText: '笔记标题' },
       '#detail-desc': { innerText: '可见文案' },
     })[selector],
@@ -73,4 +75,15 @@ test('轮播克隆之外的图片按原图序归位，缺项不补位', () => {
   assert.deepEqual(data.note.imageList, [{ url: '0' }, null, { url: '2' }, null]);
   assert.equal(capture({ slides: [slide(0), slide(0)] }).error, 'image_order_unconfirmed');
   assert.equal(capture({ slides: [slide(1)] }).note.imageOrderUnconfirmed, true);
+});
+
+test('author profile comes only from this note and carries no query', () => {
+  const id = 'e'.repeat(24);
+  const profile = 'https://www.xiaohongshu.com/user/profile/' + id;
+  const date = {innerText:'编辑于 12-07 福建',getAttribute:k=>k==='datetime'?'2026-12-07':null};
+  const note = capture({profile:profile+'?from=share',date}).note;
+  assert.deepEqual(note.user,{nickname:'博主',userId:id});
+  assert.equal(note.lastUpdateTime,'2026-12-07');
+  assert.equal(note.time,undefined);
+  assert.deepEqual(capture({profile:profile.replace('www.', 'unrelated.')}).note.user,{nickname:'博主'});
 });

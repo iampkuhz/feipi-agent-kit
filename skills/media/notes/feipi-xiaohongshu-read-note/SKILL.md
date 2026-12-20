@@ -31,6 +31,10 @@ python3 <本 skill>/scripts/extract_note.py '<URL>' '<OUTPUT_DIR>'
 5. 宿主模型仅根据 body/subtitles/asr 和实际读取的图片/帧生成摘要、关键词，分别标注文案、语音、图号/时间点；不得用搜索摘要补齐。可写调用方目录 `summary.md`、`keywords.json`，无需把内容带回 skill。
 6. 先读同级 `feipi-video-read-url` 的 `SKILL.md`，按其中“摘要覆盖复核”指引清点全文及每张图的主题/子主题，逐项保留比较、建议、理由、代价和适用条件；生成 `summary_coverage.json`，调用该视频 skill 中的摘要复核脚本（`review_summary.py MANIFEST SUMMARY COVERAGE`）。图片保存和提取 complete 不代表摘要充分；无法确认的内容在摘要明确待核验。校验只检查引用可追溯，不能替代实际语义复核。
 
+## 来源存档
+
+从同一篇笔记保留笔记 ID、标题、可见的作者昵称、用户 ID 和无参数主页。分别记录发布、更新和访问时间。绝对时间缺失时保留页面原文及采集时间，不补年份，不从笔记 ID 推算。向下游传递实际取证状态，让调用方根据已核验内容判断能否完成笔记。没有合适截图可不配图。
+
 ## 状态与交付
 
 - `source.status=blocked` + reason 区分 login_required、verification_required、access_denied、rate_limited、note_unavailable；不自动读取浏览器登录凭据、不尝试绕过验证码。
