@@ -1,16 +1,16 @@
 # 研发版本的归属与交付
 
-从本操作包根运行命令。先按 `references/operations.md`「核对身份与归属」和 `references/decisions.md`「来源」确认本次任务。只服务于项目实际绑定的 Kit 工程四席 Workflow（含受管独立设备）。核对未归档项目、工作区、流程末行的受管键、固定四席和双向路由。General、Default、普通审查及其他流程不读写版本字段，不因项目名带「研发」而启用。每次写前重核当前绑定和权限。
+从本操作包根运行命令。先按 `references/operations.md`「核对身份与归属」和 `references/decisions.md`「来源」确认本次任务。按本包入口「研发版本」启用，限项目实际绑定的 Kit 工程四席 Workflow（含受管独立设备）。代码提交、验收对象和工具版本仍按项目规约核验。核对未归档项目、工作区、流程末行的受管键、固定四席和双向路由。General、Default、普通审查及其他流程不读写版本字段，不因项目名带「研发」而启用。每次写前重核当前绑定和权限。
 
 ## 登记需求
 
 1. **先定位交付。** 只讨论或查询时只读。复用原需求和原父关系，核对原始要求、项目发布计划、分支、当前版本范围及包含已结束项的完整清单。独立补丁、运维、跨版本工具或普通任务沿原入口。明确版本优先，未指定时从项目已确认的当前计划推定，允许唯一仍接收需求且范围匹配的在研版本。日期、最大版本号、相似标题、后台运行或仅有一张 Backlog 不能证明归属。多版冲突或版本未定先独立登记，保留待归类原因，版本确定时自动补挂，无需用户提供卡号或重复同意。
-2. **核对唯一父卡和发布卡。** 运行下方 plan，已知版本加 `--version "$version"`。父卡只维护本版范围、资源、分支和交付结果，Backlog、未指派、无 Run、无主动唤醒，排除在自动取单和重审之外。另有一张直属发布卡，负责整版交付。元数据 `kit_release` 和 `kit_release_ship` 分别在两卡上保存相同的正式版本串，如 v2.1.0，使用不超过 80 字符的发行标识。标记仅定位，核实原文及原始发布决定。不得把已交付但仍在 Backlog 的旧父卡当成在研版本。
+2. **核对唯一父卡和发布卡。** 运行下方 plan，已知版本加 `--version "$version"`。仅在成功且输出非空时读取 JSON，失败保留原错误并停下关联或发布。父卡只维护本版范围、资源、分支和交付结果，Backlog、未指派、无 Run、无主动唤醒，排除在自动取单和重审之外。另有一张直属发布卡，负责整版交付。元数据 `kit_release` 和 `kit_release_ship` 分别在两卡上保存相同的正式版本串，如 v2.1.0，使用不超过 80 字符的发行标识。标记仅定位，核实原文及原始发布决定。不得把已交付但仍在 Backlog 的旧父卡当成在研版本。
 3. **新版本只建一次。** 仅获准登记且版本已确认时，需求席在同项目独占登记，按 `templates/task.md`、项目规范和 `references/mentions.md` 准备两份正文。查齐所有别名、既有卡和历史版本后才用 provision。先建静默父卡，再建静默发布子卡，均关闭 PR 自动结卡。已有同版则复用。旧版无标记时必须先从原计划与发布交接核实唯一一对及真实父子关系，确认未结束、无在途或竞争登记，才按下例分别补标并读回。不得批量追溯、改绑、重开或为缺标记另建。半途失败、超时或重名只查原请求，补已确认未执行的步骤。
 4. **登记即关联。** 新需求按 `references/operations.md`「创建工单」在原命令加 `--parent "$parent" --pr-auto-complete off`，使用 plan 返回的完整 UUID。原卡无父且未在执行或由唯一分析席本人接手时用 attach。已有原生父关系不重复写。核对项目、父 ID、负责人及实际执行，沿原授权启动一次；只登记始终静默。回传需求卡和版本父卡，省去用户手工整理。
 
 ~~~sh
-python3 scripts/release.py plan --project "$project"
+plan=$(python3 scripts/release.py plan --project "$project") && test -n "$plan" && printf '%s\n' "$plan"
 python3 scripts/release.py provision --project "$project" --version "$version" --parent-body "$summary" --ship-body "$delivery"
 multica issue metadata set "$parent" --key kit_release --value "$version" --type string
 multica issue metadata set "$ship" --key kit_release_ship --value "$version" --type string

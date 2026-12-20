@@ -1,4 +1,4 @@
-version: 2
+version: 3
 interface:
   display_name: "Multica 需求管理"
   short_description: "定位项目、查重、补卡或推进，按项目实际工作流核实接手结果。"

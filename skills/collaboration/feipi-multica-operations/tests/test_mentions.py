@@ -26,9 +26,11 @@ class Mentions(unittest.TestCase):
         cli.write_text("""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
-assert args[:4] == ['--profile', 'demo', '--workspace-id', os.environ['WORKSPACE']]
+prefix = [] if os.environ.get('MULTICA_TASK_ID') else ['--profile', 'demo']
+prefix.extend(['--workspace-id', os.environ['WORKSPACE']])
+assert args[:len(prefix)] == prefix
 assert args[-2:] == ['--output', 'json']
-key = ' '.join(args[4:-2])
+key = ' '.join(args[len(prefix):-2])
 with open('calls', 'a') as log:
     print(key, file=log)
 print(json.dumps(json.loads(os.environ['ROWS'])[key]))
@@ -69,6 +71,52 @@ print(json.dumps(json.loads(os.environ['ROWS'])[key]))
         self.assertEqual(self.invoke('prepare', self.draft(draft), '--workspace-url', URL),
                          f'进展 {LINK} 和 {PROJECT_LINK}')
         self.assertEqual((self.root / 'draft.md').read_text(), draft)
+
+    def test_isolated_installed_script_uses_its_own_project(self):
+        scripts = self.root / 'installed' / 'scripts'
+        scripts.mkdir(parents=True)
+        entry = scripts / SCRIPT.name
+        entry.write_bytes(SCRIPT.read_bytes())
+        (self.root / 'project.py').write_text('raise RuntimeError("wrong project")')
+        cmd = [sys.executable, '-IB', str(entry), '--profile', 'demo', '--workspace-id', WS,
+               'prepare', self.draft('正文')]
+        env = dict(self.env, ROWS=json.dumps(self.rows), PYTHONPATH=str(self.root))
+        missing = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertNotEqual(missing.returncode, 0)
+        self.assertIn('scripts/project.py', missing.stderr)
+        self.assertFalse((self.root / 'calls').exists())
+        (scripts / 'project.py').write_bytes(SCRIPT.with_name('project.py').read_bytes())
+        result = subprocess.run(cmd, cwd=self.root, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '正文')
+        self.assertEqual((self.root / 'calls').read_text().splitlines(), ['workspace get'])
+
+    def test_cli_file_round_trip(self):
+        for index, tail in enumerate(('', '\n', '\n\n', '\r\n', '  ', '  \n', '\t\n\n')):
+            with self.subTest(tail=tail):
+                draft = self.draft(f'/note\n[DEMO-77]({URL}/issues/{ISSUE})' + tail)
+                cli = self.root / f'cli-{index}.md'
+                expected = ('/note\n' + LINK + tail).encode()
+                result = subprocess.run(
+                    [sys.executable, '-B', str(SCRIPT), '--profile', 'demo', '--workspace-id', WS,
+                     'prepare', draft, '--workspace-url', URL, '--cli-file', cli],
+                    cwd=self.root, env=dict(self.env, ROWS=json.dumps(self.rows)), capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, expected)
+                actual = cli.read_bytes().removesuffix(b'\n')
+                self.assertEqual(actual, expected)
+                (self.root / 'expected').write_bytes(expected)
+                (self.root / 'actual').write_bytes(actual)
+                self.invoke('verify', 'expected', 'actual')
+
+    def test_cli_file_rejects_collision_and_changes(self):
+        draft = self.draft('正文\n')
+        self.invoke('prepare', draft, '--cli-file', draft, error='引用检查失败')
+        self.assertEqual((self.root / draft).read_bytes(), '正文\n'.encode())
+        for text in ('正文', '正文\n\n', '正文\n[附件](https://example.com/wrong)'):
+            self.invoke('verify', draft, self.draft(text, 'actual'), error='正文')
+        self.invoke('prepare', self.draft('[@all](mention://all/all)'), '--cli-file', 'cli.md', error='授权')
+        self.assertFalse((self.root / 'cli.md').exists())
 
     def test_same_text_is_not_enough_and_labels_are_not_discarded(self):
         for label in ('DEMO-78', '验收依据'):
@@ -158,6 +206,25 @@ print(json.dumps(json.loads(os.environ['ROWS'])[key]))
                 self.invoke('verify', draft, draft)
         self.invoke('prepare', self.draft(f'[@甲](mention://member/{OTHER})'),
                     '--allow', f'member/{OTHER}', error='引用')
+
+    def test_task_only_fetches_workspace_details_for_web_links(self):
+        env = dict(self.env, MULTICA_TASK_ID='task', MULTICA_WORKSPACE_ID=WS, ROWS=json.dumps(self.rows))
+
+        def prepare(text, *flags):
+            return subprocess.run([sys.executable, '-IB', str(SCRIPT), 'prepare', self.draft(text), *flags],
+                                  env=env, cwd=self.root, capture_output=True, text=True)
+
+        plain = prepare('正文')
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertFalse((self.root / 'calls').exists())
+        draft = f'[DEMO-77]({URL}/issues/DEMO-77)'
+        converted = prepare(draft, '--workspace-url', URL)
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        self.assertEqual(converted.stdout, LINK)
+        self.assertEqual((self.root / 'calls').read_text().splitlines(), ['workspace get', 'issue get DEMO-77'])
+        wrong = prepare(draft, '--workspace-url', URL + '2')
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertEqual(wrong.stdout, '')
 
     def test_task_never_falls_back_to_user(self):
         self.env['MULTICA_TASK_ID'] = 'task'

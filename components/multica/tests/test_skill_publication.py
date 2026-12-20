@@ -278,26 +278,33 @@ class Publication(unittest.TestCase):
         if change.selected and (answer(None) if callable(answer) else answer) == 'y':
             job.package(name)
 
-    def test_registered_requirements_package_matches_real_release_pair(self):
+    def test_requirements_refresh_is_limited_to_the_approved_v2_manifests(self):
+        from lib import skills
+        # 已部署原包与同日核定包。后续升版不得复用这条同版修订路径。
+        original = 'aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814'
+        target = 'c1a19e3879afcb501436f03461a2b20209eff9347eda14741c86d9754f3a4487'
+        skills.check_requirements_refresh(2, 2, original, target)
+        with self.assertRaises(CommandError):
+            skills.check_requirements_refresh(2, 2, target, original)
+
+    def test_registered_requirements_package_upgrades_once_and_rejects_drift(self):
         from lib import skills
         name = skills.REQUIREMENTS
         source = skills.KIT / skills.load_json(skills.CONFIG / 'workspace-skills.json')[name]
         package = stage_skill(source, self.root / name)
         self.assertEqual(set(package), {'SKILL.md', VERSION_PATH, 'references/reassessment.md', 'scripts/reassess.py'})
         version = skills.skill_version(package[VERSION_PATH])
-        # 来自已部署的 Kit 18b2fc19 实包。独立于运行库的常量，浅检出也会核验当前打包结果。
-        original = 'aa5ba82f2ad3f2909ba25e1856a186878f5227d28cef8895adbadbe9e3d83814'
-        target = manifest(package)
-        self.assertNotEqual(original, target)
-        skills.check_requirements_refresh(2, version, original, target)
+        self.assertGreater(version, 2)
         with self.assertRaises(CommandError):
-            skills.check_requirements_refresh(version, 2, target, original)
-        self.cloud.store(name, package)
+            skills.check_requirements_refresh(2, version, skills.REQUIREMENTS_PAIR[1], manifest(package))
+        self.cloud.store(name, {**package, VERSION_PATH: 'version: 2\n'})
+        self.release_package(name, source, version)
+        self.assertEqual(self.cloud.upload, package)
         self.release_package(name, source, version)
         self.cloud.store(name, dict(package, extra='未核定内容'))
         with self.assertRaisesRegex(CommandError, '正向范围'):
             self.release_package(name, source, version)
-        self.counts(0, 0)
+        self.counts(1, 0)
 
     def test_requirements_upgrade_without_operator_preserves_receipt_on_retry(self):
         from lib import maintenance_delivery as delivery

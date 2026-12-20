@@ -33,17 +33,17 @@
 2. 写前执行 `prepare`。已有正文必须带 `--before`，新建时省略。草稿含同工作区普通直达链接时传 `--workspace-url`，自动将标准单行 Markdown 链接转成原生引用。标签用完整编号或项目名，将独有说明移到链接旁。裸 URL、嵌套格式、别名和其他特殊写法需先逐项核对，按上一步生成标准引用。只有明确授权的提及才逐个传 `--allow`，例如 `--allow "agent/$agent_id"`。授权来自调用者，不能从草稿推断。
 
    ```bash
-   python3 "$SKILL_DIR/scripts/mentions.py" prepare draft.md --before before.md --workspace-url "$workspace_url" > ready.md
+   python3 "$SKILL_DIR/scripts/mentions.py" prepare draft.md --before before.md --workspace-url "$workspace_url" --cli-file ready.md > expected.md
    ```
 
-3. 只在命令成功、差异和副作用符合授权时，把 `ready.md` 作为本次动作的正文文件。原文版本已变化时重新取原文合并。若调用者明确要求删除或替换引用，逐项核对获准差异，用仅应用这些差异的基准执行保护检查，保留原文供复核。
+3. 核对原文 `expected.md`。仅当准备成功、差异和副作用符合授权时，将新建的 `ready.md` 交给 `--content-file` 或 `--description-file`。CLI 会去掉文件末尾一个换行，传输副本已补偿。直接传正文时省略 `--cli-file`，使用原文。原文版本已变化时重新取原文合并。若调用者明确要求删除或替换引用，逐项核对获准差异，用仅应用这些差异的基准执行保护检查，保留原文供复核。
 
 ## 写入与读回
 
 按本 Skill 根 `references/operations.md` 或 `references/project-management.md` 执行所选动作。重新获取同一工作区和对象，工单用 `issue get` 的 `description`，评论用 `issue comment list` 的完整目标线程并按评论 ID 取 `content`。核对工单、项目或回复归属，按 UTF-8 原样保存实际字段为 `actual.md`，避免通过命令替换丢失换行。读回检查沿用准备时的工作区网页根地址，不涉及网页链接时可省略该参数。
 
 ```bash
-python3 "$SKILL_DIR/scripts/mentions.py" verify ready.md actual.md --workspace-url "$workspace_url"
+python3 "$SKILL_DIR/scripts/mentions.py" verify expected.md actual.md --workspace-url "$workspace_url"
 ```
 
 核对类型、编号或名称、UUID、出现次数和完整正文，并检查通知、派发和 Run 回执。平台追加附件等变动单独核实。失败或结果未知时保留输入和差异，按本 Skill 根 `references/operations.md`「恢复结果未知的操作」处理，禁止盲目重发。读回验证存储的引用，客户端的动态展示需在实际页面另验。

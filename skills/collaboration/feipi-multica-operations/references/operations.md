@@ -14,7 +14,7 @@
 
 ## 查询工单与执行
 
-从本 Skill 根运行 `python3 -B scripts/project.py read "$issue" --diagnose`。给出完整编号或 UUID 时可在所选工作区内查回项目，也可用 `--project-id` 明确限制范围。返回流程、阶段、负责人、运行、依赖、唤醒和最近的根评论摘要。按需用 `--thread` 展开。运行终态不能证明业务交付。
+日常接手用原卡和根评论，按需展开交接原帖。排查派发、依赖、运行历史、唤醒或恢复时，从本 Skill 根运行 `python3 -B scripts/project.py read "$issue" --diagnose`。给出完整编号或 UUID 时可在所选工作区内查回项目，也可用 `--project-id` 明确限制范围。返回流程、阶段、负责人、运行、依赖、唤醒和最近的根评论摘要。按需用 `--thread` 展开。运行终态不能证明业务交付。
 
 `python3 -B scripts/project.py health` 只读遍历当前身份可见的在用项目。按页计数，已结束和 Backlog 仅计数，其余检查运行、前置关系和唤醒。结果是查询期间的观察。核对 `complete`、未知、异常和待核实条目。未启动、人工负责或存在唤醒均不能单独证明故障或恢复。这里不核对外部会话、代码交付或工作区配置版本，也不执行派发。
 
@@ -36,7 +36,7 @@ multica issue runs "$issue_id" --active --output json
 multica issue create --project "$project_id" --title "$title" --status "$status_key" --description-file ./ready.md --output json
 ```
 
-`./ready.md` 保存调用者准备的 UTF-8 正文。只在指派也明确授权且效果一致时传 `--assignee-id`。创建后读回卡号、状态、负责人和实际派发结果，区分建卡成功与派发接受。
+`./ready.md` 用 `mentions.py prepare --cli-file` 生成，读回与标准输出原文核对。只在指派也明确授权且效果一致时传 `--assignee-id`。创建后读回卡号、状态、负责人和实际派发结果，区分建卡成功与派发接受。
 
 ## 静默更新工单
 
@@ -44,7 +44,7 @@ multica issue create --project "$project_id" --title "$title" --status "$status_
 
 ## 回复与发布材料
 
-调用者给出最终正文、静默或正常回复方式、附件及回复目标。进展、交接和普通评论都按「核对身份与归属」准备正文。保存 UTF-8 正文，用 `multica issue comment add "$issue_id" --content-file ./ready.md --output json`。评论触发的 Run 使用实际线程的 `--parent`。平台限定最终评论数量或合并线程目标时，按本轮契约执行。附件按需加 `--attachment`，按 CLI 的工作目录限制提供文件。
+调用者给出最终正文、静默或正常回复方式、附件及回复目标。进展、交接和普通评论都按「核对身份与归属」准备正文。用 `mentions.py prepare draft.md --cli-file ready.md > expected.md` 准备传输副本和核验原文，草稿及参数见 `references/mentions.md`。用 `multica issue comment add "$issue_id" --content-file ./ready.md --output json`。评论触发的 Run 使用实际线程的 `--parent`。平台限定最终评论数量或合并线程目标时，按本轮契约执行。附件按需加 `--attachment`，按 CLI 的工作目录限制提供文件。
 
 选择静默时以 `/note` 开头。正常回复可能沿平台规则路由到 Agent，调用者对触发有明确限制时先核对效果。人员通知和广播按原生提及授权核对。显式派发按「指派与手工派发」。读回评论、附件和平台触发结果。成功确认后清理临时正文，失败或结果未知时保留。核验附件时用官方命令下载到本次唯一临时目录。
 
