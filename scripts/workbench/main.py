@@ -648,8 +648,8 @@ def main():
         entry = ROOT/'components/multica/runtime/main.py'
         return subprocess.call([sys.executable, '-B', str(entry), *sys.argv[2:]])
     doctor_parser = sub.add_parser('doctor', help='检查配置与运行状态')
-    doctor_parser.add_argument('component', choices=(*COMPONENTS, 'feitato'), nargs='?')
-    doctor_parser.add_argument('path', nargs='?', type=Path, help='Feitato 项目目录')
+    doctor_parser.add_argument('component', choices=(*COMPONENTS, 'feitato', 'cli'), nargs='?')
+    doctor_parser.add_argument('path', nargs='?', type=Path, help='Feitato 项目目录或 CLI 名称')
     install_parser = sub.add_parser('install', help='准备依赖并发布组件配置')
     # Python 3.6 的 add_subparsers 尚不接受 required 关键字。
     install_components = install_parser.add_subparsers(dest='component')
@@ -660,6 +660,14 @@ def main():
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
             parser.add_argument('--skill', help='限定已注册的技能')
+    from local_cli import PACKAGES
+    upgrade_parser = sub.add_parser('upgrade', help='更新受管命令行工具')
+    upgrades = upgrade_parser.add_subparsers(dest='component')
+    upgrades.required = True
+    for group in (install_components, upgrades):
+        cli = group.add_parser('cli', help='用户级命令行工具')
+        cli.add_argument('name', choices=tuple(PACKAGES))
+        cli.add_argument('version', nargs='?', default='latest', help='最新稳定版、精确版本或通配范围')
     feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato 和 Codex 角色，打印规约初始化提示词')
     feitato_parser.add_argument('path', nargs='?', type=Path, help='项目目录，默认当前 Git 项目')
     project_parser = sub.add_parser('project', help='初始化或检查本机项目绑定')
@@ -694,6 +702,11 @@ def main():
     a = p.parse_args()
     if a.action is None:
         p.print_help()
+    elif getattr(a, 'component', None) == 'cli':
+        from local_cli import manage
+        if a.action == 'doctor':
+            return manage(RUNTIME, a.action, str(a.path))
+        return manage(RUNTIME, a.action, a.name, a.version)
     elif a.action == 'doctor':
         if a.component == 'feitato':
             from feitato import doctor_feitato

@@ -13,7 +13,6 @@ set -euo pipefail
 #   bash scripts/download_youtube.sh "<youtube_url>" "./downloads" whisper
 #
 # 认证配置：
-# - 支持 AGENT_CHROME_PROFILE（浏览器 profile）
 # - 支持 AGENT_YOUTUBE_COOKIE_FILE（cookies.txt 文件，Netscape 格式）
 # - 默认不提示；仅在触发 bot 检测时给出配置建议
 #
@@ -45,7 +44,6 @@ OUT_DIR="$(normalize_out_dir "$OUT_DIR_RAW")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 YT_COMMON_LIB="$SCRIPT_DIR/lib/yt_dlp_common.sh"
 
-AGENT_CHROME_PROFILE="${AGENT_CHROME_PROFILE:-}"
 AGENT_YOUTUBE_COOKIE_FILE_RAW="${AGENT_YOUTUBE_COOKIE_FILE:-}"
 AGENT_VIDEO_PROXY_PORT="${AGENT_VIDEO_PROXY_PORT:-}"
 AGENT_YOUTUBE_COOKIE_FILE="$(normalize_out_dir "$AGENT_YOUTUBE_COOKIE_FILE_RAW")"
@@ -128,7 +126,7 @@ source "$YT_RETRY_POLICY_LIB"
 
 echo "pipeline_stage=dependency" >&2
 yt_common_require_tools "$MODE"
-yt_common_init "$OUT_DIR" "$AGENT_CHROME_PROFILE"
+yt_common_init "$OUT_DIR"
 trap 'yt_common_finish_identity' EXIT
 AUTH_SOURCE="none"
 
@@ -144,10 +142,6 @@ apply_youtube_auth_mode() {
       YT_COMMON_AUTH_ARGS=(--cookies "$AGENT_YOUTUBE_COOKIE_FILE")
       AUTH_SOURCE="cookie_file"
       ;;
-    browser_profile)
-      YT_COMMON_AUTH_ARGS=(--cookies-from-browser "$AGENT_CHROME_PROFILE")
-      AUTH_SOURCE="browser_profile"
-      ;;
     *)
       echo "未知认证模式: $mode" >&2
       return 1
@@ -158,8 +152,6 @@ apply_youtube_auth_mode() {
 preferred_youtube_auth_mode() {
   if [[ -n "$AGENT_YOUTUBE_COOKIE_FILE" ]]; then
     echo "cookie_file"
-  elif [[ -n "$AGENT_CHROME_PROFILE" ]]; then
-    echo "browser_profile"
   else
     echo "none"
   fi
@@ -379,7 +371,7 @@ yt_common_on_error() {
   fi
 
   if [[ "$AUTH_SOURCE" == "none" ]] && [[ "$YT_AUTH_RETRY_WITH_AUTH" -eq 0 ]]; then
-    if [[ -n "$AGENT_YOUTUBE_COOKIE_FILE" || -n "$AGENT_CHROME_PROFILE" ]]; then
+    if [[ -n "$AGENT_YOUTUBE_COOKIE_FILE" ]]; then
       if grep -Eqi "Sign in to confirm|confirm you're not a bot|HTTP Error 429|403 Forbidden|Subtitles are only available when logged in" "$err_file"; then
         YT_AUTH_RETRY_WITH_AUTH=1
         echo "检测到可能需要登录态，尝试带认证重试..." >&2

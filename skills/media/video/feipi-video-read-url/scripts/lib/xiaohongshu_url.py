@@ -3,7 +3,7 @@
 
 import re
 import sys
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin, urlsplit, urlunsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -29,6 +29,8 @@ def validate(url):
 def note_url(url):
     parsed = validate(url)
     if parsed.hostname in NOTE_HOSTS:
+        if parsed.path.startswith("/website-login/error"):
+            raise SourceError("verification_required")
         if parsed.path.startswith(("/login", "/website-login")):
             raise SourceError("xiaohongshu_login_required")
         match = NOTE_PATH.fullmatch(parsed.path)
@@ -68,6 +70,10 @@ def resolve(url, opener=None):
             raise SourceError("xiaohongshu_share_unresolved")
     except NoteFound as found:
         return found.url
+    except HTTPError as error:
+        raise SourceError({401: "xiaohongshu_login_required", 403: "access_denied", 404: "note_unavailable",
+                           429: "rate_limited", 461: "verification_required", 471: "verification_required"}
+                          .get(error.code, "xiaohongshu_share_request_failed")) from None
     except (URLError, TimeoutError, OSError) as error:
         raise SourceError("xiaohongshu_share_request_failed") from error
 

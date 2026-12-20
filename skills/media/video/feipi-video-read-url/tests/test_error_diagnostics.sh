@@ -100,7 +100,8 @@ grep -q first-marker "$AUDIT_TMP/recovered.err"
 grep -q 2020.01.01-test "$AUDIT_TMP/recovered.out"
 
 # 通过真实入口产生无 Cookie 重试，最终诊断必须指向该次日志。
-if env PATH="$AUDIT_TMP/bin:$SYSTEM_PATH" AGENT_CHROME_PROFILE=Default AGENT_YOUTUBE_COOKIE_FILE= TEST_AUTH_SIGNAL=1 \
+touch "$AUDIT_TMP/authorized.txt"
+if env PATH="$AUDIT_TMP/bin:$SYSTEM_PATH" AGENT_CHROME_PROFILE=Default AGENT_YOUTUBE_COOKIE_FILE="$AUDIT_TMP/authorized.txt" TEST_AUTH_SIGNAL=1 \
   bash "$RUNTIME_DIR/extract_video_text.sh" 'https://www.youtube.com/watch?v=a4RcpaTccFc' \
   "$AUDIT_TMP/noauth-output" whisper > "$AUDIT_TMP/noauth-result.log" 2>&1; then
   echo 'FAIL: 无 Cookie 重试全失败却报告成功' >&2

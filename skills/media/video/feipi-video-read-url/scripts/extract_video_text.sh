@@ -68,7 +68,7 @@ if [[ "$MODE" != "auto" && "$MODE" != "subtitle" && "$MODE" != "whisper" ]]; the
   exit 1
 fi
 
-if [[ -n "${AGENT_CHROME_PROFILE:-}" || -n "${AGENT_YOUTUBE_COOKIE_FILE:-}" ]]; then
+if [[ -n "${AGENT_YOUTUBE_COOKIE_FILE:-}" ]]; then
   AUTH_PRESENT="1"
 fi
 

@@ -5,3 +5,5 @@
 - `scripts/lib/omlx_transcribe.py` 是站点与本地媒体共用的 HTTP 转写客户端。
 - `agents/openai.yaml` 保存分发版本与触发提示。端口或转写行为变化时同步检查入口、参考文档、客户端和工作台 oMLX 服务配置。
 - `references/youtube-authorization.md` 维护 CLI 登录诊断、宿主授权交互和续跑契约。验证要覆盖已有画面证据的复用、错误来源拒绝和临时 Cookie 清理。双语阅读 Skill 按同一契约恢复。
+
+`scripts/opencli_media.py` 负责只读查询和显式下载，`scripts/lib/opencli_bridge.py` 维护两个 Skill 共用的能力与登录诊断。运行 `python3 tests/test_opencli.py` 和笔记 Skill 的 `bash tests/run.sh`。

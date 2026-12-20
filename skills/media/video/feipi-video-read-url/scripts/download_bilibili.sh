@@ -13,7 +13,6 @@ set -euo pipefail
 #   bash scripts/download_bilibili.sh "<bilibili_url>" "./downloads" whisper
 #
 # 认证配置：
-# - 支持 AGENT_CHROME_PROFILE（浏览器 profile）
 # - 支持 AGENT_BILIBILI_COOKIE_FILE（cookies.txt 文件，Netscape 格式）
 # - 默认不提示；仅在触发权限/风控问题时给出配置建议
 #
@@ -44,7 +43,6 @@ OUT_DIR="$(normalize_out_dir "$OUT_DIR_RAW")"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 YT_COMMON_LIB="$SCRIPT_DIR/lib/yt_dlp_common.sh"
 
-AGENT_CHROME_PROFILE="${AGENT_CHROME_PROFILE:-}"
 AGENT_BILIBILI_COOKIE_FILE_RAW="${AGENT_BILIBILI_COOKIE_FILE:-}"
 AGENT_BILIBILI_COOKIE_FILE="$(normalize_out_dir "$AGENT_BILIBILI_COOKIE_FILE_RAW")"
 AGENT_VIDEO_PROXY_PORT="${AGENT_VIDEO_PROXY_PORT:-}"
@@ -91,7 +89,7 @@ source "$YT_COMMON_LIB"
 
 echo "pipeline_stage=dependency" >&2
 yt_common_require_tools "$MODE"
-yt_common_init "$OUT_DIR" "$AGENT_CHROME_PROFILE"
+yt_common_init "$OUT_DIR"
 trap 'yt_common_finish_identity' EXIT
 if [[ -n "$AGENT_BILIBILI_COOKIE_FILE" ]]; then
   if [[ ! -f "$AGENT_BILIBILI_COOKIE_FILE" ]]; then
@@ -252,19 +250,16 @@ if ! ensure_bilibili_network_ready; then
 fi
 
 print_auth_guidance() {
-  echo "检测到可能的 Bilibili 权限限制或风控拦截。" >&2
-  echo "处理建议:" >&2
-  echo "1) 临时方式（推荐先试其一）:" >&2
-  echo "   export AGENT_CHROME_PROFILE='chrome:Profile 1'" >&2
-  echo "   export AGENT_BILIBILI_COOKIE_FILE='/path/to/cookies.txt'" >&2
-  echo "   # cookies.txt 需为 Netscape Cookie File 格式" >&2
-  echo "2) 若同时配置 profile 与 cookie 文件，默认优先 cookie 文件" >&2
-  echo "3) 配置后先执行 dryrun，再重试下载" >&2
+  if [[ "$BILI_AUTH_HIT" -eq 0 ]]; then
+    echo "diagnostic_code=bilibili_downloader_auth_required" >&2
+    echo "下载器要求独立授权。浏览器身份可用 opencli_media.py check bilibili 另查，不要导出浏览器凭据。" >&2
+    BILI_AUTH_HIT=1
+  fi
 }
 
 is_auth_related_error() {
   local err_file="$1"
-  grep -Eqi "login required|logged in|Subtitles are only available when logged in|会员|大会员|403 Forbidden|HTTP Error 403|HTTP Error 412|HTTP Error 429|Too Many Requests|请先登录|限地区" "$err_file"
+  grep -Eqi "login required|not logged in|Subtitles are only available when logged in|请先登录" "$err_file"
 }
 
 # 可选回调：yt_common_run 在失败时会调用该函数。
@@ -273,7 +268,6 @@ yt_common_on_error() {
   shift
 
   if is_auth_related_error "$err_file"; then
-    BILI_AUTH_HIT=1
     print_auth_guidance
   fi
 
@@ -288,7 +282,6 @@ precheck_subtitle_auth() {
   yt_common_run_cmd "$check_file" --skip-download --list-subs "$URL" || true
 
   if is_auth_related_error "$check_file"; then
-    BILI_AUTH_HIT=1
     print_auth_guidance
     cat "$check_file" >&2
     rm -f "$check_file"
@@ -340,9 +333,6 @@ run_subtitle_mode() {
   rm -f "$marker"
 
   if [[ -z "$subtitle_file" ]]; then
-    if [[ "$BILI_AUTH_HIT" -eq 1 ]]; then
-      print_auth_guidance
-    fi
     if [[ -n "$danmaku_file" ]]; then
       echo "仅检测到弹幕文件（${danmaku_file}），未获取到标准字幕（vtt/srt）。" >&2
       echo "建议改用 whisper 模式做语音转写。" >&2

@@ -13,10 +13,13 @@ COMPONENTS = tuple(f'multica-{i}' for i in range(1, GROUPS + 1))
 CHECKS = {
     'governance': ['python3 -m unittest discover -s tests/workbench -p test_kit_ci.py',
                    'bash scripts/harness/doctor.sh'],
-    'linux': ['python3 components/linux/tests/verify.py'],
+    'linux': ['python3 components/linux/tests/verify.py',
+              'python3 -m unittest discover -s tests/workbench -p test_local_cli.py'],
     'openclaw': ['bash components/openclaw/tests/test-bootstrap.sh'],
     'reading': ['bash skills/content/feipi-reading-create-bilingual-html/tests/run.sh'],
-    'video': ['python3 -m unittest discover -s skills/media/video/feipi-video-read-url/tests -p test_reliability.py'],
+    'video': ['python3 -m unittest discover -s skills/media/video/feipi-video-read-url/tests -p test_reliability.py',
+              'python3 skills/media/video/feipi-video-read-url/tests/test_opencli.py',
+              'bash skills/media/notes/feipi-xiaohongshu-read-note/tests/run.sh'],
     'feitato': ['python3 -m unittest discover -s tests/workbench -p test_feitato.py'],
     'operations': [f'bash {OPERATIONS}/tests/run.sh --skill-only'],
     'gate': ['python3 -m unittest discover -s tests/workbench -p test_agent_config.py',
@@ -32,6 +35,8 @@ MULTICA = {'operations', *COMPONENTS}
 # 只列出消费者已核实的范围。公共框架和未登记的新路径走全量。
 SCOPES = {
     'components/linux/': {'linux'},
+    'scripts/workbench/local_cli.py': {'linux'},
+    'tests/workbench/test_local_cli.py': {'linux'},
     'tests/workbench/test_linux.py': {'linux'},
     'tests/workbench/test_workbench.py': {'linux'},
     'components/multica/': MULTICA,
@@ -40,6 +45,7 @@ SCOPES = {
     'skills/collaboration/feipi-requirements-define-scope/': MULTICA,
     'components/openclaw/': {'openclaw'},
     'skills/content/feipi-reading-create-bilingual-html/': {'reading'},
+    'skills/media/notes/feipi-xiaohongshu-read-note/': {'video', 'openclaw', *COMPONENTS},
     'skills/media/video/feipi-video-read-url/': {'video', 'openclaw', *COMPONENTS},
     'tests/workbench/test_feitato.py': {'feitato', 'project'},
     'tests/workbench/test_agent_config.py': {'gate', 'project'},

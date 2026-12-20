@@ -7,15 +7,16 @@ const source = readFileSync(new URL('../scripts/xiaohongshu_visible_note.js', im
 const noteId = '6adc39ca000000002a0381a5';
 const stream = 'https://sns-video-v6.xhscdn.com/stream/78/observed.mp4';
 
-function capture({ player, resources = [], playerCount = 1, hostname = 'www.xiaohongshu.com' } = {}) {
+function capture({ slides, total, player, resources = [], playerCount = 1, hostname = 'www.xiaohongshu.com' } = {}) {
   const container = {
     getClientRects: () => [{}],
     querySelector: selector => ({
+      '.swiper-pagination-total': { innerText: total },
       '#detail-title': { innerText: '笔记标题' },
       '#detail-desc': { innerText: '可见文案' },
       video: player,
     })[selector],
-    querySelectorAll: () => player ? [] : [{ currentSrc: 'https://sns-webpic-qc.xhscdn.com/note.webp' }],
+    querySelectorAll: selector => selector.includes('pagination') ? [] : slides || (player ? [] : [{ currentSrc: 'https://sns-webpic-qc.xhscdn.com/note.webp' }]),
   };
   const environment = {
     location: { hostname, origin: 'https://' + hostname, pathname: '/explore/' + noteId },
@@ -49,4 +50,13 @@ test('captures split video and independent audio without choosing ambiguous stre
   assert.deepEqual(capture({ player, resources: [url, audio_url, audio_url] }).video, { url, audio_url, duration: 45 });
   assert.deepEqual(capture({ player, resources: [url, audio_url, audio_url.replace('observed', 'other')] }).video,
     { url, duration: 45 });
+});
+
+
+test('轮播克隆之外的图片按原图序归位，缺项不补位', () => {
+  const slide = i => ({ getAttribute: () => String(i), querySelector: () => ({ src: String(i) }) });
+  const data = capture({ slides: [slide(2), slide(0)], total: '4' });
+  assert.deepEqual(data.note.imageList, [{ url: '0' }, null, { url: '2' }, null]);
+  assert.equal(capture({ slides: [slide(0), slide(0)] }).error, 'image_order_unconfirmed');
+  assert.equal(capture({ slides: [slide(1)] }).note.imageOrderUnconfirmed, true);
 });

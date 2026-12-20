@@ -37,8 +37,11 @@ class Contract(unittest.TestCase):
                 self.assertEqual(result.returncode == 0, plan == check == 'success', (plan, check))
 
     def test_small_and_cross_module_changes(self):
-        for path in ('components/linux/zsh/.zshrc', 'tests/workbench/test_linux.py', 'tests/workbench/test_workbench.py'):
+        for path in ('scripts/workbench/local_cli.py', 'tests/workbench/test_local_cli.py',
+                     'components/linux/zsh/.zshrc', 'tests/workbench/test_linux.py', 'tests/workbench/test_workbench.py'):
             self.assertEqual(ci.select([path]), ['governance', 'linux'])
+        self.assertCountEqual(ci.select(['skills/media/notes/feipi-xiaohongshu-read-note/SKILL.md']),
+                              ['governance', 'video', 'openclaw', *ci.COMPONENTS])
         self.assertEqual(ci.select(['scripts/workbench/main.py']), list(ci.CHECKS))
         self.assertEqual(ci.select(['CHANGELOG.md']), ['governance'])
         self.assertEqual(ci.select(['components/openclaw/scripts/bootstrap.sh']), ['governance', 'openclaw'])

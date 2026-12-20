@@ -20,6 +20,7 @@ Feipi Agent Kit 自有内容采用 [MIT 许可](LICENSE)。第三方内容的来
 
 | 服务 | 用途 | 启停 | 详情 |
 |------|------|------|------|
+| OpenCLI | 用户级网站查询与浏览器登录 | `./workbench install cli opencli` | [版本选择与检查](docs/workbench.md#用户级-cli) |
 | LiteLLM | 本地 AI 模型网关，提供 OpenAI 兼容统一接口 | `./workbench service litellm up` / `./workbench service litellm down` | [tools/gateway/litellm/](tools/gateway/litellm/) |
 | SearXNG | 私有化元搜索引擎 | `./workbench service searxng up` / `./workbench service searxng down` | [tools/search/searxng/](tools/search/searxng/) |
 | Crawl4AI | 网页抓取与内容提取 | `./workbench service crawl4ai up` / `./workbench service crawl4ai down` | [tools/crawl/crawl4ai/](tools/crawl/crawl4ai/) |

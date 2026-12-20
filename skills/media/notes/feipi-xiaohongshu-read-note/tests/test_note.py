@@ -13,6 +13,7 @@ spec = importlib.util.spec_from_file_location("extract_note", SKILL / "scripts/e
 note = importlib.util.module_from_spec(spec); spec.loader.exec_module(note)
 note.load_video_skill()
 import extract_content
+import opencli_bridge
 from validate_extraction import validate
 
 NOTE_ID = "6adc39ca000000002a0381a5"
@@ -137,6 +138,49 @@ class NoteTests(unittest.TestCase):
         for invalid in (frame_url, "https://example.com/stream/1/clip.m4a"):
             with self.assertRaises(note.FetchError):
                 note.audio_stream_url(invalid)
+
+
+    def test_opencli_short_link_same_note_and_session_closed(self):
+        data = {"schema": "feipi-xiaohongshu-rendered-note-v1", "source_url": URL, "note": self.base}
+        signed = URL + "?xsec_token=sample"
+        self.base["imageList"] = [{"url": "https://sns-webpic-qc.xhscdn.com/1"}, None,
+                                  {"url": "https://sns-webpic-qc.xhscdn.com/3"}]
+        def command(*args):
+            if args[1] == "open":
+                self.assertEqual(args[2], signed)
+            if args[1] == "eval":
+                self.assertIn(".note-container", args[2])
+                return data
+        with patch("xiaohongshu_url.resolve", return_value=signed), patch.object(opencli_bridge, "bridge"), \
+                patch.object(opencli_bridge, "invoke", side_effect=command) as calls, \
+                patch.object(note, "fetch", return_value=(PNG, URL, "image/png")):
+            code, m = note.extract("https://xhslink.com/example", self.root, opencli=True)
+        self.assertEqual(code, 2)
+        self.assertEqual(m["content_id"], NOTE_ID)
+        self.assertEqual((self.root / "body.txt").read_text(), self.base["desc"])
+        self.assertEqual(m["artifacts"][0]["provenance"], "opencli_browser_dom")
+        self.assertEqual([a["anchor"]["index"] for a in m["artifacts"] if a["kind"] == "image"], [1, 3])
+        self.assertEqual(m["channels"]["images"]["expected_count"], 3)
+        self.assertEqual([c.args[1] for c in calls.call_args_list], ["open", "eval", "close"])
+        self.assertEqual(len({c.args[-1] for c in calls.call_args_list}), 1)
+        validate(self.root)
+
+    def test_opencli_refuses_other_note_and_does_not_repeat_on_block(self):
+        with patch.object(opencli_bridge, "bridge"), patch.object(opencli_bridge, "invoke",
+                side_effect=[{}, {"schema": "feipi-xiaohongshu-rendered-note-v1", "source_url": URL,
+                                  "note": dict(self.base, noteId="b"*24)}, {}]):
+            code, m = note.extract(URL, self.root, opencli=True)
+        self.assertEqual(code, 1)
+        self.assertIn("rendered_note_identity_mismatch", m["reasons"])
+        self.assertFalse((self.root / "body.txt").exists())
+        with patch.object(opencli_bridge, "bridge", side_effect=opencli_bridge.Failure("bridge_disconnected")), \
+                patch.object(opencli_bridge, "invoke") as command:
+            code, m = note.extract(URL, self.root, opencli=True)
+        command.assert_not_called()
+        self.assertEqual(m["status"], "blocked")
+        self.assertEqual(m["opencli"]["recheck"], "opencli doctor")
+        self.assertNotIn("manual_login", m["opencli"])
+
 
 if __name__ == "__main__":
     unittest.main()
