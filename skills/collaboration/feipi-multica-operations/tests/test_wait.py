@@ -119,6 +119,14 @@ class Wait(unittest.TestCase):
             self.reply['created_at'] = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
             self.revision += 1
 
+    def prior_format(self):
+        """v17 分键原件。登记字段、原摘要及索引与旧写端一致。"""
+        key, = self.value
+        row = json.loads(self.value[key])
+        row.pop('action')
+        self.value[key] = json.dumps(row, ensure_ascii=False)
+        return row
+
     def reject(self):
         writes = self.writes.copy()
         with self.assertRaises(wait.CommandError):
@@ -139,6 +147,68 @@ class Wait(unittest.TestCase):
         self.run = 'fourth'
         self.assertTrue(wait.handle(self.args)['read_only'])
         self.assertEqual(self.writes, ['consume', 'dispatch', 'seal', 'in_review'])
+
+    def test_resume_with_current_instructions_and_same_evidence(self):
+        self.start()
+        original = self.value.copy()
+        self.description += ' 补充背景'
+        self.revision += 4
+        def updated(*args, **kwargs):
+            result = self.call(*args, **kwargs)
+            if args[:2] == ('project', 'workflow'):
+                result['workflow']['steps'][0]['instructions'] = '更新后的操作说明'
+            return result
+        with patch.object(wait, 'client', side_effect=updated):
+            with patch.object(self.args, 'verified', False):
+                self.reject()
+            with patch.dict(self.root, content='改了请求'):
+                self.reject()
+            self.recovered()
+            self.assertTrue(wait.handle(self.args)['read_only'])
+        self.assertEqual(self.writes.count('in_review'), 1)
+        self.assertTrue(original.items() <= self.value.items())
+
+    def test_prior_writer_only_words_can_change(self):
+        current = self.call('project', 'workflow', 'get', 'project')['workflow']
+        original = wait.wait_history.prior_input(current)
+        def read(*args, **kwargs):
+            if args[:2] == ('project', 'workflow'):
+                return dict(workflow=deepcopy(flow))
+            return self.call(*args, **kwargs)
+        with patch.object(wait, 'client', side_effect=read):
+            flow = original
+            self.start()
+            self.prior_format()
+            saved = self.value.copy()
+            flow = current
+            flow['steps'][0]['instructions'] = '新说明'
+            with patch.dict(flow, id='changed'):
+                self.reject()
+            for change in (dict(next_status_key='done'), dict(route_by_instructions=True),
+                           dict(handler=dict(type='agent', id='another'))):
+                with patch.dict(flow['steps'][0], change):
+                    self.reject()
+            with patch.object(self, 'description', '换了授权'):
+                self.reject()
+            self.recovered()
+            self.assertTrue(wait.handle(self.args)['read_only'])
+            self.assertEqual(self.writes.count('in_review'), 1)
+            self.assertTrue(saved.items() <= self.value.items())
+
+    def test_action_change_cannot_reuse_prior_approval(self):
+        self.start()
+        key, = self.value
+        for field in ('action', 'reason', 'source', 'digest', 'stage'):
+            with self.subTest(field=field), patch.dict(self.value, {key: json.dumps(
+                    dict(json.loads(self.value[key]), **{field: 'another'}))}):
+                self.reject()
+        def changed(*args, **kwargs):
+            result = self.call(*args, **kwargs)
+            if args[:2] == ('project', 'workflow'):
+                result['workflow']['steps'][0]['next_status_key'] = 'done'
+            return result
+        with patch.object(wait, 'client', side_effect=changed):
+            self.reject()
 
     def test_reply(self):
         self.start()

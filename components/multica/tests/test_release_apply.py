@@ -209,24 +209,73 @@ class Apply(unittest.TestCase):
             with self.assertRaises(CommandError):
                 app.plan_package(None, [], app.SCOPE, None, 1, dict(skills={app.SCOPE: before}))
 
-    def test_live_compatibility(self):
-        a = {'agents/openai.yaml': 'version: 4\nname: previous\n', 'body': 'one'}
-        b = {'agents/openai.yaml': 'version: 5\nname: previous\n', 'body': 'one'}
-        self.assertTrue(app.compatible('verifier', a, b))
-        self.assertFalse(app.compatible('verifier', a, dict(b, body='two')))
-        self.assertFalse(app.compatible(app.PLATFORM, a, dict(b, extra='unknown')))
+    def test_same_route_release_is_independent_of_tasks(self):
+        general, engineering = dict(key='kit-general', version=2), dict(key='kit-engineering', version=8)
+        job = app.Rollout.__new__(app.Rollout)
+        job.client = state.ReleaseClient(Mock(side_effect=AssertionError('普通发布不查卡或任务')))
+        job.projects, job.before = {}, None
+        job.flows = {key: dict(description=workflow_description(dict(spec, description='说明')),
+                               steps=[dict(status_key='delivery')], project_ids=['p'])
+                     for key, spec in [('g', general), ('e', dict(engineering, version=7))]}
+        self.assertEqual(app.migration_flows(job.flows, general, engineering), set())
+        with patch.object(app, 'check_scope') as scope:
+            job.check(full=True)
+            job.check()
+            self.assertEqual(scope.call_count, 2)
+        job.flows['e']['steps'][0]['status_key'] = app.OLD
+        self.assertEqual(app.migration_flows(job.flows, general, engineering), {'e'})
+        job.flows['g']['description'] = workflow_description(dict(general, version=1, description='说明'))
+        self.assertEqual(app.migration_flows(job.flows, general, engineering), {'e', 'g'})
 
-    def test_live_diagnostics_upgrade_is_directional_and_scoped(self):
-        before = {'agents/openai.yaml': 'version: 16', 'body': 'old'}
-        after = {'agents/openai.yaml': 'version: 17', 'body': 'diagnostics'}
-        pair = ('acaa51a21f31db97117b3551c6f66cc8035da0531075abe801f66fd20cd62f49',
-                '2811bc57d81dd43dfdc75d8d4101ba2d8212a2b6db91ed08ac4a174407e2dabe')
-        for hashes, expected in ((pair, True), (pair[::-1], False),
-                                 ((pair[0], 'changed'), False), (('other', pair[1]), False)):
-            with patch.object(app, 'digest', side_effect=hashes):
-                self.assertEqual(app.compatible(app.PLATFORM, before, after), expected)
-        with patch.object(app, 'digest', side_effect=pair):
-            self.assertFalse(app.compatible('another', before, after))
+    def test_package_checks_files_and_mounts_without_activity(self):
+        job = app.Rollout.__new__(app.Rollout)
+        row = dict(id='agent', workspace_id='w', skills=[{'id': 's'}])
+        job.live_agents = {'agent': row}
+        job.client = Mock(workspace='w', return_value=[row])
+        job.path, job.receipts, job.sources = 'path', {}, {app.PLATFORM: 'source'}
+        change = Mock(current='skill', action='升级')
+        job.packages = {app.PLATFORM: change}
+        with patch.object(app, 'skill_receipts', return_value=('path', {})), patch.object(
+                app, 'read_package', return_value=(change.package_plan.before, {'body': 'old'})), patch.object(
+                app, 'local_package', return_value={'body': 'new'}) as local:
+            job.check_package(app.PLATFORM)
+            job.client.assert_called_once_with('agent', 'list')
+            job.client.return_value = [dict(row, skills=[])]
+            with self.assertRaisesRegex(CommandError, '挂载'):
+                job.check_package(app.PLATFORM)
+            local.return_value = {}
+            with self.assertRaisesRegex(CommandError, '独有文件'):
+                job.check_package(app.PLATFORM)
+
+    def test_migration_cannot_read_unrelated_projects(self):
+        read = Mock(workspace='w')
+        read.return_value = dict(issues=[dict(id='i', workspace_id='w', project_id='other')],
+                                 total=1, offset=0, has_more=False)
+        with self.assertRaisesRegex(CommandError, '其他项目'):
+            state.window(read, {'flow': dict(project_ids=['p'])})
+        self.assertEqual(read.call_args.args[:4], ('issue', 'list', '--project', 'p'))
+
+    def test_each_shared_role_updates_while_tasks_continue(self):
+        for key, role in agent_configs('codex').items():
+            with self.subTest(key=key):
+                row = dict(role, id=key, workspace_id='ws', updated_at='time', runtime_bound=True,
+                           status='busy', instructions='old', description=app.description_with_release(
+                               role, {}, key, role['version'] - 1))
+                if 'conversation_starters' in row:
+                    row['conversation_starters'] = [dict(i, prompt=i['prompt'].rstrip()) for i in row['conversation_starters']]
+                calls = []
+                def client(*args, **kwargs):
+                    calls.append(args[:2])
+                    if args[:2] == ('agent', 'get'):
+                        return deepcopy(row)
+                    self.assertEqual(args[:3], ('agent', 'update', key))
+                    for option, value in zip(args[3::2], args[4::2]):
+                        row[option[2:]] = value
+                patch = app.role_patch(key, role, row)
+                self.assertEqual(set(patch), {'description', 'instructions'})
+                app.update_role(client, key, role, deepcopy(row), patch)
+                self.assertEqual(calls, [('agent', 'get'), ('agent', 'update'), ('agent', 'get')])
+                self.assertEqual(app.role_patch(key, role, row), {})
 
     def test_role_upgrade_and_repeat(self):
         key = 'feitato-verifier'
@@ -234,12 +283,14 @@ class Apply(unittest.TestCase):
         row = dict(role, id='agent', runtime_bound=True, updated_at='t', workspace_id='ws',
                    description=f'[workbench agent key: {key} version: 1]', max_concurrent_tasks=8,
                    instructions='old')
-        snapshot = state.Window({}, {'issue': ({'run': {'agent_id': 'agent'}}, {})}, {}, '')
+        row['max_concurrent_tasks'] = role.get('max_concurrent_tasks', 8)
+        task_reads = []
         calls = []
         def client(*args, **kw):
             if args[1] == 'get':
                 return deepcopy(row)
             if args[1] == 'tasks':
+                task_reads.append(args[2])
                 return [dict(id='run', status='running', workspace_id='ws', agent_id='agent')]
             self.assertEqual(args[:3], ('agent', 'update', 'agent'))
             calls.append(args)
@@ -248,11 +299,12 @@ class Apply(unittest.TestCase):
         client.workspace = 'ws'
         updates = app.role_patch(key, role, row)
         with self.assertRaises(CommandError):
-            app.update_role(client, key, role, deepcopy(row), updates, state.Window({}, {}, {}, ''))
+            app.update_role(client, key, role, dict(row, instructions='changed'), updates)
         with self.assertRaises(CommandError):
             limited = dict(role, max_concurrent_tasks=0)
-            app.update_role(client, key, limited, deepcopy(row), app.role_patch(key, limited, row), snapshot)
-        app.update_role(client, key, role, deepcopy(row), updates, snapshot)
+            app.update_role(client, key, limited, deepcopy(row), app.role_patch(key, limited, row))
+        app.update_role(client, key, role, deepcopy(row), updates)
+        self.assertEqual(task_reads, ['agent'])
         self.assertFalse(app.role_patch(key, role, row))
         self.assertEqual(len(calls), 1)
         self.assertNotIn('--runtime-id', calls[0])
@@ -334,11 +386,12 @@ class Apply(unittest.TestCase):
                 self.assertEqual(job.changed, 0)
             self.assertEqual((verify.call_count, functional.call_count), (2, 2))
 
-    def test_new_activity_blocks_first_write(self):
+    def test_new_activity_blocks_migration_write(self):
         job = app.Rollout.__new__(app.Rollout)
         write = Mock()
         job.steps, job.errors = [('包', write, ())], []
-        job.client, job.flows, job.projects, job.journal = Mock(), {}, {}, None
+        job.client, job.flows, job.projects, job.journal = Mock(progress=None), {}, {}, None
+        job.migrations = set()
         job.before = state.Window({'a': {'revision': 1}}, {'a': ({}, {})}, {}, 'same')
         for field, replacement in [('cards', {'a': {'revision': 2}}),
                                    ('states', {'a': ({'run': {}}, {})}),
@@ -405,7 +458,7 @@ class Apply(unittest.TestCase):
             job.execute.assert_not_called()
             job.verify.assert_not_called()
 
-    def test_readonly_plan_bound_to_run_and_main(self):
+    def test_only_migration_plan_includes_activity(self):
         from lib.release_plan import plan_identity
         job = SimpleNamespace(client=SimpleNamespace(workspace='ws', server='cloud'), projects={}, flows={},
                               facts={}, receipts={}, steps=[], packages={}, before=state.Window({}, {}, {}, ''))
@@ -413,6 +466,10 @@ class Apply(unittest.TestCase):
         self.assertEqual(first, plan_identity(job, 'A'))
         self.assertNotEqual(first, plan_identity(job, 'B'))
         job.before.states['issue'] = ({'run': {}}, {})
+        self.assertNotEqual(first, plan_identity(job, 'A'))
+        job.before = None
+        first = plan_identity(job, 'A')
+        job.facts['roles'] = {'role': {'instructions': 'changed'}}
         self.assertNotEqual(first, plan_identity(job, 'A'))
 
     def test_package_change_verifies_once_and_detects_new_activity(self):

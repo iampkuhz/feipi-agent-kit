@@ -2,7 +2,7 @@
 
 - 单卡诊断和项目巡检共用 `scripts/project.py` 的归属校验与接手证据。运行 `python3 -B -m unittest discover -s tests -p test_project.py` 覆盖只读、分页、身份和异常。线上抽样只读核对单卡和项目总数。
 
-- 研发版本共用 [登记与收尾](../references/engineering-release.md)。需求席与工程四席读取同一份约定。运行 `python3 -B -m unittest discover -s tests -p test_release.py` 验证分页、旧卡、静默归属、权限、同版回执、重放及 General 隔离。另验收打包后的 Workflow、真实四席运行与两卡终态。新版本登记须单写，CLI 不支持跨卡事务。受管升级仍须核对旧等待和状态键，禁止改线上状态绕过。
+- 研发版本共用 [登记与收尾](../references/engineering-release.md)。需求席与工程四席读取同一份约定。运行 `python3 -B -m unittest discover -s tests -p test_release.py` 验证分页、旧卡、静默归属、权限、同版回执、重放及 General 隔离。另验收打包后的 Workflow、真实四席运行与两卡终态。新版本登记须单写，CLI 不支持跨卡事务。常规升级只核对配置。迁移才检查相关项目的旧等待和状态键。
 
 - General 本地源码交付走 `references/local-delivery.md` 和 `scripts/local_delivery.py`。从包根运行 `python3 -B -m unittest discover -s tests -p test_local_delivery.py`。覆盖连续新增、改名、混合目录保护与项目历史补交。合成 CLI 验证写入时机，独立 Git 仓库验证目录和提交。隔离入口、跨卡历史、并发与恢复按 [Kit 固定副本验证](../../../../components/multica/maintenance/project-history.md)复验。实机接入另验项目绑定、原卡与目标文件。
 
@@ -11,7 +11,7 @@
 - `SKILL.md` 按项目和工单操作选路，`references/operations.md` 维护七类动作的输入、原生命令及读回规则。`references/platform-reference.md` 按需指向官方文档、同版源码、版本记录及故障排查。
 - `references/mentions.md` 集中维护原生引用、提及和副作用。建卡、编辑、评论、进展和交接共用 `scripts/mentions.py`，CLI 身份沿用 `scripts/project.py`。
 - `scripts/project.py` 负责项目定位、只读查询及仓库协作入口。显式项目依赖 CLI 登录态，目录自动发现使用私有 Cloud 绑定。
-- 工程等待按 `references/engineering-waits.md` 执行。单卡接手诊断用 `scripts/project.py handoff`，依赖防环、阶段解阻及失败唤醒沿用原生平台。
+- 工程等待按 `references/engineering-waits.md` 执行。引入动作摘要前的存量输入依赖完整流程文字。`assets/wait-input.json` 仅保存切换前已验工程定义的四段原文（`766d7d45^1` 的 `components/multica/runtime/config/workflows/engineering.json`），只供复算旧摘要，不参与执行指令装配。新登记不需要追加快照。单卡接手诊断用 `scripts/project.py handoff`，依赖防环、阶段解阻及失败唤醒沿用原生平台。
 - 工程 Workflow 按 `references/engineering-delivery.md` 显式选用 `scripts/delivery.py` 的工程复合动作。项目管理与仓库接入沿各自参考，常用工单入口只引入已选操作。
 - `tests/run.sh` 运行项目和组件确定性回归。Cloud 端到端验收使用已授权的测试项目，验证实际评论、Run 和附件。
 
@@ -23,7 +23,7 @@ CLI 0.15.0 的 [PR 参数转换](https://github.com/multica-ai/multica/blob/2e23
 
 按[同版服务端约束](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/internal/service/issue_wakeup.go#L155-L169)排除一次规则自带次数上限、事件混入定时设置。按[规则清单字段](https://github.com/multica-ai/multica/blob/2e230d5e40549caa4ccafa71fb444274dfaccfbd/server/pkg/db/generated/wakeup.sql.go#L1029-L1068)校验 UUID 和实际触发次数。重复规则上限为 2 时，次数 1、2 和缺失分别对应可用、耗尽和未知。平台的下次求值时间 `next_fire_at` 可以存在，不影响条件判定。
 
-从包根运行 `python3 -B -m unittest discover -s tests -p test_project.py` 和 `python3 -B -m unittest discover -s tests -p test_task.py`。用同一规则轮换事件复验旧版丢字段，合成 CLI 核对两套入口、另一条 PR 冲突、目标错配、失效、重复读取与原生依赖。只允许项目、原卡、运行及规则查询。发布前另核在途与绑定，发现误匹配时停用本次判定，沿原卡逐项查证，禁止重放信号。
+从包根运行 `python3 -B -m unittest discover -s tests -p test_project.py` 和 `python3 -B -m unittest discover -s tests -p test_task.py`。用同一规则轮换事件复验旧版丢字段，合成 CLI 核对两套入口、另一条 PR 冲突、目标错配、失效、重复读取与原生依赖。只允许项目、原卡、运行及规则查询。发布前另核绑定，发现误匹配时停用本次判定，沿原卡逐项查证，禁止重放信号。
 
 ## 跨项目交付与原帖恢复
 

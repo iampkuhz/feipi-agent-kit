@@ -3,6 +3,7 @@ from base64 import urlsafe_b64encode, urlsafe_b64decode
 from datetime import datetime
 from hashlib import sha256
 import json
+from pathlib import Path
 import re
 
 KEY = 'kit_external_wait'
@@ -48,6 +49,28 @@ def wait_digest(digest, wait):
     if 'reply_to' in wait:
         payload.append({'reply_to': wait['reply_to']})
     return fingerprint(payload)
+
+
+def action_digest(card, flow, row):
+    """稳定绑定原卡、原席与待恢复动作。保留原 digest 作为跨端一致的回执索引。"""
+    identity = [card[k] for k in ('workspace_id', 'project_id', 'id', 'assignee_id')]
+    route = [s[:5] for s in steps_key(flow['steps']) if s[0] in (row['stage'], 'blocked')]
+    return wait_digest(fingerprint([identity, flow['id'], route, row['owner'], row['digest']]), row)
+
+
+def prior_input(flow):
+    """只还原引入动作摘要以前的原始文字，身份、路由和所有其他字段仍取当前值。"""
+    texts = json.loads((Path(__file__).resolve().parents[1] / 'assets/wait-input.json').read_text(encoding='utf-8'))
+    steps = [dict(s, instructions=texts[s['status_key']]) if s.get('status_key') in texts else s
+             for s in flow['steps']]
+    return dict(flow, steps=steps)
+
+
+def matches(card, flow, row, digest):
+    if 'action' in row:
+        return row['action'] == action_digest(card, flow, row)
+    return (row['digest'] == wait_digest(digest, row)
+            or row['digest'] == wait_digest(context_digests(card, prior_input(flow))[0], row))
 
 
 def registrations(metadata):
@@ -328,9 +351,9 @@ def original_thread(read, card, row):
 
 def verified_origin(card, flow, key, row, anchor, thread):
     digest, previous = context_digests(card, flow)
-    registered = previous if key == KEY else wait_digest(digest, row)
+    registered = row['digest'] == previous if key == KEY else matches(card, flow, row, digest)
     installed = transfer_origin(card, flow, key, anchor, thread)
-    if row['digest'] == registered:
+    if registered:
         require(not installed or installed == digest, '原始流程的接管来源不符')
         return digest
     require(installed, '当前流程已不能核实原凭证')

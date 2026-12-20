@@ -15,7 +15,7 @@ from lib.bindings import declarations, digest, require
 from lib.cli import CommandError
 from lib.config import CONFIG, MAINTAINER, check_config, config_snapshot, load_json
 from lib.device import engineering_steps
-from lib.release_migration import NEW, OLD, delivery_change, switch_engineering
+from lib.release_migration import NEW, OLD, delivery_change, migration_flows, switch_engineering
 from lib.engineering_check import READ_ERRORS, EngineeringCheck
 from lib.local_project import local_plan, install_plan, read_entry
 from lib.maintenance import release_lock
@@ -28,36 +28,19 @@ from lib.release_reads import stage
 from lib.release_restart import restart_tasks
 from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
 from lib.release_state import ReleaseClient, check_scope, functional, general_wait, parallel, window
-from lib.release_verify import effective_flow, agent_differences, check_squad, project_identity, verify_squad
+from lib.release_verify import (effective_flow, agent_differences, check_squad, project_identity,
+                                verify_squad, verify_wait)
 from lib.skills import (KIT, PLATFORM, REQUIREMENTS, SCOPE, TransferCheck, apply_skills, catalog_skill,
                         check_platform_package, local_package, plan_skill, read_package, skill_receipts)
 from lib.squads import apply_squad, resolve_squad, squad_identity
-from lib.workflow import (apply_workflow, check_projects, last_description_line, resolve_workflow,
+from lib.workflow import (apply_workflow, check_delivery_route, check_projects, last_description_line, resolve_workflow,
                           step_settings, workflow_description, workflow_marker, workflow_steps, workflow_version)
-
-# 在途运行只允许版本行变化或经独立复核的等价操作包修订。不可用版本号替代完整清单。
-PLATFORM_V16 = 'acaa51a21f31db97117b3551c6f66cc8035da0531075abe801f66fd20cd62f49'
-LIVE_PLATFORM = {
-    ('06d0d60188919cac37dd8599a0fb700a53f63c00919f9dc26ea2a7ac06a8b613', PLATFORM_V16),
-    # v17 仅扩展只读诊断。原等待、接手与写入协议不变，不允许反向或跨版跳转。
-    (PLATFORM_V16, '2811bc57d81dd43dfdc75d8d4101ba2d8212a2b6db91ed08ac4a174407e2dabe'),
-}
 
 
 def local_revision():
     """记录本地提交用于本轮复核，发布内容以工作区文件和实际计划为准。"""
     return subprocess.run(['git', '-C', str(KIT), 'rev-parse', 'HEAD'], check=True,
                           capture_output=True, text=True, timeout=45).stdout.strip()
-
-
-def compatible(name, before, after):
-    if name == PLATFORM and (digest(before), digest(after)) in LIVE_PLATFORM:
-        return True
-    def normalized(files):
-        import re
-        path = 'agents/openai.yaml'
-        return {**files, path: re.sub(r'^version:[ \t]*[0-9]+[ \t]*$', 'version:', files[path], flags=re.M)}
-    return normalized(before) == normalized(after)
 
 
 def plan_package(client, rows, name, source, version, state):
@@ -106,29 +89,29 @@ def role_signature(row):
     return {key: row.get(key) for key in fields}
 
 
-def check_role(client, key, role, prior, patch, snapshot):
+def check_role(client, key, role, prior, patch):
     uid = prior['id']
     current = client('agent', 'get', uid)
     require(role_signature(current) == role_signature(prior) and current['updated_at'] == prior['updated_at']
             and role_patch(key, role, current) == patch, f'{key} 发布前发生变化')
-    tasks = client('agent', 'tasks', uid, '--limit', '200')
-    running = {r['id'] for r in tasks if r['status'] in ACTIVE}
-    known = {rid for runs, _ in snapshot.states.values() for rid, r in runs.items() if r['agent_id'] == uid}
-    require(all(r['workspace_id'] == client.workspace and r['agent_id'] == uid for r in tasks)
-            and running == known and all(r['status'] == 'running' for r in tasks if r['id'] in running)
-            and len(running) <= role.get('max_concurrent_tasks', current['max_concurrent_tasks']),
-            f'{key} 存在未核实执行或新并发上限不足')
+    if 'max_concurrent_tasks' in patch and patch['max_concurrent_tasks'] < current['max_concurrent_tasks']:
+        tasks = client('agent', 'tasks', uid, '--limit', '200')
+        running = [r for r in tasks if r['status'] in ACTIVE]
+        require(all(r['workspace_id'] == client.workspace and r['agent_id'] == uid for r in tasks)
+                and (len(tasks) < 200 or (current.get('status') == 'idle' and not running))
+                and all(r['status'] == 'running' for r in running)
+                and len(running) <= patch['max_concurrent_tasks'], f'{key} 存在未核实执行或新并发上限不足')
     return uid
 
 
-def update_role(client, key, role, prior, patch, snapshot, policy=()):
+def update_role(client, key, role, prior, patch, policy=()):
     if policy:
         rid = prior['runtime_id']
         scoped = client.for_runtime(rid)
         inventory = scoped.runtime_skills(rid)
         require(runtime_skill_changes(role, prior, rid, inventory) == policy,
                 f'{key} 可用本机技能已变化，请重新运行 apply')
-    uid = check_role(client, key, role, prior, patch, snapshot)
+    uid = check_role(client, key, role, prior, patch)
     flags = [arg for k, value in patch.items() for arg in ('--' + k.replace('_', '-'), encoded(value))]
     if flags:
         client('agent', 'update', uid, *flags, output=False)
@@ -264,8 +247,9 @@ class Rollout:
                              self.package, name)
 
     def scan_window(self, label):
-        with self.client.progress.stage(label) as bar:
-            return window(self.client, self.flows, bar)
+        flows = {key: self.flows[key] for key in self.migrations}
+        with stage(self.client, label) as bar:
+            return window(self.client, flows, bar)
 
     def scan_projects(self, bar):
         daemon = self.client('daemon', 'status')['daemon_id']
@@ -289,7 +273,7 @@ class Rollout:
         label, fn, args = item
         if fn == self.role:
             key, patch = args
-            self.attempt(label, check_role, self.client, key, self.roles[key], self.actors[key], patch, self.before)
+            self.attempt(label, check_role, self.client, key, self.roles[key], self.actors[key], patch)
         if fn == self.package:
             self.attempt(label, self.check_package, *args)
             if args[0] == REQUIREMENTS:
@@ -316,8 +300,10 @@ class Rollout:
                 if key not in self.errors:
                     self.problem(key, '找不到原角色，请核对平台角色是否被改名或归档')
         # 初查覆盖独立的配置读取。主线程按声明顺序收集动作，绝不并发写入。
+        self.migrations = migration_flows(self.flows, declarations()[1], self.engineering)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            snapshot = pool.submit(self.attempt, '执行与等待', self.scan_window, '运行与等待初查')
+            if self.migrations:
+                snapshot = pool.submit(self.attempt, '迁移范围', self.scan_window, '核对待迁移项目')
             system = pool.submit(self.attempt, '状态与绑定', system_state, self)
             with progress.stage('核对 Skill', len(self.sources)) as bar:
                 self.scan_packages(bar)
@@ -333,19 +319,22 @@ class Rollout:
                 system.result()
             with progress.stage('项目与本机入口', len(self.projects)) as bar:
                 self.scan_projects(bar)
-            self.before = snapshot.result()
+            if self.migrations:
+                self.before = snapshot.result()
+                if self.before is None:
+                    return
 
         if self.before:
             self.facts['restarts'] = {uid: proof[2] for uid, proof in self.before.waits.items()
                                       if proof[0] == 'restart'}
-            with progress.stage('流程与角色'):
-                self.attempt(self.squad['name'], self.squad_plan)
-                with ThreadPoolExecutor(max_workers=8) as pool:
-                    checks = [pool.submit(self.check_change, step) for step in self.steps]
-                    for spec in [declarations()[1], self.engineering]:
-                        self.attempt(spec['name'], self.flow_plan, spec)
-                    for check in checks:
-                        check.result()
+        with progress.stage('流程与角色'):
+            self.attempt(self.squad['name'], self.squad_plan)
+            with ThreadPoolExecutor(max_workers=8) as pool:
+                checks = [pool.submit(self.check_change, step) for step in self.steps]
+                for spec in [declarations()[1], self.engineering]:
+                    self.attempt(spec['name'], self.flow_plan, spec)
+                for check in checks:
+                    check.result()
         order = (self.package, self.general, self.role, self.engineering_flow, self.team, self.entry)
         self.steps.sort(key=lambda row: order.index(row[1]))
 
@@ -399,13 +388,8 @@ class Rollout:
             engineering_steps(self.client, expected)
             steps = workflow_steps(expected, self.ids)
             if workflow_version(flow) != spec['version']:
-                require([s[:3] + s[4:] for s in step_settings(steps)] ==
-                        [s[:3] + s[4:] for s in step_settings(flow['steps'])],
-                        '工程路由或状态变更需要专项迁移')
-                restart = any(self.before.cards[uid]['project_id'] in flow['project_ids']
-                              for uid in self.facts.get('restarts', {}))
-                self.add(f'{spec["name"]} v{spec["version"]}', self.engineering_flow, flow, expected,
-                         steps if restart else None)
+                check_delivery_route(flow, steps)
+                self.add(f'{spec["name"]} v{spec["version"]}', self.engineering_flow, flow, expected)
             else:
                 require(step_settings(steps) == step_settings(flow['steps']), '工程同版步骤有现场差异')
 
@@ -421,18 +405,19 @@ class Rollout:
 
     def check(self, full=False):
         c = self.client
-        require(self.before, '没有可信的运行快照')
         planning = isinstance(c.progress, Progress)
         with c.progress.stage('复核项目范围') if planning else nullcontext():
             check_scope(c, self.projects, self.flows)
+        if self.before is None:
+            return
         if full:
-            current = self.scan_window('运行与等待复查') if planning else window(c, self.flows)
+            current = self.scan_window('复核迁移范围')
             require(current == self.before, '原卡、任务、等待或调度变化')
         else:
             self.before.recheck(c)
 
     def confirm_plan(self):
-        # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及完整执行窗口。
+        # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及配置前态。
         c = self.client
         rows, catalog = parallel(lambda name: c(name, 'list'), ['agent', 'skill'])
         agents = {row['id']: role_signature(row) for row in rows if not row.get('archived_at')}
@@ -446,7 +431,7 @@ class Rollout:
 
     def confirm_selection(self):
         # 交互等待没有时限。重取绑定、资源和设备策略，不能沿用首次盘点的执行机缓存。
-        # 在独立对象中核对，避免重复添加本机安装动作。包实件和运行仍由写前门禁复读。
+        # 在独立对象中核对，避免重复添加本机安装动作。包实件和迁移范围仍由写前门禁复读。
         active = getattr(self.client, 'progress', None)
         with (nullcontext(active) if active else Progress()) as progress:
             with progress.stage('确认工作区与执行机'):
@@ -480,19 +465,15 @@ class Rollout:
             receipt, old = read_package(c, ch.current)
             new = local_package(ch, source)
             require(receipt == plan.before and not old.keys() - new.keys(), '线上有其他修改或独有文件')
-            if any(any(state) for state in self.before.states.values()) or any(
-                    proof[0] != 'restart' for proof in self.before.waits.values()):
-                live = index(c, c('agent', 'list'))
-                require({k: a['skills'] for k, a in live.items()} ==
-                        {k: a['skills'] for k, a in self.live_agents.items()}, '包挂载已变化')
-                bound = any(s['id'] == receipt['id'] for row in live.values() for s in row['skills'])
-                require(not bound or compatible(name, old, new), '在途任务或等待尚未证明兼容，保留原包')
+            live = index(c, [r for r in c('agent', 'list') if not r.get('archived_at')])
+            require({k: a['skills'] for k, a in live.items()} ==
+                    {k: a['skills'] for k, a in self.live_agents.items()}, '包挂载已变化')
 
     def package(self, name):
         c, ch, source = self.client, self.packages[name], self.sources[name]
         self.check_package(name)
         transfer = None
-        if name == PLATFORM:
+        if name == PLATFORM and self.before is not None:
 
             def verify(receipt):
                 self.check(full=True)
@@ -534,7 +515,7 @@ class Rollout:
                 '角色依赖在核验期间变化')
 
     def role(self, key, patch):
-        update_role(self.client, key, self.roles[key], self.actors[key], patch, self.before,
+        update_role(self.client, key, self.roles[key], self.actors[key], patch,
                     self.facts.get('policy_changes', {}).get(key))
 
     def verify_flow_input(self):
@@ -542,8 +523,12 @@ class Rollout:
         self.package_ready()
 
     def general(self, flow, target):
-        self.flows[flow['id']] = switch_general(self.client, flow, target, self.verify_flow_input)
+        saved = switch_general(self.client, flow, target, self.verify_flow_input)
+        self.flows[flow['id']] = saved
         self.check(full=True)
+        for uid, proof in self.before.waits.items():
+            if proof[0] == 'general' and self.before.cards[uid]['project_id'] in saved['project_ids']:
+                verify_wait(self.client, self.client('issue', 'get', uid), saved)
 
     def engineering_flow(self, flow, spec, migration=None, rename=None):
         if migration:
@@ -554,25 +539,21 @@ class Rollout:
         self.check(full=True)
 
     def team(self, row):
-        require(not any(runs for runs, _ in self.before.states.values())
-                and resolve_squad(self.client, self.squad) == row, '小队在途或已变化')
+        require(resolve_squad(self.client, self.squad) == row, '小队已变化')
         self.package_ready()
         apply_squad(self.client, self.ids, self.squad, row)
         verify_squad(self.client, self.squad, self.ids)
 
     def entry(self, project, plan):
-        require(not self.before.running([project['id']]) and
-                self.client('agent', 'get', self.ids[MAINTAINER])['status'] == 'idle', '本机入口在用')
+        require(self.client('agent', 'get', self.ids[MAINTAINER])['status'] == 'idle', '本机入口在用')
         install_plan(self.client, project, plan)
 
     def execute(self, revision):
         snapshot = config_snapshot()
         for i, (label, function, args) in enumerate(self.steps):
-            if not self.before:
-                break
             print(f'处理 {i + 1}/{len(self.steps)} · {label}', flush=True)
             count = len(self.errors)
-            # 先读依赖，紧邻写入统一检查全量窗口，角色自身和任务仍由 update_role 现查。
+            # 先读依赖，写前核对配置和适用的迁移范围，角色由 update_role 现查。
             if function == self.role:
                 with stage(self.client, '核对角色依赖'):
                     self.attempt(label, self.role_dependencies, args[0])
@@ -616,7 +597,7 @@ class Rollout:
                     require(any(s['key'] == 'delivery' and not s.get('archived_at')
                                 for s in self.facts['statuses'].values()), '升级后未找到 Delivery 列，请核对工程流程')
         if result != 0 or self.errors:
-            self.attempt('在途任务与原卡', self.check, True)
+            self.attempt('发布范围', self.check, True)
             raise CommandError('未完成发布验收，保留实际回执。' + '、'.join(self.errors))
         require(local_revision() == revision, '配置验收期间本地提交变化')
 
@@ -630,7 +611,7 @@ class Rollout:
         self.attempt('归版与隔离', functional, self.client, self.projects, self.flows,
                      [self.ids[k] for k in keys], self.routes)
         if self.errors:
-            self.attempt('在途任务与原卡', self.check, True)
+            self.attempt('发布范围', self.check, True)
         require(local_revision() == revision, '功能测试期间本地提交变化')
         require(not self.errors, '未完成功能验收，保留实际回执。' + '、'.join(self.errors))
 
@@ -685,8 +666,7 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 require(local_revision() == revision, '确认期间本地提交变化，未部署')
                 check_config(snapshot)
                 job.confirm_selection()
-                if job.before:
-                    job.journal = Journal(job, revision, key)
+                job.journal = Journal(job, revision, key)
                 check_config(snapshot)
                 job.execute(revision)
                 job.next_stage(revision, '配置验收')

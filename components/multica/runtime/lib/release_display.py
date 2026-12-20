@@ -149,11 +149,13 @@ def display(job, commit, key):
         summary.append(duration(record['seconds']))
     print('\n' + ' · '.join(summary))
     full = False
-    states = job.before.states.values()
     scope = (f'{len(job.projects)} 个在用项目 · {len(job.facts["archive"])} 个归档项目仅核对关联 · '
              f'{len(job.live_agents)} 个角色 · {len(job.packages)} 个包 · {len(job.entries)} 个本机入口')
-    protection = (f'核对 {len(job.before.cards)} 张卡 · {sum(len(r) for r, _ in states)} 个执行 · '
-                  f'{sum(len(w) for _, w in states)} 条唤醒 · {len(job.before.waits)} 条未消费等待')
+    protection = '仅核对受管配置'
+    if job.before:
+        states = job.before.states.values()
+        protection = (f'核对 {len(job.before.cards)} 张卡 · {sum(len(r) for r, _ in states)} 个执行 · '
+                      f'{sum(len(w) for _, w in states)} 条唤醒 · {len(job.before.waits)} 条未消费等待')
     try:
         save_record(history_dir(), dict(record, workspace=name, commit=commit, key=key,
                                         changes=len(job.steps), kind=kind, scope=scope, protection=protection))
@@ -197,6 +199,7 @@ class ApplyProgress:
         for record in self.records:
             counts.update(record['counts'])
         print(f'\n全程总耗时 {duration(elapsed)}（含启动和选择） · 发布阶段 CLI 调用 {counts["cli"]} 次'
+              f' · 工单 {counts["issues"]} 次 · 角色任务 {counts["tasks"]} 次'
               f' · 复用 {counts["reused"]} 次 · 重试 {counts["retries"]} 次', flush=True)
         try:
             save_record(history_dir().with_name('multica-apply'), dict(

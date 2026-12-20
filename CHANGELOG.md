@@ -3,8 +3,9 @@
 ## 2026-12-21
 
 - feipi-xiaohongshu-read-note v11：保留作者主页，区分发布、编辑及采集时间
+- Multica 常规升级只核对受管配置，旧状态和等待迁移按关联项目核实。
 - 工程四席保留原生 Skill 调用、Worker 和路线，产品版本随项目发行安排启用。
-- feipi-multica-operations v18：修正正文传输和隔离导入，按需诊断与归版
+- feipi-multica-operations v18：修正正文传输与导入，按需归版，等待跨配置续接
 - feipi-multica-manage-requirements v3：普通工程需求不再默认查产品版本
 - feitato-worker-contract v3：复用本轮原生加载的完整入口正文
 

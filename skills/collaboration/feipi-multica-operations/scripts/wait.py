@@ -122,6 +122,10 @@ def general(flow):
                for step in flow['steps'])
 
 
+def matches(snapshot, wait):
+    return wait_history.matches(snapshot[0], snapshot[5], wait, snapshot[2])
+
+
 def transferred(snapshot, wait):
     card, flow = snapshot[0], snapshot[5]
     lines = (flow.get('description') or '').splitlines()
@@ -138,7 +142,9 @@ def transferred(snapshot, wait):
             return installed(client, card, flow, keys[0], wait)
         if general(flow):
             wait_history.general_owner(client, card, flow, wait)
-        return wait_history.transfer_origin(card, flow, keys[0], wait['anchor'], wait['thread'])
+        def origin(source):
+            return wait_history.transfer_origin(card, source, keys[0], wait['anchor'], wait['thread'])
+        return origin(flow) or origin(wait_history.prior_input(flow))
     except (ValueError, KeyError, TypeError) as exc:
         raise CommandError('无法核实本卡对应的接管凭证') from exc
 
@@ -158,9 +164,10 @@ def read_wait(snapshot, observed_path=None):
         except (KeyError, TypeError, AttributeError) as error:
             raise CommandError('旧等待缺少原卡轨迹字段，保留原卡查证') from error
         if wait['digest'] != previous:
-            origin = transferred(snapshot, wait)
-            require(origin, '旧等待工作流变化，缺少同版接管凭证')
-            # 换列证据仍用原登记上下文。受管流程回退后只能查回同一回执。
+            # 旧修订凭据只证明原卡轨迹。还要核实旧登记或接管凭据覆盖的流程和路由。
+            source, registered = context_digests(card, wait_history.prior_input(snapshot[5]))
+            origin = source if wait['digest'] == registered else transferred(snapshot, wait)
+            require(origin, '无法核实原登记及阻塞轨迹')
             wait['original_proof'] = wait_digest(origin, wait)
         wait['digest'] = wait_digest(digest, wait)
     return wait
@@ -215,7 +222,7 @@ def save(uid, snapshot, prior, value, args):
     expires = None
     key, payload = KEY + '.' + uuid4().hex, value
     if 'consumed' in value:
-        proof, expires = evidence(uid, value, snapshot[3], args)
+        proof, expires = evidence(snapshot[0], value, snapshot[3], args)
         require(proof == value['proof'], '写入前凭证已变化')
         if 'sealed' in value:
             suffix, fields = uuid4().hex, ('sealed',)
@@ -254,7 +261,15 @@ def timer_owner(rule, uid, wait, run):
             and not any(rule.get(k) for k in ('disabled_at', 'last_error', 'paused_reason', 'parent_comment_id')))
 
 
-def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=None):
+def evidence_proof(card, wait, facts):
+    # 保护本次消费与发送间核实的授权。登记到接回期间允许补充背景。
+    if 'action' in wait:
+        facts = [*facts, fingerprint([card.get('title'), card.get('description')])]
+    return fingerprint(facts)
+
+
+def evidence(card, wait, run, args, transition=None, *, refresh=False, reply_run=None):
+    uid = card['id']
     require(args.evidence == wait['source'] and args.verified, '须重读同一来源并核实缺项确已解除')
     require(not any(run.get(k) for k in OTHER_TRIGGERS), '当前运行来自其他触发入口')
     if getattr(args, 'upstream', None):
@@ -280,7 +295,7 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=
                     wait_legacy.confirm_sender(wait, transition, runs, run, trigger, now)
             except (KeyError, TypeError, AttributeError) as error:
                 raise CommandError('旧等待缺少原生运行或事件字段，保留原卡查证') from error
-        return fingerprint(facts)
+        return evidence_proof(card, wait, facts)
 
     if wait['at']:
         matches = [w for w in rules if w.get('source_task_id') == wait['run']
@@ -314,7 +329,7 @@ def evidence(uid, wait, run, args, transition=None, *, refresh=False, reply_run=
                 check_expiry(expires)
         return proof(rule, facts), expires
 
-    row, facts = reply_evidence(uid, wait, run, args.reply, require_origin=getattr(args, 'general_v1', False))
+    row, facts = reply_evidence(uid, wait, run, args.reply, require_origin=getattr(args, 'require_origin', False))
     if reply_run is not None:
         require(reply_run.get('trigger_comment_revision', 1) == row['revision'],
                 'General 接管答复版本与触发不符')
@@ -326,7 +341,7 @@ def reply_evidence(uid, wait, run, reply, *, split=False, require_origin=False):
     thread = thread_proof(replies, uid, wait)
     if require_origin:
         from general_wait import original
-        require(original(replies, uid, wait), 'General 原帖与登记运行不符')
+        require(original(replies, uid, wait), '原帖与登记运行不符')
     if not split:
         require(not split_markers(replies), '已有拆分重审，须核实全部缺项')
     if 'legacy' in wait:
@@ -400,7 +415,7 @@ def move(uid, snapshot, dest, wait, args):
         snapshot = save(uid, snapshot, sending, wait, args)
         check_path(uid, wait, False)
         checked(uid, snapshot, wait)
-        proof, expires = evidence(uid, wait, snapshot[3], args, refresh=True)
+        proof, expires = evidence(snapshot[0], wait, snapshot[3], args, refresh=True)
         require(proof == wait['proof'], '消费后证据已变化')
     else:
         require(not any(w.get('enabled') is not False for w in wakeups(uid)), '出现其他入口')
@@ -431,7 +446,7 @@ def confirmed_result(args, snapshot, wait, read_only):
     history = check_path(uid, wait, True)
     event = history[-1]
     latest = checked(uid, snapshot, wait, 0, history)
-    proof, expires = evidence(uid, wait, latest[3], args, event, refresh=True)
+    proof, expires = evidence(latest[0], wait, latest[3], args, event, refresh=True)
     require(proof == wait['proof'], '换列后来源或凭证已变化，只查原卡')
     confirm_card(latest, expires)
     result = dict(status=card['status'], transition=event['id'], revision=card['revision'], read_only=read_only)
@@ -471,14 +486,14 @@ def resume(args, before, wait):
     uid, stage = card['id'], card['status']
     require(wait and wait.get('anchor') and wait['stage'] in owned and wait['stage'] not in
             ('done', 'cancelled', 'backlog', 'blocked') and wait['owner'] == run['agent_id']
-            and wait['run'] != run['id'] and wait['revision'] < card['revision']
-            and (wait['digest'] == wait_digest(digest, wait) or transferred(before, wait)),
-            '等待记录已过期或缺少同版凭证，核对原卡')
-    if (general(before[5]) and wait['digest'] != wait_digest(digest, wait)
-            and any(s.startswith('[g1:') for s in (before[5].get('description') or '').splitlines())):
-        # 预演后也可能换源。每次取证、写前重查和只读查回均核对原帖所属运行。
-        args = copy(args)
-        args.general_v1 = True
+            and wait['run'] != run['id'] and wait['revision'] < card['revision'],
+            '等待记录已过期，核对原卡')
+    args = copy(args)
+    if 'action' in wait:
+        require(matches(before, wait), '原等待的目标、负责人、路由或依据发生变化')
+    elif not matches(before, wait):
+        require(transferred(before, wait), '无法核实原登记的流程、路线或依据')
+        args.require_origin = True
     if 'dispatch' in wait:
         require(wait.get('consumed'), '缺少消费记录，禁止重发')
         return confirmed_result(args, before, wait, True)
@@ -488,10 +503,10 @@ def resume(args, before, wait):
     pending_reply = (wait.get('consumed') and not wait['at'] and not wait.get('reply_to')
                      and not getattr(args, 'upstream', None))
     if general(before[5]) and (pending_reply or wait.get('original_proof')
-                               or wait['digest'] != wait_digest(digest, wait)):
+                               or getattr(args, 'require_origin', False)):
         reply_run = general_reply_run(card, wait, run, args.reply)
     check_path(uid, wait, False)
-    proof, _ = evidence(uid, wait, run, args, refresh=True, reply_run=reply_run)
+    proof, _ = evidence(card, wait, run, args, refresh=True, reply_run=reply_run)
     if 'consumed' in wait:
         require(wait['consumed'] and wait['proof'] == proof, '须使用消费时的同版凭证')
         require(card['revision'] == wait['consumed_revision'], '消费后原卡修订已变化')
@@ -503,7 +518,7 @@ def resume(args, before, wait):
         before = save(uid, before, wait, consumed, args)
         wait = consumed
     check_path(uid, wait, False)
-    require(evidence(uid, wait, run, args)[0] == proof, '消费后证据已变化')
+    require(evidence(card, wait, run, args)[0] == proof, '消费后证据已变化')
     after, sending = move(uid, before, wait['stage'], wait, args)
     return confirmed_result(args, after, sending, False)
 
@@ -557,6 +572,7 @@ def handle_locked(args):
             thread = client('issue', 'comment', 'list', uid, '--thread', args.source, '--full')
             intent['thread'] = thread_proof(thread, uid, intent)
         intent['digest'] = wait_digest(digest, intent)
+        intent['action'] = wait_history.action_digest(card, before[5], intent)
         require(not prior or (prior['run'] != run['id'] and prior.get('anchor') != intent['anchor']),
                 '本次运行或原阶段已登记等待，先核对原记录')
         fresh = save(uid, before, prior, intent, args)

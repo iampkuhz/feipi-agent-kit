@@ -54,10 +54,20 @@ def check_projects(current, flows, *details):
             raise CommandError('无法确认 Workflow 项目关联未变，已停止发布，请先核对可见项目，勿重绑')
 
 
+def retained_markers(flow):
+    """沿用原流程已签发的登记依据。发布不为单卡重签，也不静默丢弃旧原件。"""
+    prefixes = ('[wc1:', '[g1:', '[workbench wait checkpoint: ', '[workbench wait transfer: ')
+    return [s for s in ((flow or {}).get('description') or '').splitlines() if s.startswith(prefixes)]
+
+
+def has_transfer(flow):
+    return any(s.startswith('[workbench wait transfer: ') for s in (flow.get('description') or '').splitlines())
+
+
 def read_transfer_flows(client, protected):
     """从当前列表和原 ID 的详情重建接管范围，不凭预检时的指纹放行。"""
     listed = client('workflow', 'list')
-    bound = {row['id'] for row in listed if row.get('project_ids')}
+    bound = {row['id'] for row in listed if row.get('project_ids') and has_transfer(row)}
     if bound != {flow['id'] for flow in protected}:
         raise CommandError('操作包引用的流程已变化')
     current = []
@@ -108,7 +118,7 @@ def approved_transfer(client, flow, target, row, waiting, runs, rules):
 
 
 def check_release_window(client, flows, targets=None):
-    """发布会改变存量等待的摘要。未核实的等待和在途执行必须在写入前处理。"""
+    """显式移交旧等待时核对来源、接手人与原始登记。"""
     checked, transfers = set(), {}
     for flow in flows:
         for pid in visible_projects(flow):
@@ -274,16 +284,19 @@ def workflow_description(definition, transfers=()):
     return text
 
 
-def apply_workflow(client, agents, definition, current, *, status_plan=None, transfers=(), verify_package=None):
+def apply_workflow(client, agents, definition, current, *, status_plan=None, transfers=None, verify_package=None):
     name = definition['name']
-    description = workflow_description(definition, transfers)
+    markers = retained_markers(current) if transfers is None else transfers
+    description = workflow_description(definition, markers)
     steps = workflow_steps(definition, agents)
     if status_plan is not None or transfers:
         if resolve_workflow(client, definition, project_baseline=current) != current:
             raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
     resolve_statuses(client, steps, current, status_plan)
-    if current:
-        # 清单原为空时也要查新出现的等待，避免没有传入指纹就跳过写前检查。
+    if current and (current.get('steps') or visible_projects(current)):
+        check_delivery_route(current, steps)
+    if current and transfers is not None:
+        # 显式移交时核实同一批登记。
         expected = {current['id']: list(transfers)} if transfers else {}
         if check_release_window(client, [current], {current['id']: steps}) != expected:
             raise CommandError('写入前接管清单变化，停止发布')
@@ -294,7 +307,7 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
         path = Path(directory) / 'steps.json'
         path.write_text(json.dumps(steps, ensure_ascii=False), encoding='utf-8')
         if current:
-            # 等待检查可能耗时。可见项目未变或为空时，仍须复核操作包。
+            # 可见项目未变或为空时，仍须复核操作包。
             if resolve_workflow(client, definition, project_baseline=current) != current:
                 raise CommandError('写入前 Workflow 已变化，请重新预览')
             if verify_package is None:
@@ -314,5 +327,5 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
             or saved.get('name') != name or saved.get('description') != description
             or step_settings(saved['steps']) != step_settings(steps)):
         raise CommandError(f'{name} Workflow 读回结果与声明不符')
-    if current and check_release_window(client, [saved]) != expected:
+    if current and transfers is not None and check_release_window(client, [saved]) != expected:
         raise CommandError('未能回读同版等待接管结果，停止扩大发布')
