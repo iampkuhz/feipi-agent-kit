@@ -64,6 +64,6 @@ Telegram 提供 `/housing`、`/growth` 和 `/health`，没有 `housing_review`�
 
 `feipi-growth-diary` 插件代码随独立成长资料库的 skill 安装，配置仅在本仓库 `openclaw.json` 声明。收件走 Gateway 官方 `before_dispatch` 接入点，先调用日记脚本保存原件，再独立分析图片或用本地语音服务转写并自动整理。具体用法与原件限制维护在 `~/Documents/life/child-growth-diary/README.md`。
 
-该本地 Git skill 显式启用 `setup.useLocalWorkingTree`：安装器要求当前分支与 manifest ref 相同，记录基准 commit 和运行源码树 SHA-256，不自动提交 Git；其他 manifests 仍按锁定 Git ref 克隆安装。tests/evals/缓存不安装进 live skill。
+四个 Skill 均从家庭仓已提交的 main 安装。使用 `bash components/openclaw/scripts/bootstrap.sh --local-repo "$HOME/Documents/life/child-growth-diary" --dry-run` 检查版本、来源及差异，授权后改用 `--yes`。安装不包含业务资料、维护文件、测试和缓存。
 
-原件字节校验、分维度字段、语音确认、错误与恢复测试入口：独立 skill 的 `tests/run.sh`。Telegram `/growth 测试开始` 将当前会话隔离到资料库 `99-System/acceptance/`，`/growth 测试结束` 恢复正式收件。正式记录与验收材料均不进本配置仓库。
+从各 Skill 目录运行 `bash tests/run.sh`。新版 `/growth 测试开始` 使用家庭仓的 `.cache/diary/acceptance/`，不运行分析或留版，`/growth 测试结束` 恢复正式收件。获准进行正式验收时，以标明测试用途的日记核对渠道回执、原件哈希、Git 留版和阅读页。正式记录与验收材料不进本配置仓库。
