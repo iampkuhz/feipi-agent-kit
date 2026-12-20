@@ -34,9 +34,9 @@ class ReleaseReuse(unittest.TestCase):
 
         with patch.object(state, 'inventory', return_value=items), patch.object(
                 state, 'waiting_proof', return_value=('current', 'digest')) as proof:
-            before = state.window(read, {})
+            before = state.window(read, {'f': dict(project_ids=['p'])})
             changed = True
-            after = state.window(read, {})
+            after = state.window(read, {'f': dict(project_ids=['p'])})
         self.assertNotEqual(before.states['idle'], after.states['idle'])
         self.assertEqual(proof.call_count, 2)
         for uid, n in [('idle', 2), ('timer', 2), ('wait', 2)]:
@@ -47,7 +47,7 @@ class ReleaseReuse(unittest.TestCase):
     def test_full_check_detects_new_run_on_idle_card(self):
         job = app.Rollout.__new__(app.Rollout)
         job.client = state.ReleaseClient(Mock())
-        job.projects, job.flows = {}, {}
+        job.projects, job.flows, job.migrations = {}, {}, set()
         job.before = state.Window({}, {'card': ({}, {})}, {}, 'old')
         fresh = state.Window({}, {'card': ({'new': {}}, {})}, {}, 'old')
         with patch.object(app, 'check_scope'), patch.object(app, 'window', return_value=fresh), \
@@ -103,7 +103,7 @@ class ReleaseReuse(unittest.TestCase):
         client = state.ReleaseClient(native)
         checks = SimpleNamespace(client=client, roles={}, inventory=({}, {}, {}), sources={}, packages={})
         projects, flows, routes = {'p': project}, {'f': flow}, {}
-        with patch('lib.release_verify.verify_squad'), patch('lib.release_verify.verify_waits'), \
+        with patch('lib.release_verify.verify_squad'), patch('lib.release_verify.verify_wait', side_effect=AssertionError('验收不查等待')), \
                 patch.object(state, 'isolated_tests') as tests:
             verify_release(checks, projects, {}, flows, [('一致',)], {}, routes=routes)
             count = native.call_count

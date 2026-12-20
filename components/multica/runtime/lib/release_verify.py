@@ -70,41 +70,12 @@ def verify_wait(client, card, flow):
     pending = history.pending(client, card, client('issue', 'runs', uid))
     if pending:
         key, row = pending
-        if row['digest'] != history.wait_digest(history.context_digests(card, flow)[0], row):
+        if not history.matches(card, flow, row, history.context_digests(card, flow)[0]):
             bridge = run_path(str(SKILL / 'scripts/general_wait.py'), init_globals={'history': history})
             posts = client('issue', 'comment', 'list', uid, '--thread', row['source'], '--full')
             require(bridge['installed'](client, card, flow, key, row) and bridge['original'](posts, uid, row),
                     'General 接管凭据或原帖来源不符')
     require(card == client('issue', 'get', uid), '验收期间等待卡已变化')
-
-
-def verify_waits(client, projects):
-    if not projects:
-        return
-    # 流程说明中即使没有指纹也检查，防止凭据被整个删除后仍通过。
-    seen, waiting = set(), []
-    while True:
-        page = client('issue', 'list', '--status', 'blocked', '--limit', '100', '--offset', str(len(seen)),
-                      '--fields', 'id,workspace_id,project_id,status,revision,metadata')
-        batch = index(client, page['issues'] or [])
-        require(page['offset'] == len(seen) and not seen.intersection(batch), '等待分页不一致')
-        for uid, row in batch.items():
-            pid = row['project_id']
-            require(row['status'] == 'blocked', '等待阶段不符')
-            if pid in projects and any(k.startswith('kit_external_wait.') for k in row['metadata']):
-                waiting.append(row)
-        seen.update(batch)
-        if not page['has_more']:
-            require(len(seen) == page['total'], '等待清单不完整')
-            break
-        require(batch, '等待清单分页为空')
-
-    def confirm(row):
-        card = client('issue', 'get', row['id'])
-        require(all(card[k] == row[k] for k in row), '等待原卡有变化')
-        verify_wait(client, card, projects[row['project_id']])
-
-    parallel(confirm, waiting, limit=8)
 
 
 def effective_flow(project, binding, flows):
@@ -128,17 +99,12 @@ def verify_release(checks, items, agents, flows, rows, squad, *, routes=None):
     client = checks.client
     require(items and len(rows) == len(items) and all(row[-1] in ('一致', '手动指派') for row in rows),
             '在用项目未全部核实，不能通过发布验收')
-    general = {}
     bindings = batch(client, '核对项目绑定', items, lambda pid: client('project', 'workflow', 'get', pid))
     for project, binding, row in zip(items.values(), bindings, rows):
         flow = effective_flow(project, binding, flows)
         require((row[-1] == '手动指派') == binding['uses_default']
                 and not any(step.get('route_by_instructions') or step.get('new_status') for step in flow['steps']),
                 '项目绑定、受管流程或固定路由不一致')
-        if (flow.get('description') or '').endswith('[workbench workflow key: kit-general]'):
-            general[project['id']] = flow
-    with stage(client, '核对历史等待与原帖'):
-        verify_waits(client, general)
     with stage(client, '核对角色、执行机与小队'):
         ids = verify_roles(checks, agents, squad)
     baseline = verify_packages(checks, checks.inventory[2].values())

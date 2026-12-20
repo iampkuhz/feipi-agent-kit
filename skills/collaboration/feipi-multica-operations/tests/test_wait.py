@@ -119,6 +119,14 @@ class Wait(unittest.TestCase):
             self.reply['created_at'] = (datetime.now(timezone.utc) + timedelta(seconds=1)).isoformat()
             self.revision += 1
 
+    def prior_format(self):
+        """v17 分键原件。登记字段、原摘要及索引与旧写端一致。"""
+        key, = self.value
+        row = json.loads(self.value[key])
+        row.pop('action')
+        self.value[key] = json.dumps(row, ensure_ascii=False)
+        return row
+
     def reject(self):
         writes = self.writes.copy()
         with self.assertRaises(wait.CommandError):
@@ -139,6 +147,72 @@ class Wait(unittest.TestCase):
         self.run = 'fourth'
         self.assertTrue(wait.handle(self.args)['read_only'])
         self.assertEqual(self.writes, ['consume', 'dispatch', 'seal', 'in_review'])
+
+    def test_resume_with_current_instructions_and_same_evidence(self):
+        self.start()
+        original = self.value.copy()
+        self.description += ' 补充背景'
+        self.revision += 4
+        def updated(*args, **kwargs):
+            result = self.call(*args, **kwargs)
+            if args[:2] == ('project', 'workflow'):
+                result['workflow']['steps'][0]['instructions'] = '更新后的操作说明'
+            return result
+        with patch.object(wait, 'client', side_effect=updated):
+            with patch.object(self.args, 'verified', False):
+                self.reject()
+            with patch.dict(self.root, content='改了请求'):
+                self.reject()
+            self.recovered()
+            self.assertTrue(wait.handle(self.args)['read_only'])
+        self.assertEqual(self.writes.count('in_review'), 1)
+        self.assertTrue(original.items() <= self.value.items())
+
+    def test_prior_writer_no_marker_needs_original_run_and_thread(self):
+        self.start()
+        row = self.prior_format()
+        original = self.value.copy()
+        at = datetime.fromisoformat(row['registered'])
+        completed = (at + timedelta(seconds=1)).isoformat()
+        self.events[1]['created_at'] = completed
+        self.root['source_task_id'] = 'first'
+        origin = dict(id='first', workspace_id='ws', issue_id='issue', agent_id='owner',
+                      status='completed', started_at=row['registered'], completed_at=completed)
+        def updated(*args, **kwargs):
+            if args == ('issue', 'runs', 'issue'):
+                return [deepcopy(origin)]
+            if args[:2] == ('issue', 'timeline') and 'project_changed' in args[4]:
+                return deepcopy(self.events[-3:])
+            result = self.call(*args, **kwargs)
+            if args[:2] == ('project', 'workflow'):
+                result['workflow']['steps'][1]['instructions'] = '新版操作'
+            if args[:2] == ('issue', 'get'):
+                result['metadata'] = self.value.copy()
+            return result
+        with patch.object(wait, 'client', side_effect=updated):
+            with patch.dict(origin, status='failed'):
+                self.reject()
+            with patch.dict(self.root, source_task_id='wrong'):
+                self.reject()
+            self.recovered()
+            self.assertTrue(wait.handle(self.args)['read_only'])
+        self.assertEqual(self.writes.count('in_review'), 1)
+        self.assertTrue(original.items() <= self.value.items())
+
+    def test_action_change_cannot_reuse_prior_approval(self):
+        self.start()
+        key, = self.value
+        for field in ('action', 'reason', 'source', 'digest', 'stage'):
+            with self.subTest(field=field), patch.dict(self.value, {key: json.dumps(
+                    dict(json.loads(self.value[key]), **{field: 'another'}))}):
+                self.reject()
+        def changed(*args, **kwargs):
+            result = self.call(*args, **kwargs)
+            if args[:2] == ('project', 'workflow'):
+                result['workflow']['steps'][0]['next_status_key'] = 'done'
+            return result
+        with patch.object(wait, 'client', side_effect=changed):
+            self.reject()
 
     def test_reply(self):
         self.start()

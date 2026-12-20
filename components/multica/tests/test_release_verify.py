@@ -13,7 +13,7 @@ from lib.cli import CommandError
 from lib.config import agent_configs
 from lib.maintenance_recovery import SKILL
 from lib.maintenance_release import pinned, validate_flow
-from lib.release_verify import agent_differences, verify_packages, verify_release, verify_waits
+from lib.release_verify import agent_differences, verify_packages, verify_release, verify_wait
 from lib.workflow import workflow_description
 sys.path[:0] = [str(SKILL / 'scripts'), str(SKILL / 'tests')]
 import general_wait
@@ -111,6 +111,7 @@ class GeneralBridge(unittest.TestCase):
             w.trigger.update(kind='comment', trigger_comment_id='request')
             w.root.update(parent_id='request')
         w.start()
+        w.prior_format()
         w.trigger.update(kind='comment', attempt=1, trigger_comment_id='reply', delivered_comment_ids=['reply'])
         card = self.read('issue', 'get', 'issue')
         key, = w.value
@@ -151,15 +152,15 @@ class GeneralBridge(unittest.TestCase):
         read.workspace = 'ws'
         key, = self.w.value
         row = json.loads(self.w.value[key])
-        projects = {'project': self.flow}
+        card = self.read('issue', 'get', 'issue')
         with patch.dict('lib.release_verify.WAIT_HISTORY', pending=lambda *_: (key, row)):
-            verify_waits(read, projects)
+            verify_wait(read, card, self.flow)
             for invalid in ['', '[g1:' + 'C' * 43 + ']']:
                 with patch.dict(self.flow, description=self.flow['description'].replace(marker, invalid)):
                     with self.assertRaises(CommandError):
-                        verify_waits(read, projects)
+                        verify_wait(read, card, self.flow)
             with patch.dict(self.w.root, source_task_id='wrong'), self.assertRaises(CommandError):
-                verify_waits(read, projects)
+                verify_wait(read, card, self.flow)
 
     def test_direct_reply_and_duplicate_marker(self):
         marker = self.transfer(False)

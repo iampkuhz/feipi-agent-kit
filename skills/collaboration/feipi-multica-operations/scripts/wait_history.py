@@ -50,6 +50,19 @@ def wait_digest(digest, wait):
     return fingerprint(payload)
 
 
+def action_digest(card, flow, row):
+    """稳定绑定原卡、原席与待恢复动作。保留原 digest 作为跨端一致的回执索引。"""
+    identity = [card[k] for k in ('workspace_id', 'project_id', 'id', 'assignee_id')]
+    route = [s[:5] for s in steps_key(flow['steps']) if s[0] in (row['stage'], 'blocked')]
+    return wait_digest(fingerprint([identity, flow['id'], route, row['owner'], row['digest']]), row)
+
+
+def matches(card, flow, row, digest):
+    if 'action' in row:
+        return row['action'] == action_digest(card, flow, row)
+    return row['digest'] == wait_digest(digest, row)
+
+
 def registrations(metadata):
     # v14 的前缀基于原始登记字符串，新版前缀基于已绑定的摘要。逐项分组，不用最近一条代替全卡。
     found, used = {}, set()
@@ -328,9 +341,9 @@ def original_thread(read, card, row):
 
 def verified_origin(card, flow, key, row, anchor, thread):
     digest, previous = context_digests(card, flow)
-    registered = previous if key == KEY else wait_digest(digest, row)
+    registered = row['digest'] == previous if key == KEY else matches(card, flow, row, digest)
     installed = transfer_origin(card, flow, key, anchor, thread)
-    if row['digest'] == registered:
+    if registered:
         require(not installed or installed == digest, '原始流程的接管来源不符')
         return digest
     require(installed, '当前流程已不能核实原凭证')

@@ -303,7 +303,7 @@ def audit(snapshot, record, sources):
     uid = card['id']
     original = wait.record(uid)
     require(original and not original['at'] and not original.get('reply_to') and 'legacy' not in original
-            and original['digest'] == wait.wait_digest(snapshot[2], original) and original['stage'] in snapshot[1]
+            and wait.matches(snapshot, original) and original['stage'] in snapshot[1]
             and 'consumed' not in original and card['status'] == 'blocked' and not card['blocked_count']
             and card['assignee_id'] == original['owner'] and original['stage'] in ('in_progress', 'in_review')
             and not any(w.get('enabled') is not False for w in wait.wakeups(uid)), '原等待不具备拆分条件')
@@ -344,7 +344,7 @@ def handle(action, record, sources):
         card, run = snapshot[0], snapshot[3]
         original = wait.read_wait(snapshot)
         require(original and not original['at'] and not original.get('reply_to') and 'legacy' not in original
-                and original['digest'] == wait.wait_digest(snapshot[2], original)
+                and wait.matches(snapshot, original)
                 and original['stage'] in ('in_progress', 'in_review') and original['stage'] in snapshot[1]
                 and original['owner'] == card['assignee_id'] and card['id'] == uid,
                 '只处理同版原帖等待，旧格式、流程变化或嵌套原帖保留现场')

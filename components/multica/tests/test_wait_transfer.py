@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.config import CONFIG, load_json
 from lib.maintenance_recovery import SKILL, RECOVERY, reassessment
-from lib.workflow import apply_workflow, check_release_window, plan_statuses, workflow_steps, workflow_description, workflow_version
+from lib.workflow import retained_markers, apply_workflow, check_release_window, plan_statuses, workflow_steps, workflow_description, workflow_version
 sys.path[:0] = [str(SKILL / 'scripts'), str(SKILL / 'tests')]
 import test_wait as split
 import test_wait_upgrade as old
@@ -210,7 +210,17 @@ class Transfer(unittest.TestCase):
         self.enable_reply()
         with patch.dict(self.flow, description=plan['marker']+'\n'+self.before['description']):
             w.reject()
+        # 再升级两次流程说明，原登记与原阶段不变。只有阻塞前原件能独立核实。
+        next_steps = deepcopy(self.target)
+        next_steps[3]['instructions'] = '更新说明'
+        retained = retained_markers(self.flow)
+        self.assertEqual(retained, markers)
+        self.flow.update(steps=next_steps, description=workflow_description(
+            dict(definition, version=definition['version'] + 1), retained))
+        with patch.dict(w.card, title='更换候选'):
+            w.reject()
         self.assertFalse(w.resume()['read_only'])
+        next_steps[3]['instructions'] = '再更新说明'
         self.assertTrue(w.resume()['read_only'])
         self.assertEqual(w.data[wait.KEY], original)
         self.assertEqual(w.writes, ['consumed','dispatch','sealed','status'])
@@ -375,6 +385,7 @@ class Transfer(unittest.TestCase):
             return result
         with patch.object(wait, 'client', side_effect=call):
             w.start()
+            w.prior_format()
             w.revision -= 1  # 此时尚无答复
             original = deepcopy(w.value)
             reg = json.loads(next(iter(original.values())))
@@ -437,6 +448,7 @@ class Transfer(unittest.TestCase):
 
         with patch.object(wait, 'client', side_effect=call):
             self.assertEqual(wait.handle(w.args)['resume'], 'in_progress')
+            w.prior_format()
             w.writes.clear()
             original = deepcopy(w.value)
             reg = json.loads(next(iter(original.values())))

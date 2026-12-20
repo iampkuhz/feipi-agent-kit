@@ -80,14 +80,14 @@ class Migration(unittest.TestCase):
         self.assertEqual({(c['root'], c['enabled']) for c in changes}, {('provider', False), ('universal', False)})
         saved = dict(prior, disabled_runtime_skills=[dict(c, provider='codex') for c in changes])
         with patch.object(app, 'role_patch', return_value={}), patch.object(app, 'agent_differences', return_value=[]):
-            job.client.side_effect = [prior, [], saved]
-            app.update_role(job.client, key, role, prior, {}, SimpleNamespace(states={}), changes)
+            job.client.side_effect = [prior, saved]
+            app.update_role(job.client, key, role, prior, {}, changes)
             job.client.for_runtime.assert_called_with('r')
             self.assertEqual([c.args for c in scoped.set_runtime_skill.call_args_list], [('a', c) for c in changes])
             self.assertTrue(all(c.args[1] != 'update' for c in job.client.call_args_list))
             scoped.runtime_skills.return_value = []
             with self.assertRaisesRegex(CommandError, '已变化'):
-                app.update_role(job.client, key, role, prior, {}, None, changes)
+                app.update_role(job.client, key, role, prior, {}, changes)
             self.assertEqual(scoped.set_runtime_skill.call_count, 2)
 
     def test_separate_blockers_from_restart_and_differences(self):

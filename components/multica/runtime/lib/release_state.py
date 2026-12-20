@@ -1,4 +1,4 @@
-"""生产发布的只读边界。先盘点原卡、执行和唤醒，凭据只来自实际登记。"""
+"""生产发布的只读边界。仅迁移时盘点受影响项目的原卡、执行和唤醒。"""
 from concurrent.futures import ThreadPoolExecutor
 from copy import copy
 from dataclasses import dataclass
@@ -50,8 +50,14 @@ class ReleaseClient:
             ('issue', 'wakeup', 'list'), ('issue', 'comment', 'list'), ('project', 'resource', 'list'),
             ('project', 'workflow', 'get'), ('squad', 'member', 'list')
         }
-        if self.progress:
+
+        def count():
             self.progress.count('cli')
+            if args[0] == 'issue' or args[:2] == ('agent', 'tasks'):
+                self.progress.count('issues' if args[0] == 'issue' else 'tasks')
+
+        if self.progress:
+            count()
         if read:
             for delay in (1, 3):
                 try:
@@ -59,19 +65,21 @@ class ReleaseClient:
                 except (CommandError, subprocess.TimeoutExpired):
                     if self.progress:
                         self.progress.count('retries')
-                        self.progress.count('cli')
+                        count()
                     sleep(delay)
         return self.client(*args, **kwargs)
 
 
-def inventory(client):
+def inventory(client, project):
     seen, total = {}, None
     while True:
-        page = client('issue', 'list', '--include-closed', '--limit', '100', '--offset', str(len(seen)),
+        page = client('issue', 'list', '--project', project, '--include-closed', '--limit', '100',
+                      '--offset', str(len(seen)),
                       '--fields', 'id,workspace_id,project_id,revision,status,assignee_id,parent_issue_id,metadata')
         if total is None:
             total = page['total']
         batch = index(client, page['issues'] or [])
+        require(all(r['project_id'] == project for r in batch.values()), '迁移清单包含其他项目工单')
         require(total == page['total'] and page['offset'] == len(seen) and not seen.keys() & batch.keys(),
                 '工单分页有变化')
         seen.update(batch)
@@ -207,14 +215,18 @@ class Window:
 
 
 def window(client, flows, bar=None):
-    cards = inventory(client)
-    opened = [r for r in cards.values() if r['status'] not in ('done', 'cancelled')]
     table = {}
     for flow in flows.values():
         for pid in visible_projects(flow):
             require(pid not in table, '项目同时引用多个流程')
             table[pid] = flow
 
+    cards = {}
+    for pid in table:
+        rows = inventory(client, pid)
+        require(not cards.keys() & rows.keys(), '迁移项目的工单清单重叠')
+        cards.update(rows)
+    opened = [r for r in cards.values() if r['status'] not in ('done', 'cancelled')]
     # 优先处理有等待登记的卡片。
     if bar:
         bar.total = len(opened)

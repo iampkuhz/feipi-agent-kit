@@ -60,7 +60,7 @@ def context(uid, action):
         require(snapshot[0] == card and receipt and receipt.get('sealed')
                 and receipt['sealed'] == receipt.get('dispatch') and receipt['owner'] == owner
                 and receipt['stage'] == WORK and receipt['consumed'] == task
-                and receipt['digest'] == wait.wait_digest(snapshot[2], receipt),
+                and wait.matches(snapshot, receipt),
                 '缺少本次退修的原席恢复回执')
         history = client('issue', 'timeline', uid, '--action', 'created,status_changed,assignee_changed',
                          '--tail', '4')
@@ -70,7 +70,7 @@ def context(uid, action):
         handoff = receipt.get('reply_to')
         if not receipt['at'] and 'legacy' not in receipt:
             _, facts = wait.reply_evidence(uid, receipt, run, run.get('trigger_comment_id'))
-            require(fingerprint(facts) == receipt['proof'], '静默恢复后成员答复已更改')
+            require(wait.evidence_proof(card, receipt, facts) == receipt['proof'], '静默恢复后成员答复已更改')
         path = history[:-2]
     binding = fingerprint([ws, uid, card['project_id'], card['description_revision'], flow['id'], keys,
                            owner, verifier, coordinator])

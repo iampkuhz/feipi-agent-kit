@@ -53,7 +53,7 @@ class PlanReads(unittest.TestCase):
         with patch.object(state, 'inventory', return_value={'card-1': row}), patch.object(state, 'active'), \
                 patch.object(state, 'waiting_proof', side_effect=CommandError('须查原卡写入回执')), \
                 self.assertRaisesRegex(CommandError, '工单 card-1 · 须查原卡写入回执'):
-            state.window(Mock(), {})
+            state.window(Mock(), {'f': dict(project_ids=['p'])})
 
     def test_one_resource_query_per_project_ordered_merge(self):
         job = Rollout.__new__(Rollout)
@@ -88,8 +88,8 @@ class PlanReads(unittest.TestCase):
             return []
 
         with patch.object(state, 'inventory', return_value=items):
-            before = state.window(client, {}, Mock())
-            after = state.window(client, {}, Mock())
+            before = state.window(client, {'f': dict(project_ids=['p'])}, Mock())
+            after = state.window(client, {'f': dict(project_ids=['p'])}, Mock())
         self.assertNotEqual(before, after)
         for uid in ('a', 'b'):
             self.assertEqual(calls['issue', 'runs', uid, '--active'], 2)
@@ -121,7 +121,7 @@ class PlanReads(unittest.TestCase):
             with self.assertRaises(CommandError):
                 client('agent', 'update', 'a')
         self.assertEqual(native.call_count, 3)
-        self.assertEqual(p.counts, {'cli': 3, 'retries': 1})
+        self.assertEqual(p.counts, {'cli': 3, 'retries': 1, 'issues': 2})
 
 
 class Presentation(unittest.TestCase):

@@ -18,7 +18,7 @@ from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, chec
 from lib.squads import apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
-                          read_transfer_flows, resolve_workflow, visible_projects, workflow_steps)
+                          has_transfer, read_transfer_flows, resolve_workflow, visible_projects, workflow_steps)
 
 
 def apply_fields(client):
@@ -166,13 +166,13 @@ def publish(client, roles, sources, versions, squad, workflow):
         spec = next(item for item in workflow if item['key'] == 'kit-engineering')
         plan_statuses(client, workflow_steps(spec, agent_ids, planning=True), engineering.current)
     protected = [change.current for _, change in chosen_flows if change.current]
-    if seats and engineering.current:
-        protected.append(engineering.current)
     if shared:
         listed = client('workflow', 'list')
         if listed != workflow_rows:
             raise CommandError('操作包引用的流程或项目在预览后变化')
         protected.extend(row for row in listed if row.get('project_ids'))
+    # 只有事先登记了明确接管指纹的流程才需要核实原卡。
+    protected = [flow for flow in protected if has_transfer(flow)]
     transfers = {}
     if protected:
         workflow_targets = {}
@@ -250,7 +250,7 @@ def publish(client, roles, sources, versions, squad, workflow):
                 check_projects(current, client('workflow', 'list'), saved)
             apply_workflow(client, agent_ids, definition, workflow_change.current,
                            status_plan=status_plans[workflow_change.key], verify_package=verify_package,
-                           transfers=transfers.get((workflow_change.current or {}).get('id'), ()))
+                           transfers=transfers.get((workflow_change.current or {}).get('id')))
             detail = f'{workflow_change.name} · {workflow_change.version_label()}'
             print(f'Workflow  {action_line(workflow_change.action, detail)}')
     print('本批写入已回读。默认范围可盘点全部项目，无差异时不执行独立验收。')

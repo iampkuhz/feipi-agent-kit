@@ -134,14 +134,14 @@ def entry_signature(plan):
 
 def plan_identity(job, commit):
     return digest([job.client.server, job.client.workspace, commit, project_identity(job.projects),
-                   job.flows, job.facts, asdict(job.before), job.receipts,
+                   job.flows, job.facts, asdict(job.before) if job.before else None, job.receipts,
                    {k: asdict(v.package_plan) for k, v in job.packages.items()},
                    [label for label, _, _ in job.steps]])
 
 
 def report(job, commit):
     findings(job)
-    if not job.before or job.errors:
+    if job.errors:
         if job.steps:
             print(color('\n【非阻断】已发现的部分差异（全量核对未完成，尚未应用）', 36))
             for label, _, _ in job.steps:
@@ -159,7 +159,7 @@ class Journal:
         folder = job.client.config_path.parent
         self.root = Path(mkdtemp(prefix='multica-release-', dir=folder))
         self.add('before', dict(workspace=job.client.workspace, commit=commit, plan=key, flows=job.flows,
-                                facts=job.facts, receipts=job.receipts, protection=digest(asdict(job.before)),
+                                facts=job.facts, receipts=job.receipts, protection=digest(asdict(job.before)) if job.before else None,
                                 actions=[label for label, _, _ in job.steps]))
         for name, change in job.packages.items():
             if change.selected and change.current:

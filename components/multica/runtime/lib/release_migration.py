@@ -6,12 +6,21 @@ from tempfile import TemporaryDirectory
 
 from lib.bindings import require
 from lib.maintenance_release import index
-from lib.workflow import (check_projects, step_settings, workflow_description, workflow_steps,
-                          workflow_version)
+from lib.workflow import (check_projects, last_description_line, step_settings, workflow_description, workflow_steps,
+                          workflow_marker, workflow_version)
 
 OLD = 'engineering_merge_ready'
 NEW = 'delivery'
 HISTORY = '待合入（旧版）'
+
+
+def migration_flows(flows, general, engineering):
+    """仅在原流程需要移交旧等待或替换状态键时读取绑定项目。"""
+    return {uid for uid, flow in flows.items()
+            if (last_description_line(flow) == workflow_marker(general)
+                and workflow_version(flow) == 1 and general['version'] == 2)
+            or (last_description_line(flow) == workflow_marker(engineering)
+                and any(s.get('status_key') == OLD for s in flow['steps']))}
 
 
 def normalized(steps):
