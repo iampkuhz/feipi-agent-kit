@@ -26,9 +26,11 @@ class Mentions(unittest.TestCase):
         cli.write_text("""#!/usr/bin/env python3
 import json, os, sys
 args = sys.argv[1:]
-assert args[:4] == ['--profile', 'demo', '--workspace-id', os.environ['WORKSPACE']]
+prefix = [] if os.environ.get('MULTICA_TASK_ID') else ['--profile', 'demo']
+prefix.extend(['--workspace-id', os.environ['WORKSPACE']])
+assert args[:len(prefix)] == prefix
 assert args[-2:] == ['--output', 'json']
-key = ' '.join(args[4:-2])
+key = ' '.join(args[len(prefix):-2])
 with open('calls', 'a') as log:
     print(key, file=log)
 print(json.dumps(json.loads(os.environ['ROWS'])[key]))
@@ -204,6 +206,25 @@ print(json.dumps(json.loads(os.environ['ROWS'])[key]))
                 self.invoke('verify', draft, draft)
         self.invoke('prepare', self.draft(f'[@甲](mention://member/{OTHER})'),
                     '--allow', f'member/{OTHER}', error='引用')
+
+    def test_task_only_fetches_workspace_details_for_web_links(self):
+        env = dict(self.env, MULTICA_TASK_ID='task', MULTICA_WORKSPACE_ID=WS, ROWS=json.dumps(self.rows))
+
+        def prepare(text, *flags):
+            return subprocess.run([sys.executable, '-IB', str(SCRIPT), 'prepare', self.draft(text), *flags],
+                                  env=env, cwd=self.root, capture_output=True, text=True)
+
+        plain = prepare('正文')
+        self.assertEqual(plain.returncode, 0, plain.stderr)
+        self.assertFalse((self.root / 'calls').exists())
+        draft = f'[DEMO-77]({URL}/issues/DEMO-77)'
+        converted = prepare(draft, '--workspace-url', URL)
+        self.assertEqual(converted.returncode, 0, converted.stderr)
+        self.assertEqual(converted.stdout, LINK)
+        self.assertEqual((self.root / 'calls').read_text().splitlines(), ['workspace get', 'issue get DEMO-77'])
+        wrong = prepare(draft, '--workspace-url', URL + '2')
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertEqual(wrong.stdout, '')
 
     def test_task_never_falls_back_to_user(self):
         self.env['MULTICA_TASK_ID'] = 'task'

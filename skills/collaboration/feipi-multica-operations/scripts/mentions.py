@@ -196,12 +196,12 @@ def main():
     for command in (prepare, verify):
         command.add_argument('--workspace-url', help='已核实的工作区网页根地址，含 slug')
     args = parser.parse_args()
-    workspace, query = native_workspace(args.profile, args.workspace_id)
+    root = (getattr(args, 'workspace_url', None) or '').rstrip('/')
+    workspace, query = native_workspace(args.profile, args.workspace_id, details=bool(root))
     resolve = resolver(workspace, query)
     if args.command == 'link':
         print(link(resolve, args.kind, args.key))
         return
-    root = (args.workspace_url or '').rstrip('/')
     if root:
         parsed = urlsplit(root)
         if (parsed.scheme not in ('https', 'http') or not parsed.hostname or parsed.username is not None
