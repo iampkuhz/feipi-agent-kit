@@ -203,7 +203,7 @@ python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 1. 当前来源
 - YouTube：由 `scripts/download_youtube.sh` 适配。
 - Bilibili：由 `scripts/download_bilibili.sh` 适配。
-- 小红书：由 `scripts/download_xiaohongshu.sh` 适配；支持 `xiaohongshu.com/explore/<笔记ID>`、`/discovery/item/<笔记ID>`、`xhslink.com` 与 `xhslink.cn` 分享短链。保留分享参数，默认匿名提取；遇登录、验证码、图文笔记或无法读取媒体时明确失败，不把笔记文案当成视频转写。详见 `references/sources.md`。
+- 小红书：由 `scripts/download_xiaohongshu.sh` 适配；支持 `xiaohongshu.com/explore/<笔记ID>`、`/discovery/item/<笔记ID>`、`/search_result/<笔记ID>`、`xhslink.com` 与 `xhslink.cn` 分享短链。保留分享参数，默认匿名提取；遇登录、验证码、图文笔记或无法读取媒体时明确失败，不把笔记文案当成视频转写。详见 `references/sources.md`。
 - 严道医声网：由 `scripts/download_drvoice.sh` 适配。
 - 本地视频/音频：由 `scripts/lib/read_local_media.py` 适配首条完整音轨，纯文字总结复用原入口。
 

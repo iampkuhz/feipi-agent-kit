@@ -225,7 +225,7 @@ resolve_url_key() {
   elif [[ "$source" == "bilibili" ]]; then
     key="$(extract_bilibili_key "$url" || true)"
   elif [[ "$source" == "xiaohongshu" ]]; then
-    key="$(printf '%s' "$url" | sed -nE 's#^https?://(www\.)?xiaohongshu\.com/(explore|discovery/item)/([0-9a-f]{24})([/?].*)?$#\3#p')"
+    key="$(printf '%s' "$url" | sed -nE 's#^https?://(www\.)?xiaohongshu\.com/(explore|discovery/item|search_result)/([0-9a-f]{24})([/?].*)?$#\3#p')"
   elif [[ "$source" == "drvoice" ]]; then
     key="${url%/}"
     key="${key##*/}"
