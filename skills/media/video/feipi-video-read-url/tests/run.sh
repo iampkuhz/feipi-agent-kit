@@ -384,6 +384,7 @@ else
 fi
 
 run_simple_case "omlx-asr-contract" pass python3 "$SCRIPT_DIR/test_omlx_transcribe.py"
+run_simple_case "transcription-cleanup" pass python3 "$SCRIPT_DIR/test_transcription_cleanup.py"
 run_simple_case "local-media-contract" pass python3 "$SCRIPT_DIR/test_local_media.py"
 run_simple_case "pause-split-contract" pass python3 "$SCRIPT_DIR/test_split_audio.py"
 
