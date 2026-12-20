@@ -660,13 +660,12 @@ def main():
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
             parser.add_argument('--skill', help='限定已注册的技能')
-    from local_cli import PACKAGES
     upgrade_parser = sub.add_parser('upgrade', help='更新受管命令行工具')
     upgrades = upgrade_parser.add_subparsers(dest='component')
     upgrades.required = True
     for group in (install_components, upgrades):
         cli = group.add_parser('cli', help='用户级命令行工具')
-        cli.add_argument('name', choices=tuple(PACKAGES))
+        cli.add_argument('name', help='受管工具名称，如 opencli')
         cli.add_argument('version', nargs='?', default='latest', help='最新稳定版、精确版本或通配范围')
     feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato 和 Codex 角色，打印规约初始化提示词')
     feitato_parser.add_argument('path', nargs='?', type=Path, help='项目目录，默认当前 Git 项目')
