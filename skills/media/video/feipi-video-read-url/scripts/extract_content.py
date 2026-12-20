@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPTS / "lib"))
 from content_manifest import (artifact, channel, diagnostic, finish, new_manifest, platform,
                               prepare_output, public_env, resolve_media, run_logged, safe_path, write_json)
 from extract_frames import extract_frames
+from transcription_audio import transcription
 from validate_extraction import validate
 from video_identity import youtube_single_video_id
 from youtube_credentials import cookie_file_text
@@ -22,7 +23,8 @@ from youtube_credentials import cookie_file_text
 def collect_text(text_source, root, manifest, mode="auto", env=None):
     log = root / "text-extraction.log"
     args = ["bash", str(SCRIPTS / "extract_video_text.sh"), text_source, str(root / "text"), mode]
-    code, output = run_logged(args, log, timeout=1800, env=env)
+    with transcription(root, text_source, manifest["platform"]):
+        code, output = run_logged(args, log, timeout=1800, env=env)
     (root / "text-entrypoint.txt").write_bytes(output)
     fields = dict(line.split("=", 1) for line in output.decode(errors="replace").splitlines() if "=" in line)
     text = Path(fields.get("text_path", root / "missing"))

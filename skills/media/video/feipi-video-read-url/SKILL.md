@@ -54,7 +54,7 @@ bash <本 skill>/scripts/download_video.sh '/绝对路径/视频.mp4' '<OUTPUT_R
 python3 <本 skill>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 ```
 
-该入口支持 YouTube、Bilibili、小红书；小红书自动交给同级 `feipi-xiaohongshu-read-note` 判断图文/视频。优先提取字幕，缺失时用 oMLX 转写，并通过 ffmpeg 远程输入端 seek 只截首帧。仅获取独立音频与按需画面；不下载完整原视频，合流视频不能作为 ASR 回退。其他既有来源、用户明确只要文字或明确下载需求继续使用原入口。
+该入口支持 YouTube、Bilibili、小红书；小红书自动交给同级 `feipi-xiaohongshu-read-note` 判断图文/视频。优先提取字幕，缺失时用 oMLX 转写，并通过 ffmpeg 远程输入端 seek 只截首帧。仅获取独立音频与按需画面；不下载完整原视频，合流视频不能作为 ASR 回退。自动取证结束文字提取时即清理本轮音频，失败或超时也执行清理。保留字幕、转写和诊断。明确下载音频及用户提供的原件不受影响。其他既有来源、用户明确只要文字或明确下载需求继续使用原入口。
 
 调用方必须指定独立输出目录，不得写入 skill 安装目录。结果为 `extraction_manifest.json`（`schema=feipi-content-extraction-v1`），包含来源、正文/字幕/ASR、图片/帧及 OCR/视觉观察独立清单。退出码 0=complete、2=partial、1=failed/blocked；先读 manifest 判断已有证据。字段、读图登记、失败边界及安装依赖见 [通用提取合同](references/content-extraction.md)。
 

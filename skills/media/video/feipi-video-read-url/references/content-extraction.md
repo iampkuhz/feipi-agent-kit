@@ -11,6 +11,8 @@ python3 <feipi-video-read-url>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 
 输出目录必须由调用方指定且不能位于任意 skill 安装目录内。每次调用使用独立目录；重复调用已存在 manifest 的目录拒绝覆盖。默认视频字幕优先、缺少字幕时通过本地 oMLX 的 `Qwen3-ASR-1.7B-8bit` 转写，并按需远程抽帧；不下载完整原视频。图文逐图保存。两个入口均输出 `<OUTPUT_DIR>/extraction_manifest.json`；stdout 仅输出 manifest 路径与状态。退出码 0=complete，2=partial（已有证据或等待宿主读图），1=failed/blocked；manifest 始终是业务状态真源（参数或文件系统错误除外）。
 
+自动取证在文字提取返回时清理本次生成的音频，随后才开始抽帧。失败、超时及可捕获中断同样执行。保留字幕、转写、来源指纹和诊断日志。小红书在独立取证目录生成的临时音轨一并清理。宿主强制终止进程时，可在确认对应任务已结束后用包内的 scripts/lib/transcription_audio.py 对该取证目录补清。主动下载音频和独立本地媒体提取维持原有约定。
+
 YouTube 明确要求登录验证时，文字来源不可用的清单可包含 `continuation.action=authorize_youtube` 和 `continuation.language`。读取同包 `references/youtube-authorization.md` 处理宿主交互和续跑。触发条件以本轮终态为准。
 
 ## JSON 结构
