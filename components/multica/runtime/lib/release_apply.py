@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from lib import maintenance_delivery
 from lib.agents import (agent_identity, description_with_release, encoded, resolve_agent,
-                        published_skills_match, runtime_skill_changes)
+                        published_skills_match, runtime_skill_changes, skill_bindings)
 from lib.bindings import declarations, digest, require
 from lib.cli import CommandError
 from lib.config import CONFIG, MAINTAINER, check_config, config_snapshot, load_json
@@ -83,10 +83,10 @@ def role_patch(key, role, row):
 
 def role_signature(row):
     fields = ('workspace_id', 'id', 'name', 'instructions', 'description', 'runtime_id', 'runtime_bound',
-              'runtime_mode', 'disabled_runtime_skills', 'skills', 'max_concurrent_tasks', 'permission_mode',
+              'runtime_mode', 'disabled_runtime_skills', 'max_concurrent_tasks', 'permission_mode',
               'custom_args', 'custom_env_key_count', 'visibility', 'invocation_targets', 'conversation_starters',
               'archived_at')
-    return {key: row.get(key) for key in fields}
+    return dict({key: row.get(key) for key in fields}, skills=skill_bindings(row))
 
 
 def check_role(client, key, role, prior, patch):
@@ -466,8 +466,8 @@ class Rollout:
             new = local_package(ch, source)
             require(receipt == plan.before and not old.keys() - new.keys(), '线上有其他修改或独有文件')
             live = index(c, [r for r in c('agent', 'list') if not r.get('archived_at')])
-            require({k: a['skills'] for k, a in live.items()} ==
-                    {k: a['skills'] for k, a in self.live_agents.items()}, '包挂载已变化')
+            require({k: skill_bindings(a) for k, a in live.items()} ==
+                    {k: skill_bindings(a) for k, a in self.live_agents.items()}, '包挂载已变化')
 
     def package(self, name):
         c, ch, source = self.client, self.packages[name], self.sources[name]
@@ -493,7 +493,24 @@ class Rollout:
         require(not fresh.selected and fresh.package_plan.before == confirmed[name], '包回读不符')
         self.packages[name] = fresh
 
+    def ready_packages(self, key):
+        for name in self.roles[key]['workspace_skills']:
+            change = self.packages[name]
+            require(change.action == '跳过' and change.installed == change.version,
+                    f'该角色需要 {name} v{change.version}，请先处理此技能的升级失败，再运行 apply')
+
+    def engineering_ready(self):
+        # 在切换接手入口前确认整组依赖，防止部分更新后仍把新步骤交给旧席位。
+        actors = index(self.client, self.client('agent', 'list'))
+        for key in self.squad['members']:
+            self.ready_packages(key)
+            current = actors[self.ids[key]]
+            require(not agent_differences(current, key, self.roles[key])
+                    and skill_bindings(current) == skill_bindings(self.actors[key]),
+                    f'{key} 角色或挂载尚未就位，保留原工程入口')
+
     def role_dependencies(self, key):
+        self.ready_packages(key)
         role = self.roles[key]
         prior = self.actors[key]
         catalog = self.client('skill', 'list')
@@ -504,8 +521,7 @@ class Rollout:
         ids = []
         for name, package in zip(names, packages):
             change = self.packages[name]
-            require(change.action == '跳过' and change.installed == change.version
-                    and package == (change.package_plan.before, local_package(change, self.sources[name])),
+            require(package == (change.package_plan.before, local_package(change, self.sources[name])),
                     f'该角色需要 {name} v{change.version}，请先处理此技能的升级失败，再运行 apply')
             ids.append(package[0]['id'])
         require(published_skills_match(prior, ids), '原技能绑定偏离声明，不覆盖未知绑定')
@@ -531,6 +547,7 @@ class Rollout:
                 verify_wait(self.client, self.client('issue', 'get', uid), saved)
 
     def engineering_flow(self, flow, spec, migration=None, rename=None):
+        self.engineering_ready()
         if migration:
             return switch_engineering(self, flow, spec, migration, rename)
         self.verify_flow_input()
@@ -539,6 +556,7 @@ class Rollout:
         self.check(full=True)
 
     def team(self, row):
+        self.engineering_ready()
         require(resolve_squad(self.client, self.squad) == row, '小队已变化')
         self.package_ready()
         apply_squad(self.client, self.ids, self.squad, row)

@@ -2,7 +2,7 @@
 from runpy import run_path
 from types import SimpleNamespace
 
-from lib.agents import agent_identity, description_with_release, runtime_skill_changes
+from lib.agents import agent_identity, description_with_release, runtime_skill_changes, skill_bindings
 from lib.bindings import require
 from lib.config import AGENT_FIELDS
 from lib.engineering_check import runtime_problem
@@ -149,9 +149,9 @@ def confirm_settings(client, checks, items, agents, flows, baseline):
     from lib.projects import scoped
     # 排除工作状态、在线时间等瞬时字段，复查发布身份，防止前后读取来自不同配置。
     def settings(records):
-        return {uid: {k: r.get(k) for k in ('updated_at', 'skills', 'runtime_id', 'disabled_runtime_skills',
-                                            'max_concurrent_tasks', 'archived_at', 'instructions', 'description')}
-                for uid, r in records.items()}
+        fields = ('updated_at', 'runtime_id', 'disabled_runtime_skills', 'max_concurrent_tasks',
+                  'archived_at', 'instructions', 'description')
+        return {uid: dict({k: r.get(k) for k in fields}, skills=skill_bindings(r)) for uid, r in records.items()}
     current, workflows, roles, skills = parallel(lambda kind: scoped(client, client(kind, 'list')),
                                                  ['project', 'workflow', 'agent', 'skill'])
     require(project_identity(items) == project_identity(current) and flows == workflows
