@@ -1,6 +1,7 @@
 """从默认 apply 入口验收常规发布。只替换云端传输和交互输入，使用临时回执目录。"""
 from contextlib import redirect_stderr, redirect_stdout
 from copy import deepcopy
+import fcntl
 from hashlib import sha256
 from io import StringIO
 import json
@@ -179,7 +180,14 @@ class Pipeline(unittest.TestCase):
 
     def test_busy_lead_upgrades_and_verifies_both_routes(self):
         self.actor['instructions'] = '原说明'
-        text = self.publish(1)
+        # 发起回放的 Agent 正在交接。子进程的合成工单不能争用它的目录锁。
+        task = self.root / 'task'
+        task.mkdir()
+        lock = os.open(task, os.O_RDONLY)
+        self.addCleanup(os.close, lock)
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with patch.dict(os.environ, MULTICA_TASK_ENV_FILE=str(task / 'env')):
+            text = self.publish(1)
         self.assertEqual(self.cloud.events[:2], [('update', self.lead), ('read', self.lead)])
         self.assertEqual(self.actor['instructions'], self.roles['general-task-executor']['instructions'])
         self.assertIn('1 个工程项目可归版，1 个普通项目拒绝归版', text)
