@@ -33,7 +33,7 @@
 
 在 Kit 根执行 `python3 -B -m unittest discover -s components/multica/tests -p 'test_release*.py' -v`。其中 [默认入口回放](tests/test_release_pipeline.py) 在临时目录加载当前声明和实际包，向合成工作区执行无差异、忙碌负责人升级、普通包和混合更新，并验证取消、并发编辑和错误回读。意外查询工单或角色任务会使测试失败。
 
-复验既有发布时，在 `multica-plan` 按工作区和完整提交选取原始记录。与 `multica-apply` 按相同提交和首阶段的 `time`、`stages`、`counts` 配对。盘点前中断的记录可能没有提交，不能作为成功样本。无差异样本须确认 `changes` 为零、发布成功且仅执行 Plan。全程耗时取发布记录顶层的 `seconds`。
+复验既有发布时，在 `multica-plan` 按工作区和完整提交选取原始记录。按相同提交、`stages` 和 `counts` 与 `multica-apply` 首阶段比对。两个 `time` 分别生成，可能跨秒，只用来佐证先后和接近程度。存在多种可能时不认定配对。盘点前中断的记录可能没有提交，不能作为成功样本。无差异样本须确认 `changes` 为零、发布成功且仅执行 Plan。全程耗时取发布记录顶层的 `seconds`。
 
 隔离耗时不能代替真实工作区计时。独立验证仍要自行核对原件并重跑相关场景。变更跨出发布模块或影响范围不明时按[仓库 CI 规则](../../docs/governance/kit-ci.md)扩大回归。
 
