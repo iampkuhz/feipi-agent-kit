@@ -1,8 +1,10 @@
 from copy import deepcopy
 from datetime import datetime, timezone, timedelta
 import json
+import os
 from pathlib import Path
 import sys
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -17,6 +19,9 @@ class Crash(BaseException):
 
 class Wait(unittest.TestCase):
     def setUp(self):
+        # 同一合成任务内共享真实锁，不继承启动测试的 Agent 或其他用例的锁。
+        task = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.dict(os.environ, MULTICA_TASK_ENV_FILE=str(task / 'env')))
         self.stage, self.run = 'in_review', 'first'
         self.revision, self.owner, self.blockers = 1, 'owner', 0
         self.value, self.rules, self.active = {}, [], []

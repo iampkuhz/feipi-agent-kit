@@ -46,6 +46,7 @@
   "test_publish_deployment": 0.1745,
   "test_reassessment": 0.0937,
   "test_release_apply": 0.0045,
+  "test_release_pipeline": 1.4964,
   "test_release_progress": 0.0039,
   "test_release_reuse": 0.0009,
   "test_release_verify": 0.0024,
