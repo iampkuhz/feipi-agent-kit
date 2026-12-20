@@ -92,7 +92,7 @@ def shared_roles(job):
 
 
 def project_state(job, project, flow, resources):
-    """计划阶段核实当前版本的路由，目标步骤由 flow_plan 独立比对。"""
+    """用已核准的角色差异核对发布后的项目路由。身份和资源始终取自现场。"""
     pid = project['id']
     require(isinstance(resources, list), '项目资源应为列表')
     if last_description_line(flow) == '[workbench workflow key: kit-general]':
@@ -105,7 +105,12 @@ def project_state(job, project, flow, resources):
                 general_wait.ADDITION)
         require(PLATFORM in job.packages and job.packages[PLATFORM].current, '未取得已发布的平台操作包')
         sid = job.packages[PLATFORM].current['id']
-        role, _ = maintenance_route(job.client, project, flow, job.live_agents, job.checks,
+        agents = job.live_agents.copy()
+        for key, change in job.role_changes.items():
+            uid = job.ids[key]
+            if uid == project.get('lead_id'):
+                agents[uid] = dict(agents[uid], **change)
+        role, _ = maintenance_route(job.client, project, flow, agents, job.checks,
                                     templates, definition, (sid, ''), resources=resources)
         require(role, '未确认 General 负责人')
     else:

@@ -138,6 +138,7 @@ class Apply(unittest.TestCase):
         job = app.Rollout.__new__(app.Rollout)
         job.client = job.engineering = job.versions = job.squad = job.roles = None
         job.projects = job.flows = job.sources = job.packages = job.ids = {}
+        job.role_changes = {"lead": {"instructions": "new"}}
         job.path, job.receipts = 'path', {}
         job.confirm_plan = Mock()
         job.facts = dict(roles={}, resources={'p': 'path-a'}, entries={'p': 'hash'},
@@ -156,6 +157,7 @@ class Apply(unittest.TestCase):
                     job.confirm_selection()
                 roles.assert_called_once_with(fresh)
                 fresh.scan_projects.assert_called_once()
+                self.assertEqual(fresh.role_changes, job.role_changes)
         self.assertEqual(job.facts['resources'], {'p': 'path-a'})
 
     def test_apply_without_changes_only_plans_once(self):

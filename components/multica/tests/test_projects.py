@@ -18,7 +18,7 @@ from lib.cli import CommandError
 from lib.config import agent_configs, maintainer_limit
 from lib.agents import apply_agents, prepare_agents
 from lib.plan import Change, inspect_workspace
-from lib import project_run
+from lib import project_run, release_apply
 from lib.projects import projects
 from lib.maintenance_release import definition, pinned
 from lib.terminal import cells, table
@@ -104,6 +104,34 @@ class ProjectTests(unittest.TestCase):
             self.assertIn('Session Browser', text)
             self.assertIn(row[3], text)
             self.assertTrue(all(cells(line) <= width for line in text.splitlines()))
+
+    def test_release_checks_planned_lead_without_changing_live_inputs(self):
+        c = self.client
+        for key in (MAINTAINER, 'general-task-executor'):
+            with self.subTest(key=key):
+                role = self.roles[key]
+                lead = dict(c.agent, name=role['name'], instructions='old', status='busy',
+                            description=release_apply.description_with_release(role, {}, key, role['version'] - 1),
+                            skills=[dict(id='s' if name == SKILL else name, name=name, enabled=True)
+                                    for name in role['workspace_skills']])
+                project = c.projects['alpha']
+                resources = [dict(c.resources['alpha'][0], id='resource')]
+                if key != MAINTAINER:
+                    project, resources = dict(project, visibility='workspace'), []
+                change = release_apply.role_patch(key, role, lead)
+                job = SimpleNamespace(client=c, live_agents={'a': lead}, ids={key: 'a'}, role_changes={},
+                                      checks=release_apply.EngineeringCheck(c, self.roles, {}, {SKILL: 1}),
+                                      packages={SKILL: SimpleNamespace(current={'id': 's'})}, facts={'resources': {}})
+                def inspect():
+                    release_apply.project_state(job, project, c.flow, resources)
+                with self.assertRaises(CommandError):
+                    inspect()
+                job.role_changes[key] = change
+                inspect()
+                self.assertEqual(lead['instructions'], 'old')
+                lead['permission_mode'] = 'public'
+                with self.assertRaises(CommandError):
+                    inspect()
 
     def test_same_lead_different_project_context_and_no_platform_writes(self):
         self.assertEqual(self.execute()[0], 1)

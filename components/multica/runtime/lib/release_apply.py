@@ -288,14 +288,14 @@ class Rollout:
     def plan(self):
         c = self.client
         progress = c.progress
-        patches = {}
+        self.role_changes = {}
         for key, role in self.roles.items():
             row = self.attempt(key, resolve_agent, c, self.agents, key, role)
             if row:
                 self.actors[key], self.ids[key] = row, row['id']
                 patch = self.attempt(key, role_patch, key, role, row)
                 if patch is not None:
-                    patches[key] = patch
+                    self.role_changes[key] = patch
             else:
                 if key not in self.errors:
                     self.problem(key, '找不到原角色，请核对平台角色是否被改名或归档')
@@ -309,7 +309,7 @@ class Rollout:
                 self.scan_packages(bar)
             with progress.stage('执行机与权限'):
                 self.attempt('执行机、权限与角色挂载', shared_roles, self)
-                for key, patch in patches.items():
+                for key, patch in self.role_changes.items():
                     fields = list(patch)
                     if key in self.facts.get('policy_changes', {}):
                         fields.append('同步本机技能')
@@ -441,6 +441,7 @@ class Rollout:
                         and fresh.flows == self.flows and fresh.facts['roles'] == self.facts['roles']
                         and (fresh.path, fresh.receipts) == (self.path, self.receipts), '确认期间工作区变化，未部署')
                 fresh.packages, fresh.ids = self.packages, self.ids
+                fresh.role_changes = self.role_changes
                 fresh.actors = {k: fresh.live_agents[uid] for k, uid in self.ids.items()}
                 shared_roles(fresh)
             with progress.stage('确认项目绑定与资源', len(self.projects)) as bar:
