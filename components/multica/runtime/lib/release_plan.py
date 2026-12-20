@@ -64,6 +64,13 @@ def system_state(job):
     job.facts['squad'] = [squad, sorted(members.items())]
 
 
+def runtime_policy(client, policies, role, agent):
+    rid = agent['runtime_id']
+    if rid not in policies:
+        policies[rid] = client.for_runtime(rid).runtime_skills(rid)
+    return runtime_skill_changes(role, agent, rid, policies[rid])
+
+
 def shared_roles(job):
     checks = job.checks
     devices, runtimes, catalog = checks.inventory
@@ -76,10 +83,7 @@ def shared_roles(job):
                 f'{key} 权限或调用范围不符')
         problem = runtime_problem(agent, runtimes, devices, '', set())
         require(not problem, f'{key} 执行机异常，{problem}')
-        rid = agent['runtime_id']
-        if rid not in policies:
-            policies[rid] = job.client.for_runtime(rid).runtime_skills(rid)
-        pending = runtime_skill_changes(role, agent, rid, policies[rid])
+        pending = runtime_policy(job.client, policies, role, agent)
         if pending:
             changes[key] = pending
         ids = [job.packages[name].current['id'] for name in role['workspace_skills']]
@@ -92,7 +96,7 @@ def shared_roles(job):
 
 
 def project_state(job, project, flow, resources):
-    """计划阶段核实当前版本的路由，目标步骤由 flow_plan 独立比对。"""
+    """用已核准的角色差异核对发布后的项目路由。身份和资源始终取自现场。"""
     pid = project['id']
     require(isinstance(resources, list), '项目资源应为列表')
     if last_description_line(flow) == '[workbench workflow key: kit-general]':
@@ -105,7 +109,12 @@ def project_state(job, project, flow, resources):
                 general_wait.ADDITION)
         require(PLATFORM in job.packages and job.packages[PLATFORM].current, '未取得已发布的平台操作包')
         sid = job.packages[PLATFORM].current['id']
-        role, _ = maintenance_route(job.client, project, flow, job.live_agents, job.checks,
+        agents = job.live_agents.copy()
+        for key, change in job.role_changes.items():
+            uid = job.ids[key]
+            if uid == project.get('lead_id'):
+                agents[uid] = dict(agents[uid], **change)
+        role, _ = maintenance_route(job.client, project, flow, agents, job.checks,
                                     templates, definition, (sid, ''), resources=resources)
         require(role, '未确认 General 负责人')
     else:

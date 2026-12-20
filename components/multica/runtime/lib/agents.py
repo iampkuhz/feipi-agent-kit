@@ -144,6 +144,15 @@ def environment(desired):
     return values
 
 
+def skill_bindings(row):
+    """角色只持有挂载关系。平台随包同步的描述由包的实际文件校验。"""
+    attached = row.get('skills')
+    if attached is None:
+        return None
+    return sorted(({k: v for k, v in item.items() if k != 'description'} for item in attached),
+                  key=lambda item: item['id'])
+
+
 def skill_bindings_match(attached, desired_ids):
     return ({skill['id'] for skill in attached} == set(desired_ids)
             and all(skill.get('enabled') is not False for skill in attached))

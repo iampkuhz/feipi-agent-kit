@@ -138,6 +138,7 @@ class Apply(unittest.TestCase):
         job = app.Rollout.__new__(app.Rollout)
         job.client = job.engineering = job.versions = job.squad = job.roles = None
         job.projects = job.flows = job.sources = job.packages = job.ids = {}
+        job.role_changes = {"lead": {"instructions": "new"}}
         job.path, job.receipts = 'path', {}
         job.confirm_plan = Mock()
         job.facts = dict(roles={}, resources={'p': 'path-a'}, entries={'p': 'hash'},
@@ -156,6 +157,7 @@ class Apply(unittest.TestCase):
                     job.confirm_selection()
                 roles.assert_called_once_with(fresh)
                 fresh.scan_projects.assert_called_once()
+                self.assertEqual(fresh.role_changes, job.role_changes)
         self.assertEqual(job.facts['resources'], {'p': 'path-a'})
 
     def test_apply_without_changes_only_plans_once(self):
@@ -229,7 +231,8 @@ class Apply(unittest.TestCase):
 
     def test_package_checks_files_and_mounts_without_activity(self):
         job = app.Rollout.__new__(app.Rollout)
-        row = dict(id='agent', workspace_id='w', skills=[{'id': 's'}])
+        item = dict(id='s', name='demo', enabled=True, description='旧说明')
+        row = dict(id='agent', workspace_id='w', skills=[item])
         job.live_agents = {'agent': row}
         job.client = Mock(workspace='w', return_value=[row])
         job.path, job.receipts, job.sources = 'path', {}, {app.PLATFORM: 'source'}
@@ -240,9 +243,15 @@ class Apply(unittest.TestCase):
                 app, 'local_package', return_value={'body': 'new'}) as local:
             job.check_package(app.PLATFORM)
             job.client.assert_called_once_with('agent', 'list')
-            job.client.return_value = [dict(row, skills=[])]
-            with self.assertRaisesRegex(CommandError, '挂载'):
-                job.check_package(app.PLATFORM)
+            reflected = dict(row, skills=[dict(item, description='同批更新的说明')])
+            job.client.return_value = [reflected]
+            job.check_package(app.PLATFORM)
+            self.assertEqual(app.role_signature(row), app.role_signature(reflected))
+            for changed in ([], [dict(item, id='x')], [dict(item, enabled=False)], [dict(item, name='other')]):
+                with self.subTest(changed=changed), self.assertRaisesRegex(CommandError, '挂载'):
+                    job.client.return_value = [dict(row, skills=changed)]
+                    job.check_package(app.PLATFORM)
+                self.assertNotEqual(app.role_signature(row), app.role_signature(dict(row, skills=changed)))
             local.return_value = {}
             with self.assertRaisesRegex(CommandError, '独有文件'):
                 job.check_package(app.PLATFORM)
@@ -254,6 +263,60 @@ class Apply(unittest.TestCase):
         with self.assertRaisesRegex(CommandError, '其他项目'):
             state.window(read, {'flow': dict(project_ids=['p'])})
         self.assertEqual(read.call_args.args[:4], ('issue', 'list', '--project', 'p'))
+
+    def test_workflow_needs_all_consumer_roles_and_packages(self):
+        job = app.Rollout.__new__(app.Rollout)
+        key = 'feitato-analyst'
+        role = agent_configs('codex')[key]
+        job.squad, job.roles, job.ids = dict(members=[key]), {key: role}, {key: 'id'}
+        actor = dict(role, id='id', workspace_id='w', description=app.description_with_release(
+            role, {}, key, role['version']), skills=[dict(id='s', enabled=True)])
+        actor['runtime_id'] = 'device'
+        job.actors = {key: actor}
+        job.client = Mock(workspace='w', return_value=[actor])
+        inventory = job.client.for_runtime.return_value.runtime_skills
+        inventory.return_value = []
+        job.packages = {k: SimpleNamespace(action='跳过', installed=3, version=3) for k in role['workspace_skills']}
+        with patch.object(job, 'role_dependencies') as packages:
+            job.engineering_ready()
+            packages.assert_called_once_with(key)
+        inventory.assert_called_once_with('device')
+        for field in ('visibility', 'runtime_id', 'permission_mode'):
+            job.client.return_value = [dict(actor, **{field: 'drift'})]
+            with self.assertRaisesRegex(CommandError, '角色或挂载'):
+                job.engineering_flow({}, {})
+        job.client.return_value = [actor]
+        inventory.return_value = [dict(name='extra', root='provider', key='extra')]
+        job.roles[key] = dict(role, inherit_runtime_skills=False)
+        with self.assertRaisesRegex(CommandError, '本机技能'):
+            job.engineering_flow({}, {})
+        job.roles[key] = role
+        inventory.return_value = []
+        job.client.return_value = [dict(actor, instructions='未成功写入')]
+        with self.assertRaisesRegex(CommandError, '角色或挂载'):
+            job.engineering_flow({}, {})
+        job.client.return_value = [actor]
+        job.packages['feitato-worker-contract'].action = '升级'
+        with self.assertRaisesRegex(CommandError, 'feitato-worker-contract'):
+            job.engineering_flow({}, {})
+        self.assertTrue(all(c.args == ('agent', 'list') for c in job.client.call_args_list))
+
+    def test_shared_dependency_read_once_and_live_content_required(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.roles = {key: dict(workspace_skills=['shared']) for key in ('one', 'two')}
+        job.actors = {key: dict(skills=[dict(id='s', enabled=True)]) for key in job.roles}
+        receipt = dict(id='s')
+        job.client, job.sources = Mock(), {'shared': None}
+        job.packages = dict(shared=SimpleNamespace(action='跳过', installed=1, version=1,
+                                                   package_plan=SimpleNamespace(before=receipt)))
+        with patch.object(app, 'catalog_skill', return_value=receipt), \
+                patch.object(app, 'local_package', return_value='target'), \
+                patch.object(app, 'read_package', return_value=(receipt, 'target')) as read:
+            job.role_dependencies(*job.roles)
+            read.assert_called_once_with(job.client, receipt)
+            read.return_value = (receipt, 'changed')
+            with self.assertRaisesRegex(CommandError, 'shared'):
+                job.role_dependencies(*job.roles)
 
     def test_each_shared_role_updates_while_tasks_continue(self):
         for key, role in agent_configs('codex').items():
