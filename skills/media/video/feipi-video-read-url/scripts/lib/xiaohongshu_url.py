@@ -10,7 +10,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 NOTE_HOSTS = {"www.xiaohongshu.com", "xiaohongshu.com"}
 SHARE_HOSTS = {"xhslink.com", "www.xhslink.com", "xhslink.cn", "www.xhslink.cn"}
-NOTE_PATH = re.compile(r"/(?:explore|discovery/item)/([0-9a-f]{24})/?$")
+NOTE_PATH = re.compile(r"/(?:explore|discovery/item|search_result)/([0-9a-f]{24})/?$")
 
 
 class SourceError(ValueError):

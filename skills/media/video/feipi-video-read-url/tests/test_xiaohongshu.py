@@ -25,7 +25,7 @@ SHARE = "https://xhslink.cn/o/4fVBDGJn6Rk"
 
 class UrlTests(unittest.TestCase):
     def test_direct_url_keeps_share_query_without_network(self):
-        for prefix in ("explore", "discovery/item"):
+        for prefix in ("explore", "discovery/item", "search_result"):
             url = f"http://www.xiaohongshu.com/{prefix}/{NOTE_ID}?xsec_token=a%2Bb%3D&xsec_source=app_share"
             self.assertEqual(xhs.resolve(url), NOTE + "?xsec_token=a%2Bb%3D&xsec_source=app_share")
 
@@ -38,6 +38,8 @@ class UrlTests(unittest.TestCase):
 
     def test_other_hosts_credentials_ports_and_profiles_rejected(self):
         for url in ("https://xiaohongshu.com.evil.example/explore/" + NOTE_ID,
+                    "https://www.xiaohongshu.com/search_result?keyword=test",
+                    "https://www.xiaohongshu.com/search_result/" + NOTE_ID + "/more",
                     "https://evil.example/a", "file://" + os.path.sep + "etc/passwd",
                     "https://user:pass@www.xiaohongshu.com/explore/" + NOTE_ID,
                     "https://www.xiaohongshu.com:444/explore/" + NOTE_ID,

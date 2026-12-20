@@ -45,7 +45,7 @@ def url_identity(url):
                   "xhslink.cn", "www.xhslink.cn"):
         platform = "小红书"
         if host in ("xiaohongshu.com", "www.xiaohongshu.com"):
-            match = re.fullmatch(r"/(?:explore|discovery/item)/([0-9a-f]{24})/?", parsed.path)
+            match = re.fullmatch(r"/(?:explore|discovery/item|search_result)/([0-9a-f]{24})/?", parsed.path)
             if match:
                 video_id = match[1]
     elif host in ("drvoice.cn", "www.drvoice.cn"):

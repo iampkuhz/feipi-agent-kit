@@ -1,6 +1,6 @@
 () => {
   const container = document.querySelector('#noteContainer, .note-container');
-  const match = location.pathname.match(/\/(?:explore|discovery\/item)\/([a-f0-9]{24})\/?$/i);
+  const match = location.pathname.match(/^\/(?:explore|discovery\/item|search_result)\/([a-f0-9]{24})\/?$/i);
   if (!['www.xiaohongshu.com', 'xiaohongshu.com'].includes(location.hostname)
       || !container || !match || !container.getClientRects().length) {
     const wall = document.body?.innerText || '';
@@ -33,7 +33,8 @@
   const counted = Number.isInteger(total) && total > 0 && total <= 100;
   const uncertain = !counted || images.length > total || (!explicit && slides.length !== total);
   if (counted && images.length < total) images.length = total;
-  const player = container.querySelector('video');
+  // 图文轮播中的实况照片也会创建 video，仍按图片槽位取证。
+  const player = Array.from(container.querySelectorAll('video')).find(v => !v.closest('.live-photo-contain'));
   const streamUrl = /^https:\/\/sns-video(?:-[a-z0-9]+)?\.xhscdn\.com\/stream\/[^?#]+\.(mp4|m4s|m4a)(?:[?#]|$)/i;
   const isVideoStream = url => ['mp4', 'm4s'].includes(streamUrl.exec(url)?.[1].toLowerCase());
   let videoUrl = player?.currentSrc;
