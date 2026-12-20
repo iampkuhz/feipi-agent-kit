@@ -139,6 +139,12 @@ class Release(unittest.TestCase):
         with self.assertRaises(ValueError):
             release.attach(*self.scope, A, P)
 
+    def test_plan_requires_an_active_release(self):
+        self.cards = {A: card(A)}
+        with self.assertRaisesRegex(ValueError, '当前版本未确定'):
+            release.snapshot(self.read, WS, PID)
+        self.assertFalse(self.writes)
+
     def test_no_guess(self):
         self.assertEqual(release.snapshot(self.read, WS, PID)[0]['parent'], P)
         self.cards[A] = card(A, kit_release='v3.2.0')

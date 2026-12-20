@@ -1,5 +1,12 @@
 # 变更记录
 
+## 2026-12-21
+
+- 工程四席保留原生 Skill 调用、Worker 和路线，产品版本随项目发行安排启用。
+- feipi-multica-operations v18：修正正文传输和隔离导入，按需诊断与归版
+- feipi-multica-manage-requirements v3：普通工程需求不再默认查产品版本
+- feitato-worker-contract v3：复用本轮原生加载的完整入口正文
+
 ## 2026-12-20
 
 - Mac 和 Linux 显式安装会检查并更新受管工具。Mac 的 Node 默认跟随最新 LTS，Linux 保留项目选择。

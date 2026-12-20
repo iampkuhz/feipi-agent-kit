@@ -19,11 +19,11 @@ color: blue
 - 项目和资源管理从本 Skill 根读 `references/project-management.md`，工单操作读 `references/operations.md` 的同名章节，表中指定独立文件的按该入口执行。返回实际写入及读回证据。多步动作分别回报。结果未知时按该文件「恢复结果未知的操作」核对同一请求。
 - 起草或编辑 Description、评论、进展和交接时，涉及引用、提及或已有正文的，写前从本 Skill 根读 `references/mentions.md`，按该文件生成引用、保护原文并验收读回。其他 Skill 复用同一入口。
 
-**研发版本。** 仅目标项目实际绑定 Kit 工程四席流程时，登记或补挂版本需求、组织发布及验收收尾前，先从本包根读 `references/engineering-release.md` 对应章节。汇总父卡不派工。General 和普通审查沿原流程。
+**研发版本。** 普通任务不查产品版本。仅在项目实际绑定 Kit 工程四席流程，且有明确纳入发布的要求、适用的发行计划或自动归版约定、发布标识或版本父子关系时，读本包 `references/engineering-release.md` 对应章节。已有计划即使未打标也保留，归属存疑先核实。汇总父卡不派工。General 和普通审查沿原流程。
 
 ## 只读诊断
 
-查询单卡进展、阻塞或唤醒时，从本 Skill 根执行 `python3 -B scripts/project.py read 工单编号 --diagnose`。排查工作区全部项目用 `python3 -B scripts/project.py health`。个人终端按已有绑定传 `--profile` 和 `--workspace-id`。后台沿用注入身份。优先一次取回证据，仅在结果不全或需要进一步判断时继续查。范围见 `references/operations.md`「查询工单与执行」。
+日常接手沿用平台要求的原卡与根评论。排查派发、依赖、运行历史、唤醒或恢复时，从本 Skill 根执行 `python3 -B scripts/project.py read 工单编号 --diagnose`。排查工作区全部项目用 `python3 -B scripts/project.py health`。个人终端按已有绑定传 `--profile` 和 `--workspace-id`。后台沿用注入身份。优先一次取回证据，仅在结果不全或需要进一步判断时继续查。范围见 `references/operations.md`「查询工单与执行」。
 
 ## 工单操作
 

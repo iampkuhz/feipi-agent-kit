@@ -3,12 +3,20 @@
 import argparse
 from collections import Counter
 from functools import lru_cache
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
 from urllib.parse import urlsplit
 from uuid import UUID
+
+if __name__ == '__main__':
+    # 隔离启动不搜索脚本所在目录。只从实际挂载的包加载相邻模块。
+    scripts = Path(__file__).resolve().parent
+    if not (scripts / 'project.py').is_file():
+        sys.exit('引用检查失败：操作包缺少 scripts/project.py')
+    sys.path.insert(0, str(scripts))
 
 from project import ContextError, full_uuid, native_workspace
 
@@ -179,6 +187,7 @@ def main():
     build.add_argument('key')
     prepare = commands.add_parser('prepare', help='检查草稿并向标准输出写入待发正文')
     prepare.add_argument('draft', type=Path)
+    prepare.add_argument('--cli-file', type=Path, help='另存供 CLI 文件参数使用的副本，标准输出保留核验原文')
     prepare.add_argument('--before', type=Path, help='编辑前完整原文')
     prepare.add_argument('--allow', action='append', default=[], help='获准提及的 type/UUID 或 all/all')
     verify = commands.add_parser('verify', help='比较待发正文与实际读回')
@@ -202,7 +211,14 @@ def main():
         rendered, refs = transform(read(args.draft), resolve, root, args.allow)
         if args.before and transform(read(args.before))[1] - refs:
             raise ContextError('编辑导致已有原生引用丢失或改变。')
-        sys.stdout.buffer.write(rendered.encode('utf-8'))
+        body = rendered.encode('utf-8')
+        if args.cli_file:
+            # Multica 的正文文件参数会移除末尾一个 LF。只有传输副本需要补偿。
+            with os.fdopen(os.open(args.cli_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as target:
+                target.write(body)
+                if body.endswith(b'\n'):
+                    target.write(b'\n')
+        sys.stdout.buffer.write(body)
     else:
         sent, actual = read(args.sent), read(args.actual)
         if transform(sent, resolve, root)[1] != transform(actual, resolve, root)[1]:
