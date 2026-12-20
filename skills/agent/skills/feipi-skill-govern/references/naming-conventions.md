@@ -14,6 +14,8 @@ feipi-<domain>-<action>-<object...>
 
 Feitato 迁移包统一登记到 `skills/feitato/<Skill ID>/`。迁移 Skill 使用简短的 `feitato-<用途>` ID，例如 `feitato-mode`。已有精确调用的 `principle-*` ID 随组搬迁时保留。该目录的入口须显式声明 `install-scope: project`，目录名与入口 name 一致。
 
+已有 Workshop 命令 `child-care-summary` 和 `child-ledger-backfill` 仅在业务项目的 `.agents/skills/<调用 ID>/` 下兼容原名，必须保持显式调用。新建命令仍使用现行规则。
+
 ## 四段含义
 
 1. `feipi`

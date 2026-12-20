@@ -179,6 +179,8 @@ def validate_host_metadata(skill):
     _, frontmatter, _ = skill_frontmatter(skill / "SKILL.md")
     validate_cursor_badge(frontmatter)
     disabled = scalar_field(frontmatter, 0, "disable-model-invocation", "SKILL.md", boolean=True)
+    if skill.name in {"child-care-summary", "child-ledger-backfill"} and not disabled:
+        raise ValueError("旧版 Workshop 照护命令只允许显式调用")
     if skill.name.endswith("-mode") and not disabled:
         raise ValueError("工作模式须声明 disable-model-invocation: true")
     user_invocable = scalar_field(frontmatter, 0, "user-invocable", "SKILL.md", boolean=True, required=False)

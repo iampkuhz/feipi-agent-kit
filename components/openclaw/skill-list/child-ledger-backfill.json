@@ -6,5 +6,8 @@
     "repository": "~/Documents/life/child-growth-diary",
     "ref": "main",
     "path": ".agents/skills/child-ledger-backfill"
+  },
+  "setup": {
+    "requireReleaseCheck": true
   }
 }

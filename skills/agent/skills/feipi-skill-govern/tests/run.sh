@@ -62,6 +62,12 @@ run_case() {
     validate-self)
       source "$SKILL_DIR/scripts/skill_identity.sh"
       validate_skill_name feipi-multica-operations || return 1
+      for legacy in child-care-summary child-ledger-backfill; do
+        validate_skill_name "$legacy" "$TMP_ROOT/.agents/skills/$legacy" || return 1
+        ! validate_skill_name "$legacy" "$TMP_ROOT/skills/$legacy" 2>/dev/null || return 1
+        ! validate_skill_name "$legacy" 2>/dev/null || return 1
+      done
+      ! validate_skill_name child-care-other "$TMP_ROOT/.agents/skills/child-care-other" 2>/dev/null || return 1
       ! validate_skill_name feipi-other-operations 2>/dev/null || return 1
       bash "$VALIDATE_SCRIPT" "$SKILL_DIR" --require-maintenance >/dev/null
       ;;

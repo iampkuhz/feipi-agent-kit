@@ -15,6 +15,10 @@ skill_repo_root() {
 validate_skill_name() {
   local name="$1" source_dir="${2:-}" domain action
   local segment='[a-z0-9]+(-[a-z0-9]+)*'
+  # Existing Workshop commands only, not a namespace for new Skills.
+  if [[ "$source_dir" == */.agents/skills/"$name" ]]; then
+    case "$name" in child-care-summary|child-ledger-backfill) return 0 ;; esac
+  fi
   if [[ "$source_dir" == */skills/feitato/"$name" && "$name" =~ ^(feitato|principle)-$segment$ \
         && ${#name} -le 64 && ! "$name" =~ (anthropic|claude) ]]; then
     return 0
