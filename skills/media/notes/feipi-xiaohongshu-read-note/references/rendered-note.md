@@ -36,6 +36,7 @@ python3 <本 skill>/scripts/extract_note.py '<原链接>' '<新的 OUTPUT_DIR>' 
 }
 ```
 
+- 正文作者栏可见的公开标识写入 `user.userId`，主页从该标识规范化，省略查询参数。只取当前笔记的作者栏和时间，独立保留 `time` 与 `lastUpdateTime`。清单的 `metadata.author` 只含可用的 `nickname`、`userId`、`profile_url`。精确日期分别写入 `published_at`、`updated_at`，保留原显示文字及 `captured_at`。编辑时间不能充作发布日。
 - `type=normal` 为图文，`type=video` 为视频，必须依据实际轮播或视频元素判断。作者/日期不可获得时省略，不从笔记 ID 推算发布日期。相对日期只保存 timeDisplay，不伪装精确 published_at。
 - `desc` 缺失表示没读到正文；明确看到空正文才传空字符串。页面标题与介绍不作为视频转写。
 - 图片按实际轮播顺序填 imageList，只包括笔记图片；排除头像、评论图标和轮播克隆项。XHS 当前常见 `.note-container .swiper-slide:not(.swiper-slide-duplicate) .note-slider-img img`，逐图核验图号/总数与 `src`，懒加载图先正常翻到该页。选择器只是当前页面示例，结构变化时重新检查可见 DOM，禁止无证据猜测图序。

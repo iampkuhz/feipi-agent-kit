@@ -13,8 +13,27 @@
   }
   const text = selector => container.querySelector(selector)?.innerText;
   const desc = text('#detail-desc');
-  const author = text('.author .username') || text('.author-container .username') || text('.author-wrapper .username');
-  const date = text('.date');
+  // Only the post byline can identify its author. Links in comments and recommendations are unrelated.
+  const byline = ['.author .username', '.author-container .username', '.author-wrapper .username']
+    .map(selector => container.querySelector(selector)).find(el => el?.innerText?.trim());
+  const profile = byline?.closest?.('a[href*="/user/profile/"]')
+    || byline?.querySelector?.('a[href*="/user/profile/"]')
+    || container.querySelector('.author a[href*="/user/profile/"], .author-container a[href*="/user/profile/"], .author-wrapper a[href*="/user/profile/"]');
+  const userId = profile?.href?.match(/^https:\/\/(?:www\.)?xiaohongshu\.com\/user\/profile\/([a-f0-9]{24})\/?(?:[?#]|$)/i)?.[1];
+  const user = { ...(byline ? {nickname: byline.innerText.trim()} : {}), ...(userId ? {userId} : {}) };
+  const stamp = container.querySelector('.date');
+  const date = stamp?.innerText?.trim();
+  const exact = stamp?.getAttribute?.('datetime') || stamp?.querySelector?.('time[datetime]')?.getAttribute('datetime');
+  const dates = {};
+  if (exact) dates[/编辑于|更新于|修改于/.test(date || '') ? 'lastUpdateTime' : 'time'] = exact;
+  // Head metadata may still describe the feed. Use it only when the article ID also matches.
+  const page = document.querySelector('meta[property="og:url"]')?.content;
+  if (page?.match(/^https:\/\/(?:www\.)?xiaohongshu\.com\/(?:explore|search_result|discovery\/item)\/([a-f0-9]{24})\/?(?:[?#]|$)/i)?.[1] === match[1]) {
+    const published = document.querySelector('meta[property="article:published_time"]')?.content;
+    const modified = document.querySelector('meta[property="article:modified_time"]')?.content;
+    if (published) dates.time = published;
+    if (modified) dates.lastUpdateTime = modified;
+  }
   // 轮播可能只渲染部分图片。按原槽位保留空缺，避免把第三张登记为第二张。
   const slides = Array.from(container.querySelectorAll('.swiper-slide:not(.swiper-slide-duplicate)'));
   const total = Number(text('.swiper-pagination-total') || text('.fraction')?.split('/')[1]
@@ -58,7 +77,8 @@
       type: player ? 'video' : 'normal',
       title: text('#detail-title') || document.title.replace(/\s*-\s*小红书$/, ''),
       ...(desc === undefined ? {} : { desc }),
-      ...(author ? { user: { nickname: author } } : {}),
+      ...(Object.keys(user).length ? { user } : {}),
+      ...dates,
       ...(date ? { timeDisplay: date } : {}),
       ...(uncertain && !player ? { imageOrderUnconfirmed: true } : {}),
       imageList: images

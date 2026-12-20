@@ -107,6 +107,27 @@ class NoteTests(unittest.TestCase):
             with self.assertRaises(ValueError): note.public_url(url, image=True)
         with self.assertRaises(note.FetchError): note.image_extension(b"<html>login</html>")
 
+    def test_archive_public_attribution_and_distinct_dates(self):
+        self.base.update(user={"userId": "a"*24, "nickname": "作者", "xsecToken": "omit"},
+                         lastUpdateTime=1792886400000)
+        _, m = self.run_note(self.base)
+        meta = m["metadata"]
+        self.assertEqual(meta["author"], {"nickname":"作者", "userId":"a"*24,
+            "profile_url":"https://www.xiaohongshu.com/user/profile/"+"a"*24})
+        self.assertNotEqual(meta["published_at"], meta["updated_at"])
+        self.assertTrue(meta["captured_at"].endswith("+00:00"))
+
+    def test_edited_display_is_never_publication_or_an_invented_date(self):
+        self.base.pop("time")
+        self.base.update(timeDisplay="编辑于 昨天 上海", user={"userId":"../other","nickname":"甲"})
+        _, m = self.run_note(self.base)
+        meta = m["metadata"]
+        self.assertIsNone(meta["published_at"])
+        self.assertIsNone(meta["updated_at"])
+        self.assertNotIn("published_at_display", meta)
+        self.assertEqual(meta["updated_at_display"], "编辑于 昨天 上海")
+        self.assertEqual(meta["author"], {"nickname":"甲"})
+
     def test_rendered_package_keeps_visible_body_provenance(self):
         rendered = {"schema":"feipi-xiaohongshu-rendered-note-v1","source_url":URL,"note":self.base}
         with patch.object(note, "fetch", side_effect=AssertionError("must not fetch login shell")):
