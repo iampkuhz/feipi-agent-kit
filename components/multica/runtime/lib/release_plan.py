@@ -64,6 +64,13 @@ def system_state(job):
     job.facts['squad'] = [squad, sorted(members.items())]
 
 
+def runtime_policy(client, policies, role, agent):
+    rid = agent['runtime_id']
+    if rid not in policies:
+        policies[rid] = client.for_runtime(rid).runtime_skills(rid)
+    return runtime_skill_changes(role, agent, rid, policies[rid])
+
+
 def shared_roles(job):
     checks = job.checks
     devices, runtimes, catalog = checks.inventory
@@ -76,10 +83,7 @@ def shared_roles(job):
                 f'{key} 权限或调用范围不符')
         problem = runtime_problem(agent, runtimes, devices, '', set())
         require(not problem, f'{key} 执行机异常，{problem}')
-        rid = agent['runtime_id']
-        if rid not in policies:
-            policies[rid] = job.client.for_runtime(rid).runtime_skills(rid)
-        pending = runtime_skill_changes(role, agent, rid, policies[rid])
+        pending = runtime_policy(job.client, policies, role, agent)
         if pending:
             changes[key] = pending
         ids = [job.packages[name].current['id'] for name in role['workspace_skills']]

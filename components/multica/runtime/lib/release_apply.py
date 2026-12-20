@@ -26,7 +26,7 @@ from lib.projects import projects as verify_projects
 from lib.release_display import ApplyProgress, Progress, color, skill_action
 from lib.release_reads import stage
 from lib.release_restart import restart_tasks
-from lib.release_plan import Journal, entry_signature, project_state, report, shared_roles, system_state
+from lib.release_plan import Journal, entry_signature, project_state, report, runtime_policy, shared_roles, system_state
 from lib.release_state import ReleaseClient, check_scope, functional, general_wait, parallel, window
 from lib.release_verify import (effective_flow, agent_differences, check_squad, project_identity,
                                 verify_squad, verify_wait)
@@ -129,6 +129,8 @@ def update_role(client, key, role, prior, patch, policy=()):
         require(role_signature(current) == role_signature(expected)
                 and not runtime_skill_changes(role, current, rid, inventory),
                 f'{key} 同步后角色或本机技能与计划不符，请重新盘点')
+        return current
+    return saved
 
 
 def general_target(flow, spec, snapshot):
@@ -494,46 +496,46 @@ class Rollout:
         require(not fresh.selected and fresh.package_plan.before == confirmed[name], '包回读不符')
         self.packages[name] = fresh
 
-    def ready_packages(self, key):
-        for name in self.roles[key]['workspace_skills']:
+    def engineering_ready(self):
+        # 切换入口前用最近一次成功回读的角色核对整组，跨角色共享的依赖只取一次。
+        actors = index(self.client, self.client('agent', 'list'))
+        policies = {}
+        for key in self.squad['members']:
+            current = actors[self.ids[key]]
+            require(not agent_differences(current, key, self.roles[key])
+                    and role_signature(current) == role_signature(self.actors[key]),
+                    f'{key} 角色或挂载尚未就位，保留原工程入口')
+            require(not runtime_policy(self.client, policies, self.roles[key], current),
+                    f'{key} 本机技能尚未就位，保留原工程入口')
+        self.role_dependencies(*self.squad['members'])
+
+    def role_dependencies(self, *keys):
+        required = {key: self.roles[key]['workspace_skills'] for key in keys}
+        names = sorted({name for group in required.values() for name in group})
+        for name in names:
             change = self.packages[name]
             require(change.action == '跳过' and change.installed == change.version,
                     f'该角色需要 {name} v{change.version}，请先处理此技能的升级失败，再运行 apply')
-
-    def engineering_ready(self):
-        # 在切换接手入口前确认整组依赖，防止部分更新后仍把新步骤交给旧席位。
-        actors = index(self.client, self.client('agent', 'list'))
-        for key in self.squad['members']:
-            self.ready_packages(key)
-            current = actors[self.ids[key]]
-            require(not agent_differences(current, key, self.roles[key])
-                    and skill_bindings(current) == skill_bindings(self.actors[key]),
-                    f'{key} 角色或挂载尚未就位，保留原工程入口')
-
-    def role_dependencies(self, key):
-        self.ready_packages(key)
-        role = self.roles[key]
-        prior = self.actors[key]
         catalog = self.client('skill', 'list')
-        names = role['workspace_skills']
         rows = [catalog_skill(self.client, catalog, name) for name in names]
         require(all(rows), '角色依赖缺失')
         packages = parallel(lambda row: read_package(self.client, row), rows)
-        ids = []
+        ids = {}
         for name, package in zip(names, packages):
             change = self.packages[name]
             require(package == (change.package_plan.before, local_package(change, self.sources[name])),
-                    f'该角色需要 {name} v{change.version}，请先处理此技能的升级失败，再运行 apply')
-            ids.append(package[0]['id'])
-        require(published_skills_match(prior, ids), '原技能绑定偏离声明，不覆盖未知绑定')
+                    f'{name} 与已核对的发布内容不符，请重新盘点')
+            ids[name] = package[0]['id']
+        for key, group in required.items():
+            require(published_skills_match(self.actors[key], [ids[name] for name in group]),
+                    '原技能绑定偏离声明，不覆盖未知绑定')
         latest = self.client('skill', 'list')
         require(all(catalog_skill(self.client, catalog, name) == catalog_skill(self.client, latest, name)
-                    for name in role['workspace_skills']),
-                '角色依赖在核验期间变化')
+                    for name in names), '角色依赖在核验期间变化')
 
     def role(self, key, patch):
-        update_role(self.client, key, self.roles[key], self.actors[key], patch,
-                    self.facts.get('policy_changes', {}).get(key))
+        self.actors[key] = update_role(self.client, key, self.roles[key], self.actors[key], patch,
+                                       self.facts.get('policy_changes', {}).get(key))
 
     def verify_flow_input(self):
         self.check(full=True)
