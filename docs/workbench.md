@@ -19,18 +19,51 @@
 
 ## 用户级 CLI
 
-一次安装供各项目和宿主复用。先准备当前 Node.js LTS 与 npm，Shell 的 PATH 应包含 `~/.local/bin`。首个受管工具是 [OpenCLI](https://github.com/jackwener/OpenCLI)，使用 npm 的 `@jackwener/opencli`。
+第一次用 OpenCLI，按 [README 的三步说明](../README.md#opencli-快速开始)安装并连接 Chrome。工作台使用官方 npm 包 [@jackwener/opencli](https://www.npmjs.com/package/@jackwener/opencli)。一台电脑上的同一用户只需安装一份。
+
+### 检查 OpenCLI
+
+先确认浏览器能连通，再按需检查具体网站。**只想交给 Agent 继续处理时，完成前两行即可。**
+
+| 检查什么 | 在终端运行 | 通过条件 |
+| --- | --- | --- |
+| 本机命令 | `./workbench doctor cli opencli` | 显示受管入口 `~/.local/bin/opencli`、实际路径和版本，未报告 PATH 冲突 |
+| 浏览器 | `opencli doctor` | `data` 里的 `daemonRunning`、`extensionConnected`、`connectivity.ok` 都是 `true`，`daemonStale` 和 `extensionOutdated` 都是 `false` |
+| 小红书身份（按需） | `opencli xiaohongshu whoami` | `logged_in` 为 `true`。此命令检查创作者站点，具体笔记和下载权限还要分别验证 |
+
+OpenCLI 2.1.0 在扩展断开时也可能返回退出码 0 和顶层 `ok: true`。判断是否接通要看上表中的浏览器字段。只需告诉 Agent 检查结果，保留完整输出在本机。
+
+| 遇到的问题 | 处理方法 |
+| --- | --- |
+| 找不到命令或命中了其他版本 | 在当前终端运行 `export PATH="$HOME/.local/bin:$PATH"`，再检查本机命令。若尚未安装，回到[安装步骤](../README.md#opencli-快速开始) |
+| `extensionConnected` 为 `false` | 在目标 Chrome 个人资料中打开 `chrome://extensions/`，确认已安装并启用 [OpenCLI](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)。保持 Chrome 打开，重跑 `opencli doctor` |
+| 多个 Chrome 个人资料同时连接 | 用 `opencli profile list` 确认目标。需要设置默认值时运行 `opencli profile use <别名或上下文ID>` |
+| 服务版本过旧或扩展已启用仍断开 | 等正在执行的浏览器任务结束后运行 `opencli daemon restart`，再检查连接。扩展过旧时先在 Chrome 更新扩展 |
+| 小红书明确要求登录 | 运行 `opencli xiaohongshu login`，在打开的官方页面自行完成登录。重跑 `opencli xiaohongshu whoami` 后回到原对话。限流、验证码或资源无权访问时停止重试，说明实际提示 |
+
+### 试一次只读查询
+
+想自己试用时，可以搜索三条公开笔记。看到候选列表，说明这次查询成功。交接前可以跳过此步。
 
 ```bash
-./workbench install cli opencli
-./workbench install cli opencli 2.1.0
-./workbench upgrade cli opencli '2.x'
-./workbench upgrade cli opencli '2.1.*'
-./workbench doctor cli opencli
-opencli doctor
+opencli xiaohongshu search '自然风景' --limit 3 -f table
 ```
 
-安装、升级使用同一套版本选择，省略版本取 npm 全部正式版本中最高的语义版本，指定完整版本可回退，通配范围取该系列最高稳定版。重复命中健康版本时跳过。工作台在 `~/.local/share/feipi-workbench/cli` 隔离安装，不运行 npm 生命周期脚本。候选版本自检通过后原子替换工作台链接，不覆盖其他来源的入口。启动器使用安装时的 Node，删除旧 Node 后重装即可修复。工作台 doctor 检查入口、版本和 PATH，浏览器连接与站点登录另按[媒体查询与登录](../skills/media/video/feipi-video-read-url/references/opencli.md)检查。
+查当前版本的小红书命令用 `opencli list --site xiaohongshu --limit 100`，单条用法见 `opencli xiaohongshu search --help`。其他站点和取证流程见[媒体查询与登录](../skills/media/video/feipi-video-read-url/references/opencli.md)。
+
+### 安装和升级版本
+
+按目标任选一条。安装和升级均支持同样的版本写法。通配范围加引号，避免 Shell 展开。
+
+| 目标 | 命令示例 |
+| --- | --- |
+| 首次安装最新稳定版 | `./workbench install cli opencli` |
+| 升级到最新稳定版 | `./workbench upgrade cli opencli` |
+| 指定精确版本，可回退 | `./workbench install cli opencli 2.1.0` |
+| 取 2 系列最高稳定版 | `./workbench upgrade cli opencli '2.x'` |
+| 取 2.1 系列最高稳定版 | `./workbench install cli opencli '2.1.*'` |
+
+工作台按语义版本选择 npm 已发布的稳定版，重复命中健康版本时跳过。在 `~/.local/share/feipi-workbench/cli` 隔离安装，不运行 npm 生命周期脚本。候选版本自检通过后原子替换工作台链接，保留其他来源的入口。启动器使用安装时的 Node，移除该 Node 后重装即可修复。
 
 ## 安装后怎样生效
 
@@ -186,6 +219,9 @@ stats = progress.record()
 | --- | --- |
 | `workbench doctor [组件]` | `mac / linux / skills / services / openclaw / openclash / codex`。省略时，Linux 检查终端和有回执的其他非 Mac 组件。Mac 沿用原检查范围，Codex 以安装回执为准 |
 | `workbench install <组件>` | `mac / linux / skills / services / openclaw / openclash / codex`。仅 `skills` 可选 `--agent <客户端>` 和 `--skill <已注册名称>` |
+| `workbench install cli opencli [版本]` | [按用户安装](#安装和升级版本)，默认取最新稳定版 |
+| `workbench upgrade cli opencli [版本]` | 更新到指定版本或范围内的最高稳定版 |
+| `workbench doctor cli opencli` | 检查本机命令和 PATH。[浏览器和站点检查](#检查-opencli)另行执行 |
 | `workbench install feitato [项目目录]` | 整套安装 Feitato Skills 和两个 Codex 角色，打印规约初始化提示词 |
 | `workbench doctor feitato [项目目录]` | 只读核对套件文件、角色和安装归属 |
 | `workbench project init [目录]` | 从项目 Git 根目录生成本机配置。省略目录时使用调用位置 |

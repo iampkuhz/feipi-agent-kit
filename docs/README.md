@@ -6,6 +6,7 @@
 
 | 要做什么 | 从哪里开始 |
 | --- | --- |
+| 安装 OpenCLI、连接 Chrome | [三步开始](../README.md#opencli-快速开始) · [检查连接和登录](workbench.md#检查-opencli) · [版本选择](workbench.md#安装和升级版本) |
 | 新 Mac 安装工具、桌面应用和 Shell 配置 | [Mac 安装指南](../components/mac/docs/setup.md) |
 | 在 Alibaba Cloud Linux 3 安装和检查 Zsh、Neovim 和版本管理工具 | [Linux 终端](../components/linux/README.md) |
 | 在新 Mac 重建 Podman 服务和登录自启 | [新 Mac 服务重建](setup-new-mac.md) |
