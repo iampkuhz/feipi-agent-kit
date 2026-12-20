@@ -20,7 +20,7 @@
 }
 ```
 
-安装包递归排除 `maintenance/`、`tests/`、`evals/`、`node_modules/` 与临时缓存；开发验证留在 Git 来源中，运行入口只安装指令、脚本和所需资源。声明的 npm 依赖在目标按锁安装。
+Kit 共享 Skill 的图标按工作台规则校验后，以 PNG 实文件写入安装包并计入运行源码树哈希。安装包递归排除 `maintenance/`、`tests/`、`evals/`、`node_modules/` 与临时缓存；开发验证留在 Git 来源中，运行入口只安装指令、脚本和所需资源。声明的 npm 依赖在目标按锁安装。
 
 可选配置：
 
