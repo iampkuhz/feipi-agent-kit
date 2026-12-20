@@ -228,3 +228,38 @@ fi
 [[ "$output" == *"先按 skill-list/README.md 接入发布检查"* ]]
 [[ "$(cat "$release_target/scripts/update.txt")" == "candidate" ]]
 echo "受管发布治理、版本记录、旧业务接入和恢复批准版本回归通过。"
+
+# 使用真实媒体包和共享母版验证 Kit 本地工作树安装，模拟旧版图标断链。
+kit="$TEST_ROOT/kit"
+name=feipi-xiaohongshu-read-note
+relative="skills/media/notes/$name"
+icon=xiaohongshu-read-note.png
+mkdir -p "$kit/scripts" "$kit/skills/media/notes" "$kit/assets/skill-icons"
+cp "$kit_root/scripts/package_skill.py" "$kit/scripts/"
+cp -R "$kit_root/$relative" "$kit/$relative"
+cp "$kit_root/assets/skill-icons/$icon" "$kit/assets/skill-icons/"
+cp "$REPO_DIR/skill-list/$name.json" "$kit/components/openclaw/skill-list/"
+git -C "$kit" init -q
+git -C "$kit" symbolic-ref HEAD refs/heads/main
+git -C "$kit" add -f "$relative/SKILL.md"
+git -C "$kit" -c user.name=Test -c user.email=test@example.invalid commit --quiet -m fixture
+target="$fixture_home/.openclaw/skills/$name"
+mkdir -p "$target/assets"
+cp "$kit/$relative/SKILL.md" "$target/"
+ln -s "$(readlink "$kit/$relative/assets/$icon")" "$target/assets/$icon"
+media_install() {
+  HOME="$fixture_home" PATH="$TEST_ROOT/bin:$PATH" bash "$bootstrap" --manifest "skill-list/$name.json" --yes "$@"
+}
+# 模拟原生 --force 替换已有安装。
+output="$(media_install --dry-run)"
+[[ "$output" == *"[update]"* ]]
+rm "$target/assets/$icon"
+media_install >/dev/null
+[[ -f "$target/assets/$icon" && ! -L "$target/assets/$icon" ]]
+cmp "$target/assets/$icon" "$kit/assets/skill-icons/$icon"
+output="$(media_install --dry-run)"
+[[ "$output" == *"[skip]"* ]]
+printf 'invalid\n' > "$kit/assets/skill-icons/$icon"
+if media_install --dry-run >/dev/null 2>&1; then exit 1; fi
+cmp "$target/assets/$icon" "$kit_root/assets/skill-icons/$icon"
+echo "媒体 Skill 图标实拷、重复安装及损坏母版拒绝回归通过。"

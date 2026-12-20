@@ -198,6 +198,11 @@ DIFF_EXCLUDES=(
   -x '*.pyc'
 )
 
+# 已安装的旧版可能含有指向仓库外的悬空图标链接。比较链接本身。
+if diff --no-dereference /dev/null /dev/null >/dev/null 2>&1; then
+  DIFF_EXCLUDES+=(--no-dereference)
+fi
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --manifest)
@@ -467,13 +472,23 @@ for manifest_file in "${manifest_files[@]}"; do
   # 安装包只保留运行资源；测试、评估与临时产物不分发到运行目录。
   runtime_source_dir="$TEMP_ROOT/runtime/$slug"
   mkdir -p "$runtime_source_dir"
-  python3 - "$source_dir" "$runtime_source_dir" <<'PY'
+  python3 -B - "$source_dir" "$runtime_source_dir" "$REPO_DIR/../.." <<'PY'
 from pathlib import Path
 import shutil
 import sys
-source, target = map(Path, sys.argv[1:])
+source, target, kit = (Path(arg).resolve() for arg in sys.argv[1:])
 shutil.copytree(source, target, dirs_exist_ok=True, symlinks=True,
                 ignore=shutil.ignore_patterns('maintenance', 'tests', 'evals', 'node_modules', 'tmp', '__pycache__'))
+# 只展开本仓库已校验的共享图标，外部仓库和普通链接仍按原样分发。
+if kit / 'skills' in source.parents:
+    sys.path.insert(0, str(kit / 'scripts'))
+    from package_skill import shared_icons
+    for link, master in shared_icons(source).items():
+        destination = target / link.relative_to(source)
+        if destination.parent.resolve() != destination.parent or not destination.is_symlink():
+            raise SystemExit('图标目标路径异常，停止安装')
+        destination.unlink()
+        shutil.copy2(master, destination)
 PY
   runtime_hash=""
   if [[ "$use_local_working_tree" == "true" || "$require_release_check" == "true" ]]; then
