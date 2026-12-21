@@ -243,8 +243,25 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(result['success'], not failure)
         for key in ('issues', 'tasks'):
             self.assertEqual(result['counts'].get(key, 0), 0)
+        verified = {k for op, k in self.cloud.events if op == 'verify'}
+        phases = [(p['name'], p['done']) for p in result['phases']]
+        readbacks = [line for line in text.splitlines() if line.startswith('已回读 · ')]
         if changes and not failure:
-            self.assertEqual({k for op, k in self.cloud.events if op == 'verify'}, self.packages.keys())
+            self.assertEqual(verified, self.packages.keys())
+            self.assertEqual(phases, [('Plan', True), ('Apply', True), ('Verify', True)])
+            self.assertEqual(len(readbacks), changes)
+            self.assertIn(f'本次完成 {changes} 批。', text)
+        elif not changes:
+            self.assertEqual(phases, [('Plan', True)])
+        elif not self.cloud.events:
+            self.assertEqual(phases[-1], ('Apply', False))
+            self.assertFalse(readbacks)
+        else:
+            self.assertEqual(phases[-1], ('Verify', False))
+        print(json.dumps(dict(case=self.id(), commit=result['commit'], phases=phases, changes=changes,
+                              success=result['success'], verified_skills=len(verified), readbacks=readbacks,
+                              events=[op for op, _ in self.cloud.events if op != 'verify'],
+                              functional='隔离回放通过' in text, failure=failure), ensure_ascii=False))
         return text
 
     def test_no_change_stops_after_plan(self):
@@ -373,6 +390,15 @@ class Pipeline(unittest.TestCase):
         self.publish(1, failure='取消发布', confirm=lambda: 'n')
         self.assertFalse(self.cloud.events)
 
+    def test_eof_after_plan(self):
+        def stop():
+            raise EOFError
+
+        self.actor['instructions'] = '原说明'
+        self.publish(1, failure='取消发布', confirm=stop)
+        self.assertFalse(self.cloud.events)
+        self.assertEqual(self.actor['instructions'], '原说明')
+
     def test_concurrent_edit_before_write(self):
         self.actor['instructions'] = '原说明'
 
@@ -388,3 +414,14 @@ class Pipeline(unittest.TestCase):
         self.actor['instructions'] = '原说明'
         self.cloud.corrupt = True
         self.assertIn('发布回读不符', self.publish(1, failure='未完成发布验收'))
+
+    def test_mixed_second_readback_bad(self):
+        name = self.previous_package()
+        self.actor['instructions'] = '原说明'
+        self.cloud.corrupt = True
+        text = self.publish(2, failure='未完成发布验收')
+        self.assertEqual([op for op, _ in self.cloud.events if op != 'verify'], ['import', 'update', 'read'])
+        self.assertEqual(text.count('已回读 · '), 1)
+        self.assertIn('已回读 · 升级 ' + name, text)
+        self.assertIn('发布回读不符', text)
+        self.assertNotIn('隔离回放通过', text)

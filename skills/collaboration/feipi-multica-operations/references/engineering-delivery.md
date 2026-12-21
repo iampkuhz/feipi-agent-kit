@@ -16,6 +16,16 @@ multica issue property set "$issue" --name "工程交付分支" --value "$base" 
 
 工程项目选定先登记或启动分析后，分别用项目的 `backlog` 或 `todo`。实际建卡和读回按 Skill 根的 `references/operations.md`「创建工单」。
 
+## 核对本轮验收
+
+验证席按交接模板单列实测对象。协调席从交付入口独立取得相同口径的标识，按原帖 ID 只读核对来源。主干用 `仓库@完整提交`，PR 用 `仓库#编号@base提交+head提交+试合并树`，制品用实际摘要，资料用入口及修订。
+
+```bash
+python3 "$SKILL_DIR/scripts/delivery.py" evidence --issue "$issue" --comment "$comment" --candidate "$candidate"
+```
+
+结果只关联本轮换列、验证人、Run、原帖和附件。逐项读原件核独立资格、必验行为、失败和遗漏，按当前停点核门禁。历史格式、续接或修订导致无法自动关联时按原定位回查。缺证先补取，仍有缺口按 Workflow 交回验证。来源匹配不代表验收通过或获准写入。
+
 ## 记录验收
 
 独立验证 Agent 按项目规约作出验收结论。只有项目已明确授权「记录验收并推进Delivery」时，才把工单、实测 PR 编号和完整 head 交给脚本。脚本核对目标信息，写入并读回结构化回执，然后换列。仅发布这次验证意见时按 `references/operations.md`「回复与发布材料」。

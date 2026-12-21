@@ -1,5 +1,7 @@
-"""根据独立验收和 GitHub 合入证据推进本轮 Multica 工单。"""
+"""只读核对工程交接，按授权记录独立验收或核实合入。"""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -94,6 +96,60 @@ def merge_evidence(repo_name, pr_number, base_name, head_sha):
                 'merge_commit': merge, 'target_head': tip}
 
 
+def evidence(args):
+    """只定位本轮原件。调用者从实际交付对象取得候选，逐项核验内容。"""
+    current = client('issue', 'get', args.issue)
+    issue, workspace = current['id'], current['workspace_id']
+    if not workspace or workspace != os.environ.get('MULTICA_WORKSPACE_ID', workspace):
+        raise CommandError('工单与当前工作区不符')
+    if current['status'] != 'delivery':
+        raise CommandError('只在 Delivery 核对当前交接')
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        history = pool.submit(client, 'issue', 'timeline', issue, '--action', 'status_changed', '--tail', '2')
+        thread = pool.submit(client, 'issue', 'comment', 'list', issue, '--thread', args.comment, '--tail', '0')
+        runs = pool.submit(client, 'issue', 'runs', issue)
+    events = history.result()
+    if len(events) != 2 or len(thread.result()) != 1:
+        raise CommandError('缺少本轮换列或唯一验证原帖')
+    start, finish = events
+    reviewer = finish['actor_id']
+    for event, before, after in ((start, 'in_progress', 'in_review'), (finish, 'in_review', 'delivery')):
+        if (event['action'] != 'status_changed' or event['actor_type'] != 'agent' or not event['actor_id']
+                or (event['details']['from'], event['details']['to']) != (before, after)):
+            raise CommandError('需要回查本轮实现与验证的换列记录')
+    if (reviewer == start['actor_id'] or start['details'].get('handoff_to_type') != 'agent'
+            or start['details'].get('handoff_to_id') != reviewer):
+        raise CommandError('未核实本轮独立验证身份')
+    (post,) = thread.result()
+    if (post['id'] != args.comment or post['issue_id'] != issue or post.get('parent_id')
+            or post['author_type'] != 'agent' or post['author_id'] != reviewer or post['revision'] != 1):
+        raise CommandError('验证原帖的归属或修订需回查')
+    run_id = post.get('source_task_id')
+    matches = [r for r in runs.result() if r['id'] == run_id and run_id and r['issue_id'] == issue
+               and r['workspace_id'] == workspace and r['agent_id'] == reviewer and r['status'] in ('running', 'completed')]
+    if len(matches) != 1:
+        raise CommandError('未核实验证原帖对应的 Run')
+    run = matches[0]
+    stamps = (start['created_at'], run['started_at'], post['created_at'], finish['created_at'])
+    if not all(isinstance(t, str) for t in stamps):
+        raise CommandError('缺少本轮验证的时间记录')
+    opened, started, posted, handed = [datetime.fromisoformat(t.replace('Z', '+00:00')) for t in stamps]
+    if not opened <= started <= posted <= handed:
+        raise CommandError('验证原帖或 Run 不在本轮时间范围内')
+    candidates = re.findall(r'^- \*\*实测对象\*\* `([^`\n]+)`[ \t]*$', post['content'], re.M)
+    if not args.candidate.strip() or candidates != [args.candidate]:
+        raise CommandError('未找到唯一匹配的实测对象，请核对原件和实际候选')
+    files = []
+    for item in post.get('attachments') or []:
+        if (item['workspace_id'], item['issue_id'], item['comment_id'], item['uploader_type'], item['uploader_id']) != (
+                workspace, issue, post['id'], 'agent', reviewer):
+            raise CommandError('附件来源与验证原帖不符')
+        files.append(dict(id=item['id'], filename=item['filename']))
+    print(json.dumps(dict(issue=issue, candidate=args.candidate, implementer=start['actor_id'], reviewer=reviewer,
+                          run=run_id, comment=post['id'], revision=post['revision'], content=post['content'],
+                          attachments=files, scope='只核对来源与对象，仍须核原件、覆盖范围及放行条件'), ensure_ascii=False))
+
+
 def review(args):
     current, fields, ready = delivery_context(args.issue)
     repo, base = fields['repository'], fields['base']
@@ -157,6 +213,11 @@ def close(args):
 def main():
     parser = argparse.ArgumentParser(description='用工程证据推进 Multica 工单')
     commands = parser.add_subparsers(required=True)
+    check = commands.add_parser('evidence', help='只读核对本轮验证原帖的来源与对象')
+    check.add_argument('--issue', required=True)
+    check.add_argument('--comment', required=True, help='验证原帖 ID')
+    check.add_argument('--candidate', required=True, help='从实际交付入口取得的对象标识')
+    check.set_defaults(run=evidence)
     review_command = commands.add_parser('review', help='提交独立验收回执')
     review_command.add_argument('--issue', required=True)
     review_command.add_argument('--pr', type=int, required=True)
