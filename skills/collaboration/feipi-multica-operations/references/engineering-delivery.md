@@ -24,7 +24,7 @@ multica issue property set "$issue" --name "工程交付分支" --value "$base" 
 python3 "$SKILL_DIR/scripts/delivery.py" evidence --issue "$issue" --comment "$comment" --candidate "$candidate"
 ```
 
-结果只关联本轮换列、验证人、Run、原帖和附件。逐项读原件核独立资格、必验行为、失败和遗漏，按当前停点核门禁。历史格式、续接或修订导致无法自动关联时按原定位回查。缺证先补取，仍有缺口按 Workflow 交回验证。来源匹配不代表验收通过或获准写入。
+需要附件时在上述命令加 `--output-dir "$new_dir"`，传本次任务中尚未创建的目录，按返回路径读原件。本地指纹只标识下载内容。逐项读原件核独立资格、必验行为、失败和遗漏，按当前停点核门禁。历史格式、续接或修订导致无法自动关联时按原定位回查。缺证先补取，仍有缺口按 Workflow 交回验证。来源匹配不代表验收通过或获准写入。
 
 ## 记录验收
 

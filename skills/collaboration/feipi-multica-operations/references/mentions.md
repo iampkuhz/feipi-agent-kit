@@ -36,7 +36,7 @@
    python3 "$SKILL_DIR/scripts/mentions.py" prepare draft.md --before before.md --workspace-url "$workspace_url" --cli-file ready.md > expected.md
    ```
 
-3. 核对原文 `expected.md`。仅当准备成功、差异和副作用符合授权时，将新建的 `ready.md` 交给 `--content-file` 或 `--description-file`。CLI 会去掉文件末尾一个换行，传输副本已补偿。直接传正文时省略 `--cli-file`，使用原文。原文版本已变化时重新取原文合并。若调用者明确要求删除或替换引用，逐项核对获准差异，用仅应用这些差异的基准执行保护检查，保留原文供复核。
+3. 核对原文 `expected.md`。仅当准备成功、差异和副作用符合授权时，将 `ready.md` 交给 `--content-file` 或 `--description-file`。CLI 会去掉文件末尾一个换行，传输副本已补偿。重试仍执行预检，原路径只复用逐字节一致的私有副本，冲突时用新路径。直接传正文时省略 `--cli-file`，使用原文。原文版本已变化时重新取原文合并。若调用者明确要求删除或替换引用，逐项核对获准差异，用仅应用这些差异的基准执行保护检查，保留原文供复核。
 
 ## 写入与读回
 

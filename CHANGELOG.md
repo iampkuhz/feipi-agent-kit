@@ -9,9 +9,10 @@
 - feipi-xiaohongshu-read-note v11：后台取证，保留作者主页，区分发布、编辑及采集时间
 - Multica 常规升级只核对受管配置，包说明与角色挂载分开核验，项目路由按计划中的角色配置核对，旧状态和等待迁移按关联项目核实。
 - 工程四席保留原生 Skill 调用、Worker 和路线，产品版本随项目发行安排启用。
-- feipi-multica-operations v18：修正正文传输与导入，按需归版，跨版续接并核原帖
+- feipi-multica-operations v18：复核稿件与原帖，按需归版，支持查取验证原件
+- feitato-mode-analyst v7：区分验收约定与现状核证
 - feitato-mode-verifier v7：引用原件并保留独立实测与反例
-- feitato-mode-coordinator v7：区分本轮独立验收和历史结果复用
+- feitato-mode-coordinator v7：核清本轮独立覆盖再决定补验
 - feipi-multica-manage-requirements v3：普通工程需求不再默认查产品版本
 - feitato-worker-contract v3：复用本轮原生加载的完整入口正文
 

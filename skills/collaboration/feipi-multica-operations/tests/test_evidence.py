@@ -61,3 +61,35 @@ class Evidence(unittest.TestCase):
             (self.post, dict(content='- **实测对象** `site/manual@r70`'))]:
             with self.subTest(change=change), patch.dict(target, change), self.assertRaises(ValueError):
                 self.run_check(self.args)
+
+    def test_evidence_files_are_fetched_after_source_check(self):
+        from tempfile import TemporaryDirectory
+        from hashlib import sha256
+        with TemporaryDirectory() as folder:
+            root = Path(folder) / 'source'
+            self.args.output_dir = root
+            self.file['size_bytes'] = 3
+
+            def fetch(cmd, *, output):
+                self.assertFalse(output)
+                self.assertEqual(cmd[1:5], ['attachment', 'download', 'file', '--output-dir'])
+                (Path(cmd[-1]) / 'report.xml').write_bytes(b'raw')
+
+            with patch.dict(self.run_check.__globals__, run_json=fetch):
+                with patch.object(self.args, 'candidate', 'site/manual@r6'), self.assertRaises(ValueError):
+                    self.run_check(self.args)
+                self.assertFalse(root.exists())
+                with redirect_stdout(StringIO()) as output:
+                    self.run_check(self.args)
+                record = json.loads(output.getvalue())
+                self.assertNotIn('passed', record)
+                item, = record['attachments']
+                self.assertEqual(item['sha256'], sha256(b'raw').hexdigest())
+                self.assertEqual(Path(item['path']).read_bytes(), b'raw')
+                with self.assertRaises(FileExistsError):
+                    self.run_check(self.args)
+                self.assertEqual(Path(item['path']).read_bytes(), b'raw')
+                self.args.output_dir = Path(folder) / 'short'
+                self.file['size_bytes'] += 1
+                with self.assertRaisesRegex(ValueError, '大小'):
+                    self.run_check(self.args)
