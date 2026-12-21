@@ -8,42 +8,18 @@ from time import monotonic
 
 from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agents
 from lib.bindings import declarations, digest
-from lib.cli import CommandError, Multica, select
-from lib.config import CONFIG, agent_configs, check_config, config_snapshot, load_json, squad_config, workflow_config
+from lib.cli import CommandError, Multica
+from lib.config import agent_configs, check_config, config_snapshot, squad_config, workflow_config
 from lib.maintenance import release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
 from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_platform_package,
                         save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
-from lib.squads import apply_squad, resolve_squad
+from lib.squads import apply_fields, apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
-                          has_transfer, read_transfer_flows, resolve_workflow, visible_projects, workflow_steps)
-
-
-def apply_fields(client):
-    kit = CONFIG.parents[3]
-    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
-    definition = load_json(skill / 'assets/engineering-fields.json')
-    properties = client('property', 'list', '--include-archived')
-    for field in definition['fields'].values():
-        name = field['name']
-        matches = [item for item in properties if item['name'].casefold() == name.casefold()]
-        if matches:
-            item = select(matches, name, ('name',), '工单字段')
-            if item.get('archived') or item.get('archived_at') or item['type'] != field['type']:
-                raise CommandError(f'工单字段冲突：{name}')
-            if item.get('description') == field['description']:
-                continue
-            saved = client('property', 'update', item['id'], '--description', field['description'])
-            action = '更新'
-        else:
-            saved = client('property', 'create', '--name', name, '--type', field['type'],
-                           '--description', field['description'])
-            action = '创建'
-        if any(saved.get(key) != field[key] for key in ('name', 'type', 'description')):
-            raise CommandError(f'工单字段{action}结果与声明不符：{name}')
-        print(f'工单字段已{action}：{name}')
+                          has_transfer, read_transfer_flows, resolve_workflow, visible_projects, workflow_agents,
+                          workflow_steps)
 
 
 def publish(client, roles, sources, versions, squad, workflow):
@@ -151,8 +127,7 @@ def publish(client, roles, sources, versions, squad, workflow):
     if project_baseline:
         check_projects(project_baseline, confirmed_rows)
     for definition, change in chosen_flows:
-        agent_refs.update(step['handler']['id'] for step in definition['steps']
-                          if (step.get('handler') or {}).get('type') == 'agent')
+        agent_refs.update(workflow_agents(definition))
         if resolve_workflow(client, definition, confirmed_rows, project_baseline=change.current) != change.current:
             raise CommandError('Workflow 在确认后发生变化，请重新运行 apply')
         steps = workflow_steps(definition, agent_ids, planning=True)
@@ -257,7 +232,7 @@ def publish(client, roles, sources, versions, squad, workflow):
 
 
 def choose_full_release():
-    print('\n1. 盘点全部在用项目，有变更时升级并验收（默认）\n2. 按组件选择安装、升级或切换执行机')
+    print('\n1. 盘点全部在用项目，补齐缺失组件、升级并验收（默认）\n2. 按组件选择安装、升级或切换执行机')
     while True:
         choice = read_selection('选择发布范围 [1/2]，回车选 1，q 取消：')
         if choice in ('', '1', '2'):

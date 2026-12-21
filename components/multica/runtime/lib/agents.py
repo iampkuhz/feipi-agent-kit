@@ -270,11 +270,11 @@ def apply_agents(client, roles, changes, rebind, prepared, skills, targets):
             messages.append(f'本机技能策略已同步  {change.name} · 保留原 Runtime')
         applied[key] = agent_id
     if applied:
-        saved = {row['id']: row for row in client('agent', 'list', '--include-archived')}
+        saved = client('agent', 'list', '--include-archived')
         for key, agent_id in applied.items():
-            row = saved.get(agent_id, {})
+            row = resolve_agent(client, saved, key, roles[key]) or {}
             change = changes[key]
-            if (row.get('workspace_id') != client.workspace or row.get('runtime_id') != targets[key]
+            if (row.get('id') != agent_id or row.get('runtime_id') != targets[key]
                     or row.get('archived_at') or row.get('enabled', True) is not True
                     or row.get('status') == 'disabled' or row.get('runtime_bound') is False
                     or (change.current and (key.startswith('feitato-') or key == 'multica-requirements-manager')

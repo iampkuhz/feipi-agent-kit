@@ -33,6 +33,8 @@ class Workspace(Cloud):
         super().__init__(root)
         self.events = []
         self.corrupt = False
+        self.need_delivery = False
+        self.next_id = 900
         for name, files in packages.items():
             self.store(name, files)
         self.ids = {key: uid(i) for i, key in enumerate(roles, 100)}
@@ -76,7 +78,34 @@ class Workspace(Cloud):
 
     def __call__(self, *args, **kwargs):
         op = args[:2]
+
+        def options(start):
+            return {k[2:].replace('-', '_'): v for k, v in zip(args[start::2], args[start + 1::2], strict=True)}
+
+        if op == ('agent', 'create'):
+            row = options(2)
+            row.update(id=uid(self.next_id), workspace_id=self.workspace, runtime_bound=True, runtime_mode='local',
+                       visibility='private', permission_mode='private', status='idle', skills=[], updated_at='new')
+            self.next_id += 1
+            for key in ('max_concurrent_tasks', 'custom_args', 'conversation_starters'):
+                if key in row:
+                    row[key] = json.loads(row[key])
+            for starter in row.get('conversation_starters', []):
+                starter['prompt'] = starter['prompt'].rstrip('\n')
+            self.actors[row['id']] = row
+            self.events.append(('create', row['id']))
+            return deepcopy(row)
+        if args[:3] == ('agent', 'skills', 'list'):
+            return deepcopy(self.actors[args[3]]['skills'])
+        if args[:3] == ('agent', 'skills', 'set'):
+            names = args[4].split('=')[1].split(',')
+            self.actors[args[3]]['skills'] = [dict(id=n, name=n, enabled=True) for n in names]
+            self.events.append(('bind', args[3]))
+            return
         if op == ('agent', 'update'):
+            if args[3] == '--description':
+                self.actors[args[2]]['description'] = args[4]
+                return
             assert args[3] == '--instructions' and len(args) == 5
             self.events.append(('update', args[2]))
             self.actors[args[2]].update(instructions=args[4], updated_at='after')
@@ -89,7 +118,41 @@ class Workspace(Cloud):
                     row['instructions'] = '错误回读'
             return row
         if op == ('agent', 'list'):
-            return deepcopy(list(self.actors.values()))
+            rows = deepcopy(list(self.actors.values()))
+            if uid(900) in self.actors:
+                self.events.append(('list', uid(900)))
+                if self.corrupt:
+                    rows[-1]['skills'][0]['enabled'] = False
+            return rows
+        if op == ('workflow', 'create'):
+            row = options(2)
+            row.update(id=uid(self.next_id), workspace_id=self.workspace, project_ids=[], is_default=False,
+                       steps=json.loads(Path(row.pop('steps_file')).read_text()))
+            self.next_id += 1
+            self.workflows.append(row)
+            self.events.append(('workflow', row['id']))
+            return deepcopy(row)
+        if op == ('property', 'list'):
+            return list(self.fields.values())
+        if op == ('property', 'create'):
+            row = options(2)
+            self.fields[row['name']] = row
+            return deepcopy(row)
+        if op == ('squad', 'create'):
+            row = options(2)
+            self.team = dict(row, id=uid(30), workspace_id=self.workspace, leader_id=row['leader'])
+            self.events.append(('squad', self.team['id']))
+            return deepcopy(self.team)
+        if op == ('squad', 'update'):
+            self.team.update(options(3))
+            return
+        if op == ('squad', 'get'):
+            return deepcopy(self.team)
+        if args[:3] == ('squad', 'member', 'add'):
+            row = options(4)
+            self.members.append(dict(squad_id=args[3], member_type=row['type'], member_id=row['member_id'],
+                                     role=row['role']))
+            return
         if op == ('skill', 'get') and len(args) == 3:
             self.events.append(('verify', args[2]))
             row = deepcopy(self.packages[args[2]])
@@ -102,20 +165,26 @@ class Workspace(Cloud):
             return super().__call__(*args, **kwargs)
         if args[:3] == ('project', 'workflow', 'get'):
             project = self.projects[args[3]]
-            flow = next(f for f in self.workflows if f['id'] == project['workflow_id'])
-            return dict(project_id=project['id'], uses_default=False, workflow=deepcopy(flow))
+            flow = next(f for f in self.workflows if f['id'] == project['workflow_id'] or
+                        (project['workflow_id'] is None and f['is_default']))
+            return dict(project_id=project['id'], uses_default=flow['is_default'], workflow=deepcopy(flow))
         if args[:3] == ('project', 'resource', 'list'):
             assert args[3] in self.projects
             return []
         if op == ('project', 'get'):
             return deepcopy(self.projects[args[2]])
+        if op == ('issue-status', 'create'):
+            self.events.append(('status', options(2)['key']))
+            self.need_delivery = False
+            return options(2)
         if op == ('issue-status', 'list'):
             keys = 'backlog todo in_progress in_review delivery blocked done cancelled'.split()
             return [dict(id=uid(i), key=k, name='Delivery' if k == 'delivery' else k,
-                         category='started' if k == 'delivery' else k) for i, k in enumerate(keys, 40)]
+                         category='started' if k == 'delivery' else k) for i, k in enumerate(keys, 40)
+                    if k != 'delivery' or not self.need_delivery]
         rows = {
             ('project', 'list'): list(self.projects.values()), ('project', 'list', '--archived'): [],
-            ('squad', 'list'): [self.team], ('squad', 'member', 'list', uid(30)): self.members,
+            ('squad', 'list'): [self.team] if self.team else [], ('squad', 'member', 'list', uid(30)): self.members,
             ('daemon', 'status'): dict(status='running', server_url=self.server, daemon_id='d',
                                        workspaces=[dict(id=self.workspace, runtimes=['rt'])]),
             ('runtime', 'list'): [dict(id='rt', workspace_id=self.workspace, status='online', provider='codex',
@@ -163,8 +232,12 @@ class Pipeline(unittest.TestCase):
         self.assertEqual(len(prompts), 1 + bool(changes))
         if failure:
             self.assertIn(failure, text)
+        if changes is None:
+            self.assertFalse(self.cloud.events)
+            self.assertNotIn('NoneType', text)
+            return text
         history = self.root / '.local/state/feipi-workbench'
-        plan, result = (json.loads(next((history / name).glob('record-*.json')).read_text())
+        plan, result = (json.loads(max((history / name).glob('record-*.json')).read_text())
                         for name in ('multica-plan', 'multica-apply'))
         self.assertEqual(plan['changes'], changes)
         self.assertEqual(result['success'], not failure)
@@ -176,6 +249,85 @@ class Pipeline(unittest.TestCase):
 
     def test_no_change_stops_after_plan(self):
         self.assertIn('盘点无差异', self.publish(0))
+        self.assertFalse(self.cloud.events)
+
+    def missing_engineering(self):
+        self.cloud.workflows.pop(0)
+        self.cloud.projects.pop(uid(11))
+        self.cloud.team, self.cloud.members, self.cloud.fields = None, [], {}
+        self.cloud.actors.pop(self.cloud.ids['feitato-analyst'])
+        self.cloud.packages.pop('feitato-mode-analyst')
+
+    def test_new_agent_resolved_before_squad_and_workflow(self):
+        self.missing_engineering()
+        self.cloud.need_delivery = True
+        projects = deepcopy(self.cloud.projects)
+        self.assertIn('隔离回放通过', self.publish(4))
+        events = [op for op, _ in self.cloud.events]
+        self.assertLess(events.index('import'), events.index('create'))
+        self.assertLess(events.index('bind'), events.index('list'))
+        self.assertLess(events.index('status'), events.index('workflow'))
+        for op in ('squad', 'workflow'):
+            self.assertLess(events.index('list'), events.index(op))
+        self.assertEqual(self.cloud.workflows[-1]['steps'][1]['handler']['id'], uid(900))
+        self.assertIn(uid(900), {m['member_id'] for m in self.cloud.members})
+        self.assertEqual(self.cloud.projects, projects)
+        self.assertEqual(len(self.cloud.fields), 3)
+        self.cloud.events.clear()
+        self.assertIn('盘点无差异', self.publish(0))
+
+    def test_new_agent_bad_readback_keeps_consumers_unpublished(self):
+        self.missing_engineering()
+        self.cloud.corrupt = True
+        self.assertIn('Agent 发布读回', self.publish(4, failure='未完成发布验收'))
+        self.assertFalse(self.cloud.team)
+        self.assertEqual(len(self.cloud.workflows), 1)
+
+    def test_install_with_manual_default_keeps_project_binding(self):
+        self.missing_engineering()
+        self.cloud.actors.clear()
+        self.cloud.packages.pop(skills.PLATFORM)
+        project, = self.cloud.projects.values()
+        project.update(workflow_id=None, lead_id=None, lead_type=None)
+        default, = self.cloud.workflows
+        default.update(name='手动', is_default=True, description='', steps=[dict(status_key='todo')])
+        self.publish(2 + len(self.roles) + 3)
+        self.assertIsNone(project['workflow_id'])
+        self.assertEqual(len(self.cloud.workflows), 3)
+        self.assertEqual(len(self.cloud.actors), len(self.roles))
+        handlers = {s['handler']['id'] for s in self.cloud.workflows[-1]['steps'] if s.get('handler')}
+        self.assertEqual(handlers, {m['member_id'] for m in self.cloud.members})
+
+    def test_missing_package_attached_only_after_install(self):
+        self.cloud.packages.pop(skills.PLATFORM)
+        for row in self.cloud.actors.values():
+            row['skills'] = [s for s in row['skills'] if s['id'] != skills.PLATFORM]
+        text = self.publish(1 + len(self.cloud.actors))
+        self.assertIn('新增挂载', text)
+        self.assertEqual(self.cloud.events[0], ('import', skills.PLATFORM))
+        self.assertEqual({key for op, key in self.cloud.events if op == 'bind'}, set(self.cloud.actors))
+
+    def test_missing_package_does_not_mask_unknown_mount(self):
+        self.cloud.packages.pop(skills.PLATFORM)
+        self.publish(None, failure='技能绑定或启用状态不符')
+
+    def test_missing_agent_cannot_replace_existing_handler(self):
+        self.cloud.actors.pop(self.cloud.ids['feitato-analyst'])
+        self.publish(None, failure='不能用新角色替换原指派')
+
+    def test_unregistered_agent_is_not_adopted(self):
+        self.actor['description'] = '同名外部角色'
+        self.publish(None, failure='同名角色缺少 Kit 登记或版本')
+
+    def test_new_agent_conflict_before_confirmation(self):
+        self.missing_engineering()
+
+        def conflict():
+            self.cloud.actors[uid(999)] = dict(self.actor, id=uid(999), archived_at='old', description='',
+                                               name=self.roles['feitato-analyst']['name'])
+            return 'y'
+
+        self.publish(4, failure='已存在，请重新盘点', confirm=conflict)
         self.assertFalse(self.cloud.events)
 
     def test_busy_lead_upgrades_and_verifies_both_routes(self):

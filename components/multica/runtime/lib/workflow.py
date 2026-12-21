@@ -261,13 +261,20 @@ def resolve_workflow(client, definition, workflows=None, *, project_baseline=Non
     return saved
 
 
+def workflow_agents(definition):
+    return {step['handler']['id'] for step in definition['steps']
+            if (step.get('handler') or {}).get('type') == 'agent'}
+
+
 def workflow_steps(definition, agents, *, planning=False):
     steps = deepcopy(definition['steps'])
     for step in steps:
         handler = step.get('handler')
         if handler and handler['type'] == 'agent':
             role = handler['id']
-            handler['id'] = agents.get(role) if planning else agents[role]
+            handler['id'] = agents.get(role)
+            if not planning and not handler['id']:
+                raise CommandError(f'工作流依赖的 {role} 尚未回读，停止写入')
     return steps
 
 
@@ -329,3 +336,4 @@ def apply_workflow(client, agents, definition, current, *, status_plan=None, tra
         raise CommandError(f'{name} Workflow 读回结果与声明不符')
     if current and transfers is not None and check_release_window(client, [saved]) != expected:
         raise CommandError('未能回读同版等待接管结果，停止扩大发布')
+    return saved
