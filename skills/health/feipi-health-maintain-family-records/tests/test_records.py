@@ -55,6 +55,30 @@ class Records(unittest.TestCase):
         self.assertEqual(found['status'], 'ambiguous')
         self.assertEqual(len(found['matches']), 2)
 
+    def test_report_without_note_replay_and_new_delivery(self):
+        (self.event/'记录.md').unlink()
+        self.archive('--report-id', 'R1', '--receipt-id', 'D1')
+        self.archive('--report-id', 'R1', '--receipt-id', 'D1')
+        self.archive('--report-id', 'R1', '--receipt-id', 'D2', '--name', '另一个名字.bin')
+        data = json.loads((self.event/'附件清单.json').read_text())
+        self.assertEqual(list(data['reports']), ['R1'])
+        self.assertEqual(len(data['files']), 1)
+        self.assertEqual([r['id'] for r in data['files'][0]['receipts']], ['D1', 'D2'])
+        self.assertFalse((self.event/'记录.md').exists())
+        self.assertTrue(self.cli('context')['members'][0]['events'][0].endswith('附件清单.json'))
+        self.archive('--receipt-id', 'D1', '--source', '另一份来源', ok=False)
+        self.assertTrue(self.cli('check')['ok'])
+
+    def test_boundary_and_missing_path_collision(self):
+        with self.incoming.open('wb') as f:
+            f.truncate(20 * 1024**2)
+        row = self.archive()
+        self.assertEqual(row['placement'], 'nas')
+        (self.root/row['local_path']).unlink()
+        self.incoming.write_bytes(b'different')
+        self.archive(ok=False)
+        self.assertFalse((self.root/row['local_path']).exists())
+
     def test_archive_preserves_bytes_manifest_and_is_idempotent(self):
         result = self.archive('--name', '报告.bin')
         original = self.root/result['local_path']
