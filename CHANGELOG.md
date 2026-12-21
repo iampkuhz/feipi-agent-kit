@@ -2,13 +2,16 @@
 
 ## 2026-12-21
 
+- 工程交付按本轮候选查回独立验收原帖。发布回放直接输出阶段与事件，支持复算原始采样。
 - Multica 全量发布可同批安装缺失的 Skill 和 Agent，核对角色及挂载后用实际 ID 创建小队和工作流，保留项目原绑定。
 - Multica 在合成工作区通过默认发布入口回放角色、普通包和混合升级，核实取消、并发改动和错误回读。
 - feipi-video-read-url v31：后台查询和取证，前台手动登录
 - feipi-xiaohongshu-read-note v11：后台取证，保留作者主页，区分发布、编辑及采集时间
 - Multica 常规升级只核对受管配置，包说明与角色挂载分开核验，项目路由按计划中的角色配置核对，旧状态和等待迁移按关联项目核实。
 - 工程四席保留原生 Skill 调用、Worker 和路线，产品版本随项目发行安排启用。
-- feipi-multica-operations v18：修正正文传输与导入，按需归版，等待跨配置续接
+- feipi-multica-operations v18：修正正文传输与导入，按需归版，跨版续接并核原帖
+- feitato-mode-verifier v7：引用原件并保留独立实测与反例
+- feitato-mode-coordinator v7：区分本轮独立验收和历史结果复用
 - feipi-multica-manage-requirements v3：普通工程需求不再默认查产品版本
 - feitato-worker-contract v3：复用本轮原生加载的完整入口正文
 
