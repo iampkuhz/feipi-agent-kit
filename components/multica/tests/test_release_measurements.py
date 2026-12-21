@@ -59,3 +59,23 @@ class Measurements(unittest.TestCase):
         data['samples'][1]['plan'].update(counts=dict(cli=10), time='later')
         with self.assertRaisesRegex(ValueError, '唯一匹配'):
             summarize(bind(data))
+
+    def test_success_requires_completed_phases_and_consistent_counts(self):
+        data = capture(17)
+        row = data['samples'][0]
+        row['plan']['changes'] = row['writes'] = 1
+        with self.assertRaises(ValueError):
+            summarize(bind(data))
+        result = row['apply']
+        result['phases'].extend([dict(name='Apply', done=True, counts=dict(cli=3)),
+                                 dict(name='Verify', done=True, counts=dict(cli=2, retries=1))])
+        row['retries'] = 1
+        result['counts'] = dict(cli=15, retries=1)
+        self.assertEqual(summarize(bind(data))['samples'][0]['counts']['cli'], 15)
+        result['phases'][-1]['done'] = False
+        with self.assertRaises(ValueError):
+            summarize(bind(data))
+        result['phases'][-1]['done'] = True
+        result['counts']['cli'] = 9
+        with self.assertRaises(ValueError):
+            summarize(bind(data))

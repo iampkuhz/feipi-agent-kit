@@ -1,5 +1,6 @@
 """只读复算一组发布采样。保留观测量，业务阈值与实际覆盖由验收方判定。"""
 import argparse
+from collections import Counter
 from hashlib import sha256
 import json
 from math import isfinite
@@ -24,8 +25,19 @@ def summarize(data):
         if (not workspace or not scope or plan['workspace'] != workspace or plan['scope'] != scope
                 or not plan['commit'] == apply['commit'] == data['commit']):
             raise ValueError(f'样本 {index} 的工作区、范围或提交不一致')
-        if not apply['phases'] or apply['phases'][0]['name'] != 'Plan':
-            raise ValueError(f'样本 {index} 缺少首阶段 Plan')
+        if type(plan['changes']) is not int or plan['changes'] < 0:
+            raise ValueError(f'样本 {index} 的变更数无效')
+        phases = ['Plan', 'Apply', 'Verify'] if plan['changes'] else ['Plan']
+        if ([p['name'] for p in apply['phases']] != phases
+                or any(p['done'] is not True for p in apply['phases']) or (not plan['changes'] and sample['writes'])):
+            raise ValueError(f'样本 {index} 的发布阶段未完成或与计划不符')
+        counts = Counter()
+        for phase in apply['phases']:
+            if any(type(n) is not int or n < 0 for n in phase['counts'].values()):
+                raise ValueError(f'样本 {index} 的阶段计数无效')
+            counts.update(phase['counts'])
+        if dict(counts) != apply['counts'] or sample['retries'] != counts['retries']:
+            raise ValueError(f'样本 {index} 的阶段计数与汇总不符')
         first = apply['phases'][0]
         matches = [p for p in plans if p['stages'] == first['stages'] and p['counts'] == first['counts']]
         if not first['stages'] or matches != [plan]:
@@ -34,17 +46,14 @@ def summarize(data):
             raise ValueError(f'样本 {index} 存在未完成的盘点项')
         elapsed, calls = apply['seconds'], apply['counts']['cli']
         if (type(elapsed) not in (int, float) or not isfinite(elapsed) or not 0 < elapsed <= sample['wall_seconds']
-                or type(calls) is not int or calls < 1 or sample['retries'] != apply['counts'].get('retries', 0)):
+                or type(calls) is not int or calls < 1):
             raise ValueError(f'样本 {index} 的耗时或调用量无效')
-        if plan['changes'] == 0 and (len(apply['phases']) != 1 or first['done'] is not True
-                                    or apply['counts'] != first['counts'] or sample['writes']):
-            raise ValueError(f'样本 {index} 的无差异路径不符')
         if apply['success'] is not True or sample['errors'] or sample['exit_code'] != 0:
             raise ValueError(f'样本 {index} 未成功完成')
         rows.append(dict(sample=index, seconds=elapsed, counts=apply['counts'], changes=plan['changes'],
                          stages=plan['stages'],
                          writes=sample['writes'], retries=sample['retries'], exit_code=sample['exit_code'],
-                         phases=[p['name'] for p in apply['phases']], load_before=sample['load_before'],
+                         phases=phases, load_before=sample['load_before'],
                          load_after=sample['load_after'], plan_sha256=sample['plan_sha256'],
                          apply_sha256=sample['apply_sha256']))
     times = [row['seconds'] for row in rows]
@@ -59,6 +68,6 @@ if __name__ == '__main__':
     try:
         raw = args.source.read_bytes()
         result = summarize(json.loads(raw))
-    except (KeyError, TypeError, IndexError, OSError, ValueError) as error:
+    except (KeyError, TypeError, IndexError, AttributeError, OSError, ValueError) as error:
         parser.error(f'无法复算采样，{error}')
     print(json.dumps(dict(source_sha256=sha256(raw).hexdigest(), **result), ensure_ascii=False))

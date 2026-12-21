@@ -112,6 +112,11 @@ def evidence(args):
     if len(events) != 2 or len(thread.result()) != 1:
         raise CommandError('缺少本轮换列或唯一验证原帖')
     start, finish = events
+    (post,) = thread.result()
+    for source in (start, finish, post):
+        if (source.get('issue_id', issue) != issue or source.get('workspace_id', workspace) != workspace
+                or source.get('deleted_at')):
+            raise CommandError('换列或原帖来源不符，请回查当前工单')
     reviewer = finish['actor_id']
     for event, before, after in ((start, 'in_progress', 'in_review'), (finish, 'in_review', 'delivery')):
         if (event['action'] != 'status_changed' or event['actor_type'] != 'agent' or not event['actor_id']
@@ -120,7 +125,6 @@ def evidence(args):
     if (reviewer == start['actor_id'] or start['details'].get('handoff_to_type') != 'agent'
             or start['details'].get('handoff_to_id') != reviewer):
         raise CommandError('未核实本轮独立验证身份')
-    (post,) = thread.result()
     if (post['id'] != args.comment or post['issue_id'] != issue or post.get('parent_id')
             or post['author_type'] != 'agent' or post['author_id'] != reviewer or post['revision'] != 1):
         raise CommandError('验证原帖的归属或修订需回查')
@@ -130,11 +134,13 @@ def evidence(args):
     if len(matches) != 1:
         raise CommandError('未核实验证原帖对应的 Run')
     run = matches[0]
-    stamps = (start['created_at'], run['started_at'], post['created_at'], finish['created_at'])
+    stamps = [start['created_at'], run['started_at'], post['created_at'], finish['created_at']]
+    if run.get('completed_at') is not None:
+        stamps.append(run['completed_at'])
     if not all(isinstance(t, str) for t in stamps):
         raise CommandError('缺少本轮验证的时间记录')
-    opened, started, posted, handed = [datetime.fromisoformat(t.replace('Z', '+00:00')) for t in stamps]
-    if not opened <= started <= posted <= handed:
+    times = [datetime.fromisoformat(t.replace('Z', '+00:00')) for t in stamps]
+    if any(t.tzinfo is None for t in times) or times != sorted(times):
         raise CommandError('验证原帖或 Run 不在本轮时间范围内')
     candidates = re.findall(r'^- \*\*实测对象\*\* `([^`\n]+)`[ \t]*$', post['content'], re.M)
     if not args.candidate.strip() or candidates != [args.candidate]:

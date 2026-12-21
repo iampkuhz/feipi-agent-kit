@@ -46,6 +46,9 @@ class Evidence(unittest.TestCase):
     def test_foreign_stale_or_ambiguous_source(self):
         for target, change in [
             (self.current, dict(workspace_id='other')), (self.current, dict(status='done')),
+            (self.start, dict(issue_id='foreign')), (self.finish, dict(workspace_id='other')),
+            (self.post, dict(workspace_id='other')), (self.post, dict(deleted_at='2026-01-10T10:04:00Z')),
+            (self.run_info, dict(completed_at='2026-01-10T10:01:59Z')),
             (self.start, dict(actor_id='tester')), (self.start['details'], dict(handoff_to_id='other')),
             (self.finish['details'], {'from': 'blocked'}), (self.post, dict(author_id='maker')),
             (self.post, dict(revision=2)), (self.post, dict(parent_id='another')),
