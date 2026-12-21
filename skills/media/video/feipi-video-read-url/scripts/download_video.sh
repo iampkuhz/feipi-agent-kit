@@ -12,7 +12,7 @@ usage() {
 
 参数:
   mode: dryrun | video | audio | subtitle | whisper
-  --opencli：仅明确要求 video 时，先核对站点详情再独立下载
+  --opencli：仅明确要求 video 时，先在后台核对站点详情再独立下载
 USAGE
 }
 

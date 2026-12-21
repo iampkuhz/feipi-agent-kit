@@ -32,7 +32,7 @@ color: blue
 
 ## 网站检索与登录
 
-用户要查找视频、使用 OpenCLI 下载、核对网站登录或遇到访问限制时，先从本 Skill 根读 `references/opencli.md`。按已装版能力查询、核对身份和原资源，按需引导本人登录并续跑。仅明确下载整片时用 `scripts/download_video.sh` 的 `video --opencli`。小红书取证入口 `scripts/extract_content.py` 可加 `--opencli`，复用笔记 Skill 的可见页面取证。已通过其他入口获取的证据按原规则复用。禁止导出或转交浏览器登录凭据。
+用户要查找视频、使用 OpenCLI 下载、核对网站登录或遇到访问限制时，先从本 Skill 根读 `references/opencli.md`。按已装版能力在后台查询、核对身份和原资源，按需引导本人前台登录并续跑。仅明确下载整片时用 `scripts/download_video.sh` 的 `video --opencli`。小红书取证入口 `scripts/extract_content.py` 可加 `--opencli`，复用笔记 Skill 的可见页面取证。已通过其他入口获取的证据按原规则复用。禁止导出或转交浏览器登录凭据。
 
 ## 本地视频与音频
 
