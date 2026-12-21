@@ -327,7 +327,7 @@ def main():
     p.add_argument("--video-skill", help="已安装 feipi-video-read-url 目录；默认从安装树或 Kit 源码定位")
     p.add_argument("--frame-times", help="视频按指定秒数抽帧，逗号分隔")
     browser = p.add_mutually_exclusive_group()
-    browser.add_argument("--opencli", action="store_true", help="用 OpenCLI 打开同一笔记，读取可见正文、图序和播放器")
+    browser.add_argument("--opencli", action="store_true", help="用 OpenCLI 在后台打开同一笔记，读取可见正文、图序和播放器")
     browser.add_argument("--rendered-note", help="宿主通过已有浏览器会话保存的可见 DOM 取证 JSON；不含凭据")
     a = p.parse_args()
     load_video_skill(a.video_skill)

@@ -20,7 +20,7 @@ python3 <本 skill>/scripts/extract_note.py '<URL>' '<OUTPUT_DIR>'
 
 脚本 stdout 返回 `manifest_path` 和 `status`。退出码 0=complete、2=partial、1=failed/blocked。即使返回非零也先读取 manifest；错误参数、目录不可写或缺少视频 skill 时可能尚无 manifest。输出合同由同级 `feipi-video-read-url` 中的 `content-extraction.md` 提供；路径也可由 `--video-skill` 确认。
 
-匿名请求出现登录墙、应用外壳或用户指定使用 OpenCLI 时，保留首次目录，从本 Skill 根读 `references/rendered-note.md`。按需在新目录用 `--opencli` 读取同一笔记，或导入已有 `--rendered-note` 取证包。限流、人工验证、明确拒绝或笔记失效时停止。登录提示与续跑按同级 `feipi-video-read-url` 的参考文档 `opencli.md`「诊断与续跑」处理。不得导出或转交凭据。
+匿名请求出现登录墙、应用外壳或用户指定使用 OpenCLI 时，保留首次目录，从本 Skill 根读 `references/rendered-note.md`。按需在新目录用 `--opencli` 在后台读取同一笔记，或导入已有 `--rendered-note` 取证包。限流、人工验证、明确拒绝或笔记失效时停止。登录提示与续跑按同级 `feipi-video-read-url` 的参考文档 `opencli.md`「诊断与续跑」处理。不得导出或转交凭据。
 
 ## 实际读图与 OCR
 

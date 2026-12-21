@@ -129,7 +129,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("url")
     parser.add_argument("output_dir")
-    parser.add_argument("--opencli", action="store_true", help="小红书使用 OpenCLI 可见页面取证")
+    parser.add_argument("--opencli", action="store_true", help="小红书使用 OpenCLI 后台读取可见页面")
     parser.add_argument("--frame-times", help="仅兼容首帧0；提取后用字幕选帧计划追加0至24帧")
     parser.add_argument("--resume-from", help="同一 YouTube 视频的待授权清单目录，使用本机 AGENT_YOUTUBE_COOKIE_FILE")
     args = parser.parse_args()

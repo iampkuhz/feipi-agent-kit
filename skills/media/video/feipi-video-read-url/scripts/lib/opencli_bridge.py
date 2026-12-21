@@ -41,6 +41,8 @@ def invoke(*args):
     if not binary:
         raise Failure("opencli_missing")
     env = public_env()
+    # browser 命令默认使用前台。自动取证只改子进程，手动登录由本人另行执行。
+    env["OPENCLI_WINDOW"] = "background"
     env["OPENCLI_CLOSE_OWNED_TAB"] = "1"
     try:
         result = subprocess.run([binary, *args], capture_output=True, text=True, timeout=60, env=env)
@@ -117,8 +119,8 @@ def diagnosis(site, reason, checking=False):
         report["identity"] = "login_required"
         with suppress(Failure):
             if f"{site} login" in capabilities(site):
-                report["manual_login"] = f"opencli {site} login"
-                report["recheck"] = f"opencli {site} whoami"
+                report["manual_login"] = f"opencli {site} login --window foreground"
+                report["recheck"] = f"opencli {site} whoami --window background"
     elif reason in ("bridge_disconnected", "daemon_not_ready", "extension_outdated"):
         report["recheck"] = "opencli doctor"
     return report
