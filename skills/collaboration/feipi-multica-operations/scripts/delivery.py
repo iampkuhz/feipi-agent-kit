@@ -145,7 +145,7 @@ def evidence(args):
     if (reviewer == start['actor_id'] or start['details'].get('handoff_to_type') != 'agent'
             or start['details'].get('handoff_to_id') != reviewer):
         raise CommandError('未核实本轮独立验证身份')
-    if (post['id'] != args.comment or post['issue_id'] != issue or post.get('parent_id')
+    if (post['id'] != args.comment or post['issue_id'] != issue or post.get('parent_id') or post.get('content_truncated')
             or post['author_type'] != 'agent' or post['author_id'] != reviewer or post['revision'] != 1):
         raise CommandError('验证原帖的归属或修订需回查')
     run_id = post.get('source_task_id')
@@ -165,8 +165,11 @@ def evidence(args):
     candidates = re.findall(r'^- \*\*实测对象\*\* `([^`\n]+)`[ \t]*$', post['content'], re.M)
     if not args.candidate.strip() or candidates != [args.candidate]:
         raise CommandError('未找到唯一匹配的实测对象，请核对原件和实际候选')
-    files = []
+    files, identifiers = [], set()
     for item in post.get('attachments') or []:
+        if not item.get('id') or item['id'] in identifiers or item.get('deleted_at'):
+            raise CommandError('验证附件缺标识、重复或已删除')
+        identifiers.add(item['id'])
         if (item['workspace_id'], item['issue_id'], item['comment_id'], item['uploader_type'], item['uploader_id']) != (
                 workspace, issue, post['id'], 'agent', reviewer):
             raise CommandError('附件来源与验证原帖不符')

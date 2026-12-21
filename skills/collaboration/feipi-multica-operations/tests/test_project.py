@@ -537,7 +537,7 @@ class Project(unittest.TestCase):
 
     def test_source_keeps_thread_activity_separate_from_post(self):
         note = dict(id='note', issue_id='issue', parent_id=None, author_id='owner', author_type='member',
-                    content='原文' * 1000, revision=3, created_at='now')
+                    content='原文' * 1000, revision=3, created_at='now', source_task_id='latest')
         root = dict(note, content='原', content_truncated=True, last_activity_at='later', reply_count=1)
 
         def query(config, *args):
@@ -557,6 +557,8 @@ class Project(unittest.TestCase):
                 self.assertEqual(get()['missing_activity_fields'], ['last_activity_at'])
             for obj, changes in [(root, dict(revision=4)), (note, dict(issue_id='other')),
                                  (note, dict(content_truncated=True)), (note, dict(author_id='other')),
+                                 (note, dict(workspace_id='other')), (root, dict(workspace_id='other')),
+                                 (note, dict(source_task_id='past')), (root, dict(content_truncated=False)),
                                  (root, dict(id='wrong')), (note, dict(deleted_at='now'))]:
                 with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(project.ContextError):
                     get()

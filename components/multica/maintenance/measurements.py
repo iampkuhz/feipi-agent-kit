@@ -26,6 +26,8 @@ def observations(sample, index):
             or terminal.get('retries', sample['retries']) != sample['retries']):
         raise ValueError(f'样本 {index} 的终端汇总与原始计数冲突')
     counters = {k: raw.get(k, terminal.get(k)) for k in COUNTERS}
+    if sum(counters[k] for k in ('tasks', 'issues') if counters[k] is not None) > counters['cli']:
+        raise ValueError(f'样本 {index} 的分类调用超过 CLI 总数')
     sources = {k: 'apply.counts' if k in raw else 'stdout' for k, n in counters.items() if n is not None}
     return dict(observed=counters, counter_source=sources, missing_counters=[k for k, n in counters.items() if n is None])
 
@@ -34,22 +36,39 @@ def timing(sample, index):
     plan, apply = sample['plan'], sample['apply']
     wall, elapsed = sample['wall_seconds'], apply['seconds']
     phases = [p.get('seconds') for p in apply['phases']]
-    durations = [wall, elapsed, plan.get('seconds'), *phases, *(s.get('seconds') for s in plan['stages'])]
-    if (wall is None or elapsed is None
-            or any(type(n) not in (float, int) or not isfinite(n) or n < 0 for n in durations if n is not None)
-            or not 0 < elapsed <= wall or any(n is not None and n > elapsed for n in durations[2:])):
-        raise ValueError(f'样本 {index} 的阶段或墙钟耗时无效')
+
+    def duration(value, bound):
+        if value is None:
+            return bound
+        if type(value) not in (float, int) or not isfinite(value) or not 0 <= value <= bound:
+            raise ValueError(f'样本 {index} 的阶段或墙钟耗时无效')
+        return value
+
+    if not wall or not elapsed:
+        raise ValueError(f'样本 {index} 缺少全程或墙钟耗时')
+    duration(wall, float('inf'))
+    duration(elapsed, wall)
+    # 发布阶段串行，阶段及全程各自四舍五入到毫秒。阶段内的并行工作只逐项核上界。
+    recorded = [n for n in phases if n is not None]
+    for order, phase in enumerate(apply['phases']):
+        limit = duration(phase.get('seconds'), elapsed)
+        if order == 0:
+            limit = duration(plan.get('seconds'), limit)
+        for stage in phase.get('stages', []):
+            duration(stage.get('seconds'), limit)
+    if sum(recorded) > elapsed + (len(recorded) + 1) * 0.0005:
+        raise ValueError(f'样本 {index} 的串行阶段总时长超过全程')
+    stamps = [datetime.fromisoformat(p['time']) for p in (plan, *apply['phases']) if p.get('time')]
+    if stamps != sorted(stamps):
+        raise ValueError(f'样本 {index} 的计划或阶段时间倒序')
     start, end = sample.get('start'), sample.get('end')
     if start and end:
         left, right = datetime.fromisoformat(start), datetime.fromisoformat(end)
         if right <= left or abs((right - left).total_seconds() - wall) > 0.002:
             raise ValueError(f'样本 {index} 的起止时间与墙钟不符')
-        for item in (plan, *apply['phases']):
-            if item.get('time'):
-                # 发布记录截到整秒，按秒比较。
-                stamp = datetime.fromisoformat(item['time'])
-                if not left.replace(microsecond=0) <= stamp <= right:
-                    raise ValueError(f'样本 {index} 的记录超出采样窗口')
+        # 发布记录截到整秒，按秒比较。
+        if any(not left.replace(microsecond=0) <= stamp <= right for stamp in stamps):
+            raise ValueError(f'样本 {index} 的记录超出采样窗口')
     return dict(start=start, end=end, wall_seconds=wall, plan_seconds=plan.get('seconds'), phase_seconds=phases,
                 plan_time=plan.get('time'), phase_times=[p.get('time') for p in apply['phases']])
 
@@ -83,7 +102,10 @@ def summarize(data):
         for phase in apply['phases']:
             if any(type(n) is not int or n < 0 for n in phase['counts'].values()):
                 raise ValueError(f'样本 {index} 的阶段计数无效')
-            counts.update(phase['counts'])
+            part = phase['counts']
+            if part.get('issues', 0) + part.get('tasks', 0) > part.get('cli', 0):
+                raise ValueError(f'样本 {index} 的阶段分类调用超过 CLI 总数')
+            counts.update(part)
         if dict(counts) != apply['counts'] or sample['retries'] != counts['retries']:
             raise ValueError(f'样本 {index} 的阶段计数与汇总不符')
         first = apply['phases'][0]

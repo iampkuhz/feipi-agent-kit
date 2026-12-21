@@ -55,6 +55,31 @@ class Measurements(unittest.TestCase):
             with self.assertRaises(ValueError):
                 summarize(bind(data))
 
+    def test_serial_phases_bound_parallel_work_and_preserve_order(self):
+        def sample():
+            data = capture(10)
+            row = data['samples'][0]
+            row['plan'].update(changes=1, seconds=1.99)
+            row['writes'] = 1
+            phases = row['apply']['phases']
+            phases.extend(dict(name=name, done=True, counts={}, stages=[]) for name in ('Apply', 'Verify'))
+            for n, phase in enumerate(phases):
+                phase.update(seconds=[2, 4, 4.001][n], time=f'2026-01-01T00:00:{[2, 6, 10][n]:02d}Z')
+            phases[-1]['stages'] = [dict(seconds=3), dict(seconds=3)]
+            return data
+
+        self.assertEqual(summarize(bind(sample()))['sample_count'], 1)
+        for change in (lambda p, phases: phases[1].update(seconds=8),
+                       lambda p, phases: phases[2].update(time='2026-01-01T00:00:05Z'),
+                       lambda p, phases: p.update(seconds=9),
+                       lambda p, phases: phases[-1]['stages'][0].update(seconds=-1),
+                       lambda p, phases: phases[-1]['stages'][0].update(seconds=5)):
+            data = sample()
+            row = data['samples'][0]
+            change(row['plan'], row['apply']['phases'])
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize(bind(data))
+
     def test_multiple_possible_plans(self):
         data = capture(7, 9)
         data['samples'][1]['plan'].update(counts=dict(cli=10), time='later')
@@ -100,9 +125,11 @@ class Measurements(unittest.TestCase):
         self.assertEqual(result['counter_source']['reused'], 'stdout')
         self.assertEqual(result['counter_source']['cli'], 'apply.counts')
         self.assertEqual(result['missing_counters'], [])
-        row['stdout'] = row['stdout'].replace('10 次', '11 次')
-        with self.assertRaises(ValueError):
-            summarize(bind(data))
+        stdout = row['stdout']
+        for old, new in [('10 次', '11 次'), ('工单 0 次', '工单 11 次')]:
+            row['stdout'] = stdout.replace(old, new)
+            with self.subTest(new=new), self.assertRaises(ValueError):
+                summarize(bind(data))
 
     def test_inconsistent_times_and_incomplete_observations(self):
         for change in (lambda r: r.update(wall_seconds=float('nan')),

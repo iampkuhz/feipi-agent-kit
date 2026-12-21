@@ -508,6 +508,9 @@ def source_post(config, issue, source):
         raise ContextError('未找到唯一根评论和原帖，请复核线程。')
     root, post = roots[0], posts[0]
     if (any(row.get('issue_id') != issue or row.get('parent_id') or row.get('deleted_at') for row in (root, post))
+            or any(row.get('workspace_id', config['workspace_id']) != config['workspace_id'] for row in (root, post))
+            or ('source_task_id' in root and 'source_task_id' in post and root['source_task_id'] != post['source_task_id'])
+            or (not root.get('content_truncated') and root.get('content') != post.get('content'))
             or any(not post.get(k) or post[k] != root.get(k)
                    for k in ('id', 'author_type', 'author_id', 'revision', 'created_at'))
             or post.get('content_truncated') or not isinstance(post.get('content'), str)):
