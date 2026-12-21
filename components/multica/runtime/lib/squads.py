@@ -2,7 +2,8 @@
 import re
 from uuid import UUID
 
-from lib.cli import CommandError
+from lib.cli import CommandError, select
+from lib.config import CONFIG, load_json
 
 KEY_MARKER = re.compile(r'\[workbench squad key: ([a-z0-9-]+)\]')
 VERSION_MARKER = re.compile(r'\[workbench squad version: ([1-9][0-9]*)\]')
@@ -47,6 +48,45 @@ def squad_members(client, squad_id):
     if len(members) != len(rows):
         raise CommandError('Squad 成员读回存在重复身份')
     return members
+
+
+def plan_fields(client):
+    changes = []
+    kit = CONFIG.parents[3]
+    skill = kit / load_json(CONFIG / 'workspace-skills.json')['feipi-multica-operations']
+    definition = load_json(skill / 'assets/engineering-fields.json')
+    properties = client('property', 'list', '--include-archived')
+    for field in definition['fields'].values():
+        name = field['name']
+        matches = [item for item in properties if item['name'].casefold() == name.casefold()]
+        if matches:
+            item = select(matches, name, ('name',), '工单字段')
+            if item.get('archived') or item.get('archived_at') or item['type'] != field['type']:
+                raise CommandError(f'工单字段冲突：{name}')
+            if item.get('description') == field['description']:
+                continue
+            changes.append((field, item))
+        else:
+            changes.append((field, None))
+    return changes
+
+
+def apply_fields(client, expected=None):
+    changes = plan_fields(client)
+    if expected is not None and changes != expected:
+        raise CommandError('工程字段在确认后发生变化，请重新盘点')
+    for field, item in changes:
+        name = field['name']
+        if item:
+            saved = client('property', 'update', item['id'], '--description', field['description'])
+            action = '更新'
+        else:
+            saved = client('property', 'create', '--name', name, '--type', field['type'],
+                           '--description', field['description'])
+            action = '创建'
+        if any(saved.get(key) != field[key] for key in ('name', 'type', 'description')):
+            raise CommandError(f'工单字段{action}结果与声明不符：{name}')
+        print(f'工单字段已{action}：{name}')
 
 
 def apply_squad(client, agents, definition, current):

@@ -1,4 +1,4 @@
-"""在用项目单次发布。绑定、执行机和业务对象不是装配目标。"""
+"""在用项目单次发布。保留项目绑定、原执行机和业务对象。"""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 from copy import deepcopy
@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from lib import maintenance_delivery
-from lib.agents import (agent_identity, description_with_release, encoded, resolve_agent,
+from lib.agents import (agent_identity, apply_agents, description_with_release, encoded, prepare_agents, resolve_agent,
                         published_skills_match, runtime_skill_changes, skill_bindings)
 from lib.bindings import declarations, digest, require
 from lib.cli import CommandError
@@ -32,9 +32,10 @@ from lib.release_verify import (effective_flow, agent_differences, check_squad, 
                                 verify_squad, verify_wait)
 from lib.skills import (KIT, PLATFORM, REQUIREMENTS, SCOPE, TransferCheck, apply_skills, catalog_skill,
                         check_platform_package, local_package, plan_skill, read_package, skill_receipts)
-from lib.squads import apply_squad, resolve_squad, squad_identity
-from lib.workflow import (apply_workflow, check_delivery_route, check_projects, last_description_line, resolve_workflow,
-                          step_settings, workflow_description, workflow_marker, workflow_steps, workflow_version)
+from lib.squads import apply_fields, apply_squad, plan_fields, resolve_squad, squad_identity
+from lib.workflow import (apply_workflow, check_delivery_route, check_projects, last_description_line, plan_statuses,
+                          resolve_workflow, step_settings, workflow_agents, workflow_description, workflow_marker,
+                          workflow_steps, workflow_version)
 
 
 def local_revision():
@@ -68,8 +69,11 @@ def plan_package(client, rows, name, source, version, state):
 
 def role_patch(key, role, row):
     identity, version = agent_identity(row)
-    require(identity == key and version and version <= role['version'] and row.get('runtime_bound')
-            and not row.get('archived_at') and row.get('status') != 'disabled', f'{key} 角色不可升级')
+    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 选 2 登记')
+    require(version <= role['version'], '线上角色版本更高，不能降级')
+    require(not row.get('archived_at') and row.get('status') != 'disabled' and row.get('enabled') is not False,
+            '原角色已归档或停用，请先核对原角色')
+    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 选 2 核对绑定')
     target = dict(row, description=description_with_release(role, row, key, role['version']))
     fields = ('instructions', 'max_concurrent_tasks', 'conversation_starters')
     for field in fields:
@@ -85,7 +89,7 @@ def role_signature(row):
     fields = ('workspace_id', 'id', 'name', 'instructions', 'description', 'runtime_id', 'runtime_bound',
               'runtime_mode', 'disabled_runtime_skills', 'max_concurrent_tasks', 'permission_mode',
               'custom_args', 'custom_env_key_count', 'visibility', 'invocation_targets', 'conversation_starters',
-              'archived_at')
+              'archived_at', 'enabled')
     return dict({key: row.get(key) for key in fields}, skills=skill_bindings(row))
 
 
@@ -200,6 +204,7 @@ class Rollout:
         self.issues = []
         self.planning = False
         self.stepped = False
+        self.fields_attempted = False
         self.changed = 0
         self.before = self.journal = None
         self.entries, self.flow_versions = {}, []
@@ -273,7 +278,7 @@ class Rollout:
 
     def check_change(self, item):
         label, fn, args = item
-        if fn == self.role:
+        if fn == self.role and args[0] in self.actors:
             key, patch = args
             self.attempt(label, check_role, self.client, key, self.roles[key], self.actors[key], patch)
         if fn == self.package:
@@ -298,9 +303,6 @@ class Rollout:
                 patch = self.attempt(key, role_patch, key, role, row)
                 if patch is not None:
                     self.role_changes[key] = patch
-            else:
-                if key not in self.errors:
-                    self.problem(key, '找不到原角色，请核对平台角色是否被改名或归档')
         # 初查覆盖独立的配置读取。主线程按声明顺序收集动作，绝不并发写入。
         self.migrations = migration_flows(self.flows, declarations()[1], self.engineering)
         with ThreadPoolExecutor(max_workers=2) as pool:
@@ -311,8 +313,12 @@ class Rollout:
                 self.scan_packages(bar)
             with progress.stage('执行机与权限'):
                 self.attempt('执行机、权限与角色挂载', shared_roles, self)
+                for key in self.facts.get('new_roles', {}):
+                    self.add(f'新建 {key} v{self.roles[key]["version"]}', self.role, key, None)
                 for key, patch in self.role_changes.items():
                     fields = list(patch)
+                    if key in self.facts.get('add_skills', {}):
+                        fields.append('挂载新增技能')
                     if key in self.facts.get('policy_changes', {}):
                         fields.append('同步本机技能')
                     if fields:
@@ -330,14 +336,15 @@ class Rollout:
             self.facts['restarts'] = {uid: proof[2] for uid, proof in self.before.waits.items()
                                       if proof[0] == 'restart'}
         with progress.stage('流程与角色'):
-            self.attempt(self.squad['name'], self.squad_plan)
+            if 'squad' in self.facts:
+                self.attempt(self.squad['name'], self.squad_plan)
             with ThreadPoolExecutor(max_workers=8) as pool:
                 checks = [pool.submit(self.check_change, step) for step in self.steps]
                 for spec in [declarations()[1], self.engineering]:
                     self.attempt(spec['name'], self.flow_plan, spec)
                 for check in checks:
                     check.result()
-        order = (self.package, self.general, self.role, self.engineering_flow, self.team, self.entry)
+        order = (self.package, self.role, self.general, self.engineering_flow, self.team, self.create_flow, self.entry)
         self.steps.sort(key=lambda row: order.index(row[1]))
 
     def project_plan(self, pid, project, daemon, binding, resources):
@@ -364,8 +371,19 @@ class Rollout:
 
     def flow_plan(self, spec):
         flow = resolve_workflow(self.client, spec, list(self.flows.values()))
-        require(flow and workflow_version(flow) and workflow_version(flow) <= spec['version'],
-                '工作流缺失、未登记或版本更新')
+        if flow is None:
+            if spec['key'] == 'kit-general':
+                require(not any(last_description_line(f) == '[workbench workflow key: project-maintenance]'
+                                for f in self.flows.values()), '原流程仍在工作区，须按 General 维护规程分批切换')
+            elif 'fields' not in self.facts:
+                self.facts['fields'] = plan_fields(self.client)
+            statuses = plan_statuses(self.client, workflow_steps(spec, self.ids, planning=True), None)
+            self.facts.setdefault('new_flows', {})[spec['key']] = statuses
+            self.flow_versions.append((None, spec))
+            self.add(f'新建 {spec["name"]} v{spec["version"]}', self.create_flow, spec)
+            return
+        require(workflow_version(flow), '已有工作流未登记版本，请核实归属后在 apply 选 2 处理')
+        require(workflow_version(flow) <= spec['version'], '线上工作流版本更高，不能降级')
         check_projects(flow, list(self.flows.values()))
         self.flow_versions.append((flow, spec))
         if spec['key'] == 'kit-general':
@@ -376,6 +394,8 @@ class Rollout:
         else:
             if 'statuses' not in self.facts:
                 return  # 状态读取错误已由 system_state 记录。
+            require(workflow_agents(spec) <= self.ids.keys(),
+                    '原工程工作流缺少已登记的接手人，不能用新角色替换原指派')
             migration = delivery_change(flow, spec, self.ids, self.facts['statuses'].values())
             if migration:
                 require(not self.before.running(flow['project_ids']), '有工程任务仍在执行，请等执行结束后重新盘点')
@@ -397,8 +417,13 @@ class Rollout:
 
     def squad_plan(self):
         row, members = self.facts['squad']
-        key, version = squad_identity(row or {})
-        require(row and key == self.squad['key'] and version and version <= self.squad['version'],
+        if row is None:
+            self.facts['fields'] = plan_fields(self.client)
+            self.add(f'新建 {self.squad["name"]} v{self.squad["version"]}', self.team, None)
+            return
+        require(self.squad['members'].keys() <= self.ids.keys(), '原工程小队缺少接手人，请核对原成员')
+        key, version = squad_identity(row)
+        require(key == self.squad['key'] and version and version <= self.squad['version'],
                 '工程小队身份或版本不符')
         if version != self.squad['version']:
             self.add(f'{self.squad["name"]} v{self.squad["version"]}', self.team, row)
@@ -429,6 +454,8 @@ class Rollout:
         require(all(read_entry(p.path) == p.current for p in self.entries.values()), '盘点期间本机入口变化')
         previous = digest(self.facts)
         system_state(self)
+        if 'fields' in self.facts:
+            self.facts['fields'] = plan_fields(c)
         require(digest(self.facts) == previous, '盘点期间状态、小队或归档范围发生变化')
 
     def confirm_selection(self):
@@ -445,10 +472,14 @@ class Rollout:
                 fresh.packages, fresh.ids = self.packages, self.ids
                 fresh.role_changes = self.role_changes
                 fresh.actors = {k: fresh.live_agents[uid] for k, uid in self.ids.items()}
+                for key in self.facts.get('new_roles', {}):
+                    require(not resolve_agent(self.client, fresh.agents, key, self.roles[key]),
+                            f'{key} 已存在，请重新盘点')
                 shared_roles(fresh)
             with progress.stage('确认项目绑定与资源', len(self.projects)) as bar:
                 fresh.scan_projects(bar)
-        require(not fresh.errors and fresh.facts.get('policy_changes') == self.facts.get('policy_changes')
+        require(not fresh.errors and all(fresh.facts.get(k) == self.facts.get(k)
+                                         for k in ('policy_changes', 'new_roles', 'add_skills'))
                 and all(fresh.facts[k] == self.facts[k]
                         for k in ('resources', 'entries', 'runtimes', 'policy')),
                 '确认期间项目资源、本机入口或执行机策略变化，未部署')
@@ -496,20 +527,24 @@ class Rollout:
         require(not fresh.selected and fresh.package_plan.before == confirmed[name], '包回读不符')
         self.packages[name] = fresh
 
-    def engineering_ready(self):
+    def engineering_ready(self, spec=None):
         # 切换入口前用最近一次成功回读的角色核对整组，跨角色共享的依赖只取一次。
+        keys = set(self.squad['members'])
+        if spec:
+            keys.update(workflow_agents(spec))
         actors = index(self.client, self.client('agent', 'list'))
         policies = {}
-        for key in self.squad['members']:
-            current = actors[self.ids[key]]
+        for key in sorted(keys):
+            current = resolve_agent(self.client, actors.values(), key, self.roles[key])
+            require(current and self.ids.get(key) == current['id'], f'{key} 未完成安装或回读，保留原工程入口')
             require(not agent_differences(current, key, self.roles[key])
                     and role_signature(current) == role_signature(self.actors[key]),
                     f'{key} 角色或挂载尚未就位，保留原工程入口')
             require(not runtime_policy(self.client, policies, self.roles[key], current),
                     f'{key} 本机技能尚未就位，保留原工程入口')
-        self.role_dependencies(*self.squad['members'])
+        self.role_dependencies(*sorted(keys))
 
-    def role_dependencies(self, *keys):
+    def role_dependencies(self, *keys, installing=False):
         required = {key: self.roles[key]['workspace_skills'] for key in keys}
         names = sorted({name for group in required.values() for name in group})
         for name in names:
@@ -527,15 +562,48 @@ class Rollout:
                     f'{name} 与已核对的发布内容不符，请重新盘点')
             ids[name] = package[0]['id']
         for key, group in required.items():
-            require(published_skills_match(self.actors[key], [ids[name] for name in group]),
+            if installing and key in self.facts['new_roles']:
+                continue
+            pending = self.facts['add_skills'].get(key, ()) if installing else ()
+            require(published_skills_match(self.actors[key], [ids[name] for name in group if name not in pending]),
                     '原技能绑定偏离声明，不覆盖未知绑定')
         latest = self.client('skill', 'list')
         require(all(catalog_skill(self.client, catalog, name) == catalog_skill(self.client, latest, name)
                     for name in names), '角色依赖在核验期间变化')
+        return ids
 
-    def role(self, key, patch):
-        self.actors[key] = update_role(self.client, key, self.roles[key], self.actors[key], patch,
-                                       self.facts.get('policy_changes', {}).get(key))
+    def role(self, key, patch, skills):
+        c, role = self.client, self.roles[key]
+        policy = self.facts['policy_changes'].get(key, [])
+        if key in self.facts['new_roles']:
+            targets = {key: self.facts['new_roles'][key]}
+            changes = {key: Change(key, role['name'], role['version'], action='新建', selected=True)}
+            prepared = prepare_agents(c, self.roles, changes, (), targets)
+            require(prepared[key][-1] == policy, f'{key} 本机技能策略变化，请重新盘点')
+            require(not resolve_agent(c, c('agent', 'list', '--include-archived'), key, role),
+                    f'{key} 已存在，请重新盘点')
+            created = apply_agents(c, self.roles, changes, (), prepared, skills, targets)
+            saved = resolve_agent(c, c('agent', 'list', '--include-archived'), key, role)
+            require(saved and saved['id'] == created[key] and saved['runtime_id'] == targets[key]
+                    and saved.get('enabled', True) is True and saved.get('runtime_mode') == 'local'
+                    and saved.get('runtime_bound') and saved.get('visibility') == saved.get('permission_mode') == 'private'
+                    and not saved.get('invocation_targets') and not saved.get('custom_env_key_count')
+                    and not agent_differences(saved, key, role) and published_skills_match(saved, list(skills.values()))
+                    and not runtime_policy(c, {}, role, saved), f'{key} 新建后回读不符，请核对原角色')
+            self.ids[key] = saved['id']
+        else:
+            saved = update_role(c, key, role, self.actors[key], patch, policy)
+            if key in self.facts['add_skills']:
+                ids = [skills[name] for name in role['workspace_skills']]
+                uid = saved['id']
+                require(role_signature(c('agent', 'get', uid)) == role_signature(saved), f'{key} 挂载前角色已变化')
+                c('agent', 'skills', 'set', uid, '--skill-ids=' + ','.join(ids), output=False)
+                current = c('agent', 'get', uid)
+                require(published_skills_match(current, ids)
+                        and role_signature(current) == role_signature(dict(saved, skills=current['skills'])),
+                        f'{key} 新增技能挂载回读不符')
+                saved = current
+        self.actors[key] = saved
 
     def verify_flow_input(self):
         self.check(full=True)
@@ -550,7 +618,7 @@ class Rollout:
                 verify_wait(self.client, self.client('issue', 'get', uid), saved)
 
     def engineering_flow(self, flow, spec, migration=None, rename=None):
-        self.engineering_ready()
+        self.engineering_ready(spec)
         if migration:
             return switch_engineering(self, flow, spec, migration, rename)
         self.verify_flow_input()
@@ -558,10 +626,30 @@ class Rollout:
         self.flows[flow['id']] = self.client('workflow', 'get', flow['id'])
         self.check(full=True)
 
+    def prepare_fields(self):
+        if not self.fields_attempted:
+            self.fields_attempted = True
+            apply_fields(self.client, self.facts['fields'])
+        require(not plan_fields(self.client), '工程字段回读不符')
+
+    def create_flow(self, spec):
+        if spec['key'] == 'kit-engineering':
+            self.engineering_ready(spec)
+            self.prepare_fields()
+        self.verify_flow_input()
+        saved = apply_workflow(self.client, self.ids, spec, None, status_plan=self.facts['new_flows'][spec['key']])
+        require(saved['id'] not in self.flows and saved.get('is_default') is False and saved.get('project_ids') == []
+                and not any(s.get('route_by_instructions') or s.get('new_status') for s in saved['steps']),
+                '新建工作流身份或项目关联异常')
+        self.flows[saved['id']] = saved
+        self.check(full=True)
+
     def team(self, row):
         self.engineering_ready()
         require(resolve_squad(self.client, self.squad) == row, '小队已变化')
         self.package_ready()
+        if row is None:
+            self.prepare_fields()
         apply_squad(self.client, self.ids, self.squad, row)
         verify_squad(self.client, self.squad, self.ids)
 
@@ -577,7 +665,8 @@ class Rollout:
             # 先读依赖，写前核对配置和适用的迁移范围，角色由 update_role 现查。
             if function == self.role:
                 with stage(self.client, '核对角色依赖'):
-                    self.attempt(label, self.role_dependencies, args[0])
+                    skills = self.attempt(label, self.role_dependencies, args[0], installing=True)
+                    args = (*args, skills)
             self.check(full=True)
             require(local_revision() == revision, '发布期间本地提交变化')
             check_config(snapshot)

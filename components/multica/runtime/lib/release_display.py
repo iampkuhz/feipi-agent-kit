@@ -42,18 +42,18 @@ def version_row(kind, name, before, after, changed, *, recover=False):
 
 def rows_for(job):
     for flow, spec in job.flow_versions:
-        old = workflow_version(flow)
-        if flow['id'] == job.facts.get('delivery_migration'):
+        old = workflow_version(flow or {})
+        if flow and flow['id'] == job.facts.get('delivery_migration'):
             yield 'Workflow', flow['name'], '旧交付步骤 → delivery', '↑ 升级'
         else:
-            yield version_row('Workflow', flow['name'], old, spec['version'], old != spec['version'])
+            yield version_row('Workflow', spec['name'], old, spec['version'], old != spec['version'])
     changed = {args[0] for _, fn, args in job.steps if fn == job.role}
     for key, role in job.roles.items():
-        yield version_row('Agent', NAMES.get(key, role['name']), agent_identity(job.actors[key])[1],
+        yield version_row('Agent', NAMES.get(key, role['name']), agent_identity(job.actors.get(key, {}))[1],
                           role['version'], key in changed)
     for name, ch in job.packages.items():
         yield version_row('Skill', name, ch.installed, ch.version, ch.selected, recover=ch.action == '查回')
-    old = squad_identity(job.facts['squad'][0])[1]
+    old = squad_identity(job.facts['squad'][0] or {})[1]
     yield version_row('Squad', job.squad['name'], old, job.squad['version'], old != job.squad['version'])
     for pid, plan in job.entries.items():
         old = None
@@ -95,8 +95,20 @@ def findings(job):
         for i, (reason, labels) in enumerate(sorted(problems.items()), 1):
             print(color(f"  【阻断 {i}】{'、'.join(sorted(labels))}", '1;31'))
             print(color(f"    {reason}", '1;31'))
-    if facts.get('delivery_migration') or facts.get('policy_changes'):
+    if any(facts.get(k) for k in ('delivery_migration', 'policy_changes', 'new_roles', 'add_skills', 'fields',
+                                  'new_flows')):
         print(color('\n【非阻断】确认发布后自动更新', 36))
+    for key, rid in facts.get('new_roles', {}).items():
+        print(f'  新建 {key} · 执行机 {job.client.runtime_name(rid)}（{rid}）')
+    for flow, statuses in facts.get('new_flows', {}).items():
+        print(f'  新建工作流 {flow}，保留原项目绑定')
+        for key, row in statuses.items():
+            if row is None:
+                print(f'  新建工作区状态 {key}')
+    for key, names in facts.get('add_skills', {}).items():
+        print(f'  {key} · 新增挂载 {"、".join(names)}')
+    for field, previous in facts.get('fields', []):
+        print(f'  工单字段 {"更新说明" if previous else "新建"} · {field["name"]}')
     if facts.get('delivery_migration'):
         if facts.get('rename_delivery'):
             print(f'  旧状态 Delivery（{OLD}）将改名为「{HISTORY}」，保留历史。')

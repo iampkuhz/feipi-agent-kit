@@ -17,15 +17,15 @@ from lib.release_migration import OLD
 from lib.release_state import general_wait, parallel, project_identity
 from lib.skills import PLATFORM, read_package
 from lib.squads import resolve_squad, squad_members
-from lib.workflow import last_description_line, workflow_version
+from lib.workflow import last_description_line, workflow_marker, workflow_version
 
 STATES = {'backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'delivery', 'done', 'cancelled'}
 
 
-def check_statuses(rows):
+def check_statuses(rows, *, creating_engineering=False):
     active = [r for r in rows if not r.get('archived_at')]
     counts = Counter(r['key'] for r in active)
-    missing = sorted(STATES - counts.keys() - ({'delivery'} if OLD in counts else set()))
+    missing = sorted(STATES - counts.keys() - ({'delivery'} if creating_engineering or OLD in counts else set()))
     duplicates = sorted(k for k, count in counts.items() if count > 1)
     extra = sorted(counts.keys() - STATES - {OLD}) if missing else []
     mismatched = []
@@ -47,8 +47,10 @@ def system_state(job):
         lambda: c('issue-status', 'list', '--include-archived'),
         lambda: c('project', 'list', '--archived'),
         lambda: resolve_squad(c, job.squad)])
-    members = squad_members(c, squad['id'])
-    check_statuses(rows)
+    members = squad_members(c, squad['id']) if squad else {}
+    creating = not any(last_description_line(flow) == workflow_marker(job.engineering)
+                       for flow in job.flows.values())
+    check_statuses(rows, creating_engineering=creating)
     active = {r['key'] for r in rows if not r.get('archived_at')}
     require(all(s['status_key'] in active for f in job.flows.values() for s in f['steps']),
             '流程仍引用未启用状态')
@@ -71,25 +73,57 @@ def runtime_policy(client, policies, role, agent):
     return runtime_skill_changes(role, agent, rid, policies[rid])
 
 
+def new_role_runtime(client, runtimes, devices):
+    candidates = {rid for connection in client.connections for rid in connection.runtime_ids
+                  if rid in runtimes and runtimes[rid].get('daemon_id') == connection.daemon_id
+                  and not runtime_problem(dict(runtime_id=rid, runtime_mode='local', runtime_bound=True),
+                                          runtimes, devices, '', set())}
+    require(candidates, '新建角色没有可用的本机 Codex 执行机，请核对设备和工作区连接')
+    require(len(candidates) == 1, '有多个可用的本机 Codex 执行机，请在 apply 选 2 指定新角色的执行机')
+    return next(iter(candidates))
+
+
 def shared_roles(job):
     checks = job.checks
     devices, runtimes, catalog = checks.inventory
     policies = {}
     changes = job.facts['policy_changes'] = {}
+    additions = job.facts['add_skills'] = {}
+    new = job.facts['new_roles'] = {}
+    target = None
     for key, role in job.roles.items():
-        agent = job.actors[key]
-        require(agent['visibility'] == agent['permission_mode'] == 'private'
-                and not agent.get('invocation_targets') and not agent.get('custom_env_key_count'),
-                f'{key} 权限或调用范围不符')
-        problem = runtime_problem(agent, runtimes, devices, '', set())
-        require(not problem, f'{key} 执行机异常，{problem}')
-        pending = runtime_policy(job.client, policies, role, agent)
+        agent = job.actors.get(key)
+        if not agent and key in job.errors:
+            continue
+        installed, missing = {}, []
+        for name in role['workspace_skills']:
+            change = job.packages.get(name)
+            require(change, f'{key} 依赖的 {name} 未通过盘点')
+            if change.current:
+                installed[name] = change.current['id']
+            else:
+                require(change.action == '新建' and change.selected, f'{key} 缺少可安装的 {name}')
+                missing.append(name)
+        if agent:
+            require(agent.get('visibility') == agent.get('permission_mode') == 'private'
+                    and not agent.get('invocation_targets') and not agent.get('custom_env_key_count'),
+                    f'{key} 权限或调用范围不符')
+            problem = runtime_problem(agent, runtimes, devices, '', set())
+            require(not problem, f'{key} 执行机异常，{problem}')
+            require(published_skills_match(agent, list(installed.values())) and all(
+                catalog[uid]['name'] == name for name, uid in installed.items()),
+                f'{key} 技能绑定或启用状态不符')
+            if missing:
+                additions[key] = missing
+            pending = runtime_policy(job.client, policies, role, agent)
+        else:
+            target = target or new_role_runtime(job.client, runtimes, devices)
+            new[key] = target
+            pending = runtime_policy(job.client, policies, role, dict(runtime_id=target))
+            require(all(s.get('provider') == role['provider'] and s.get('can_disable') is True
+                        for s in policies[target]), f'{key} 无法设置本机 Skill 策略')
         if pending:
             changes[key] = pending
-        ids = [job.packages[name].current['id'] for name in role['workspace_skills']]
-        require(published_skills_match(agent, ids) and all(
-            catalog[uid]['name'] == name for uid, name in zip(ids, role['workspace_skills'])),
-            f'{key} 技能绑定或启用状态不符')
     job.facts['runtimes'] = {rid: {k: runtimes[rid].get(k) for k in
                                   ('id', 'daemon_id', 'provider', 'runtime_mode', 'status')} for rid in policies}
     job.facts['policy'] = {rid: digest(sorted(digest(s) for s in rows)) for rid, rows in policies.items()}
@@ -107,13 +141,19 @@ def project_state(job, project, flow, resources):
             definition['version'] = 1
             definition['steps'][1]['instructions'] = definition['steps'][1]['instructions'].removesuffix(
                 general_wait.ADDITION)
-        require(PLATFORM in job.packages and job.packages[PLATFORM].current, '未取得已发布的平台操作包')
-        sid = job.packages[PLATFORM].current['id']
+        require(PLATFORM in job.packages, '未取得平台操作包计划')
+        sid = (job.packages[PLATFORM].current or {}).get('id')
         agents = job.live_agents.copy()
+        additions = ()
         for key, change in job.role_changes.items():
             uid = job.ids[key]
             if uid == project.get('lead_id'):
                 agents[uid] = dict(agents[uid], **change)
+                # 路由预检只用新增包名。写入时由角色批次取得真实 ID 并回读。
+                additions = job.facts.get('add_skills', {}).get(key, ())
+                if additions:
+                    agents[uid]['skills'] = agents[uid]['skills'] + [dict(name=n, enabled=True) for n in additions]
+        require(sid or PLATFORM in additions, '未取得负责人已挂载或同批新增的平台操作包')
         role, _ = maintenance_route(job.client, project, flow, agents, job.checks,
                                     templates, definition, (sid, ''), resources=resources)
         require(role, '未确认 General 负责人')
@@ -129,6 +169,7 @@ def project_state(job, project, flow, resources):
             for step in flow['steps']:
                 handler = step.get('handler') or {}
                 if handler.get('type') == 'agent':
+                    require(handler.get('id') in job.live_agents, '原工程流程的接手人不可用，请先核对原指派')
                     problem = runtime_problem(job.live_agents[handler['id']], runtimes, local, '', devices)
                     require(not problem, f'项目资源与执行机不一致，{problem}')
     job.facts['resources'][pid] = digest(index(job.client, resources))

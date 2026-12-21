@@ -8,7 +8,7 @@ from lib.config import MAINTAINER, concurrency_problem, maintainer_limit
 from lib.skills import SkillPlan, plan_skill
 from lib.squads import resolve_squad, squad_identity
 from lib.terminal import action_line, table
-from lib.workflow import resolve_workflow, workflow_version
+from lib.workflow import resolve_workflow, workflow_agents, workflow_version
 
 
 @dataclass
@@ -200,9 +200,7 @@ def include_dependencies(skills, agents, roles, squads, squad, workflows, workfl
     skipped = []
     dependencies = [('Squad', squads[squad['key']], squad['members'])]
     for item in workflow:
-        required = {step['handler']['id'] for step in item['steps']
-                    if (step.get('handler') or {}).get('type') == 'agent'}
-        dependencies.append(('Workflow', workflows[item['key']], required))
+        dependencies.append(('Workflow', workflows[item['key']], workflow_agents(item)))
     for kind, change, required in dependencies:
         if not change.selected:
             continue
