@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -185,6 +186,24 @@ class NoteTests(unittest.TestCase):
         self.assertEqual([c.args[1] for c in calls.call_args_list], ["open", "eval", "close"])
         self.assertEqual(len({c.args[-1] for c in calls.call_args_list}), 1)
         validate(self.root)
+
+    def test_background_session_released_after_timeout_without_foreground_retry(self):
+        ok = subprocess.CompletedProcess([], 0, '{"ok":true,"data":{}}')
+        with patch.dict(os.environ, {}, clear=True), patch.object(opencli_bridge, "bridge"), \
+                patch.object(opencli_bridge.shutil, "which", return_value="opencli"), \
+                patch.object(subprocess, "run", side_effect=[ok, subprocess.TimeoutExpired("eval", 60), ok]) as run:
+            code, m = note.extract(URL, self.root, opencli=True)
+            self.assertNotIn("OPENCLI_WINDOW", os.environ)
+        self.assertEqual(code, 1)
+        self.assertEqual(m["opencli"]["reason"], "network_request_failed")
+        self.assertEqual([c.args[0][2] for c in run.call_args_list], ["open", "eval", "close"])
+        self.assertEqual(len({c.args[0][-1] for c in run.call_args_list}), 1)
+        for call in run.call_args_list:
+            env = call.kwargs["env"]
+            self.assertEqual(env["OPENCLI_WINDOW"], "background")
+            self.assertEqual(env["OPENCLI_CLOSE_OWNED_TAB"], "1")
+            self.assertNotIn("OPENCLI_PROFILE", env)
+            self.assertNotIn("--profile", call.args[0])
 
     def test_opencli_refuses_other_note_and_does_not_repeat_on_block(self):
         with patch.object(opencli_bridge, "bridge"), patch.object(opencli_bridge, "invoke",

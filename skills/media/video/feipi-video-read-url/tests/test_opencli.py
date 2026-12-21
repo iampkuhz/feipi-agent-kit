@@ -1,5 +1,6 @@
 """隔离站点调用，核对浏览器、单条资源与下载的独立边界。"""
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -37,10 +38,31 @@ class OpenCli(unittest.TestCase):
             with patch.object(bridge, "read", return_value={"site": site, "logged_in": False}), \
                     patch.object(bridge, "capabilities", return_value={site + " login": "write"}):
                 report = bridge.diagnosis(site, "login_required")
-                self.assertEqual(report["manual_login"], f"opencli {site} login")
-                self.assertEqual(report["recheck"], f"opencli {site} whoami")
+                self.assertEqual(report["manual_login"], f"opencli {site} login --window foreground")
+                self.assertEqual(report["recheck"], f"opencli {site} whoami --window background")
             with patch.object(bridge, "capabilities", return_value={}):
                 self.assertNotIn("manual_login", bridge.diagnosis(site, "login_required", checking=True))
+
+    def test_read_only_sites_use_background_without_changing_user_settings(self):
+        def reply(data):
+            return subprocess.CompletedProcess([], 0, json.dumps({"ok": True, "data": data}))
+
+        ready = reply({"daemonRunning": True, "extensionConnected": True, "connectivity": {"ok": True}})
+        for site in media.SITES:
+            commands = reply({"commands": [{"command": site + " whoami", "access": "read"}]})
+            user = reply({"site": site, "logged_in": True})
+            with self.subTest(site=site), patch.dict(os.environ, OPENCLI_WINDOW="foreground",
+                                                      OPENCLI_PROFILE="selected"), \
+                    patch.object(bridge.shutil, "which", return_value="opencli"), \
+                    patch.object(subprocess, "run", side_effect=[commands, ready, user]) as run:
+                self.assertEqual(bridge.identity(site)["identity"], "logged_in")
+                self.assertEqual(os.environ["OPENCLI_WINDOW"], "foreground")
+                self.assertEqual([c.args[0][1] for c in run.call_args_list], ["list", "doctor", site])
+                for call in run.call_args_list:
+                    env = call.kwargs["env"]
+                    self.assertEqual(env["OPENCLI_WINDOW"], "background")
+                    self.assertEqual(env["OPENCLI_PROFILE"], "selected")
+                    self.assertNotIn("--profile", call.args[0])
 
     def test_error_classes_and_no_raw_output(self):
         for code, message, reason in [

@@ -24,7 +24,7 @@
 
    查看输出的 `data`。当 `daemonRunning`、`extensionConnected` 和 `connectivity` 里的 `ok` 都为 `true`，且没有版本告警时，就可以交接。只看最外层的 `ok` 会误判。
 
-回到原对话说 **“OpenCLI 已连接，继续验证小红书。”** Agent 会检查站点身份和目标内容。需要登录时，由你在浏览器里完成，无需发送账号信息或 Cookie。
+回到原对话说 **“OpenCLI 已连接，继续验证小红书。”** 媒体 Skill 会在后台检查站点身份和目标内容，无需另建 Chrome 个人资料。需要登录时，由你在浏览器里完成，无需发送账号信息或 Cookie。
 
 [连接失败或需要登录](docs/workbench.md#检查-opencli) · [选择版本](docs/workbench.md#安装和升级版本) · [官方中文快速开始](https://github.com/jackwener/OpenCLI/blob/main/README.zh-CN.md#快速开始) · [官方内置命令索引](https://github.com/jackwener/OpenCLI/blob/main/README.zh-CN.md#内置命令)
 

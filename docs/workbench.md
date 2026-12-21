@@ -29,7 +29,7 @@
 | --- | --- | --- |
 | 本机命令 | `./workbench doctor cli opencli` | 显示受管入口 `~/.local/bin/opencli`、实际路径和版本，未报告 PATH 冲突 |
 | 浏览器 | `opencli doctor` | `data` 里的 `daemonRunning`、`extensionConnected`、`connectivity.ok` 都是 `true`，`daemonStale` 和 `extensionOutdated` 都是 `false` |
-| 小红书身份（按需） | `opencli xiaohongshu whoami` | `logged_in` 为 `true`。此命令检查创作者站点，具体笔记和下载权限还要分别验证 |
+| 小红书身份（按需） | `opencli xiaohongshu whoami --window background` | `logged_in` 为 `true`。此命令检查创作者站点，具体笔记和下载权限还要分别验证 |
 
 OpenCLI 2.1.0 在扩展断开时也可能返回退出码 0 和顶层 `ok: true`。判断是否接通要看上表中的浏览器字段。只需告诉 Agent 检查结果，保留完整输出在本机。
 
@@ -39,7 +39,18 @@ OpenCLI 2.1.0 在扩展断开时也可能返回退出码 0 和顶层 `ok: true`�
 | `extensionConnected` 为 `false` | 在目标 Chrome 个人资料中打开 `chrome://extensions/`，确认已安装并启用 [OpenCLI](https://chromewebstore.google.com/detail/opencli/ildkmabpimmkaediidaifkhjpohdnifk)。保持 Chrome 打开，重跑 `opencli doctor` |
 | 多个 Chrome 个人资料同时连接 | 用 `opencli profile list` 确认目标。需要设置默认值时运行 `opencli profile use <别名或上下文ID>` |
 | 服务版本过旧或扩展已启用仍断开 | 等正在执行的浏览器任务结束后运行 `opencli daemon restart`，再检查连接。扩展过旧时先在 Chrome 更新扩展 |
-| 小红书明确要求登录 | 运行 `opencli xiaohongshu login`，在打开的官方页面自行完成登录。重跑 `opencli xiaohongshu whoami` 后回到原对话。限流、验证码或资源无权访问时停止重试，说明实际提示 |
+| 小红书明确要求登录 | 运行 `opencli xiaohongshu login --window foreground`，在打开的官方页面自行完成登录。重跑 `opencli xiaohongshu whoami --window background` 后回到原对话。限流、验证码或资源无权访问时停止重试，说明实际提示 |
+
+### 哪些操作会打开 Chrome
+
+| 入口 | 浏览器行为 |
+| --- | --- |
+| `./workbench install cli`、`upgrade cli`、`doctor cli` | 管理本机程序和版本，不启动浏览器页面 |
+| [视频读取](../skills/media/video/feipi-video-read-url/references/opencli.md) | 站点身份、搜索、详情及下载前的资源核对使用后台窗口。媒体下载由独立下载器处理 |
+| [小红书笔记](../skills/media/notes/feipi-xiaohongshu-read-note/references/rendered-note.md) | 直接取证和经视频入口转交的 `--opencli` 请求共用后台页面读取逻辑，用完释放本次会话 |
+| 本人手动登录 | 用户执行登录命令后在前台操作，完成后由 Skill 在后台复查 |
+
+两个 Skill 只对自动调用的 OpenCLI 子进程设置 `OPENCLI_WINDOW=background`，不改终端或 Chrome 默认配置。后台模式仍会创建页面，窗口是否可见取决于 Chrome 和扩展。手动调用 `opencli browser` 时可按[官方窗口选项](https://github.com/jackwener/OpenCLI#configuration)加 `--window background`。
 
 ### 选择 Chrome 个人资料
 
@@ -51,7 +62,7 @@ OpenCLI 2.1.0 在扩展断开时也可能返回退出码 0 和顶层 `ok: true`�
 
 ```bash
 opencli profile rename '<contextId>' personal
-opencli --profile personal xiaohongshu whoami
+opencli --profile personal xiaohongshu whoami --window background
 ```
 
 多个资料同时连接且希望 Kit 默认使用其中一个时，运行 `opencli profile use personal` 或 `opencli profile use feipi-media`，再用 `opencli profile list` 核对目标的 `connected` 和 `default`。未指定资料的其他 OpenCLI 命令也会沿用这一选择。详见[官方个人资料说明](https://github.com/jackwener/OpenCLI#4-optional-name-your-chrome-profile)。
@@ -61,7 +72,7 @@ opencli --profile personal xiaohongshu whoami
 想自己试用时，可以搜索三条公开笔记。看到候选列表，说明这次查询成功。交接前可以跳过此步。
 
 ```bash
-opencli xiaohongshu search '自然风景' --limit 3 -f table
+opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 ```
 
 查当前版本的小红书命令用 `opencli list --site xiaohongshu --limit 100`，单条用法见 `opencli xiaohongshu search --help`。其他站点和取证流程见[媒体查询与登录](../skills/media/video/feipi-video-read-url/references/opencli.md)。

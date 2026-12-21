@@ -4,7 +4,8 @@
 
 - Multica 全量发布可同批安装缺失的 Skill 和 Agent，核对角色及挂载后用实际 ID 创建小队和工作流，保留项目原绑定。
 - Multica 在合成工作区通过默认发布入口回放角色、普通包和混合升级，核实取消、并发改动和错误回读。
-- feipi-xiaohongshu-read-note v11：保留作者主页，区分发布、编辑及采集时间
+- feipi-video-read-url v31：后台查询和取证，前台手动登录
+- feipi-xiaohongshu-read-note v11：后台取证，保留作者主页，区分发布、编辑及采集时间
 - Multica 常规升级只核对受管配置，包说明与角色挂载分开核验，项目路由按计划中的角色配置核对，旧状态和等待迁移按关联项目核实。
 - 工程四席保留原生 Skill 调用、Worker 和路线，产品版本随项目发行安排启用。
 - feipi-multica-operations v18：修正正文传输与导入，按需归版，等待跨配置续接
