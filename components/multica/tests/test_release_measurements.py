@@ -131,6 +131,18 @@ class Measurements(unittest.TestCase):
             with self.subTest(new=new), self.assertRaises(ValueError):
                 summarize(bind(data))
 
+    def test_retry_is_also_a_call_and_can_be_an_issue_request(self):
+        data = capture(10)
+        row = data['samples'][0]
+        counts = row['plan']['counts']
+        counts.update(issues=10, retries=1)
+        row['retries'] = 1
+        self.assertEqual(summarize(bind(data))['samples'][0]['observed']['retries'], 1)
+        for value in (10, 11):
+            counts['retries'] = row['retries'] = value
+            with self.subTest(retries=value), self.assertRaises(ValueError):
+                summarize(bind(data))
+
     def test_inconsistent_times_and_incomplete_observations(self):
         for change in (lambda r: r.update(wall_seconds=float('nan')),
                        lambda r: r.update(exit_code=False), lambda r: r.update(writes=None),

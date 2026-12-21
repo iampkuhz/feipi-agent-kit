@@ -100,11 +100,13 @@ def summarize(data):
             raise ValueError(f'样本 {index} 的动作计数无效')
         counts = Counter()
         for phase in apply['phases']:
-            if any(type(n) is not int or n < 0 for n in phase['counts'].values()):
-                raise ValueError(f'样本 {index} 的阶段计数无效')
             part = phase['counts']
-            if part.get('issues', 0) + part.get('tasks', 0) > part.get('cli', 0):
-                raise ValueError(f'样本 {index} 的阶段分类调用超过 CLI 总数')
+            if any(type(n) is not int or n < 0 for n in part.values()):
+                raise ValueError(f'样本 {index} 的阶段计数无效')
+            calls, retries = part.get('cli', 0), part.get('retries', 0)
+            # 重试也属于对应命令的调用，且同一阶段至少有一次初始调用。
+            if part.get('issues', 0) + part.get('tasks', 0) > calls or (retries and retries >= calls):
+                raise ValueError(f'样本 {index} 的阶段调用明细与 CLI 总数不符')
             counts.update(part)
         if dict(counts) != apply['counts'] or sample['retries'] != counts['retries']:
             raise ValueError(f'样本 {index} 的阶段计数与汇总不符')
