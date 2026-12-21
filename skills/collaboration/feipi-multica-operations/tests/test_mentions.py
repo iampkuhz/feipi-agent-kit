@@ -109,6 +109,20 @@ print(json.dumps(json.loads(os.environ['ROWS'])[key]))
                 (self.root / 'actual').write_bytes(actual)
                 self.invoke('verify', 'expected', 'actual')
 
+    def test_prepare_reuses_only_same_private_copy(self):
+        draft = self.draft('原文')
+        prepare = ('prepare', draft, '--cli-file', 'ready')
+        self.invoke(*prepare)
+        ready = self.root / 'ready'
+        self.assertEqual(self.invoke(*prepare), self.invoke('prepare', draft))
+        self.invoke('prepare', draft, '--cli-file', draft, error='引用检查失败')
+        self.invoke('prepare', self.draft('改动'), '--cli-file', 'ready', error='引用检查失败')
+        self.assertEqual(ready.read_text(), '原文')
+        (self.root / 'link').symlink_to(ready)
+        self.invoke('prepare', self.draft('原文'), '--cli-file', 'link', error='引用检查失败')
+        ready.chmod(0o644)
+        self.invoke(*prepare, error='引用检查失败')
+
     def test_cli_file_rejects_collision_and_changes(self):
         draft = self.draft('正文\n')
         self.invoke('prepare', draft, '--cli-file', draft, error='引用检查失败')

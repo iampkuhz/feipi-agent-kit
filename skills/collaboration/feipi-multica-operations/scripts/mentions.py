@@ -6,6 +6,7 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 from urllib.parse import urlsplit
@@ -177,6 +178,25 @@ def read(path):
     return path.read_bytes().decode('utf-8')
 
 
+def prepare_copy(path, body, inputs):
+    """每次重新核对来源和引用。相同私有副本可重用，不覆盖冲突文件。"""
+    # CLI 文件参数会移除末尾一个 LF。
+    data = body + (b'\n' if body.endswith(b'\n') else b'')
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        if any(source and path.samefile(source) for source in inputs):
+            raise ContextError('传输副本不能与输入文件相同。')
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as saved:
+            info = os.fstat(saved.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_nlink != 1
+                    or info.st_mode & 0o077 or saved.read(len(data) + 1) != data):
+                raise ContextError('传输副本已有其他内容或不是私有文件，请换用新路径。')
+        return
+    with os.fdopen(fd, 'wb') as target:
+        target.write(data)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--profile')
@@ -213,11 +233,7 @@ def main():
             raise ContextError('编辑导致已有原生引用丢失或改变。')
         body = rendered.encode('utf-8')
         if args.cli_file:
-            # Multica 的正文文件参数会移除末尾一个 LF。只有传输副本需要补偿。
-            with os.fdopen(os.open(args.cli_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'wb') as target:
-                target.write(body)
-                if body.endswith(b'\n'):
-                    target.write(b'\n')
+            prepare_copy(args.cli_file, body, (args.draft, args.before))
         sys.stdout.buffer.write(body)
     else:
         sent, actual = read(args.sent), read(args.actual)

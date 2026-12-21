@@ -535,6 +535,34 @@ class Project(unittest.TestCase):
         self.assertEqual(cli.call_args_list[2].args[-2:], ('--roots-only', '--summary'))
         self.assertNotIn('error_message', result['active_runs'][0])
 
+    def test_source_keeps_thread_activity_separate_from_post(self):
+        note = dict(id='note', issue_id='issue', parent_id=None, author_id='owner', author_type='member',
+                    content='原文' * 1000, revision=3, created_at='now', source_task_id='latest')
+        root = dict(note, content='原', content_truncated=True, last_activity_at='later', reply_count=1)
+
+        def query(config, *args):
+            if args[:2] == ('issue', 'get'):
+                return self.issue()
+            return [root] if '--roots-only' in args else [note]
+
+        with patch.object(project, 'cli', side_effect=query):
+            get = lambda: project.read(self.config, self.ctx(), 'TASK-1', source='note')
+            data = get()
+            self.assertEqual(data['source']['content'], note['content'])
+            self.assertNotIn('last_activity_at', data['source'])
+            self.assertEqual(data['comments'][0]['last_activity_at'], 'later')
+            self.assertTrue(data['comments_may_be_incomplete'])
+            self.assertEqual(data['missing_activity_fields'], [])
+            with patch.dict(root, reply_count=0, last_activity_at=None):
+                self.assertEqual(get()['missing_activity_fields'], ['last_activity_at'])
+            for obj, changes in [(root, dict(revision=4)), (note, dict(issue_id='other')),
+                                 (note, dict(content_truncated=True)), (note, dict(author_id='other')),
+                                 (note, dict(workspace_id='other')), (root, dict(workspace_id='other')),
+                                 (note, dict(source_task_id='past')), (root, dict(content_truncated=False)),
+                                 (root, dict(id='wrong')), (note, dict(deleted_at='now'))]:
+                with self.subTest(changes=changes), patch.dict(obj, changes), self.assertRaises(project.ContextError):
+                    get()
+
     def test_read_expands_selected_thread_with_bounded_native_tail(self):
         ctx = self.ctx()
         with patch.object(project, 'cli', side_effect=[self.issue(description='d' * 3000), []]) as cli:

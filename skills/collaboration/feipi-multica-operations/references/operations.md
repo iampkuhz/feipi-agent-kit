@@ -14,7 +14,7 @@
 
 ## 查询工单与执行
 
-日常接手用原卡和根评论，按需展开交接原帖。排查派发、依赖、运行历史、唤醒或恢复时，从本 Skill 根运行 `python3 -B scripts/project.py read "$issue" --diagnose`。给出完整编号或 UUID 时可在所选工作区内查回项目，也可用 `--project-id` 明确限制范围。返回流程、阶段、负责人、运行、依赖、唤醒和最近的根评论摘要。按需用 `--thread` 展开。运行终态不能证明业务交付。
+日常接手用原卡和根评论。已知根评论时用 `python3 -B scripts/project.py read "$issue" --source "$id" --full-description` 核对完整原帖和修订。线程活动取自根索引，缺项见 `missing_activity_fields`，涉及回复或新决定时展开线程。排查派发、依赖、运行历史、唤醒或恢复时，从本 Skill 根运行 `python3 -B scripts/project.py read "$issue" --diagnose`。给出完整编号或 UUID 时可在所选工作区内查回项目，也可用 `--project-id` 明确限制范围。返回流程、阶段、负责人、运行、依赖、唤醒和最近的根评论摘要。按需用 `--thread` 展开。运行终态不能证明业务交付。
 
 `python3 -B scripts/project.py health` 只读遍历当前身份可见的在用项目。按页计数，已结束和 Backlog 仅计数，其余检查运行、前置关系和唤醒。结果是查询期间的观察。核对 `complete`、未知、异常和待核实条目。未启动、人工负责或存在唤醒均不能单独证明故障或恢复。这里不核对外部会话、代码交付或工作区配置版本，也不执行派发。
 

@@ -33,11 +33,13 @@
 
 ### 复验常规发布
 
-在 Kit 根执行 `python3 -B -m unittest discover -s components/multica/tests -p 'test_release*.py' -v`。其中 [默认入口回放](tests/test_release_pipeline.py) 在临时目录加载当前声明和实际包，向合成工作区执行同批安装、无差异重跑、忙碌负责人升级、普通包和混合更新，并验证取消、输入中断、并发编辑、身份冲突和第二批回读错误。意外查询工单或角色任务会使测试失败。有计划记录的场景直接输出含用例名、提交、阶段、读回及事件的 JSON 行，结合用例终态和命令退出码使用。
+在 Kit 根执行 `python3 -B components/multica/maintenance/measurements.py --replay > "$report"`，用各席自己的新文件。此命令运行与 `python3 -B -m unittest discover -s components/multica/tests -p 'test_release*.py' -v` 相同的完整测试组。核对进程退出码、`cases` 和 `skipped`。按用例和动作顺序引用 `observations`，用 `line` 定位报告内 `stdout` 原行，用 `stderr` 核对用例终态。反例中的发布失败和整个测试组失败分开判断。
+
+ [默认入口回放](tests/test_release_pipeline.py) 在临时目录加载当前声明和实际包，向合成工作区执行同批安装、无差异重跑、忙碌负责人升级、普通包和混合更新，并验证取消、输入中断、并发编辑、身份冲突和第二批回读错误。意外查询工单或角色任务会使测试失败。盘点前拒绝的场景没有计划和提交。其余记录含实测提交、阶段、读回、事件和预期错误。同一用例可能有多次发布。
 
 复验既有发布时，在 `multica-plan` 按工作区和完整提交选取原始记录。按相同提交、`stages` 和 `counts` 与 `multica-apply` 首阶段比对。两个 `time` 分别生成，可能跨秒，只用来佐证先后和接近程度。存在多种可能时不认定配对。盘点前中断的记录可能没有提交，不能作为成功样本。无差异样本须确认 `changes` 为零、发布成功且仅执行 Plan。全程耗时取发布记录顶层的 `seconds`。
 
-管理员提供带原件的采样文件时，在 Kit 根运行 `python3 -B components/multica/maintenance/measurements.py "$file"` 复算。文件提供提交、命令和逐次 `samples`。每次保留计划与发布原件、各自原始指纹、退出码、错误、写入、重试、墙钟时间与前后负载。报告只给读数。按原件复核来源、范围、实际工作量和阈值，已有报告直接引用。
+管理员提供带原件的采样文件时，在 Kit 根运行 `python3 -B components/multica/maintenance/measurements.py "$file"` 复算。文件提供提交、命令和逐次 `samples`。每次保留计划与发布原件、各自原始指纹、退出码、错误、写入、重试、墙钟时间与前后负载。按样本序号和指纹定位原件，`matched_plan` 是唯一对应的计划序号。阶段耗时与全程、墙钟分列。调用量见 `observed`，`counter_source` 区分原始计数和终端补证，`missing_counters` 中的项仍待核。报告只给事实，按原件另核来源、范围、实际工作量和需求阈值。
 
 隔离耗时不能代替真实工作区计时。独立验证仍要自行核对原件并重跑相关场景。变更跨出发布模块或影响范围不明时按[仓库 CI 规则](../../docs/governance/kit-ci.md)扩大回归。
 

@@ -497,7 +497,28 @@ def clip(value, limit):
     return text[:limit], len(text) > limit
 
 
-def read(config, ctx, issue, thread=None, limit=5, full_description=False, with_runs=False, *, item=None):
+def source_post(config, issue, source):
+    """同一根评论分别从索引取活动信息、从原帖取未截断的内容。"""
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        index = pool.submit(cli, config, 'issue', 'comment', 'list', issue, '--roots-only', '--summary')
+        posts = cli(config, 'issue', 'comment', 'list', issue, '--thread', source, '--tail', '0')
+        rows = index.result()
+    roots = [row for row in rows if row['id'] == source]
+    if len(roots) != 1 or len(posts) != 1:
+        raise ContextError('未找到唯一根评论和原帖，请复核线程。')
+    root, post = roots[0], posts[0]
+    if (any(row.get('issue_id') != issue or row.get('parent_id') or row.get('deleted_at') for row in (root, post))
+            or any(row.get('workspace_id', config['workspace_id']) != config['workspace_id'] for row in (root, post))
+            or ('source_task_id' in root and 'source_task_id' in post and root['source_task_id'] != post['source_task_id'])
+            or (not root.get('content_truncated') and root.get('content') != post.get('content'))
+            or any(not post.get(k) or post[k] != root.get(k)
+                   for k in ('id', 'author_type', 'author_id', 'revision', 'created_at'))
+            or post.get('content_truncated') or not isinstance(post.get('content'), str)):
+        raise ContextError('原帖归属、修订或完整性无法确认，请回查。')
+    return rows, post, [k for k in ('last_activity_at', 'reply_count') if root.get(k) is None]
+
+
+def read(config, ctx, issue, thread=None, limit=5, full_description=False, with_runs=False, *, item=None, source=None):
     if item is None:
         item = cli(config, 'issue', 'get', issue)
     value = issue_summary(ctx, item)
@@ -507,7 +528,10 @@ def read(config, ctx, issue, thread=None, limit=5, full_description=False, with_
         runs = cli(config, 'issue', 'runs', item['id'], '--active')
         value['active_runs'] = [{k: run.get(k) for k in ('id', 'agent_id', 'status', 'trigger_comment_id', 'started_at')} for run in runs]
     args = ('--thread', thread, '--tail', str(limit)) if thread else ('--roots-only', '--summary')
-    comments = cli(config, 'issue', 'comment', 'list', item['id'], *args)
+    if source:
+        comments, value['source'], value['missing_activity_fields'] = source_post(config, item['id'], source)
+    else:
+        comments = cli(config, 'issue', 'comment', 'list', item['id'], *args)
     comments.sort(key=lambda c: (c.get('last_activity_at') or c.get('created_at') or '', c['id']), reverse=True)
     selected = comments  # 根索引保留所有轻量摘要；limit 仅限制展开线程的回复。
     value['comments'] = []
@@ -518,7 +542,7 @@ def read(config, ctx, issue, thread=None, limit=5, full_description=False, with_
                                   'content': text, 'content_truncated': truncated or bool(c.get('content_truncated')),
                                   'attachments': [{k: a.get(k) for k in ('id', 'filename')} for a in c.get('attachments') or []]})
     value['comments_mode'] = 'thread-tail' if thread else 'all-root-previews'
-    value['comments_may_be_incomplete'] = bool(thread) or any(
+    value['comments_may_be_incomplete'] = bool(thread or value.get('missing_activity_fields')) or any(
         c.get('content_truncated') or c.get('reply_count') for c in value['comments'])
     value['read_more'] = '按评论 ID 使用 read ISSUE --thread ID；完整需求用 --full-description；完整线程/更早评论用原生 CLI 游标。'
     return value
@@ -636,7 +660,7 @@ def assessment(data):
 
 def diagnose(a, config, ctx, item):
     data = handoff(config, ctx, a.issue, item=item, history_required=True)
-    details = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, item=item)
+    details = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, item=item, source=getattr(a, "source", None))
     if not a.thread:
         details['comments_omitted'] = max(0, len(details['comments']) - a.limit)
         details['comments'] = details['comments'][:a.limit]
@@ -729,7 +753,9 @@ def main():
             expected.add_argument('--expect-pr', choices=PR_EVENTS, help='只核对本卡任一直接关联 PR 的事件')
             p.add_argument('--expect-agent', type=full_uuid, help='指定唤醒接收人，默认本卡受派 Agent')
         if action == 'read':
-            p.add_argument('--thread', help='需要展开的评论线程 ID')
+            selection = p.add_mutually_exclusive_group()
+            selection.add_argument('--source', type=full_uuid, help='展开指定根评论的完整原帖，同时核对线程索引')
+            selection.add_argument('--thread', help='需要展开的评论线程 ID')
             p.add_argument('--limit', type=int, default=5, choices=range(1, 21), metavar='1..20')
             p.add_argument('--full-description', action='store_true')
             p.add_argument('--diagnose', action='store_true', help='合并读取工作流、运行、依赖、唤醒及近期评论')
@@ -760,7 +786,7 @@ def main():
         result = project_query(a)
     else:
         item = None
-        if getattr(a, 'diagnose', False) and not (a.project_id or a.project) and a.directory == '.':
+        if (getattr(a, 'diagnose', False) or getattr(a, 'source', None)) and not (a.project_id or a.project) and a.directory == '.':
             workspace, query = native_workspace(a.profile, a.workspace_id)
             item = query('issue', 'get', a.issue)
             if not isinstance(item, dict) or not item.get('project_id'):
@@ -797,7 +823,7 @@ def main():
                 item = cli(config, 'issue', 'get', a.issue)
             result = diagnose(a, config, ctx, item)
         elif a.action == 'read':
-            result = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, a.runs)
+            result = read(config, ctx, a.issue, a.thread, a.limit, a.full_description, a.runs, item=item, source=getattr(a, "source", None))
         else:
             result = enable(ctx, a.apply)
     print(json.dumps(result, ensure_ascii=False, indent=2))

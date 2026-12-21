@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -96,6 +97,25 @@ def merge_evidence(repo_name, pr_number, base_name, head_sha):
                 'merge_commit': merge, 'target_head': tip}
 
 
+def fetch_attachment(root, index, item):
+    """仅在独占的新目录中取回原件，避免同名附件彼此覆盖。"""
+    folder = root / str(index)
+    folder.mkdir(mode=0o700)
+    name, identifier = item['filename'], item['id']
+    if not name or name in ('.', '..') or Path(name).name != name or not identifier or identifier.startswith('-'):
+        raise CommandError('验证附件标识或名称异常')
+    run_json([os.environ.get('MULTICA_CLI_PATH') or 'multica', 'attachment', 'download',
+              identifier, '--output-dir', str(folder)], output=False)
+    path = folder / name
+    if path.is_symlink() or not path.is_file() or path.stat().st_size != item['size_bytes']:
+        raise CommandError('下载原件名称或大小与原帖不符')
+    digest = sha256()
+    with path.open('rb') as source:
+        for block in iter(lambda: source.read(65536), b''):
+            digest.update(block)
+    return dict(path=str(path), sha256=digest.hexdigest())
+
+
 def evidence(args):
     """只定位本轮原件。调用者从实际交付对象取得候选，逐项核验内容。"""
     current = client('issue', 'get', args.issue)
@@ -125,7 +145,7 @@ def evidence(args):
     if (reviewer == start['actor_id'] or start['details'].get('handoff_to_type') != 'agent'
             or start['details'].get('handoff_to_id') != reviewer):
         raise CommandError('未核实本轮独立验证身份')
-    if (post['id'] != args.comment or post['issue_id'] != issue or post.get('parent_id')
+    if (post['id'] != args.comment or post['issue_id'] != issue or post.get('parent_id') or post.get('content_truncated')
             or post['author_type'] != 'agent' or post['author_id'] != reviewer or post['revision'] != 1):
         raise CommandError('验证原帖的归属或修订需回查')
     run_id = post.get('source_task_id')
@@ -145,12 +165,20 @@ def evidence(args):
     candidates = re.findall(r'^- \*\*实测对象\*\* `([^`\n]+)`[ \t]*$', post['content'], re.M)
     if not args.candidate.strip() or candidates != [args.candidate]:
         raise CommandError('未找到唯一匹配的实测对象，请核对原件和实际候选')
-    files = []
+    files, identifiers = [], set()
     for item in post.get('attachments') or []:
+        if not item.get('id') or item['id'] in identifiers or item.get('deleted_at'):
+            raise CommandError('验证附件缺标识、重复或已删除')
+        identifiers.add(item['id'])
         if (item['workspace_id'], item['issue_id'], item['comment_id'], item['uploader_type'], item['uploader_id']) != (
                 workspace, issue, post['id'], 'agent', reviewer):
             raise CommandError('附件来源与验证原帖不符')
         files.append(dict(id=item['id'], filename=item['filename']))
+    if getattr(args, 'output_dir', None) and files:
+        root = Path(args.output_dir)
+        root.mkdir(mode=0o700)
+        for index, (item, ref) in enumerate(zip(post['attachments'], files), 1):
+            ref.update(fetch_attachment(root, index, item))
     print(json.dumps(dict(issue=issue, candidate=args.candidate, implementer=start['actor_id'], reviewer=reviewer,
                           run=run_id, comment=post['id'], revision=post['revision'], content=post['content'],
                           attachments=files, scope='只核对来源与对象，仍须核原件、覆盖范围及放行条件'), ensure_ascii=False))
@@ -223,6 +251,7 @@ def main():
     check.add_argument('--issue', required=True)
     check.add_argument('--comment', required=True, help='验证原帖 ID')
     check.add_argument('--candidate', required=True, help='从实际交付入口取得的对象标识')
+    check.add_argument('--output-dir', type=Path, help='在新的任务目录取回验证原件，附路径与本地指纹')
     check.set_defaults(run=evidence)
     review_command = commands.add_parser('review', help='提交独立验收回执')
     review_command.add_argument('--issue', required=True)
