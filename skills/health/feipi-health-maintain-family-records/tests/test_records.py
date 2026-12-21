@@ -1,5 +1,6 @@
 """真实文件操作回归；全部使用合成成员、材料和临时资料库。"""
 from pathlib import Path
+import datetime as dt
 import importlib.util
 import json
 import subprocess
@@ -150,6 +151,67 @@ class Records(unittest.TestCase):
         manifest.write_text(json.dumps({'files':[{'local_path':data['local_path'], 'sha256':data['sha256'], 'bytes':data['bytes']}]}))
         result = self.cli('check')
         self.assertEqual(result['file_entries_checked'], 2)
+
+    def test_received_time_does_not_replace_archive_date(self):
+        sent = '2020-08-01T10:15:00+08:00'
+        before = dt.date.today().isoformat()
+        self.archive('--received-at', sent)
+        path = self.event/'附件清单.json'
+        contents = path.read_bytes()
+        receipt = json.loads(contents)['files'][0]['receipts'][0]
+        self.assertEqual(receipt['received_at'], sent)
+        self.assertIn(receipt['archive_date'], (before, dt.date.today().isoformat()))
+        self.assertEqual(self.archive('--received-at', sent)['status'], 'already_archived')
+        self.assertEqual(path.read_bytes(), contents)
+
+    def test_missing_legacy_original_reserves_its_path(self):
+        target = self.event/'原始资料/source.bin'
+        path = self.root/'共用资料/来源记录/旧清单.json'
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps({'files': [{'local_path': str(target.relative_to(self.root)),
+                                               'sha256': 'a' * 64}]}))
+        before = path.read_bytes()
+        self.archive(ok=False)
+        self.assertFalse(target.exists())
+        self.assertFalse((self.event/'附件清单.json').exists())
+        self.assertEqual(before, path.read_bytes())
+
+    def test_duplicate_does_not_mask_conflicting_delivery(self):
+        self.archive('--receipt-id', '原投递')
+        other = self.event_for('测试成员', '另一事件')
+        result = self.archive('--receipt-id', '原投递', '--source', '另一来源', event=other.name, ok=False)
+        self.assertIn('收件编号', result['error'])
+        self.assertFalse((other/'原始资料').exists())
+
+    def test_duplicate_does_not_hide_another_owner(self):
+        self.archive()
+        other = self.event_for('测试成员', '另一事件')
+        foreign = self.event_for('边界成员', '外部事件')
+        (foreign/'原始资料').mkdir()
+        (foreign/'原始资料/source.bin').write_bytes(self.incoming.read_bytes())
+        self.archive(event=other.name, ok=False)
+        self.assertFalse((other/'附件清单.json').exists())
+
+    def test_member_id_cannot_belong_to_two_members(self):
+        self.archive()
+        second = self.event_for('其他成员', '第一次')
+        self.incoming.write_bytes(b'other')
+        self.archive(member='其他成员', event=second.name)
+        path = second/'附件清单.json'
+        data = json.loads(path.read_text())
+        data['member_id'] = json.loads((self.event/'附件清单.json').read_text())['member_id']
+        path.write_text(json.dumps(data))
+        third = self.event_for('其他成员', '第二次')
+        self.incoming.write_bytes(b'next')
+        self.archive(member='其他成员', event=third.name, ok=False)
+        self.assertFalse((third/'原始资料').exists())
+
+    def test_source_batch_header_is_not_an_attachment_manifest(self):
+        batch = self.root/'共用资料/来源记录/批次.json'
+        batch.parent.mkdir(parents=True)
+        batch.write_text(json.dumps({'format': 'health-batch/1', 'batch_id': 'B01'}))
+        self.assertEqual(self.archive()['status'], 'archived')
+        self.assertTrue(self.cli('check')['ok'])
 
     def test_no_library_is_created_for_mistyped_root(self):
         missing = self.base/'missing'

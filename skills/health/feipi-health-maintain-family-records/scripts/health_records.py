@@ -113,21 +113,52 @@ def atomic_json(path, data):
         Path(name).unlink(missing_ok=True)
 
 
-def compact_event(member, manifest):
-    # 按已经确认的成员复用稳定 ID，不从姓名或报告内容生成编号。
-    ids = set()
-    for path in (member / '健康记录').glob('*/附件清单.json'):
-        if path.is_symlink() or path.parent.is_symlink():
-            raise ValueError('清单路径不得是符号链接')
-        existing = load_manifest(path)
-        if existing.get('format') == 'health-event/1':
-            if existing.get('member') != member.name or not existing.get('member_id'):
-                raise ValueError('清单所属成员不一致')
-            ids.add(existing['member_id'])
-    if len(ids) > 1:
-        raise ValueError('成员编号不一致，请先核对')
-    if manifest.exists():
-        data = load_manifest(manifest)
+def registered_path(root, path, item):
+    relative = Path(item['local_path'])
+    if not relative.parts or relative.is_absolute() or '..' in relative.parts:
+        raise ValueError('清单路径必须相对资料库或清单目录')
+    base = root if relative.parts[0] in ('家庭成员', '待整理', '共用资料') else path.parent
+    original = inside(root, base / relative)
+    if original != base / relative:
+        raise ValueError('清单原件不得重定向')
+    return original
+
+
+def archive_inventory(root):
+    events = {}
+    owners = {}
+    member_ids = {}
+    items = []
+    paths = list((root / '家庭成员').glob('*/健康记录/*/附件清单.json'))
+    paths.extend((root / '共用资料/来源记录').glob('*.json'))
+    for path in sorted(paths):
+        if path.resolve() != path:
+            raise ValueError('拒绝重定向的清单')
+        is_event = path.relative_to(root).parts[0] == '家庭成员'
+        if not is_event:
+            header = json.loads(path.read_text())
+            if isinstance(header, dict) and header.get('format') == 'health-batch/1' and 'files' not in header:
+                continue
+        data = load_manifest(path)
+        if is_event:
+            events[path] = data
+            if data.get('format') == 'health-event/1':
+                name = path.parents[2].name
+                mid = data.get('member_id')
+                if (data.get('member') != name or not isinstance(mid, str) or not mid.strip()
+                        or owners.setdefault(mid, name) != name or member_ids.setdefault(name, mid) != mid):
+                    raise ValueError('成员与编号不一致，请核对归属')
+        for item in data['files']:
+            original = registered_path(root, path, item)
+            if is_event and not original.is_relative_to(path.parent / '原始资料'):
+                raise ValueError('事件清单与原件路径不一致')
+            items.append((path, original, item))
+    return events, member_ids, items
+
+
+def compact_event(member, manifest, events, member_ids):
+    if manifest in events:
+        data = events[manifest]
         if (data.get('format') != 'health-event/1' or not data.get('event_id')
                 or not isinstance(data.get('reports', {}), dict)):
             raise ValueError('请按资料库规则核对并转换旧事件清单，未改动原件')
@@ -136,8 +167,8 @@ def compact_event(member, manifest):
                 raise ValueError('事件清单缺少收件依据')
         return data
     return dict(format='health-event/1', member=member.name,
-                member_id=next(iter(ids), 'M-' + uuid4().hex), event_id='E-' + uuid4().hex,
-                files=[])
+                member_id=member_ids.get(member.name) or 'M-' + uuid4().hex,
+                event_id='E-' + uuid4().hex, files=[])
 
 
 def archive(root, args):
@@ -165,22 +196,28 @@ def archive(root, args):
         manifest = event / '附件清单.json'
         if manifest.is_symlink():
             raise ValueError('清单不得是符号链接')
-        data = compact_event(member, manifest)
+        events, member_ids, items = archive_inventory(root)
+        data = compact_event(member, manifest, events, member_ids)
         raw_dir = inside(root, event / '原始资料')
         target = inside(root, raw_dir / name)
         if target != event / '原始资料' / name:
             raise ValueError('原件不得经符号链接重定向')
         if target.exists() and (not target.is_file() or digest(target) != original_hash):
             raise ValueError('同名异内容，拒绝覆盖：' + str(target))
-        for p in sorted((root / '家庭成员').glob('*/健康记录/*/原始资料/*')):
-            p = inside(root, p)
+        requested = target
+        matches = set()
+        for p in (root / '家庭成员').glob('*/健康记录/*/原始资料/*'):
+            if inside(root, p) != p:
+                raise ValueError('原件不得经符号链接重定向')
             if p.is_file() and p.stat().st_size == original_size and digest(p) == original_hash:
                 if not p.is_relative_to(member):
                     raise ValueError('相同原件已属于另一成员，请核查归属：' + str(p.relative_to(root)))
-                if not p.is_relative_to(event):
-                    return {'status': 'duplicate', 'local_path': str(p.relative_to(root)), 'sha256': original_hash,
-                            'next': '引用原事件，在原清单追加实际新来源，不能重复存放。'}
-                target = p
+                matches.add(p)
+        if len(matches) > 1:
+            raise ValueError('同一原件出现多个位置，请核对归属')
+        existing = next(iter(matches), None)
+        if existing and existing.is_relative_to(event):
+            target = existing
         key = str(target.relative_to(event))
         report = stable_source(args.report_id) if args.report_id else None
         same = next((x for x in data['files'] if x['sha256'] == original_hash), None)
@@ -201,27 +238,32 @@ def archive(root, args):
             json.dumps([data['event_id'], original_hash, source, incoming.name, stamp]).encode()
         ).hexdigest()
         delivery = stable_source(delivery)
-        receipt = dict(id=delivery, source=source)
+        receipt = dict(id=delivery, source=source, archive_date=dt.date.today().isoformat())
         if stamp:
             receipt['received_at'] = stamp
-        else:
-            receipt['archive_date'] = dt.date.today().isoformat()
         if same and same['original_filename'] != incoming.name:
             receipt['original_name'] = incoming.name
         known = False
-        for path in (root / '家庭成员').glob('*/健康记录/*/附件清单.json'):
-            if path.is_symlink() or path.resolve() != path:
-                raise ValueError('拒绝重定向的事件清单')
-            for item in load_manifest(path)['files']:
-                if item['sha256'] == original_hash and path != manifest:
-                    raise ValueError('其他事件已登记相同原件，请先核实归属或在原路径补缺')
-                for old in item.get('receipts', []):
-                    if old.get('id') != delivery:
-                        continue
-                    if path != manifest or item['sha256'] != original_hash or any(
-                            receipt.get(k) != old.get(k) for k in ('source', 'original_name', 'received_at')):
-                        raise ValueError('收件编号已绑定其他投递')
-                    known = True
+        for path, original, item in items:
+            if original in (requested, target, existing) and item['sha256'] != original_hash:
+                raise ValueError('清单已有不同内容，不能覆盖或替代缺件')
+            if item['sha256'] == original_hash:
+                if not original.is_relative_to(member) or item.get('member', member.name) != member.name:
+                    raise ValueError('相同原件已属于另一成员，请核查归属')
+                if original != (existing or target) or item.get('bytes', original_size) != original_size:
+                    raise ValueError('请按原清单路径和大小恢复，不能另存一份')
+            for old in item.get('receipts', []):
+                if not isinstance(old, dict):
+                    raise ValueError('清单收件依据格式错误')
+                if old.get('id') != delivery:
+                    continue
+                if path != manifest or item['sha256'] != original_hash or any(
+                        receipt.get(k) != old.get(k) for k in ('source', 'original_name', 'received_at')):
+                    raise ValueError('收件编号已绑定其他投递')
+                known = True
+        if existing and not existing.is_relative_to(event):
+            return {'status': 'duplicate', 'local_path': str(existing.relative_to(root)),
+                    'sha256': original_hash, 'next': '引用原事件，在原清单追加实际新来源。'}
         if not known:
             if not same:
                 same = dict(attachment_id='A-' + uuid4().hex, local_path=key,
@@ -237,14 +279,15 @@ def archive(root, args):
         raw_dir.mkdir(exist_ok=True)
         copied = not target.exists()
         if copied:
-            try:
-                with incoming.open('rb') as src, target.open('xb') as dst:
+            with incoming.open('rb') as src, target.open('xb') as dst:
+                try:
                     shutil.copyfileobj(src, dst)
-                if digest(target) != original_hash:
-                    raise ValueError('复制后哈希不符')
-            except BaseException:
-                target.unlink(missing_ok=True)
-                raise
+                    dst.flush()
+                    if digest(target) != original_hash:
+                        raise ValueError('复制后哈希不符')
+                except BaseException:
+                    target.unlink(missing_ok=True)
+                    raise
         if not known:
             atomic_json(manifest, data)
         return {'status': 'archived' if copied else ('already_archived' if known else 'receipt_added'),
@@ -267,11 +310,8 @@ def check(root):
             data = load_manifest(path)
             manifests += 1
             for item in data['files']:
-                relative = Path(item['local_path'])
-                if relative.is_absolute():
-                    raise ValueError('清单路径必须相对资料库或清单目录')
-                base = root if relative.parts and relative.parts[0] in ('家庭成员', '待整理', '共用资料') else path.parent
-                original = inside(root, base / relative)
+                relative = item['local_path']
+                original = registered_path(root, path, item)
                 files += 1
                 if not original.is_file() or digest(original) != item['sha256']:
                     errors.append(f'{path.relative_to(root)}: 原件缺失或哈希不符 {relative}')
