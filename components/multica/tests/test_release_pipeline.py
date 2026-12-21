@@ -235,6 +235,8 @@ class Pipeline(unittest.TestCase):
         if changes is None:
             self.assertFalse(self.cloud.events)
             self.assertNotIn('NoneType', text)
+            print(json.dumps(dict(case=self.id(), exit_code=code, changes=None, failure=failure,
+                                  phases=[], events=[], readbacks=[]), ensure_ascii=False))
             return text
         history = self.root / '.local/state/feipi-workbench'
         plan, result = (json.loads(max((history / name).glob('record-*.json')).read_text())
@@ -258,7 +260,7 @@ class Pipeline(unittest.TestCase):
             self.assertFalse(readbacks)
         else:
             self.assertEqual(phases[-1], ('Verify', False))
-        print(json.dumps(dict(case=self.id(), commit=result['commit'], phases=phases, changes=changes,
+        print(json.dumps(dict(case=self.id(), exit_code=code, commit=result['commit'], phases=phases, changes=changes,
                               success=result['success'], verified_skills=len(verified), readbacks=readbacks,
                               events=[op for op, _ in self.cloud.events if op != 'verify'],
                               functional='隔离回放通过' in text, failure=failure), ensure_ascii=False))

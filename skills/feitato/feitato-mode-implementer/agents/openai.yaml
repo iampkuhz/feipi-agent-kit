@@ -1,4 +1,4 @@
-version: 4
+version: 5
 interface:
   display_name: "Feitato Mode · 实现"
   short_description: "按已审验收产出可取回的候选及自测证据。"

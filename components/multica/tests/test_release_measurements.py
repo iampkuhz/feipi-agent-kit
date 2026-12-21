@@ -6,7 +6,8 @@ import runpy
 import unittest
 
 
-summarize = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'maintenance/measurements.py'))['summarize']
+measurements = runpy.run_path(str(Path(__file__).resolve().parents[1] / 'maintenance/measurements.py'))
+summarize, replay = measurements['summarize'], measurements['replay']
 
 
 def capture(*times):
@@ -79,3 +80,70 @@ class Measurements(unittest.TestCase):
         result['counts']['cli'] = 9
         with self.assertRaises(ValueError):
             summarize(bind(data))
+
+    def test_sparse_counters_distinguish_observation_from_absence(self):
+        data = capture(17)
+        row = data['samples'][0]
+        result = summarize(bind(data))['samples'][0]
+        self.assertIsNone(result['observed']['tasks'])
+        self.assertEqual(result['missing_counters'], ['issues', 'tasks', 'reused', 'retries'])
+        row.update(stdout='全程总耗时 00:17（含启动和选择） · 发布阶段 CLI 调用 10 次 · 工单 0 次'
+                          ' · 角色任务 0 次 · 复用 4 次 · 重试 0 次\n')
+        row['plan'].update(key='demo', seconds=2)
+        row['apply']['phases'][0].update(seconds=3)
+        result = summarize(bind(data))['samples'][0]
+        self.assertEqual(result['observed'], dict(cli=10, issues=0, tasks=0, reused=4, retries=0))
+        self.assertEqual(result['plan_key'], 'demo')
+        self.assertEqual(result['phase_seconds'], [3])
+        self.assertEqual(result['wall_seconds'], 18)
+        self.assertEqual(result['matched_plan'], 1)
+        self.assertEqual(result['counter_source']['reused'], 'stdout')
+        self.assertEqual(result['counter_source']['cli'], 'apply.counts')
+        self.assertEqual(result['missing_counters'], [])
+        row['stdout'] = row['stdout'].replace('10 次', '11 次')
+        with self.assertRaises(ValueError):
+            summarize(bind(data))
+
+    def test_inconsistent_times_and_incomplete_observations(self):
+        for change in (lambda r: r.update(wall_seconds=float('nan')),
+                       lambda r: r.update(exit_code=False), lambda r: r.update(writes=None),
+                       lambda r: r.update(errors=None), lambda r: r.update(retries=False),
+                       lambda r: r['plan'].update(seconds=35),
+                       lambda r: r['apply']['phases'][0].update(seconds=25),
+                       lambda r: r['plan']['stages'][0].update(seconds=28),
+                       lambda r: r.update(start='2026-01-01T02:00:00Z', end='2026-01-01T01:00:00Z')):
+            data = capture(17)
+            change(data['samples'][0])
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                summarize(bind(data))
+        data = bind(capture(17))
+        data['median_seconds'] = 1
+        with self.assertRaises(ValueError):
+            summarize(data)
+
+
+class Report(unittest.TestCase):
+    def test_actual_ids_skips_and_multiple_observations(self):
+        class Example(unittest.TestCase):
+            def test_actions(self):
+                for code in (1, 0):
+                    print(json.dumps(dict(case=self.id(), exit_code=code)))
+
+            @unittest.skip('缺输入')
+            def test_skipped(self):
+                pass
+
+        report = replay(unittest.defaultTestLoader.loadTestsFromTestCase(Example))
+        self.assertEqual(report['tests'], 2)
+        self.assertEqual(report['skipped'], [[Example('test_skipped').id(), '缺输入']])
+        self.assertEqual(report['cases'], [Example('test_actions').id(), Example('test_skipped').id()])
+        self.assertEqual([r['exit_code'] for r in report['observations']], [1, 0])
+        for row in report['observations']:
+            raw = report['stdout'].splitlines()[row['line'] - 1]
+            self.assertEqual(json.loads(raw)['case'], row['case'])
+
+    def test_empty_or_failed_run_is_not_a_pass(self):
+        self.assertNotEqual(replay(unittest.TestSuite())['exit_code'], 0)
+        report = replay(unittest.TestSuite([unittest.FunctionTestCase(lambda: self.fail('反例'))]))
+        self.assertNotEqual(report['exit_code'], 0)
+        self.assertIn('反例', report['stderr'])
