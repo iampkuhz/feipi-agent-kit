@@ -34,6 +34,7 @@
 | --- | --- |
 | 配置新电脑 | [Mac](components/mac/docs/setup.md) · [Linux 终端](components/linux/README.md) · [恢复本地服务](docs/setup-new-mac.md) |
 | 安装或更新 Skill | [安装单个 Skill](docs/workbench.md#单个-skill-发布) · [浏览常用 Skills](#skills) |
+| 选装生活类 CLI | [百度网盘 bdpan](docs/workbench.md#选装生活类-cli) 默认跳过，按需运行 `./workbench install cli bdpan` |
 | 启停本地服务 | [服务命令](#服务) · [验证服务](docs/verification/README.md) |
 | 配置 Agent 或网络组件 | [Codex](docs/workbench.md#用户项目和会话配置) · [Multica](components/multica/README.md) · [OpenClaw](components/openclaw/README.md) · [OpenClash](components/openclash/README.md) |
 

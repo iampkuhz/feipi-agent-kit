@@ -19,6 +19,26 @@
 
 ## 用户级 CLI
 
+### 选装生活类 CLI
+
+生活类工具归入 `life` 组，目前只有百度网盘 `bdpan`。常规装机、安装 Skill、安装 OpenCLI 和默认检查均跳过该组。安装或升级 CLI 时必须点名工具或显式选择分组。
+
+| 目的 | 命令 |
+| --- | --- |
+| 只装百度网盘 | `./workbench install cli bdpan` |
+| 安装当前生活组全部 CLI | `./workbench install cli --group life` |
+| 检查本机版本和 PATH | `./workbench doctor cli bdpan` |
+| 更新百度网盘或整组工具 | `./workbench upgrade cli bdpan` 或 `./workbench upgrade cli --group life` |
+| 指定百度网盘版本 | `./workbench install cli bdpan 3.9.0` |
+
+两种安装方式任选一种。只希望使用百度网盘时建议点名安装，这样将来扩充生活组也不会额外安装其他工具。整组命令按各工具的默认版本执行。百度网盘支持 `latest` 和完整稳定版本号，最低要求为 3.9.0。
+
+macOS 和 Linux 的 arm64、amd64 平台需要 Python 3.11+ 和 curl。工作台按[百度官方安装脚本](https://github.com/baidu-netdisk/bdpan-storage/blob/main/skills/baidu-drive/scripts/install.sh)的 SHA-256 校验安装器，在临时用户目录运行。默认由官方安装器选版，核对程序版本后切换 `~/.local/bin/bdpan`。指定已安装的健康版本会跳过下载。其他来源的同名入口会保留。
+
+安装和检查不登录网盘、不迁移授权，也不会安装第三方 Skill。首次授权请使用[百度官方登录说明](https://github.com/baidu-netdisk/bdpan-storage/blob/main/skills/baidu-drive/SKILL.md)中的配套登录流程。个人文件检索、分享浏览与下载需另行验证。
+
+### OpenCLI
+
 第一次用 OpenCLI，按 [README 的三步说明](../README.md#opencli-快速开始)安装并连接 Chrome。工作台使用官方 npm 包 [@jackwener/opencli](https://www.npmjs.com/package/@jackwener/opencli)。一台电脑上的同一用户只需安装一份。
 
 ### 检查 OpenCLI
@@ -79,7 +99,7 @@ opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 
 ### 安装和升级版本
 
-按目标任选一条。安装和升级均支持同样的版本写法。通配范围加引号，避免 Shell 展开。
+以下写法适用于 OpenCLI。安装和升级均支持同样的版本写法。通配范围加引号，避免 Shell 展开。
 
 | 目标 | 命令示例 |
 | --- | --- |
@@ -248,6 +268,8 @@ stats = progress.record()
 | `workbench install cli opencli [版本]` | [按用户安装](#安装和升级版本)，默认取最新稳定版 |
 | `workbench upgrade cli opencli [版本]` | 更新到指定版本或范围内的最高稳定版 |
 | `workbench doctor cli opencli` | 检查本机命令和 PATH。[浏览器和站点检查](#检查-opencli)另行执行 |
+| `workbench install cli bdpan [版本]`、`upgrade cli bdpan [版本]`、`doctor cli bdpan` | [按需安装、更新或检查百度网盘](#选装生活类-cli) |
+| `workbench install cli --group life`、`upgrade cli --group life` | 显式选择生活类 CLI，不与工具名和版本混用 |
 | `workbench install feitato [项目目录]` | 整套安装 Feitato Skills 和两个 Codex 角色，打印规约初始化提示词 |
 | `workbench doctor feitato [项目目录]` | 只读核对套件文件、角色和安装归属 |
 | `workbench project init [目录]` | 从项目 Git 根目录生成本机配置。省略目录时使用调用位置 |

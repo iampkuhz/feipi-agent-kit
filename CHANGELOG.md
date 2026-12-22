@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- 工作台新增可选的生活类 CLI 分组 `life`，百度网盘 `bdpan` 仅在点名或显式选择分组时安装。
 - feipi-health-maintain-family-records v5：区分原件、人工资料与本机派生文件
 
 ## 2026-12-21

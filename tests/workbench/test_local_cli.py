@@ -1,14 +1,18 @@
 """通过工作台真实入口验证版本解析、失败回滚和用户级作用域。"""
 
+import hashlib
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'scripts/workbench'))
+import bdpan
+import local_cli
 from local_cli import select_version
 
 
@@ -73,3 +77,109 @@ echo "echo ${BAD_VERSION:-${last##*@}}" > "$3/node_modules/.bin/opencli"
         self.link.write_text('用户原件')
         self.command('install', success=False)
         self.assertEqual(self.link.read_text(), '用户原件')
+
+
+class LifeCli(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='kit life ')
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.link = self.home / '.local/bin/bdpan'
+        self.runtime = self.home / '.local/share/feipi-workbench'
+        self.downloads = self.home / 'downloads'
+        self.fixture = self.home / 'installer'
+        self.fixture.write_text('''#!/bin/sh
+set -eu
+test "$1" = -dir && test "$2" = "$HOME/.local/bin" && test "$3" = -yes
+test "$TMPDIR" = "$HOME"
+test -z "${BDPAN_PRIVATE_TEST:-}"
+echo changed > "$HOME/.profile"
+version=3.9.0
+if [ "$#" -gt 3 ]; then
+  test "$4" = -version
+  version="$5"
+fi
+cat > "$2/bdpan" <<EOF
+#!/bin/sh
+test "\\$*" = "version --json --no-check-update" || exit 7
+touch "\\$HOME/.version-probe" || exit 8
+echo '{"version":"$version"}'
+EOF
+''')
+        self.checksum = hashlib.sha256(self.fixture.read_bytes()).hexdigest()
+        curl = self.home / 'curl'
+        curl.write_text('''#!/bin/sh
+set -eu
+while [ "$1" != --output ]; do shift; done
+echo "$3" >> "$HOME/downloads"
+cp "$HOME/installer" "$2"
+''')
+        curl.chmod(0o700)
+        (self.home / '.profile').write_text('用户配置')
+        env = patch.dict(os.environ, HOME=str(self.home), BDPAN_PRIVATE_TEST='private',
+                         PATH=os.pathsep.join([str(self.home), str(self.link.parent), os.environ['PATH']]))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_explicit_selection_required(self):
+        for args in [('install',), ('upgrade',), ('install', '--group', 'all'),
+                     ('install', '--g', 'life'), ('install', 'opencli', '--group', 'life'),
+                     ('upgrade', '--group', 'life', '3.9.0'), ('doctor', 'bdpan'),
+                     ('install', 'bdpan', '3.8.4'), ('install', 'bdpan', '3.x')]:
+            with self.subTest(args=args):
+                result = subprocess.run([ROOT/'workbench', args[0], 'cli', *args[1:]],
+                                        capture_output=True, text=True, timeout=15)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertFalse(self.link.is_symlink() or self.link.exists() or self.downloads.exists())
+
+    def test_group_and_named_entry_check_installer_before_running(self):
+        for args in [('install', '--group', 'life'), ('upgrade', 'bdpan')]:
+            result = subprocess.run([ROOT/'workbench', args[0], 'cli', *args[1:]],
+                                    capture_output=True, text=True, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('SHA-256', result.stderr)
+            self.assertFalse(self.link.is_symlink())
+        self.assertEqual(self.downloads.read_text().splitlines(),
+                         [f'{bdpan.INSTALLER}/bdpan-installer-{bdpan.platform_key()}'] * 2)
+        self.assertFalse((self.runtime / 'cli/opencli').exists())
+
+    def test_install_upgrade_recover(self):
+        with patch.dict(bdpan.CHECKSUMS, {bdpan.platform_key(): self.checksum}), patch('builtins.print'):
+            local_cli.manage_group(self.runtime, 'install', 'life')
+            first = self.link.resolve(strict=True)
+            local_cli.manage(self.runtime, 'install', 'bdpan', '3.9.0')
+            local_cli.manage(self.runtime, 'doctor', 'bdpan')
+            self.assertEqual(len(self.downloads.read_text().splitlines()), 1)
+            local_cli.manage_group(self.runtime, 'upgrade', 'life')
+            self.assertEqual(self.link.resolve(), first)
+            local_cli.manage(self.runtime, 'upgrade', 'bdpan', '3.10.0')
+            second = self.link.resolve(strict=True)
+            self.assertNotEqual(first, second)
+            self.assertEqual(bdpan.version_of(self.link), '3.10.0')
+            self.fixture.write_text(self.fixture.read_text().replace('version="$5"', 'version=3.9.0'))
+            with patch.dict(bdpan.CHECKSUMS, {bdpan.platform_key(): hashlib.sha256(self.fixture.read_bytes()).hexdigest()}):
+                with self.assertRaisesRegex(ValueError, '候选版本'):
+                    local_cli.manage(self.runtime, 'upgrade', 'bdpan', '3.11.0')
+            with self.assertRaisesRegex(ValueError, 'SHA-256'):
+                local_cli.manage(self.runtime, 'upgrade', 'bdpan')
+            self.assertEqual(self.link.resolve(), second)
+            self.assertEqual({p for p in second.parent.parent.iterdir() if p.is_dir()}, {first.parent, second.parent})
+            self.assertEqual((self.home / '.profile').read_text(), '用户配置')
+            self.assertFalse((self.home / '.version-probe').exists())
+            self.assertEqual([p.name for p in second.parent.iterdir()], ['bdpan'])
+
+    def test_preserve_foreign_entry(self):
+        self.link.parent.mkdir(parents=True)
+        self.link.write_text('其他渠道')
+        with self.assertRaisesRegex(ValueError, '非工作台入口'):
+            local_cli.manage_group(self.runtime, 'install', 'life')
+        self.assertEqual(self.link.read_text(), '其他渠道')
+        self.assertFalse(self.downloads.exists())
+
+    def test_platforms(self):
+        for system, arch, key in [('Darwin', 'arm64', 'darwin-arm64'), ('Linux', 'aarch64', 'linux-arm64'),
+                                  ('Darwin', 'x86_64', 'darwin-amd64'), ('Linux', 'amd64', 'linux-amd64')]:
+            with patch('platform.system', return_value=system), patch('platform.machine', return_value=arch):
+                self.assertEqual(bdpan.platform_key(), key)
+        with patch('platform.machine', return_value='unsupported'), self.assertRaisesRegex(ValueError, '暂不支持'):
+            bdpan.platform_key()
