@@ -177,6 +177,8 @@ def main():
     if args.base_dir:
         base = Path(args.base_dir).resolve()
         m = copy.deepcopy(validate(base))
+        if m.get("evidence_scope") == "text_only":
+            raise ValueError("frame_plan_conflicts_with_text_only")
         if args.url not in ("-", m["original_url"], m["canonical_url"]):
             raise ValueError("base_source_url_mismatch")
         if m["content_type"] not in ("video", "video_note") or not args.plan:

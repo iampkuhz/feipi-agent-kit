@@ -9,6 +9,8 @@ python3 <feipi-xiaohongshu-read-note>/scripts/extract_note.py '<URL>' '<OUTPUT_D
 python3 <feipi-video-read-url>/scripts/extract_content.py '<URL>' '<OUTPUT_DIR>'
 ```
 
+两个入口均支持 `--text-only`，不能与 `--frame-times` 同用。清单用 `evidence_scope=text_only` 表示只请求文字，图片、关键帧、OCR、视觉观察为 `not_applicable`，跳过下文的画面处理。此范围内的完成状态仅说明文字证据满足要求。视频仍需字幕或转写，图文仍需正文。续接 YouTube 授权时沿用原清单范围。
+
 输出目录必须由调用方指定且不能位于任意 skill 安装目录内。每次调用使用独立目录；重复调用已存在 manifest 的目录拒绝覆盖。默认视频字幕优先、缺少字幕时通过本地 oMLX 的 `Qwen3-ASR-1.7B-8bit` 转写，并按需远程抽帧；不下载完整原视频。图文逐图保存。两个入口均输出 `<OUTPUT_DIR>/extraction_manifest.json`；stdout 仅输出 manifest 路径与状态。退出码 0=complete，2=partial（已有证据或等待宿主读图），1=failed/blocked；manifest 始终是业务状态真源（参数或文件系统错误除外）。
 
 自动取证在文字提取返回时清理本次生成的音频，随后才开始抽帧。失败、超时及可捕获中断同样执行。保留字幕、转写、来源指纹和诊断日志。小红书在独立取证目录生成的临时音轨一并清理。宿主强制终止进程时，可在确认对应任务已结束后用包内的 scripts/lib/transcription_audio.py 对该取证目录补清。主动下载音频和独立本地媒体提取维持原有约定。

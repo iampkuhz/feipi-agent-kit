@@ -29,6 +29,36 @@ class ManifestTests(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name).resolve()
 
+    def test_text_only_entry_never_requests_opening_frame(self):
+        url = "https://www.bilibili.com/video/BV1xx411c7mD"
+        def extract(source, root, m, mode):
+            p = root / "asr.txt"
+            p.write_text("- [00:00:00] 开窗时注意气流方向")
+            cm.artifact(m, root, "asr", "asr", p, {"type":"time_range"})
+            cm.channel(m, "asr", "complete")
+        with patch.object(sys, "argv", ["extract_content.py", url, str(self.root), "--text-only"]), \
+             patch.object(content, "resolve_media", return_value={"id":"demo", "title":"气流"}), \
+             patch.object(content, "collect_text", side_effect=extract), \
+             patch.object(content, "extract_frames") as frames_call:
+            self.assertEqual(content.main(), 0)
+            frames_call.assert_not_called()
+        m = validate(self.root)
+        self.assertEqual(m["evidence_scope"], "text_only")
+        self.assertEqual(m["channels"]["frames"]["status"], "not_applicable")
+        self.assertEqual([a["kind"] for a in m["artifacts"]], ["source", "asr"])
+
+        with patch.object(sys, "argv", ["extract_frames.py", "-", str(self.root / "out"),
+                                        "--base-dir", str(self.root), "--plan", "unused"]):
+            with self.assertRaisesRegex(ValueError, "frame_plan_conflicts"):
+                frames.main()
+
+    def test_text_only_does_not_replace_missing_transcript_with_metadata(self):
+        m = cm.new_manifest("https://example.invalid", "youtube", "video")
+        m["evidence_scope"] = "text_only"
+        cm.channel(m, "source", "complete")
+        self.assertEqual(cm.finish(m, self.root), 1)
+        self.assertIn("video_text_unavailable", m["reasons"])
+
     def test_output_rejects_skill_directory_and_reuse(self):
         with self.assertRaisesRegex(ValueError, "inside_skill"):
             cm.prepare_output(SCRIPTS.parent / "generated")

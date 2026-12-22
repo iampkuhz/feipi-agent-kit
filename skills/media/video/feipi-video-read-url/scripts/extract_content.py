@@ -87,6 +87,8 @@ def collect_video(url, root, manifest, times=None, media_info=None, audio_path=N
             channel(manifest, "source", "unavailable", str(error))
     mode = "whisper" if audio_path is not None else "auto"
     reason = collect_text(str(audio_path) if audio_path is not None else url, root, manifest, mode)
+    if manifest.get("evidence_scope") == "text_only":
+        return
     if reason == "youtube_rate_limited" or (reason == "youtube_auth_required" and info is None):
         channel(manifest, "frames", "unavailable", reason)
         return
@@ -130,14 +132,16 @@ def main():
     parser.add_argument("url")
     parser.add_argument("output_dir")
     parser.add_argument("--opencli", action="store_true", help="小红书使用 OpenCLI 后台读取可见页面")
-    parser.add_argument("--frame-times", help="仅兼容首帧0；提取后用字幕选帧计划追加0至24帧")
+    media = parser.add_mutually_exclusive_group()
+    media.add_argument("--text-only", action="store_true", help="仅取正文、字幕或转写，跳过原图、封面及所有视频帧")
+    media.add_argument("--frame-times", help="仅兼容首帧0；提取后用字幕选帧计划追加0至24帧")
     parser.add_argument("--resume-from", help="同一 YouTube 视频的待授权清单目录，使用本机 AGENT_YOUTUBE_COOKIE_FILE")
     args = parser.parse_args()
     source = platform(args.url)
     if args.opencli and source != "xiaohongshu":
         parser.error("--opencli 取证仅用于小红书。视频详情查询用 opencli_media.py")
     if args.resume_from:
-        if args.frame_times or source != "youtube":
+        if args.frame_times or args.text_only or source != "youtube":
             parser.error("--resume-from 只恢复同一 YouTube 视频的文字提取")
         root, manifest = resume_youtube(args.url, args.resume_from, args.output_dir)
     elif source == "xiaohongshu":
@@ -150,6 +154,8 @@ def main():
         command = [sys.executable, str(entry), args.url, args.output_dir]
         if args.opencli:
             command.append("--opencli")
+        if args.text_only:
+            command.append("--text-only")
         if args.frame_times:
             command += ["--frame-times", args.frame_times]
         return subprocess.call(command)
@@ -158,6 +164,8 @@ def main():
     else:
         root = prepare_output(args.output_dir)
         manifest = new_manifest(args.url, source, "video")
+        if args.text_only:
+            manifest["evidence_scope"] = "text_only"
         collect_video(args.url, root, manifest, args.frame_times.split(",") if args.frame_times else None)
     code = finish(manifest, root)
     print(f"manifest_path={root / 'extraction_manifest.json'}\nstatus={manifest['status']}")

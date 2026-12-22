@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- feipi-video-read-url v32：纯文字取证跳过全部视频帧并保留转写校验
+- feipi-xiaohongshu-read-note v12：纯文字取证跳过原图、封面与视频帧
+
 - feipi-baidupan-retrieve-files v1：检索网盘并按需转存和下载分享文件
 
 - 工作台新增可选的生活类 CLI 分组 `life`，百度网盘 `bdpan` 仅在点名或显式选择分组时安装。

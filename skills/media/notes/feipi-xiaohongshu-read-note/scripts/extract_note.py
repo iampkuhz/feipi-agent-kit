@@ -189,12 +189,14 @@ def note_metadata(note):
     return meta
 
 
-def extract(url, root, times=None, rendered=None, opencli=False):
+def extract(url, root, times=None, rendered=None, opencli=False, text_only=False):
     from opencli_bridge import Failure, diagnosis, visible_note
     from content_manifest import (artifact, channel, finish, new_manifest, visual_pending, write_json)
     from xiaohongshu_url import resolve, SourceError, NOTE_PATH
     from extract_content import collect_video
     m = new_manifest(url, "xiaohongshu")
+    if text_only:
+        m["evidence_scope"] = "text_only"
     try:
         access_url = resolve(url)
         match = NOTE_PATH.fullmatch(urlsplit(access_url).path)
@@ -225,7 +227,7 @@ def extract(url, root, times=None, rendered=None, opencli=False):
             video = rendered.get("video")
             if isinstance(video, dict):
                 formats = []
-                if video.get("url"):
+                if not text_only and video.get("url"):
                     media_url = public_url(video["url"], image=True)
                     # m4s 片段使用 ISO BMFF 容器，沿用 MP4 的 Range 抽帧。
                     formats.append({"url": media_url, "ext": "mp4", "protocol": "https", "vcodec": "unknown"})
@@ -257,7 +259,9 @@ def extract(url, root, times=None, rendered=None, opencli=False):
         else:
             channel(m, "body", "unavailable", "body_not_exposed")
         image_list = note.get("imageList")
-        if isinstance(image_list, list):
+        if text_only:
+            channel(m, "images", "not_applicable")
+        elif isinstance(image_list, list):
             failures = []
             (root / "images").mkdir()
             for i, item in enumerate(image_list, 1):
@@ -325,7 +329,9 @@ def main():
     p.add_argument("url")
     p.add_argument("output_dir")
     p.add_argument("--video-skill", help="已安装 feipi-video-read-url 目录；默认从安装树或 Kit 源码定位")
-    p.add_argument("--frame-times", help="视频按指定秒数抽帧，逗号分隔")
+    media = p.add_mutually_exclusive_group()
+    media.add_argument("--text-only", action="store_true", help="仅取正文、字幕或转写，跳过原图、封面及所有视频帧")
+    media.add_argument("--frame-times", help="视频按指定秒数抽帧，逗号分隔")
     browser = p.add_mutually_exclusive_group()
     browser.add_argument("--opencli", action="store_true", help="用 OpenCLI 在后台打开同一笔记，读取可见正文、图序和播放器")
     browser.add_argument("--rendered-note", help="宿主通过已有浏览器会话保存的可见 DOM 取证 JSON；不含凭据")
@@ -334,7 +340,7 @@ def main():
     from content_manifest import prepare_output, MANIFEST
     root = prepare_output(a.output_dir)
     rendered = json.loads(Path(a.rendered_note).read_text(encoding="utf-8")) if a.rendered_note else None
-    code, m = extract(a.url, root, a.frame_times.split(",") if a.frame_times else None, rendered=rendered, opencli=a.opencli)
+    code, m = extract(a.url, root, a.frame_times.split(",") if a.frame_times else None, rendered=rendered, opencli=a.opencli, text_only=a.text_only)
     print(f"manifest_path={root / MANIFEST}\nstatus={m['status']}")
     if m.get("opencli"):
         print(json.dumps(m["opencli"], ensure_ascii=False), file=sys.stderr)

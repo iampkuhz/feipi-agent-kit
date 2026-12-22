@@ -129,6 +129,28 @@ class NoteTests(unittest.TestCase):
         self.assertEqual(meta["updated_at_display"], "编辑于 昨天 上海")
         self.assertEqual(meta["author"], {"nickname":"甲"})
 
+    def test_text_only_skips_all_images_even_with_visible_urls(self):
+        self.base["imageList"] = [{"urlDefault": "https://example.invalid/image.jpg"}]
+        rendered = {"schema":"feipi-xiaohongshu-rendered-note-v1","source_url":URL,"note":self.base}
+        with patch.object(note, "fetch", side_effect=AssertionError("不应下载图片")):
+            code, m = note.extract(URL, self.root, rendered=rendered, text_only=True)
+        self.assertEqual(code, 0)
+        self.assertEqual(m["evidence_scope"], "text_only")
+        self.assertFalse((self.root / "images").exists())
+        self.assertEqual([a["kind"] for a in validate(self.root)["artifacts"]], ["source", "source", "body"])
+
+    def test_video_only_transcript_skips_cover_and_frame(self):
+        self.base.update(type="video", imageList=[{"urlDefault": "https://example.invalid/cover.jpg"}])
+        rendered = {"schema":"feipi-xiaohongshu-rendered-note-v1","source_url":URL,"note":self.base,
+                    "video":{"duration":45}}
+        with patch.object(note, "fetch", side_effect=AssertionError("不应下载封面")), \
+             patch.object(extract_content, "collect_text", return_value="unavailable"), \
+             patch.object(extract_content, "extract_frames") as frames:
+            code, m = note.extract(URL, self.root, rendered=rendered, text_only=True)
+        frames.assert_not_called()
+        self.assertEqual(code, 2)
+        self.assertIn("video_text_unavailable", m["reasons"])
+
     def test_rendered_package_keeps_visible_body_provenance(self):
         rendered = {"schema":"feipi-xiaohongshu-rendered-note-v1","source_url":URL,"note":self.base}
         with patch.object(note, "fetch", side_effect=AssertionError("must not fetch login shell")):
