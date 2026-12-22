@@ -101,15 +101,22 @@ class TestPan(unittest.TestCase):
 
     def test_failed_removal_rechecks_identity_before_retry(self):
         key = self.transfer()
+        self.invoke('download', key, self.output)
         self.mode.write_text('remove-failed')
         self.invoke('cleanup', key, ok=False)
-        self.mode.write_text('new-file')
-        self.invoke('cleanup', key, ok=False)
+        for change in ('new-file', 'new-folder', 'extra'):
+            self.mode.write_text(change)
+            self.invoke('cleanup', key, '--local', ok=False)
+            self.assertEqual(self.file.read_bytes(), b'abc')
         self.assertEqual(self.calls.read_text().count('rm '), 1)
         self.mode.write_text('remove-lost')
         self.invoke('cleanup', key, ok=False)
+        self.mode.write_text('new-folder')
+        self.invoke('cleanup', key, '--local', ok=False)
+        self.assertEqual(self.file.read_bytes(), b'abc')
         self.mode.write_text('')
-        self.assertEqual(self.invoke('cleanup', key)['phase'], 'removed')
+        self.assertEqual(self.invoke('cleanup', key, '--local')['phase'], 'removed')
+        self.assertFalse(self.file.exists())
         self.assertEqual(self.calls.read_text().count('rm '), 3)
 
     def test_pending_requires_readback(self):

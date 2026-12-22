@@ -151,12 +151,19 @@ def remove_local(path, state):
     save(path, state)
 
 
+def check_removal_retry(state):
+    # 重试可能新增本地清理请求。先确认云端仍是原副本、原空目录或已清空。
+    dest, remote = state['dest'], state['cloud']['path']
+    missing = absent(remote)
+    if parent_id(dest) is None:
+        if not missing or not absent(dest):
+            raise Failure('无法确认转存目录状态，停止清理')
+    elif inspect_cloud(state) == missing:
+        raise Failure('云端列表与文件状态不一致，停止清理')
+
+
 def remove_cloud(path, state):
     dest, remote = state['dest'], state['cloud']['path']
-    # 上一次删除可能没有生效。只有重新核对原目录及副本后才能再删。
-    if state['phase'] == 'removing' and not absent(remote):
-        if not inspect_cloud(state):
-            raise Failure('云端列表与文件状态不一致，停止清理')
     if state['phase'] == 'ready':
         state['phase'] = 'removing'
         save(path, state)
@@ -216,6 +223,8 @@ def task(action, token, *, link='', directory='', local=False, selection=False):
         if action == 'cleanup':
             if state['phase'] == 'pending':
                 raise Failure('提交结果仍不明，不能清理')
+            if state['phase'] == 'removing':
+                check_removal_retry(state)
             if local and state.get('local'):
                 remove_local(path, state)
             if state['phase'] != 'removed':
