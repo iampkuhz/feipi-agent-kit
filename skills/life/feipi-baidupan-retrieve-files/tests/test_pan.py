@@ -46,6 +46,8 @@ class TestPan(unittest.TestCase):
         report = self.invoke('transfer', key, '--dir', '/资源', ok=ok)
         if ok:
             self.assertEqual(report['phase'], 'pending' if mode == 'pending' else 'ready')
+            self.assertNotEqual(report['task'], key)
+            return report['task']
         return key
 
     def test_authorization_and_search(self):
@@ -78,12 +80,37 @@ class TestPan(unittest.TestCase):
     def test_uncertain_response_does_not_resubmit(self):
         key = self.transfer('timeout', ok=False)
         self.mode.write_text('')
-        self.assertEqual(self.invoke('transfer', key, '--dir', '/资源')['phase'], 'ready')
+        task = self.invoke('status', '--selection', key)
+        self.assertEqual(task['phase'], 'ready')
+        self.assertEqual(self.invoke('transfer', key, '--dir', '/资源')['task'], task['task'])
         self.assertEqual(self.calls.read_text().count('select'), 1)
         record = next((self.home/'state').rglob('*.json'))
         self.assertFalse(record.stat().st_mode & 0o077)
         self.assertNotIn('demo', record.read_text())
         self.assertNotIn('/s/fixture', record.read_text())
+
+    def test_old_cleanup_cannot_target_a_new_transfer(self):
+        first = self.transfer()
+        self.invoke('cleanup', first)
+        second = self.transfer()
+        self.assertNotEqual(first, second)
+        self.invoke('cleanup', first, '--local')
+        self.invoke('cleanup', self.choose(), ok=False)
+        self.assertEqual(self.invoke('status', second)['phase'], 'ready')
+        self.assertEqual(self.calls.read_text().count('rm '), 2)
+
+    def test_failed_removal_rechecks_identity_before_retry(self):
+        key = self.transfer()
+        self.mode.write_text('remove-failed')
+        self.invoke('cleanup', key, ok=False)
+        self.mode.write_text('new-file')
+        self.invoke('cleanup', key, ok=False)
+        self.assertEqual(self.calls.read_text().count('rm '), 1)
+        self.mode.write_text('remove-lost')
+        self.invoke('cleanup', key, ok=False)
+        self.mode.write_text('')
+        self.assertEqual(self.invoke('cleanup', key)['phase'], 'removed')
+        self.assertEqual(self.calls.read_text().count('rm '), 3)
 
     def test_pending_requires_readback(self):
         key = self.transfer('pending')

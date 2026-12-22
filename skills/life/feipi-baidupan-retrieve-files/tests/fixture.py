@@ -70,6 +70,7 @@ if args[:2] == ['transfer', 'list']:
     send(dict(dir=directory, page=p, has_more=p*100 < len(rows), items=rows[(p-1)*100:p*100]))
 if args[:2] == ['transfer', 'select']:
     assert option('--fsid') == str(1000000000000000250)
+    (home/'deleted').unlink(missing_ok=True)
     cloud.write_text(option('--dir'))
     if mode == 'timeout':
         sys.exit(1)
@@ -101,7 +102,11 @@ if args[0] == 'download':
 if args[0] == 'rm':
     assert args[2] == '--force'
     if args[1] == remote:
+        if mode == 'remove-failed':
+            sys.exit(1)
         (home/'deleted').touch()
+        if mode == 'remove-lost':
+            sys.exit(1)
     else:
         assert args[1] == dest and (home/'deleted').exists()
         cloud.unlink()

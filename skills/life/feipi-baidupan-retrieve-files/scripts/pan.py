@@ -25,6 +25,8 @@ def main():
         command.add_argument('task')
         if name == 'transfer':
             command.add_argument('--dir', default='')
+        if name == 'status':
+            command.add_argument('--selection', action='store_true')
         if name == 'download':
             command.add_argument('dir')
         if name == 'cleanup':
@@ -40,7 +42,7 @@ def main():
     if args.action == 'share':
         return catalog(args.filter, args.dir, link)
     return task(args.action, args.task, link=link, directory=getattr(args, 'dir', ''),
-                local=getattr(args, 'local', False))
+                local=getattr(args, 'local', False), selection=getattr(args, 'selection', False))
 
 
 if __name__ == '__main__':

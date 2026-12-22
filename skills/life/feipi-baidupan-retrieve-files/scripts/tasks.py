@@ -49,7 +49,7 @@ def parent_id(dest):
     raise Failure('应用目录过大，无法确认目标归属')
 
 
-def submit(path, token, owner, link, directory):
+def submit(path, index, token, owner, link, directory):
     report = catalog(link=link, directory=directory)
     matches = [e for e in report['items'] if e.get('selection') == token]
     if report['warnings'] or len(matches) != 1:
@@ -61,6 +61,7 @@ def submit(path, token, owner, link, directory):
     state = dict(owner=owner, source=entry, dest=dest, phase='pending')
     # 写入可能成功而响应丢失。先占用任务号，后续只能查回该目录。
     save(path, state)
+    save(index, path.stem)
     data = call('transfer', 'select', link, '--fsid', entry['id'], '--dir', dest)
     if (data.get('status') != 'submitted' or data.get('selected_count') != 1
             or data.get('target_dir', '').rstrip('/') != dest):
@@ -152,6 +153,10 @@ def remove_local(path, state):
 
 def remove_cloud(path, state):
     dest, remote = state['dest'], state['cloud']['path']
+    # 上一次删除可能没有生效。只有重新核对原目录及副本后才能再删。
+    if state['phase'] == 'removing' and not absent(remote):
+        if not inspect_cloud(state):
+            raise Failure('云端列表与文件状态不一致，停止清理')
     if state['phase'] == 'ready':
         state['phase'] = 'removing'
         save(path, state)
@@ -168,26 +173,38 @@ def remove_cloud(path, state):
     save(path, state)
 
 
-def task(action, token, *, link='', directory='', local=False):
+def task_path(root, token):
     if not re.fullmatch('[a-f0-9]{32}', token):
         raise Failure('无效任务号')
+    return root / (token + '.json')
+
+
+def task(action, token, *, link='', directory='', local=False, selection=False):
     root = Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state') / 'feipi-baidupan'
     root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if root.is_symlink() or root.stat().st_mode & 0o077 or root.stat().st_uid != os.getuid():
         raise Failure('需要仅当前用户可访问的任务目录')
-    path = root / (token + '.json')
+    path = task_path(root, token)
     with (root / '.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         owner = account()
-        if path.exists():
+        state = None
+        if action == 'transfer' or (action == 'status' and selection):
+            # 选择号仅用于防止重复提交。下载和清理始终绑定不可复用的任务号。
+            index = root / f'{owner}-{token}.ref'
+            path = task_path(root, json.loads(index.read_text())) if index.exists() else None
+        if path is not None:
+            if not path.is_file():
+                raise Failure('没有该任务的本机回执')
             state = json.loads(path.read_text())
             if state['owner'] != owner:
                 raise Failure('登录账号与转存账号不一致')
-            if state['phase'] == 'removed' and not state.get('local') and action == 'transfer':
-                state = submit(path, token, owner, link, directory)
-        elif action == 'transfer':
-            state = submit(path, token, owner, link, directory)
-        else:
+        if action == 'transfer' and (state is None or state['phase'] == 'removed'):
+            path = task_path(root, secrets.token_hex(16))
+            if path.exists():
+                raise Failure('任务号冲突，停止转存')
+            state = submit(path, index, token, owner, link, directory)
+        if state is None:
             raise Failure('没有该任务的本机回执')
         if state['phase'] in ('pending', 'ready'):
             inspect_cloud(state)
@@ -203,5 +220,5 @@ def task(action, token, *, link='', directory='', local=False):
                 remove_local(path, state)
             if state['phase'] != 'removed':
                 remove_cloud(path, state)
-        return dict(task=token, phase=state['phase'], directory=state['dest'],
+        return dict(task=path.stem, phase=state['phase'], directory=state['dest'],
                     name=state['source']['name'], size=state['source']['size'], local=state.get('local'))
