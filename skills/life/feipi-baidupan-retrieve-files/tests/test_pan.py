@@ -6,9 +6,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT/'scripts'))
+import tasks
+from drive import Failure
+
 LINK = 'https://pan.baidu.com/s/fixture?pwd=demo'
 
 
@@ -147,6 +152,41 @@ class TestPan(unittest.TestCase):
         self.assertFalse(self.file.exists())
         self.assertFalse((self.home/'cloud').exists())
         self.assertEqual(self.calls.read_text().count('rm '), 2)
+
+    def test_replacement_during_local_hash_blocks_cloud_removal(self):
+        key = self.transfer()
+        self.invoke('download', key, self.output)
+        original = tasks.checksums
+
+        def replace_cloud(file):
+            self.mode.write_text('new-file')
+            return original(file)
+
+        for retry in (False, True):
+            if retry:
+                self.mode.write_text('remove-failed')
+                self.invoke('cleanup', key, ok=False)
+            self.mode.write_text('')
+            with patch.dict(os.environ, self.env), patch.object(tasks, 'checksums', replace_cloud):
+                with self.assertRaisesRegex(Failure, '云端副本已变化'):
+                    tasks.task('cleanup', key, local=True)
+            self.assertEqual(self.file.read_bytes(), b'abc')
+            self.assertEqual(self.calls.read_text().count('rm '), int(retry))
+
+    def test_local_modification_during_cloud_removal_is_preserved(self):
+        key = self.transfer()
+        self.invoke('download', key, self.output)
+        original = tasks.remove_cloud
+
+        def change_local(path, state):
+            self.file.write_bytes(b'new')
+            original(path, state)
+
+        with patch.dict(os.environ, self.env), patch.object(tasks, 'remove_cloud', change_local):
+            with self.assertRaisesRegex(Failure, '本地副本已改变'):
+                tasks.task('cleanup', key, local=True)
+        self.assertEqual(self.file.read_bytes(), b'new')
+        self.assertEqual(self.invoke('status', key)['phase'], 'removed')
 
     def test_changed_copies_preserved(self):
         key = self.transfer()

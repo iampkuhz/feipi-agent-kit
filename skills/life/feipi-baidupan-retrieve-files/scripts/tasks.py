@@ -135,17 +135,30 @@ def download(path, state, directory):
         save(path, state)
 
 
-def remove_local(path, state):
+def check_local(state):
     record = state['local']
     file = Path(record['path'])
-    if os.path.lexists(file):
+    if file.parent.resolve() != file.parent:
+        raise Failure('本地副本目录已变化，停止清理')
+    try:
         stat = file.lstat()
-        if (file.is_symlink() or not file.is_file() or file.parent.resolve() != file.parent
-                or (stat.st_dev, stat.st_ino) != (record['device'], record['inode'])
-                or checksums(file)[0] != record['sha256']):
-            raise Failure('本地副本已改变，保留文件')
+    except FileNotFoundError:
+        return None
+    if (file.is_symlink() or not file.is_file()
+            or (stat.st_dev, stat.st_ino) != (record['device'], record['inode'])
+            or checksums(file)[0] != record['sha256']):
+        raise Failure('本地副本已改变，保留文件')
+    current = file.lstat()
+    if (current.st_dev, current.st_ino, current.st_ctime_ns) != (stat.st_dev, stat.st_ino, stat.st_ctime_ns):
+        raise Failure('校验期间本地文件已变化，停止清理')
+    return file
+
+
+def remove_local(path, state):
+    file = check_local(state)
+    if file is not None:
         file.unlink()
-    if os.path.lexists(file):
+    if os.path.lexists(state['local']['path']):
         raise Failure('无法确认本地副本已经清理')
     del state['local']
     save(path, state)
@@ -154,11 +167,11 @@ def remove_local(path, state):
 def check_removal_retry(state):
     # 重试可能新增本地清理请求。先确认云端仍是原副本、原空目录或已清空。
     dest, remote = state['dest'], state['cloud']['path']
-    missing = absent(remote)
+    exists = not absent(remote)
     if parent_id(dest) is None:
-        if not missing or not absent(dest):
+        if exists or not absent(dest):
             raise Failure('无法确认转存目录状态，停止清理')
-    elif inspect_cloud(state) == missing:
+    elif inspect_cloud(state) != exists:
         raise Failure('云端列表与文件状态不一致，停止清理')
 
 
@@ -213,6 +226,9 @@ def task(action, token, *, link='', directory='', local=False, selection=False):
             state = submit(path, index, token, owner, link, directory)
         if state is None:
             raise Failure('没有该任务的本机回执')
+        # 完整摘要校验可能耗时。把它放在云端查验之前，避免按过时的身份删文件。
+        if action == 'cleanup' and local and state.get('local') and state['phase'] != 'removed':
+            check_local(state)
         if state['phase'] in ('pending', 'ready'):
             inspect_cloud(state)
             save(path, state)
@@ -225,9 +241,9 @@ def task(action, token, *, link='', directory='', local=False, selection=False):
                 raise Failure('提交结果仍不明，不能清理')
             if state['phase'] == 'removing':
                 check_removal_retry(state)
-            if local and state.get('local'):
-                remove_local(path, state)
             if state['phase'] != 'removed':
                 remove_cloud(path, state)
+            if local and state.get('local'):
+                remove_local(path, state)
         return dict(task=path.stem, phase=state['phase'], directory=state['dest'],
                     name=state['source']['name'], size=state['source']['size'], local=state.get('local'))
