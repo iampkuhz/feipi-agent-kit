@@ -21,21 +21,24 @@
 
 ### 选装生活类 CLI
 
-生活类工具归入 `life` 组，目前只有百度网盘 `bdpan`。常规装机、安装 Skill、安装 OpenCLI 和默认检查均跳过该组。安装或升级 CLI 时必须点名工具或显式选择分组。
+生活类 Skill 和 CLI 归入 `life` 组。常规装机和 `./workbench install skills` 跳过生活组，已选装的副本原样保留。只装 CLI 不会附带 Skill。显式选择 Skill 时，工作台先复用受管的兼容 CLI，缺少时自动安装。版本过低、入口冲突、PATH 不符或依赖安装失败时停止发布该 Skill。
 
 | 目的 | 命令 |
 | --- | --- |
-| 只装百度网盘 | `./workbench install cli bdpan` |
+| 只给 Codex 安装[百度网盘找文件](../skills/life/feipi-baidupan-retrieve-files/SKILL.md)及 bdpan | `./workbench install skills --agent codex --skill feipi-baidupan-retrieve-files` |
+| 安装生活组 Skill 及其依赖 | `./workbench install skills --group life`，可追加 `--agent codex` |
+| 检查已选装 Skill 和依赖 | `./workbench doctor skills` |
+| 只装百度网盘 CLI | `./workbench install cli bdpan` |
 | 安装当前生活组全部 CLI | `./workbench install cli --group life` |
 | 检查本机版本和 PATH | `./workbench doctor cli bdpan` |
 | 更新百度网盘或整组工具 | `./workbench upgrade cli bdpan` 或 `./workbench upgrade cli --group life` |
 | 指定百度网盘版本 | `./workbench install cli bdpan 3.9.0` |
 
-两种安装方式任选一种。只希望使用百度网盘时建议点名安装，这样将来扩充生活组也不会额外安装其他工具。整组命令按各工具的默认版本执行。百度网盘支持 `latest` 和完整稳定版本号，最低要求为 3.9.0。
+只需要百度网盘时，点名安装可避免今后装入其他生活工具。整组命令按各工具的默认版本执行。百度网盘支持 `latest` 和完整稳定版本号，最低要求为 3.9.0。
 
 macOS 和 Linux 的 arm64、amd64 平台需要 Python 3.11+ 和 curl。工作台按[百度官方安装脚本](https://github.com/baidu-netdisk/bdpan-storage/blob/main/skills/baidu-drive/scripts/install.sh)的 SHA-256 校验安装器，在临时用户目录运行。默认由官方安装器选版，核对程序版本后切换 `~/.local/bin/bdpan`。指定已安装的健康版本会跳过下载。其他来源的同名入口会保留。
 
-安装和检查不登录网盘、不迁移授权，也不会安装第三方 Skill。首次授权请使用[百度官方登录说明](https://github.com/baidu-netdisk/bdpan-storage/blob/main/skills/baidu-drive/SKILL.md)中的配套登录流程。个人文件检索、分享浏览与下载需另行验证。
+安装和检查不登录网盘、不迁移授权，也不会安装第三方 Skill。新开对话后可请 Agent 检索个人文件、逐层浏览带提取码的分享，或选择一个文件转存并下载。首次使用按百度提示在本人浏览器授权。检索命中不代表能直接下载应用目录外的文件。分享文件通过 `/apps/bdpan/` 下独立目录中转，默认保留副本。清理只处理本任务核实过的副本。任务回执保存在用户的 `$XDG_STATE_HOME/feipi-baidupan`，默认位于 `~/.local/state/feipi-baidupan`。
 
 ### OpenCLI
 
@@ -135,7 +138,7 @@ opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 
 ### Skill 清理与安装日志
 
-省略 `--skill` 的批量安装会清理已确认来自本仓库的退役入口。遇到与 `skills/deleted-skills.txt` 所列名称相同、来源无法确认的旧入口时，安装器会保留该入口并打印 `[保留]`。指定 `--skill` 发布单个 Skill 时跳过这两项处理。手动删除前请核对目标路径和来源。
+省略 `--skill` 和 `--group` 的批量安装会清理已确认来自本仓库的退役入口。遇到与 `skills/deleted-skills.txt` 所列名称相同、来源无法确认的旧入口时，安装器会保留该入口并打印 `[保留]`。按名称或分组发布时跳过这两项处理。手动删除前请核对目标路径和来源。
 
 终端明细中，`[新增]` 用绿色，`[更新]` 用蓝色，`[删除]` 和 `[警告]` 用黄色。颜色从标签覆盖到行末，包括同一行的名称、路径、版本变化和说明。`[跳过]` 整行用弱灰色，`[保留]` 整行用终端默认前景色。小计和总计只为非零的新增、更新、删除和警告计数着色。
 
@@ -264,7 +267,7 @@ stats = progress.record()
 | 命令 | 参数与行为 |
 | --- | --- |
 | `workbench doctor [组件]` | `mac / linux / skills / services / openclaw / openclash / codex`。省略时，Linux 检查终端和有回执的其他非 Mac 组件。Mac 沿用原检查范围，Codex 以安装回执为准 |
-| `workbench install <组件>` | `mac / linux / skills / services / openclaw / openclash / codex`。仅 `skills` 可选 `--agent <客户端>` 和 `--skill <已注册名称>` |
+| `workbench install <组件>` | `mac / linux / skills / services / openclaw / openclash / codex`。仅 `skills` 可选 `--agent <客户端>`、`--skill <已注册名称>` 或 `--group life` |
 | `workbench install cli opencli [版本]` | [按用户安装](#安装和升级版本)，默认取最新稳定版 |
 | `workbench upgrade cli opencli [版本]` | 更新到指定版本或范围内的最高稳定版 |
 | `workbench doctor cli opencli` | 检查本机命令和 PATH。[浏览器和站点检查](#检查-opencli)另行执行 |
@@ -280,7 +283,7 @@ stats = progress.record()
 | `workbench multica plan`、`workbench multica apply` | 只读盘点，或交互安装、升级和验收。见 [Multica 说明](../components/multica/README.md) |
 | `workbench service <服务> <操作>` | 管理工作台托管的服务，见下表 |
 
-`--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。两个筛选项可分别使用，也可组合。用户级安装会跳过 `install-scope: project`。常规安装跳过 Feitato，单项安装也会拒绝 Feitato 成员。使用 `workbench install skills --skill <已注册名称>` 单项安装其他项目级 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。
+`--agent` 支持 `codex / cursor / claudecode / qwen / qoder / openclaw`。`--skill` 和 `--group` 互斥，都可搭配 `--agent`。用户级安装会跳过 `install-scope: project`。常规安装跳过生活组和 Feitato，单项安装也会拒绝 Feitato 成员。使用 `workbench install skills --skill <已注册名称>` 单项安装其他项目级 Skill 时自动选择 Kit 项目，Codex 读取项目的 `.agents/skills/`。通过底层安装器安装到其他项目时，使用 `scripts/install_skills.sh --dir <项目目录> --skill <已注册名称>`。普通 Skill 可省略该标签，保持可装到用户级。Cursor 的用户级 Skill 安装到 `~/.cursor/skills/`，通过 Skill 的 `icon` 显示 Custom Mode 徽章。`agents/openai.yaml` 的大小图字段都写出选定图标的文件名，安装器按这个名字复制同名的 [Codex 图标母版](../assets/skill-icons/README.md)。
 
 Feitato 安装和检查从目标目录定位 Git 仓库根。可传绝对路径、相对路径或仓库子目录。省略目录时使用当前 Git 项目。从 Kit 安装到另一项目时运行：
 

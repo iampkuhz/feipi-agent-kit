@@ -22,6 +22,7 @@ skills:
   - skills/feitato/feitato-worker-contract
   - skills/feitato/feitato-statechart
   - skills/health/feipi-health-maintain-family-records
+  - skills/life/feipi-baidupan-retrieve-files
   - skills/media/feipi-image-localize-text
   - skills/media/notes/feipi-xiaohongshu-read-note
   - skills/media/video/feipi-video-read-url

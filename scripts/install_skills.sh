@@ -411,6 +411,10 @@ if ! python3 "$REPO_ROOT/scripts/harness/validate_registry.py" "$registry_output
 fi
 
 # 完整注册表校验后再缩小安装范围；未知名称必须在任何目标写入前失败。
+registered_paths=()
+while IFS= read -r skill_path; do
+  registered_paths+=("$skill_path")
+done < "$_tmp_skills_collected"
 SELECTED_SKILL_PATH=""
 if [[ -n "$SKILL_NAME" ]]; then
   while IFS= read -r skill_path; do
@@ -427,9 +431,13 @@ if [[ -n "$SKILL_NAME" ]]; then
     status_line failed "当前安装范围内没有 Skill：${SKILL_NAME}（项目级 Skill 使用 --dir <项目目录>）" >&2
     exit 1
   fi
+  if [[ "$SELECTED_SKILL_PATH" == "$SRC_ROOT/life/"* ]]; then
+    python3 -B "$REPO_ROOT/scripts/workbench/local_cli.py" "$SKILL_NAME"
+  fi
   printf '%s\n' "$SELECTED_SKILL_PATH" > "$_tmp_skills_collected"
 else
-  general_paths="$(FEIPI_BUNDLE_PREFIX="$SRC_ROOT/feitato/" awk 'index($0, ENVIRON["FEIPI_BUNDLE_PREFIX"]) != 1' "$_tmp_skills_collected")"
+  general_paths="$(FEIPI_BUNDLE_PREFIX="$SRC_ROOT/feitato/" FEIPI_LIFE_PREFIX="$SRC_ROOT/life/" \
+    awk 'index($0, ENVIRON["FEIPI_BUNDLE_PREFIX"]) != 1 && index($0, ENVIRON["FEIPI_LIFE_PREFIX"]) != 1' "$_tmp_skills_collected")"
   if [[ -n "$general_paths" ]]; then
     printf '%s\n' "$general_paths" > "$_tmp_skills_collected"
   else
@@ -667,7 +675,7 @@ install_skills() {
   local deleted=0 preserved=0 cleanup_counts
   if [[ -z "$SKILL_NAME" ]]; then
     # 只捕获计数，明细经 FD 3 实时写到原来的 stdout。
-    if ! { cleanup_counts="$(cleanup_retired_skills "$dest_root" ${skill_paths[@]+"${skill_paths[@]}"})"; } 3>&1; then
+    if ! { cleanup_counts="$(cleanup_retired_skills "$dest_root" ${registered_paths[@]+"${registered_paths[@]}"})"; } 3>&1; then
       status_line failed "清理旧入口失败：$dest_root" >&2
       return 1
     fi

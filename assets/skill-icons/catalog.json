@@ -1,4 +1,5 @@
 {
+  "cloud-download": {"name": "网盘取文件", "description": "蓝色云朵和向下箭头，表示从网盘取回文件。", "aliases": ["百度网盘", "下载", "分享", "cloud", "download"]},
   "code": {"name": "通用代码", "description": "一对代码尖括号与斜杠。适合尚未选定图稿的脚手架。", "aliases": ["代码", "脚手架", "代码占位", "code", "scaffold", "placeholder"]},
   "drawio-generate-diagram": {"name": "draw.io 作图", "description": "图块与直角连线，表示可编辑的 draw.io 流程与架构图。", "aliases": ["draw.io", "drawio", "diagrams.net", "可编辑流程图", "架构图", "diagram editor"]},
   "engineering-feiteto-mode": {"name": "Feiteto 工程模式", "description": "冠形与火花，表示显式启动的工程协作模式。", "aliases": ["Feiteto", "工程模式", "工程工作流", "engineering mode", "engineering workflow"]},

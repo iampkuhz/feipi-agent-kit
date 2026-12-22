@@ -581,7 +581,8 @@ def validate_installation(skills: list[Path]) -> None:
         env = dict(os.environ)
 
         feitato = [skill for skill in skills if skill.is_relative_to(REPO_ROOT / "skills/feitato")]
-        general = [skill for skill in skills if skill not in feitato]
+        optional = [skill for skill in skills if skill.is_relative_to(REPO_ROOT / "skills/life")]
+        general = [skill for skill in skills if skill not in feitato + optional]
 
         for agent, directory in (("", ".agents"), ("codex", ".agents"),
                                  ("claudecode", ".claude"), ("cursor", ".cursor")):
@@ -589,9 +590,9 @@ def validate_installation(skills: list[Path]) -> None:
             run_installer([*options, "--dir", str(project)], env)
             installed = project / directory / "skills"
             assert_installed_tree(installed, general, link_mode=False)
-            for source in feitato:
+            for source in feitato + optional:
                 if os.path.lexists(installed / source.name):
-                    fail(f"常规项目安装包含 Feitato 成员：{installed / source.name}")
+                    fail(f"常规项目安装包含非默认成员：{installed / source.name}")
 
         subprocess.run(["git", "init", "-q", str(project)], check=True)
         result = subprocess.run([str(REPO_ROOT / "workbench"), "install", "feitato", str(project)],
@@ -621,14 +622,17 @@ def validate_installation(skills: list[Path]) -> None:
             fail("Feitato 安装回执未记录完整的套件成员")
 
         run_installer(["--dir", str(project)], env)
-        assert_installed_tree(project / ".agents/skills", skills, link_mode=False)
+        assert_installed_tree(project / ".agents/skills", general + feitato, link_mode=False)
 
         codex_home = root / "codex-home"
         env["CODEX_HOME"] = str(codex_home)
         run_installer(["--agent", "codex"], env)
         user_skills = [REPO_ROOT / entry["path"] for entry in parse_registry(REPO_ROOT)
                        if entry["install-scope"] == "user"]
-        assert_installed_tree(codex_home / "skills", user_skills, link_mode=True)
+        assert_installed_tree(codex_home / "skills", [s for s in user_skills if s not in optional], link_mode=True)
+        for skill in optional:
+            if os.path.lexists(codex_home / "skills" / skill.name):
+                fail(f"常规用户安装包含选装成员：{skill.name}")
         for project_skill in set(skills) - set(user_skills):
             user_path = codex_home / "skills" / project_skill.name
             if user_path.exists() or user_path.is_symlink():

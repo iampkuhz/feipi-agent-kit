@@ -1,0 +1,207 @@
+"""每次只操作已选中的一个分享文件，用持久回执限制重试和清理范围。"""
+
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import tempfile
+
+from drive import Failure, Missing, account, call, catalog, item
+
+
+def save(path, state):
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as stream:
+        json.dump(state, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.replace(stream.name, path)
+
+
+def listing(*args):
+    rows = call('ls', *args)
+    if not isinstance(rows, list):
+        raise Failure('未取得网盘目录清单')
+    return rows
+
+
+def absent(path):
+    try:
+        listing(path)
+    except Missing:
+        return True
+    return False
+
+
+def parent_id(dest):
+    for start in range(0, 50000, 1000):
+        rows = listing('--start', str(start), '--limit', '1000')
+        for row in rows:
+            if row['path'].rstrip('/') == dest:
+                entry = item(row)
+                if not entry['folder']:
+                    raise Failure('网盘目标不是文件夹')
+                return entry['id']
+        if len(rows) < 1000:
+            return None
+    raise Failure('应用目录过大，无法确认目标归属')
+
+
+def submit(path, token, owner, link, directory):
+    report = catalog(link=link, directory=directory)
+    matches = [e for e in report['items'] if e.get('selection') == token]
+    if report['warnings'] or len(matches) != 1:
+        raise Failure('清单不完整或所选文件已变化，请重新浏览')
+    dest = '/apps/bdpan/feipi-' + secrets.token_hex(12)
+    if parent_id(dest) or not absent(dest):
+        raise Failure('无法确认新建目录未被占用')
+    entry = matches[0]
+    state = dict(owner=owner, source=entry, dest=dest, phase='pending')
+    # 写入可能成功而响应丢失。先占用任务号，后续只能查回该目录。
+    save(path, state)
+    data = call('transfer', 'select', link, '--fsid', entry['id'], '--dir', dest)
+    if (data.get('status') != 'submitted' or data.get('selected_count') != 1
+            or data.get('target_dir', '').rstrip('/') != dest):
+        raise Failure('提交结果不明，请按原任务号查回')
+    state['task_id'] = data.get('task_id')
+    save(path, state)
+    return state
+
+
+def inspect_cloud(state):
+    dest, source = state['dest'], state['source']
+    folder = parent_id(dest)
+    if not folder:
+        if state['phase'] == 'pending':
+            return False
+        raise Failure('转存目录已消失')
+    if folder != state.get('folder', folder):
+        raise Failure('转存目录已被替换')
+    state['folder'] = folder
+    rows = listing(dest, '--limit', '10')
+    if len(rows) == 1 and rows[0]['path'].rstrip('/') == dest and item(rows[0])['id'] == folder:
+        rows = []
+    if not rows and state['phase'] in ('pending', 'removing'):
+        return False
+    if len(rows) != 1:
+        raise Failure('转存目录中有额外文件或缺少目标，停止操作')
+    entry = item(rows[0])
+    if (entry['folder'] or entry['path'] != dest + '/' + source['name']
+            or entry['size'] != source['size']):
+        raise Failure('云端副本与选定文件不符')
+    record = dict(entry, md5=rows[0].get('md5') or '', mtime=rows[0].get('server_mtime'))
+    if record != state.get('cloud', record):
+        raise Failure('云端副本已变化，停止操作')
+    state.update(phase='ready', cloud=record)
+    return True
+
+
+def checksums(file):
+    sha = hashlib.sha256()
+    md5 = hashlib.md5(usedforsecurity=False)
+    with file.open('rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            sha.update(block)
+            md5.update(block)
+    return sha.hexdigest(), md5.hexdigest()
+
+
+def download(path, state, directory):
+    cloud = state['cloud']
+    target = Path(directory).expanduser().resolve(strict=True)
+    file = target / cloud['name']
+    if not target.is_dir() or os.path.lexists(file) or state.get('local'):
+        raise Failure('本地目标不可用、已存在或本任务已有下载，保留原文件')
+    with tempfile.TemporaryDirectory(dir=target, prefix='.bdpan-') as temp:
+        call('download', cloud['path'], temp + '/')
+        staged = Path(temp) / file.name
+        if (list(Path(temp).iterdir()) != [staged] or staged.is_symlink() or not staged.is_file()
+                or staged.stat().st_size != cloud['size']):
+            raise Failure('下载文件名、类型、数量或大小不符')
+        sha, md5 = checksums(staged)
+        comparable = bool(re.fullmatch('[0-9a-fA-F]{32}', cloud['md5']))
+        if comparable and md5 != cloud['md5'].lower():
+            raise Failure('下载摘要与网盘不一致')
+        staged.chmod(0o600)
+        stat = staged.stat()
+        local = dict(path=str(file), device=stat.st_dev, inode=stat.st_ino,
+                     sha256=sha, md5_verified=comparable)
+        # 同一文件系统内发布，目标在校验期间被创建也不会被覆盖。
+        os.link(staged, file)
+        state['local'] = local
+        save(path, state)
+
+
+def remove_local(path, state):
+    record = state['local']
+    file = Path(record['path'])
+    if os.path.lexists(file):
+        stat = file.lstat()
+        if (file.is_symlink() or not file.is_file() or file.parent.resolve() != file.parent
+                or (stat.st_dev, stat.st_ino) != (record['device'], record['inode'])
+                or checksums(file)[0] != record['sha256']):
+            raise Failure('本地副本已改变，保留文件')
+        file.unlink()
+    if os.path.lexists(file):
+        raise Failure('无法确认本地副本已经清理')
+    del state['local']
+    save(path, state)
+
+
+def remove_cloud(path, state):
+    dest, remote = state['dest'], state['cloud']['path']
+    if state['phase'] == 'ready':
+        state['phase'] = 'removing'
+        save(path, state)
+        call('rm', remote, '--force')
+    if not absent(remote):
+        raise Failure('未确认云端文件已删除')
+    if parent_id(dest) is not None:
+        if inspect_cloud(state):
+            raise Failure('目录不为空，停止清理')
+        call('rm', dest, '--force')
+    if not absent(dest) or parent_id(dest) is not None or not absent(remote):
+        raise Failure('未确认云端文件和目录已删除')
+    state['phase'] = 'removed'
+    save(path, state)
+
+
+def task(action, token, *, link='', directory='', local=False):
+    if not re.fullmatch('[a-f0-9]{32}', token):
+        raise Failure('无效任务号')
+    root = Path(os.environ.get('XDG_STATE_HOME') or Path.home()/'.local/state') / 'feipi-baidupan'
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if root.is_symlink() or root.stat().st_mode & 0o077 or root.stat().st_uid != os.getuid():
+        raise Failure('需要仅当前用户可访问的任务目录')
+    path = root / (token + '.json')
+    with (root / '.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        owner = account()
+        if path.exists():
+            state = json.loads(path.read_text())
+            if state['owner'] != owner:
+                raise Failure('登录账号与转存账号不一致')
+            if state['phase'] == 'removed' and not state.get('local') and action == 'transfer':
+                state = submit(path, token, owner, link, directory)
+        elif action == 'transfer':
+            state = submit(path, token, owner, link, directory)
+        else:
+            raise Failure('没有该任务的本机回执')
+        if state['phase'] in ('pending', 'ready'):
+            inspect_cloud(state)
+            save(path, state)
+        if action == 'download':
+            if state['phase'] != 'ready':
+                raise Failure('云端副本尚未核实，请查询原任务')
+            download(path, state, directory)
+        if action == 'cleanup':
+            if state['phase'] == 'pending':
+                raise Failure('提交结果仍不明，不能清理')
+            if local and state.get('local'):
+                remove_local(path, state)
+            if state['phase'] != 'removed':
+                remove_cloud(path, state)
+        return dict(task=token, phase=state['phase'], directory=state['dest'],
+                    name=state['source']['name'], size=state['source']['size'], local=state.get('local'))

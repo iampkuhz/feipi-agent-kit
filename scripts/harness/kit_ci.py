@@ -14,6 +14,7 @@ CHECKS = {
     'governance': ['python3 -m unittest discover -s tests/workbench -p test_kit_ci.py',
                    'bash scripts/harness/doctor.sh'],
     'linux': ['python3 components/linux/tests/verify.py',
+              'bash skills/life/feipi-baidupan-retrieve-files/tests/run.sh',
               'python3 -m unittest discover -s tests/workbench -p test_local_cli.py'],
     'openclaw': ['bash components/openclaw/tests/test-bootstrap.sh'],
     'reading': ['bash skills/content/feipi-reading-create-bilingual-html/tests/run.sh'],
@@ -35,6 +36,7 @@ MULTICA = {'operations', *COMPONENTS}
 # 只列出消费者已核实的范围。公共框架和未登记的新路径走全量。
 SCOPES = {
     'components/linux/': {'linux'},
+    'skills/life/': {'linux'},
     'scripts/workbench/local_cli.py': {'linux'},
     'scripts/workbench/bdpan.py': {'linux'},
     'tests/workbench/test_local_cli.py': {'linux'},
