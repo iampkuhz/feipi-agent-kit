@@ -82,6 +82,10 @@ def validate_plan(root, manifest, plan):
 
 
 def check_policy(manifest, require_decision=False):
+    if manifest.get("evidence_scope") == "text_only":
+        visual = {"frame", "image", "ocr", "visual_observation"}
+        if any(a["kind"] in visual for a in manifest["artifacts"]):
+            raise ValueError("unexpected_visual_in_text_only_manifest")
     sampling = manifest.get("channels", {}).get("frames", {}).get("sampling", {})
     if sampling.get("strategy") != POLICY:
         return  # 历史证据仍可读；新提取统一由新入口打标。

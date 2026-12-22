@@ -85,10 +85,11 @@ def finish(m, root):
         required.append("body")
         if channels["images"]["status"] != "not_applicable":
             required.append("images")
-    if video:
-        required.append("frames")
-    elif m["content_type"] == "image_note" and "images" not in required:
-        required.append("images")
+    if m.get("evidence_scope") != "text_only":
+        if video:
+            required.append("frames")
+        elif m["content_type"] == "image_note" and "images" not in required:
+            required.append("images")
     reasons = [r for k in required for r in channels[k]["reasons"]
                if channels[k]["status"] != "complete"]
     incomplete = any(channels[k]["status"] != "complete" for k in required)
