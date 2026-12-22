@@ -36,6 +36,7 @@ MULTICA = {'operations', *COMPONENTS}
 SCOPES = {
     'components/linux/': {'linux'},
     'scripts/workbench/local_cli.py': {'linux'},
+    'scripts/workbench/bdpan.py': {'linux'},
     'tests/workbench/test_local_cli.py': {'linux'},
     'tests/workbench/test_linux.py': {'linux'},
     'tests/workbench/test_workbench.py': {'linux'},

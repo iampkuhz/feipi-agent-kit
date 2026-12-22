@@ -664,9 +664,11 @@ def main():
     upgrades = upgrade_parser.add_subparsers(dest='component')
     upgrades.required = True
     for group in (install_components, upgrades):
-        cli = group.add_parser('cli', help='用户级命令行工具')
-        cli.add_argument('name', help='受管工具名称，如 opencli')
-        cli.add_argument('version', nargs='?', default='latest', help='最新稳定版、精确版本或通配范围')
+        cli = group.add_parser('cli', help='用户级命令行工具', allow_abbrev=False)
+        selection = cli.add_mutually_exclusive_group(required=True)
+        selection.add_argument('name', nargs='?', help='点名工具，如 opencli 或 bdpan')
+        selection.add_argument('--group', help='显式选择可选组，life 为生活类（bdpan）')
+        cli.add_argument('version', nargs='?', help='默认最新稳定版，可指定完整版本，OpenCLI 还支持通配范围')
     feitato_parser = install_components.add_parser('feitato', help='整套安装项目级 Feitato 和 Codex 角色，打印规约初始化提示词')
     feitato_parser.add_argument('path', nargs='?', type=Path, help='项目目录，默认当前 Git 项目')
     project_parser = sub.add_parser('project', help='初始化或检查本机项目绑定')
@@ -702,10 +704,14 @@ def main():
     if a.action is None:
         p.print_help()
     elif getattr(a, 'component', None) == 'cli':
-        from local_cli import manage
+        from local_cli import manage, manage_group
         if a.action == 'doctor':
             return manage(RUNTIME, a.action, str(a.path))
-        return manage(RUNTIME, a.action, a.name, a.version)
+        if a.group is not None:
+            if a.version is not None:
+                p.error('指定版本时请点名一个 CLI')
+            return manage_group(RUNTIME, a.action, a.group)
+        return manage(RUNTIME, a.action, a.name, a.version if a.version is not None else 'latest')
     elif a.action == 'doctor':
         if a.component == 'feitato':
             from feitato import doctor_feitato

@@ -1,4 +1,4 @@
-"""用户级 npm CLI。独立试装并核验后，原子切换公共入口。"""
+"""用户级 CLI。独立试装并核验后，原子切换公共入口。"""
 
 import json
 import os
@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import tempfile
 
+import bdpan
 from agent_config import installation_lock
 
 PACKAGES = {'opencli': '@jackwener/opencli'}
+OPTIONAL_GROUPS = {'life': ('bdpan',)}
 NUMBER = r'(?:0|[1-9][0-9]*)'
 STABLE = re.compile(rf'{NUMBER}\.{NUMBER}\.{NUMBER}')
 
@@ -32,6 +34,8 @@ def select_version(versions, spec):
 
 
 def version_of(command):
+    if command.name == 'bdpan':
+        return bdpan.version_of(command)
     result = subprocess.run([command, '--version'], text=True, capture_output=True, timeout=30, check=True)
     return result.stdout.strip().removeprefix('v')
 
@@ -46,9 +50,37 @@ def managed_target(link, directory):
     return None
 
 
+def manage_group(runtime, action, group):
+    if group not in OPTIONAL_GROUPS:
+        raise ValueError('请指定可选 CLI 组：' + ', '.join(OPTIONAL_GROUPS))
+    for name in OPTIONAL_GROUPS[group]:
+        manage(runtime, action, name)
+
+
+def npm_version(directory, package, spec):
+    node = shutil.which('node')
+    if not node or not shutil.which('npm'):
+        raise ValueError('请通过 nvm install --lts 安装 Node.js 和 npm')
+    print(f'查询 {package} 稳定版 {spec}', flush=True)
+    versions = subprocess.check_output(['npm', 'view', package, 'versions', '--json'],
+                                       cwd=directory, text=True, timeout=120)
+    return node, select_version(json.loads(versions), spec)
+
+
+def stage_npm(target, node, package, version):
+    print(f'下载并安装 {package}@{version}', flush=True)
+    subprocess.run(['npm', 'install', '--prefix', str(target.parent), '--ignore-scripts',
+                    '--no-audit', '--no-fund', '--engine-strict', '--progress', f'{package}@{version}'],
+                   cwd=target.parent, check=True, timeout=600)
+    binary = target.parent / 'node_modules/.bin' / target.name
+    # 图形客户端及后台服务不一定加载 nvm。
+    target.write_text(f'#!/bin/sh\nexec {shlex.quote(node)} {shlex.quote(str(binary))} "$@"\n')
+    target.chmod(0o700)
+
+
 def manage(runtime, action, name, spec='latest'):
-    if name not in PACKAGES:
-        raise ValueError('请指定受管 CLI：' + ', '.join(PACKAGES))
+    if name not in PACKAGES and name != 'bdpan':
+        raise ValueError('请指定受管 CLI：' + ', '.join([*PACKAGES, 'bdpan']))
     directory = (runtime / 'cli' / name).resolve()
     link = Path.home() / '.local/bin' / name
     if action == 'doctor':
@@ -61,36 +93,34 @@ def manage(runtime, action, name, spec='latest'):
             raise ValueError(f'PATH 当前命中 {visible or "空"}，请将 {link.parent} 放在前面')
         return
 
-    package = PACKAGES[name]
-    node = shutil.which('node')
-    if not node or not shutil.which('npm'):
-        raise ValueError('请通过 nvm install --lts 安装 Node.js 和 npm')
     with installation_lock(directory):
         old = managed_target(link, directory)
-        print(f'查询 {package} 稳定版 {spec}', flush=True)
-        versions = subprocess.check_output(['npm', 'view', package, 'versions', '--json'],
-                                           cwd=directory, text=True, timeout=120)
-        version = select_version(json.loads(versions), spec)
+        if name == 'bdpan':
+            version = spec if spec == 'latest' else bdpan.check_version(spec)
+        else:
+            node, version = npm_version(directory, PACKAGES[name], spec)
+        installed = None
         if old and old.is_file():
             try:
-                if version_of(link) == version:
-                    print(f'已安装 {name} {version} → {link}')
-                    return
-            except (OSError, subprocess.SubprocessError):
-                pass  # Node 已迁移或旧安装损坏时重新装配。
-        print(f'下载并安装 {package}@{version}', flush=True)
+                installed = version_of(link)
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass  # 旧入口损坏时重新装配。
+        if installed == version:
+            print(f'已安装 {name} {version} → {link}')
+            return
         candidate = Path(tempfile.mkdtemp(prefix=version+'-', dir=directory))
         try:
-            subprocess.run(['npm', 'install', '--prefix', str(candidate), '--ignore-scripts',
-                            '--no-audit', '--no-fund', '--engine-strict', '--progress', f'{package}@{version}'],
-                           cwd=candidate, check=True, timeout=600)
-            binary = candidate / 'node_modules/.bin' / name
             wrapper = candidate / name
-            # 图形客户端及后台服务不一定加载 nvm。
-            wrapper.write_text(f'#!/bin/sh\nexec {shlex.quote(node)} {shlex.quote(str(binary))} "$@"\n')
-            wrapper.chmod(0o700)
-            if version_of(wrapper) != version:
+            if name == 'bdpan':
+                bdpan.stage(wrapper, version)
+            else:
+                stage_npm(wrapper, node, PACKAGES[name], version)
+            actual = version_of(wrapper)
+            if version != 'latest' and actual != version:
                 raise ValueError('候选版本与请求不一致，保留原入口')
+            if installed == actual:
+                print(f'已安装 {name} {actual} → {link}')
+                return
             link.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=link.parent) as scratch:
                 staged = Path(scratch) / name
@@ -101,4 +131,4 @@ def manage(runtime, action, name, spec='latest'):
         finally:
             if link.resolve() != candidate / name:
                 shutil.rmtree(candidate)
-        print(f'已启用 {name} {version} → {link}')
+        print(f'已启用 {name} {actual} → {link}')
