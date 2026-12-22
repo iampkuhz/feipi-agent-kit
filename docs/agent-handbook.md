@@ -14,6 +14,7 @@
 | --- | --- |
 | 发布到一个客户端 | `./workbench install skills --agent codex` |
 | 发布一个 Skill 到一个客户端 | [单个 Skill 发布](workbench.md#单个-skill-发布) |
+| 选装[生活组和配套 CLI](workbench.md#选装生活类-cli) | `./workbench install skills --group life`，默认安装时跳过并保留已有副本 |
 | 安装到某个项目 | `bash scripts/install_skills.sh --dir /path/to/project` |
 | 检查仓库结构与注册表 | `bash scripts/harness/doctor.sh` |
 | 验证安装行为 | `python3 -m unittest discover -s tests -p test_install_output.py` |

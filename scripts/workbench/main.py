@@ -78,7 +78,12 @@ def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-def mappings(component):
+def skill_selections():
+    path = STATE/'skills.json'
+    return json.loads(path.read_text()).get('selections', {}) if path.is_file() else {}
+
+
+def mappings(component, selections=None):
     """列出用于配置发布或状态比较的仓库文件与运行目标。"""
     result = {}
     base = ROOT / 'components' / component
@@ -132,8 +137,12 @@ def mappings(component):
     elif component == 'skills':
         skill_entries = {ROOT / entry['path']: entry for entry in parse_registry(ROOT)}
         skill_clients = ('codex', 'cursor', 'claude', 'qwen', 'qoder', 'openclaw')
-        clients = {client: HOME/('.'+client)/'skills'
-                   for client in skill_clients if (HOME/('.'+client)).is_dir()}
+        if selections is None:
+            selections = skill_selections()
+        clients = {client: HOME/('.'+client)/'skills' for client in (*skill_clients, 'agents')}
+        clients['codex'] = codex_home()/'skills'
+        clients['openclaw'] = Path(os.environ.get('OPENCLAW_HOME', HOME/'.openclaw'))/'skills'
+        selected_by_client = {client: selections.get(str(path.resolve())) for client, path in clients.items()}
         project_clients = {client: ROOT/('.agents' if client == 'codex' else '.'+client)/'skills'
                            for client in skill_clients}
         for src in source_files(ROOT/'skills'):
@@ -150,7 +159,17 @@ def mappings(component):
                 destinations = {client: path for client, path in project_clients.items()
                                 if (path / name / 'SKILL.md').is_file()}
             else:
-                destinations = clients
+                destinations = {}
+                for client, path in clients.items():
+                    selected = selected_by_client[client]
+                    if entry['domain'] == 'life':
+                        enabled = name in (selected or ()) or (path/name).is_dir()
+                    elif selected is not None:
+                        enabled = '*' in selected or name in selected
+                    else:
+                        enabled = path.parent.is_dir() and client != 'agents'
+                    if enabled:
+                        destinations[client] = path
             for client, destination in destinations.items():
                 result[f'{client}/{name}/{relative}'] = (src, destination/name/relative)
     return result
@@ -320,7 +339,16 @@ def install_linux():
     print(f'Linux 终端配置已就绪。运行 {shutil.which("zsh")} -l 试用，未更改登录 Shell。')
 
 
-def install(component, agent=None, skill=None):
+def install(component, agent=None, skill=None, group=None):
+    if group:
+        if component != 'skills' or skill or group != 'life':
+            raise ValueError('请单独指定 Skill 分组 life')
+        members = [entry['name'] for entry in parse_registry(ROOT) if entry['domain'] == group]
+        if not members:
+            raise ValueError('分组中没有可安装的 Skill')
+        for member in members:
+            install('skills', agent, member)
+        return
     if (agent is not None or skill is not None) and component != 'skills':
         raise ValueError('--agent/--skill 只适用于 install skills')
     if skill is not None and not re.fullmatch(SEGMENT, skill):
@@ -358,7 +386,7 @@ def install(component, agent=None, skill=None):
     elif component == 'skills':
         clients = {'codex': '.codex', 'cursor': '.cursor', 'claudecode': '.claude', 'qwen': '.qwen',
                    'qoder': '.qoder', 'openclaw': '.openclaw', '': '.agents'}
-        selected = [agent] if agent else list(clients)
+        selected = [agent] if agent else [name for name in clients if name]
         roots = []
         for name in selected:
             if name == 'codex':
@@ -372,6 +400,8 @@ def install(component, agent=None, skill=None):
         if not roots:
             roots = [HOME/'.agents/skills']
         paths = roots
+        selections = skill_selections()
+        user_scope = True
         if skill:
             entry = next((entry for entry in parse_registry(ROOT) if entry['name'] == skill), None)
             if entry is None:
@@ -380,6 +410,7 @@ def install(component, agent=None, skill=None):
                 raise ValueError('Feitato 只支持整套项目安装：workbench install feitato [项目目录]')
             source = ROOT/entry['path']
             if entry['install-scope'] == 'project':
+                user_scope = False
                 directory = '.agents' if agent in (None, 'codex') else clients[agent]
                 roots = [ROOT/directory/'skills']
                 skill_args += ['--dir', str(ROOT)]
@@ -392,6 +423,13 @@ def install(component, agent=None, skill=None):
                     if name != 'skills' and not name.startswith('.') and (ROOT/name).exists():
                         shared.add(name)
             paths = [p/skill for p in roots] + [p.parent/name for p in roots for name in sorted(shared)]
+        if user_scope:
+            for root in roots:
+                key = str(root.resolve())
+                selected_names = set(selections.get(key, []))
+                if key not in selections and any(root.glob('feipi-*/.feipi-agent-kit-source')):
+                    selected_names.add('*')
+                selections[key] = sorted(selected_names | {skill or '*'})
     elif component == 'services':
         run(['bash', ROOT/'scripts/bootstrap/setup.sh'])
         paths = [RUNTIME/'services']
@@ -412,9 +450,11 @@ def install(component, agent=None, skill=None):
         elif component == 'skills':
             run(['bash', ROOT/'scripts/install_skills.sh', '--copy', *skill_args])
             receipt_client = 'claude' if agent == 'claudecode' else agent
-            pairs = {name: pair for name, pair in mappings(component).items()
+            optional = {entry['name'] for entry in parse_registry(ROOT) if entry['domain'] == 'life'}
+            pairs = {name: pair for name, pair in mappings(component, selections).items()
                      if (not agent or name.split('/')[0] == receipt_client)
                      and (not skill or name.split('/')[1] == skill)
+                     and (skill or name.split('/')[1] not in optional)
                      and (skill or not pair[1].is_relative_to(ROOT))}
         elif component == 'services':
             snapshot(ROOT/'tools', RUNTIME/'services/tools')
@@ -422,7 +462,10 @@ def install(component, agent=None, skill=None):
             print('运行定义已安装。对需要更新的服务执行 ./workbench service <名称> restart。')
         else:
             run(['bash', base/'scripts/deploy.sh', '--yes'])
-        receipt(component, pairs)
+        if component == 'skills':
+            receipt(component, pairs, selections=selections)
+        else:
+            receipt(component, pairs)
 
 
 def doctor(component):
@@ -481,7 +524,13 @@ def doctor(component):
         elif name == 'skills':
             print('更新技能：./workbench install skills')
             failed |= bool(differences(name))
-            linked = {str(live.parent) for _, live in mappings(name).values()
+            installed = mappings(name)
+            optional = {entry['name'] for entry in parse_registry(ROOT) if entry['domain'] == 'life'}
+            for skill in sorted(optional & {key.split('/')[1] for key in installed}):
+                from local_cli import skill_dependencies
+                print(f'更新选装技能：./workbench install skills --skill {skill}')
+                skill_dependencies(RUNTIME, skill)
+            linked = {str(live.parent) for _, live in installed.values()
                       if live.is_symlink() or any(p.is_symlink() for p in live.parents if p != HOME)}
             if linked:
                 print('发现源码链接模式；执行 workbench install skills 恢复实拷。'); failed = True
@@ -659,7 +708,9 @@ def main():
         if component == 'skills':
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
-            parser.add_argument('--skill', help='限定已注册的技能')
+            selection = parser.add_mutually_exclusive_group()
+            selection.add_argument('--skill', help='限定已注册的技能')
+            selection.add_argument('--group', choices=('life',), help='仅安装选装分组及其 CLI 依赖')
     upgrade_parser = sub.add_parser('upgrade', help='更新受管命令行工具')
     upgrades = upgrade_parser.add_subparsers(dest='component')
     upgrades.required = True
@@ -731,7 +782,7 @@ def main():
             finally:
                 signal.signal(signal.SIGTERM, previous_handler)
         else:
-            install(a.component, getattr(a, 'agent', None), getattr(a, 'skill', None))
+            install(a.component, getattr(a, 'agent', None), getattr(a, 'skill', None), getattr(a, 'group', None))
     elif a.action == 'project':
         if a.operation == 'init':
             initialize_project(ROOT, a.path)

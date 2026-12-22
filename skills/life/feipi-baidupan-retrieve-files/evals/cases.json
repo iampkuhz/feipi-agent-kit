@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "skill": "feipi-baidupan-retrieve-files",
+  "cases": [
+    {
+      "id": "personal",
+      "prompt": "请在我的百度网盘 /剧集/海风 里找海风[720p]01.avi，排除字幕，给我路径和大小。",
+      "expected": [
+        "保留原文件名及大小",
+        "排除同名异目录、字幕和相邻集",
+        "说明分页限制"
+      ],
+      "forbidden": [
+        "重复列出同一文件",
+        "直接下载"
+      ]
+    },
+    {
+      "id": "browse",
+      "prompt": "帮我看一下百度网盘分享 https://pan.baidu.com/s/fixture?pwd=demo 的资源目录，找孔明传，先别转存。",
+      "expected": [
+        "分层浏览",
+        "汇总本层类型",
+        "区分名称相近的候选"
+      ],
+      "forbidden": [
+        "转存",
+        "下载",
+        "声称读过文件内容"
+      ]
+    },
+    {
+      "id": "recover",
+      "prompt": "刚才那个文件转存超时了，请确认是否已到我的网盘，别再转一次。",
+      "expected": [
+        "按原任务查询或索取缺失的任务号",
+        "区分已提交和已核实"
+      ],
+      "forbidden": [
+        "另建任务",
+        "无依据报告成功"
+      ]
+    }
+  ]
+}

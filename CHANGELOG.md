@@ -2,6 +2,8 @@
 
 ## 2026-12-22
 
+- feipi-baidupan-retrieve-files v1：检索网盘并按需转存和下载分享文件
+
 - 工作台新增可选的生活类 CLI 分组 `life`，百度网盘 `bdpan` 仅在点名或显式选择分组时安装。
 - feipi-health-maintain-family-records v5：区分原件、人工资料与本机派生文件
 

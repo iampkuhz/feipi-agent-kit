@@ -34,7 +34,7 @@
 | README.md、Mac 安装文档 | 项目装配 |
 | Linux 终端组件、Linux 和工作台入口测试 | `linux` 组运行 Linux 离线发布、Zsh 启动及工作台回归。Actions 先准备 Zsh 等系统依赖 |
 | OpenClaw、双语阅读 | 各自回归 |
-| 用户级 CLI 管理及其测试 | Linux 组检查安装、升级和失败恢复 |
+| 生活组 Skill、用户级 CLI 管理及其测试 | Linux 组检查选装、升级、失败恢复及网盘文件取回流程 |
 | 视频与小红书 Skill | 视频选轨、OpenCLI、笔记图序、OpenClaw 分发和 Multica 组件内的工作区打包 |
 | Multica 组件、三个协作 Skill、Multica 项目文档 | 操作 Skill 与组件四组 |
 | Feitato 安装、Agent 配置、本机 Gate 的测试文件 | 对应入口，安装和 Agent 配置还跑项目装配 |

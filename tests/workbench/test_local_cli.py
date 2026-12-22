@@ -3,6 +3,7 @@
 import hashlib
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -175,6 +176,63 @@ cp "$HOME/installer" "$2"
             local_cli.manage_group(self.runtime, 'install', 'life')
         self.assertEqual(self.link.read_text(), '其他渠道')
         self.assertFalse(self.downloads.exists())
+
+    def test_life_skill_install_and_diagnosis(self):
+        # 独立 checkout 不继承开发机的项目级 Skill 和回执。
+        repo = self.home/'kit'
+        name = 'feipi-baidupan-retrieve-files'
+        source = Path('skills/life')/name
+        for directory in (source, Path('skills/agent/skills/feipi-skill-govern/scripts')):
+            shutil.copytree(ROOT/directory, repo/directory, symlinks=True)
+        for file in ('workbench', 'tools/runtime/service_health.py', 'scripts/install_skills.sh',
+                     'scripts/package_skill.py', 'scripts/harness/validate_registry.py',
+                     'assets/skill-icons/cloud-download.png', 'assets/skill-icons/catalog.json',
+                     *(p.relative_to(ROOT) for p in (ROOT/'scripts/workbench').glob('*.py'))):
+            (repo/file).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT/file, repo/file)
+        (repo/'skills/registry.yaml').write_text(f'skills:\n  - {source}\n')
+        for args in (['init', '-q'], ['add', '.'], ['-c', 'user.name=Kit', '-c', 'user.email=kit@example.org',
+                                                 'commit', '-qm', 'fixture']):
+            subprocess.run(['git', *args], cwd=repo, check=True)
+        codex = self.home/'codex home'
+        env = dict(os.environ, CODEX_HOME=str(codex), OPENCLAW_HOME=str(self.home/'claw'))
+        entry = codex/'skills'/name
+
+        def run(*args, ok=True):
+            result = subprocess.run([repo/'workbench', *args], cwd=repo, env=env,
+                                    text=True, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode == 0, ok, result.stdout + result.stderr)
+            return result.stdout + result.stderr
+
+        install = ('install', 'skills', '--agent', 'codex')
+        run(*install)
+        run('doctor', 'skills')
+        run(*install, '--group', 'life', '--skill', name, ok=False)
+        self.assertFalse(self.downloads.exists() or entry.exists())
+        self.assertIn('SHA-256', run(*install, '--group', 'life', ok=False))
+        self.assertFalse(entry.exists())
+        cli = repo/'scripts/workbench/bdpan.py'
+        cli.write_text(cli.read_text().replace(bdpan.CHECKSUMS[bdpan.platform_key()], self.checksum))
+        run(*install, '--skill', name)
+        self.assertTrue((entry/'scripts/pan.py').is_file())
+        self.assertFalse((entry/'tests').exists() or (entry/'maintenance').exists() or (entry/'evals').exists())
+        self.assertFalse((entry/'assets/cloud-download.png').is_symlink())
+        run('install', 'skills', '--agent', 'cursor', '--group', 'life')
+        self.assertTrue((self.home/'.cursor/skills'/name/'SKILL.md').is_file())
+        self.assertIn('3.9.0', run('doctor', 'skills'))
+        original = (entry/'SKILL.md').stat().st_ino
+        run(*install)
+        self.assertEqual(original, (entry/'SKILL.md').stat().st_ino)
+        self.assertEqual(len(self.downloads.read_text().splitlines()), 2)
+        shutil.rmtree(entry)
+        self.assertIn('codex/'+name, run('doctor', 'skills', ok=False))
+        self.link.resolve().write_text('#!/bin/sh\necho \'{"version":"3.8.0"}\'\n')
+        self.assertIn('3.9.0', run(*install, '--skill', name, ok=False))
+        self.link.unlink()
+        self.link.write_text('个人入口')
+        self.assertIn('非工作台入口', run(*install, '--group', 'life', ok=False))
+        self.assertEqual(self.link.read_text(), '个人入口')
+        self.assertFalse(entry.exists())
 
     def test_platforms(self):
         for system, arch, key in [('Darwin', 'arm64', 'darwin-arm64'), ('Linux', 'aarch64', 'linux-arm64'),

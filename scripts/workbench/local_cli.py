@@ -7,6 +7,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import bdpan
@@ -14,6 +15,7 @@ from agent_config import installation_lock
 
 PACKAGES = {'opencli': '@jackwener/opencli'}
 OPTIONAL_GROUPS = {'life': ('bdpan',)}
+SKILL_CLI = {'feipi-baidupan-retrieve-files': ('bdpan',)}
 NUMBER = r'(?:0|[1-9][0-9]*)'
 STABLE = re.compile(rf'{NUMBER}\.{NUMBER}\.{NUMBER}')
 
@@ -132,3 +134,21 @@ def manage(runtime, action, name, spec='latest'):
             if link.resolve() != candidate / name:
                 shutil.rmtree(candidate)
         print(f'已启用 {name} {actual} → {link}')
+
+
+def skill_dependencies(runtime, skill, *, install=False):
+    if skill not in SKILL_CLI:
+        raise ValueError('尚未登记选装 Skill 的 CLI 依赖：' + skill)
+    for name in SKILL_CLI[skill]:
+        link = Path.home() / '.local/bin' / name
+        if install and not link.exists() and not link.is_symlink():
+            manage(runtime, 'install', name)
+        manage(runtime, 'doctor', name)
+
+
+if __name__ == '__main__':
+    # 两个安装入口都经过 install_skills.sh，在写入首个客户端前检查一次。
+    try:
+        skill_dependencies(Path.home() / '.local/share/feipi-workbench', sys.argv[1], install=True)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        sys.exit(f'选装 Skill 依赖不可用：{error}')
