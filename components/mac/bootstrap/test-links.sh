@@ -110,3 +110,65 @@ grep -q '配置文件已存在' "$TEST_ROOT/output.log"
 if run_verify "$TEST_ROOT/missing"; then exit 1; fi
 [[ ! -e "$TEST_ROOT/missing" ]]
 echo "通过：Stow 发布与重复安装、真实 Zsh 加载、用户配置冲突及漂移检查。"
+
+# 独立 dotfiles 的 Stow 直接指向旧仓库。升级不能执行旧模块或改写其来源。
+test_home="$TEST_ROOT/old mac"
+old="$test_home/Documents/old dotfiles"
+mkdir -p "$old/zsh/.zsh_config" "$old/zsh/bin" "$old/neovim/.config/nvim" "$old/bootstrap"
+printf '# iampkuhz dotfiles\n' >"$old/README.md"
+touch "$old/bootstrap/macosinit.sh" "$old/zsh/bin/doctor-zsh-config"
+printf 'return 23\n' >"$old/zsh/.zshrc"
+printf 'OLD_CONFIG=loaded\n' >"$old/zsh/.zsh_config/00-core.zsh"
+printf 'old nvim\n' >"$old/neovim/.config/nvim/init.vim"
+HOME="$test_home" stow --dir="$old" --target="$test_home" --no-folding zsh neovim
+printf 'LOCAL_CONFIG=loaded\n' >"$test_home/.zsh_config/98-local.zsh"
+original="$(readlink "$test_home/.zshrc")"
+if FAIL_ENV_INSTALL=1 run_install >"$TEST_ROOT/output.log" 2>&1; then exit 1; fi
+grep -q '正在还原' "$TEST_ROOT/output.log"
+[[ "$(readlink "$test_home/.zshrc")" == "$original" ]]
+[[ "$test_home/.zsh_config/00-core.zsh" -ef "$old/zsh/.zsh_config/00-core.zsh" ]]
+[[ "$test_home/.config/nvim/init.vim" -ef "$old/neovim/.config/nvim/init.vim" ]]
+run_install
+run_install
+run_verify "$test_home"
+grep -Fq "$original" "$test_home"/.local/state/feipi-workbench/mac-links-*/links.json
+[[ ! -L "$test_home/.zsh_config/00-core.zsh" && ! -L "$test_home/bin/doctor-zsh-config" ]]
+[[ "$(cat "$old/zsh/.zshrc")" == 'return 23' && "$(cat "$old/neovim/.config/nvim/init.vim")" == 'old nvim' ]]
+# shellcheck disable=SC2016
+HOME="$test_home" ZDOTDIR="$test_home" zsh -ic '[[ -z $OLD_CONFIG && $LOCAL_CONFIG == loaded ]]'
+
+# 旧版 Stow 折叠的目录使用相对链接。失败时原样恢复，不沿目录链接写入旧仓库。
+test_home="$TEST_ROOT/folded links"
+mkdir -p "$test_home/.config" "$test_home/Documents/tools"
+old="$test_home/Documents/tools/dotfiles"
+cp -R "$TEST_ROOT/old mac/Documents/old dotfiles" "$old"
+ln -s Documents/tools/dotfiles/zsh/.zshrc "$test_home/.zshrc"
+ln -s Documents/tools/dotfiles/zsh/.zsh_config "$test_home/.zsh_config"
+ln -s ../Documents/tools/dotfiles/neovim/.config/nvim "$test_home/.config/nvim"
+printf 'export OLD_SHARED=kept\n' >"$test_home/.zshenv"
+if FAIL_ENV_INSTALL=1 run_install >"$TEST_ROOT/output.log" 2>&1; then exit 1; fi
+[[ "$(readlink "$test_home/.zshrc")" == Documents/tools/dotfiles/zsh/.zshrc ]]
+[[ "$(readlink "$test_home/.zsh_config")" == Documents/tools/dotfiles/zsh/.zsh_config ]]
+[[ "$(readlink "$test_home/.config/nvim")" == ../Documents/tools/dotfiles/neovim/.config/nvim ]]
+[[ ! -L "$test_home/.zprofile" && ! -e "$test_home/.zshenv.local" ]]
+grep -qx 'export OLD_SHARED=kept' "$test_home/.zshenv"
+run_install
+run_install
+run_verify "$test_home"
+[[ ! -L "$test_home/.zsh_config" && ! -L "$test_home/.config/nvim" ]]
+[[ -f "$old/zsh/.zsh_config/00-core.zsh" && ! -e "$old/neovim/.config/nvim/lua" ]]
+mv "$old" "$TEST_ROOT/moved"
+# shellcheck disable=SC2016
+HOME="$test_home" ZDOTDIR="$test_home" zsh -lic '[[ $OLD_SHARED == kept && -z $OLD_CONFIG ]]'
+
+# 外部同名目录和断链均不能只凭路径后缀被接管。
+test_home="$TEST_ROOT/personal"
+mkdir -p "$test_home/dotfiles/zsh"
+ln -s dotfiles/zsh/.zshrc "$test_home/.zshrc"
+for mode in missing existing; do
+  if [[ "$mode" == existing ]]; then cp "$REPO_ROOT/zsh/.zshrc" "$test_home/dotfiles/zsh/.zshrc"; fi
+  if run_install >"$TEST_ROOT/output.log" 2>&1; then exit 1; fi
+  grep -Fq '.zshrc -> dotfiles/zsh/.zshrc' "$TEST_ROOT/output.log"
+  [[ "$(readlink "$test_home/.zshrc")" == dotfiles/zsh/.zshrc && ! -L "$test_home/.zshenv" ]]
+done
+echo "通过：旧仓库链接迁移、失败回滚、个人扩展和未知链接保护。"

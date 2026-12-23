@@ -15,10 +15,12 @@
 
 出现下载或安装错误时，处理原始报错后重跑 `./workbench install mac`。已经完成的项会核对并复用。
 
+从独立的 `iampkuhz/dotfiles` 升级时，直接运行 `./workbench install mac`，保留旧仓库直到安装完成。工作台从 `~/.zshrc` 确认旧仓库来源，迁移同一来源的配置链接，移除已退役的 Zsh 模块链接。旧仓库的文件不变，原链接目标记录在 `~/.local/state/feipi-workbench/mac-links-*/links.json`。个人扩展仍可放在 `~/.zsh_config/98-local.zsh`。
+
 | 提示/现象 | 处理方法 |
 | --- | --- |
 | CLT 无法定位 clang | 在系统界面完成 CLT 安装，再运行 `./workbench install mac` |
-| .zshrc 或 Neovim 配置冲突 | 核对内容/链接来源，备份并移走确认不用的冲突项，再运行 `./workbench install mac` |
+| `.zshrc` 或 Neovim 配置链接冲突 | 按报错中 `->` 后的路径核对来源。断链或未知链接原样保留。先用 `ls -ld ~/.zshrc ~/.zsh_config ~/.config/nvim` 查看链接，确认需要保留的内容后再处理 |
 | `.zshrc` 来源不符 | 用 `workbench doctor mac` 确认状态。选择保留本机修改或发布仓库版本 |
 | 新会话工具路径不符 | 见[共享环境](../../zsh/README.md)。Doctor 在干净 PATH 下验证两个非交互入口，个人启动脚本另在新会话核对 |
 | 提示受管 Zsh 文件有本机修改 | 先保留手改内容，将交互扩展移到 `~/.zsh_config/98-local.zsh`，再恢复受管文件。可识别的旧存储工具 PATH 追加行自动备份，工具改由 `~/.local/bin/feipi-storage` 进入 |
