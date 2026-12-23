@@ -40,7 +40,6 @@ if [[ -r "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]]; then
   plugins=(
     git
     kubectl
-    aws
     brew
     docker
     docker-compose
@@ -67,6 +66,11 @@ if [[ -r "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]]; then
     # https://github.com/Katrovsky/zsh-ollama-completion
     ollama
   )
+
+  # 缺少本地补全时 AWS 插件会运行 brew --prefix awscli，可能触发联网下载。
+  if whence -p aws >/dev/null && { whence -p aws_completer || whence -p aws_zsh_completer.sh; } >/dev/null; then
+    plugins+=(aws)
+  fi
 
   # codex 补全插件由 bootstrap/ohmyzsh.sh 生成到 custom/plugins/codex。
   # 为了避免首次启动时出现 `[oh-my-zsh] plugin 'codex' not found`，这里按文件存在再启用。

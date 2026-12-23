@@ -109,6 +109,16 @@ assert subprocess.check_output(["/bin/sh", "-c", "java"]).strip()==b"java-ok"
             self.tool(f'.nvm/versions/node/v22.{minor}.0/bin/node', str(minor))
         self.assertEqual(self.shell('node'), '11\n')
 
+    @unittest.skipUnless(sys.platform == 'darwin', '需要 Mac 交互配置')
+    def test_aws_plugin_requires_local_completion(self):
+        module = ROOT/'components/mac/zsh/.interactive_zsh_config/10-oh-my-zsh-plugins.zsh'
+        self.write('.oh-my-zsh/oh-my-zsh.sh', 'if (( ${plugins[(Ie)aws]} )); then print aws; fi\n')
+        self.tool('bin/aws', 'test')
+        command = 'path=("$HOME/bin" /bin /usr/bin); source "$PLUGIN"'
+        self.assertEqual(self.shell(command, '-ic', PLUGIN=str(module)), '')
+        self.tool('bin/aws_completer', 'test')
+        self.assertEqual(self.shell(command, '-ic', PLUGIN=str(module)), 'aws\n')
+
     @unittest.skipUnless(sys.platform == 'darwin', '需要 macOS 系统 Zsh')
     def test_doctor_checks_runtime_from_clean_path(self):
         import plistlib
