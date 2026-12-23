@@ -40,7 +40,6 @@ if [[ -r "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]]; then
   plugins=(
     git
     kubectl
-    aws
     brew
     docker
     docker-compose
@@ -67,6 +66,35 @@ if [[ -r "$HOME/.oh-my-zsh/oh-my-zsh.sh" ]]; then
     # https://github.com/Katrovsky/zsh-ollama-completion
     ollama
   )
+
+  # 缺少本地补全时 AWS 插件会运行 brew --prefix awscli，可能触发联网下载。
+  if whence -p aws >/dev/null && { whence -p aws_completer || whence -p aws_zsh_completer.sh; } >/dev/null; then
+    plugins+=(aws)
+  fi
+
+  # 部分插件用 =(命令) 刷新缓存。Zsh 会把中文 TMPPREFIX 的字节当作通配符。
+  # 仅在用户独占的 macOS 临时目录里给原缓存建一个 ASCII 入口，不复制补全内容。
+  if [[ $ZSH_CACHE_DIR == *[^[:ascii:]]* ]]; then
+    () {
+      emulate -L zsh
+      if [[ ${TMPDIR:-} == /* && $TMPDIR != *[^[:ascii:]]* ]]; then
+        # /Uf700 限定当前用户拥有、权限 0700 的目录，N 让不匹配时返回空数组。
+        local -a private=("${TMPDIR%/}"(/Uf700N))
+        local link="${TMPDIR%/}/feipi-omz-cache"
+        if (( $#private )); then
+          if [[ ! -e $link && ! -L $link ]]; then
+            /bin/ln -sh "${ZSH_CACHE_DIR:a}" "$link" 2>/dev/null
+          fi
+          if [[ -L $link && $link -ef $ZSH_CACHE_DIR ]]; then
+            ZSH_CACHE_DIR=$link
+            return
+          fi
+        fi
+      fi
+      # 没有合适的私有目录时，仅跳过会触发该错误的插件，仍从 fpath 读取已生成的补全。
+      plugins=("${(@)plugins:#(kubectl|docker|gh|helm|poetry|rust|uv)}")
+    }
+  fi
 
   # codex 补全插件由 bootstrap/ohmyzsh.sh 生成到 custom/plugins/codex。
   # 为了避免首次启动时出现 `[oh-my-zsh] plugin 'codex' not found`，这里按文件存在再启用。

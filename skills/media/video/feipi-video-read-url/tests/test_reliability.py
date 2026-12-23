@@ -341,13 +341,22 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn("text_file=", result.stdout)
 
+    # 容器中两次创建可能落在同一时间刻度。固定同一时间，模拟 yt-dlp 的真实目标行，
+    # 这样三个用例都必须进入转写阶段，不能靠文件时间差碰巧选中音频。
+    audio_fixture = '''
+        emit_audio() {
+            touch -r "$marker" "$TEST_ROOT/audio.mp3" || return 1
+            echo "[ExtractAudio] Destination: $TEST_ROOT/audio.mp3"
+        }
+    '''
+
     def test_recovered_download_then_transcription_failure(self):
         self.program(self.bin / "uname", "echo Darwin")
         helper = self.root / "helper"
         self.program(helper, 'echo "missing model"; exit 1')
         log = self.root / "attempt.log"
-        result = self.shell('''
-            download() { echo 'ERROR: HTTP Error 403: Forbidden'; touch "$TEST_ROOT/audio.mp3"; }
+        result = self.shell(self.audio_fixture + '''
+            download() { echo 'ERROR: HTTP Error 403: Forbidden'; emit_audio; }
             ffmpeg() { touch "${!#}"; }
             TEST_ROOT="$1"
             python3() {
@@ -378,8 +387,8 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
             printf 'model=test-model\\ndevice=test-device\\n'
             printf '1\\n00:00:00,000 --> 00:00:01,000\\nlast\\n' > "$2.srt"
         ''')
-        result = self.shell('''
-            download() { touch "$TEST_ROOT/audio.mp3"; }
+        result = self.shell(self.audio_fixture + '''
+            download() { emit_audio; }
             ffmpeg() { touch "${!#}"; }
             TEST_ROOT="$1"
             python3() {
@@ -396,8 +405,8 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
         self.program(self.bin / "uname", "echo Darwin")
         helper = self.root / "helper"
         self.program(helper, 'echo malformed > "$2.srt"')
-        result = self.shell('''
-            download() { touch "$TEST_ROOT/audio.mp3"; }
+        result = self.shell(self.audio_fixture + '''
+            download() { emit_audio; }
             ffmpeg() { touch "${!#}"; }
             TEST_ROOT="$1"
             python3() {
@@ -407,6 +416,7 @@ printf '%s\n' 'simulated yt-dlp writeback' >> "$cookie"
             if yt_common_run_whisper_mode_from_url url "$1" zh download; then exit 9; else exit 7; fi
         ''', self.root, helper)
         self.assertEqual(result.returncode, 7, result.stderr)
+        self.assertIn("pipeline_stage=transcription", result.stderr)
         self.assertNotIn("text_file=", result.stdout)
         self.assertFalse((self.root / "audio.txt").exists())
 

@@ -12,8 +12,16 @@ OPERATIONS = 'skills/collaboration/feipi-multica-operations'
 COMPONENTS = tuple(f'multica-{i}' for i in range(1, GROUPS + 1))
 CHECKS = {
     'governance': ['python3 -m unittest discover -s tests/workbench -p test_kit_ci.py',
+                   'python3 -m unittest discover -s tests/workbench -p test_kit_runner.py',
                    'bash scripts/harness/doctor.sh'],
+    'mac': ['bash components/mac/bootstrap/test.sh',
+            'python3 -m unittest discover -s tests/workbench -p test_zsh.py',
+            'python3 -m unittest discover -s tests/workbench -p test_env_history.py',
+            'python3 -m unittest discover -s tests/workbench -p test_startup.py',
+            'python3 -m unittest discover -s tests -p test_service_bootstrap.py',
+            'bash components/openclaw/tests/run.sh'],
     'linux': ['python3 components/linux/tests/verify.py',
+              'python3 -m unittest discover -s tests/workbench -p test_zsh.py',
               'bash skills/life/feipi-baidupan-retrieve-files/tests/run.sh',
               'python3 -m unittest discover -s tests/workbench -p test_local_cli.py'],
     'openclaw': ['bash components/openclaw/tests/test-bootstrap.sh'],
@@ -35,6 +43,11 @@ CHECKS = {
 MULTICA = {'operations', *COMPONENTS}
 # 只列出消费者已核实的范围。公共框架和未登记的新路径走全量。
 SCOPES = {
+    'components/mac/': {'mac'},
+    'tests/workbench/test_zsh.py': {'mac', 'linux'},
+    'tests/workbench/test_env_history.py': {'mac'},
+    'tests/workbench/test_startup.py': {'mac'},
+    'tests/test_service_bootstrap.py': {'mac'},
     'components/linux/': {'linux'},
     'skills/life/': {'linux'},
     'scripts/workbench/local_cli.py': {'linux'},
@@ -46,7 +59,7 @@ SCOPES = {
     'skills/collaboration/feipi-multica-operations/': MULTICA,
     'skills/collaboration/feipi-multica-manage-requirements/': MULTICA,
     'skills/collaboration/feipi-requirements-define-scope/': MULTICA,
-    'components/openclaw/': {'openclaw'},
+    'components/openclaw/': {'openclaw', 'mac'},
     'skills/content/feipi-reading-create-bilingual-html/': {'reading'},
     'skills/media/notes/feipi-xiaohongshu-read-note/': {'video', 'openclaw', *COMPONENTS},
     'skills/media/video/feipi-video-read-url/': {'video', 'openclaw', *COMPONENTS},

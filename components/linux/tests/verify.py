@@ -35,7 +35,7 @@ def pack(archive):
                'components/linux/bootstrap/home-zsh.sh', 'components/linux/bootstrap/tools.sh',
                'components/linux/bootstrap/alinux.py', 'components/linux/bootstrap/releases.py',
                'components/linux/tests/smoke.sh',
-               'scripts/workbench/main.py', 'scripts/workbench/agent_config.py', 'scripts/workbench/rollback.py']
+               'scripts/workbench/main.py', 'scripts/workbench/zsh_config.py', 'scripts/workbench/agent_config.py', 'scripts/workbench/rollback.py']
     sources.extend(str(src.relative_to(ROOT)) for src, _ in mappings('linux').values())
     with tarfile.open(archive, 'w') as stream:
         for name in sources:

@@ -17,7 +17,7 @@
 - 阿里云普通账号缺少 Zsh、zip 或 unzip 时，从官方 OS 和 updates 索引选取当前架构的最新包。校验索引摘要、RPM 签名和软件包身份，解包到 `~/.local/share/feipi-workbench/` 的独立版本目录，通过 `~/.local/bin` 切换入口。需要系统的 RPM Python 模块、`rpmkeys` 和 `rpm2archive`，无需 sudo。
 - 缺少其他系统包时，脚本按发行版使用 DNF、YUM 或 APT。再次安装只复查本入口补装并记录的包。仅安装或更新系统包时可能需要 sudo。云终端跨实例保留文件还取决于 HOME 的持久化设置。
 
-若提示存在 `~/.zshrc.zwc`，请先将这份编译缓存移到备份位置再重试。Zsh 可能优先执行它，导致新配置无法生效。
+若提示 `.zshrc`、`.zshenv` 或 `.zprofile` 存在 `.zwc` 缓存，请先将这份编译缓存移到备份位置再重试。Zsh 可能优先执行它，导致新配置无法生效。
 
 工作台保留原登录 Shell。试用后输入 `exit` 返回。若希望以后登录自动进入 Zsh，在系统允许时自行运行 `chsh -s "$(command -v zsh)"`，重新登录生效。
 
@@ -44,8 +44,8 @@ Neovim 复用已有的可执行文件。缺失时从 [Neovim 兼容构建](https
 
 ## 配置与恢复
 
-- 安装 Zsh 时接管 `~/.zshrc`。原来的普通文件先备份到 `~/.local/state/feipi-workbench/linux-backup-*/.zshrc`，安装时打印准确位置。已有外部链接会中止发布。已有 `~/.zsh_config` 和 `~/.oh-my-zsh` 保持原样。使用自定义 `ZDOTDIR` 时，先确认 Zsh 实际读取的是 HOME 下的入口。
-- 入口通过相对链接指向 `~/.local/share/feipi-workbench/linux/dotfiles/.zshrc`。它在交互启动时读取本机可信的 `~/.env`，按 Shell 代码执行并导出变量，再加载运行副本下的编号模块。安装与检查都不执行或复制 `~/.env`。不要把凭据写入 Kit。
+- 发布[共享环境](../zsh/README.md)的 `.zshenv`、`.zprofile` 和 Linux 交互入口 `~/.zshrc`。原来的普通文件先备份到 `~/.local/state/feipi-workbench/linux-backup-*/.zshrc`，安装时打印准确位置。已有外部链接会中止发布。已有 `~/.zsh_config` 和 `~/.oh-my-zsh` 保持原样。使用自定义 `ZDOTDIR` 时，先确认 Zsh 实际读取的是 HOME 下的入口。
+- 入口通过相对链接指向 `~/.local/share/feipi-workbench/linux/dotfiles/`。共享和交互选项分别来自 `~/.env.shared`、`~/.env.interactive`，可按需自行创建。旧 `~/.env` 只按兼容清单读取。Linux 不安装 macOS 的历史任务。不要把凭据写入 Kit。
 - 插件只启用 Git、zsh-autosuggestions、fast-syntax-highlighting。保留本机的语言和编辑器环境变量。
 - 在 [zsh](zsh) 和 [neovim](neovim) 中修改公开配置。再次执行安装时，[ohmyzsh.sh](bootstrap/ohmyzsh.sh) 检查四个同源 Git 仓库的默认分支，[releases.py](bootstrap/releases.py) 查询四个工具的官方稳定版。下载包按发布资产校验 SHA-256，pyenv 和 nvm 按正式标签取回 Git 对象。已有工具在上游不可达时可离线复用，输出会标明未核实更新。
 - 管理器只替换受管代码。用户安装的运行时、SDK、项目选择及其他来源的安装会保留。发现受管程序文件被手工修改时，升级会停止。登录和 `doctor linux` 不查询更新。

@@ -1,59 +1,48 @@
 name: Kit
 
+# 仅处理所有者在本仓库内发起的 PR，或所有者手动启动的 main 回归。
 on:
   pull_request:
     branches: [main]
-  schedule:
-    - cron: '17 20 * * 0'
+    types: [opened, synchronize, reopened]
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
 jobs:
   plan:
-    runs-on: ubuntu-latest
+    if: >-
+      github.repository_id == '1155548285' && github.actor_id == '4539861' &&
+      github.triggering_actor == 'iampkuhz' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+      (github.event_name == 'pull_request' && github.event.pull_request.user.id == 4539861 &&
+      github.event.pull_request.head.repo.id == 1155548285))
+    runs-on: feipi-kit-arm64
     timeout-minutes: 5
     outputs:
       checks: ${{ steps.select.outputs.checks }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          fetch-depth: 2
       - id: select
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/harness/kit_ci.py plan >> "$GITHUB_OUTPUT"
+        run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" plan >> "$GITHUB_OUTPUT"
 
   check:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: feipi-kit-arm64
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         check: ${{ fromJSON(needs.plan.outputs.checks) }}
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
-        with:
-          python-version: '3.12'
-      - name: 准备 Linux 终端回归依赖
-        if: matrix.check == 'linux'
-        run: bash components/linux/bootstrap/packages.sh install
       - env:
           CHECK: ${{ matrix.check }}
-        run: python3 scripts/harness/kit_ci.py "$CHECK"
+        run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" check "$CHECK"
 
   verify:
     name: Kit verification
     needs: [plan, check]
     if: always()
-    runs-on: ubuntu-latest
+    runs-on: feipi-kit-arm64
     timeout-minutes: 2
     steps:
       - if: cancelled()

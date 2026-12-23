@@ -3,7 +3,7 @@
 ## 项目结构与模块组织
 - `bootstrap/`：macOS、Homebrew、Rust 等初始化脚本。
 - `docs/setup.md`：首次准备、固定依赖顺序与人工验收；`docs/maintenance.md`：日常命令、重试与维护边界。
-- `zsh/`：`.zshrc` 只加载本机 `~/.env` 和 `.zsh_config/` 中按编号排列的配置。单文件版只作为临时换机产物。
+- `zsh/` 保存 Mac 交互配置。共享入口、工具路径、受限的私有选项读取在 `components/zsh/`。路径和版本选择不依赖交互模块。
 - `neovim/`：Neovim 配置根目录 `neovim/.config/nvim/`（Lua、`init.vim`、格式化配置、`lazy-lock.json`）。
 - `qwen/`：发布 Qwen 的公开语言配置，主配置是参考模板。
 - 根目录 `Brewfile`：共享依赖；忽略的 `Brewfile.local`：单机选择；`Brewfile.local.example`：按需示例。

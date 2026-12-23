@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT/'scripts/harness'))
 from validate_registry import SEGMENT, parse_registry
 from service_health import wait_service
 from rollback import rollback_on_failure
+import zsh_config
 from agent_config import (MODES, current_project, initialize_project, installation_lock,
                           profile_mappings, profile_receipt, profile_updates, session_brief, write_atomic)
 
@@ -91,8 +92,10 @@ def mappings(component, selections=None):
         return profile_mappings(ROOT, codex_home())
     if component == 'linux':
         package = base/'zsh'
-        modules = [src for src in source_files(package/'.zsh_config')
-                   if src.parent == package/'.zsh_config' and src.match('[0-9][0-9]-*.zsh')]
+        for relative, src in zsh_config.shared_files(ROOT, source_files):
+            result['zsh/'+str(relative)] = (src, RUNTIME/'linux/dotfiles'/relative)
+        modules = [src for src in source_files(package/'.interactive_zsh_config')
+                   if src.parent == package/'.interactive_zsh_config' and src.match('[0-9][0-9]-*.zsh')]
         if not modules:
             raise ValueError('缺少 Linux Zsh 配置模块')
         for src in [package/'.zshrc', *modules]:
@@ -104,8 +107,10 @@ def mappings(component, selections=None):
             raise ValueError('Linux Neovim 配置来源无效：' + str(editor))
         result['neovim/init.lua'] = (editor, RUNTIME/'linux/dotfiles/init.lua')
     elif component == 'mac':
+        for relative, src in zsh_config.shared_files(ROOT, source_files):
+            result['zsh/'+str(relative)] = (src, HOME/relative)
         result['zsh/.zshrc'] = (base/'zsh/.zshrc', HOME/'.zshrc')
-        for package, directory in [('zsh', '.zsh_config'), ('neovim', '.config'), ('qwen', '.qwen')]:
+        for package, directory in [('zsh', '.interactive_zsh_config'), ('neovim', '.config'), ('qwen', '.qwen')]:
             for src in source_files(base/package/directory):
                 relative = src.relative_to(base/package)
                 if any(part == '.env' or part.startswith('.env.') for part in relative.parts):
@@ -254,33 +259,33 @@ def linux_config_current(pairs):
     """只接管入口及有回执的运行副本，避免覆盖用户手改的模块。"""
     runtime = RUNTIME/'linux'
     package = runtime/'dotfiles'
-    entry = HOME/'.zshrc'
-    link = (package/'.zshrc').relative_to(HOME)
+    entries = [HOME/name for name in ('.zshenv', '.zprofile', '.zshrc')]
     for directory in (HOME/'.local', RUNTIME.parent, RUNTIME, runtime, STATE.parent, STATE,
                       runtime/'custom', runtime/'custom/themes', runtime/'custom/plugins', package):
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             raise ValueError('Linux 发布目录冲突：' + str(directory))
-    # Zsh 可能优先执行编译缓存，即使入口已链接到工作台。
-    if os.path.lexists(HOME/'.zshrc.zwc'):
-        raise ValueError('请先移走旧的 Zsh 编译缓存：' + str(HOME/'.zshrc.zwc'))
-    if entry.is_symlink():
-        if Path(os.readlink(entry)) != link:
-            raise ValueError('保留已有的外部链接：' + str(entry))
-    elif entry.exists() and not entry.is_file():
-        raise ValueError('Zsh 入口冲突：' + str(entry))
+    zsh_config.check_entries(HOME)
+    zsh_config.local_entries(HOME, pairs)
+    for entry in entries:
+        if entry.is_symlink():
+            if Path(os.readlink(entry)) != (package/entry.name).relative_to(HOME):
+                raise ValueError('保留已有的外部链接：' + str(entry))
+        elif entry.exists() and not entry.is_file():
+            raise ValueError('Zsh 入口冲突：' + str(entry))
     record = profile_receipt(STATE/'linux.json')
     if record and record.get('component') != 'linux':
         raise ValueError('Linux 组件安装回执不符')
     known = record.get('files', {})
     for path in package.rglob('*'):
-        if path == package/'.zsh_config' and path.is_dir() and not path.is_symlink():
+        if (path.parent == package and path.name in ('.zsh_config', '.interactive_zsh_config', '.shared_zsh_config')
+                and path.is_dir() and not path.is_symlink()):
             continue
         name = 'neovim/init.lua' if path == package/'init.lua' else 'zsh/' + str(path.relative_to(package))
         if path.is_symlink() or not path.is_file() or digest(path) != known.get(name):
             raise ValueError('保留运行目录中的本机改动：' + str(path))
     wanted = {name: digest(src) for name, (src, _) in pairs.items()}
     editor = linux_nvim_entry()
-    return entry.is_symlink() and (editor is None or editor.is_symlink()) and known == wanted and all(
+    return all(p.is_symlink() for p in entries) and (editor is None or editor.is_symlink()) and known == wanted and all(
         digest(target) == wanted[name] for name, (_, target) in pairs.items())
 
 
@@ -323,15 +328,19 @@ def install_linux():
                 backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=str(STATE)))/'.zshrc'
                 shutil.copy2(entry, backup)
                 print('已备份原有 Zsh 配置：' + str(backup), flush=True)
-            paths = [package, stage, entry, record, record.with_name('linux.json.new')]
+            entries = [HOME/name for name in ('.zshenv', '.zprofile', '.zshrc')]
+            originals = zsh_config.local_entries(HOME, checked)
+            paths = [package, stage, *entries, *originals.values(), record, record.with_name('linux.json.new')]
             if editor is not None and not editor.is_symlink():
                 paths.append(editor)
             with rollback_on_failure(paths):
                 snapshot(base, package, {src: target.relative_to(package) for src, target in checked.values()})
-                if not entry.is_symlink():
-                    with suppress(FileNotFoundError):
-                        entry.unlink()
-                    entry.symlink_to((package/'.zshrc').relative_to(HOME))
+                zsh_config.preserve_entries(STATE, originals, [])
+                for path in entries:
+                    if not path.is_symlink():
+                        with suppress(FileNotFoundError):
+                            path.unlink()
+                        path.symlink_to((package/path.name).relative_to(HOME))
                 if editor is not None and not editor.is_symlink():
                     editor.parent.mkdir(parents=True, exist_ok=True)
                     editor.symlink_to(package/'init.lua')
@@ -374,15 +383,21 @@ def install(component, agent=None, skill=None, group=None):
         mac_link_conflicts(pairs)
         run(['bash', base/'bootstrap/run.sh'])
         # 依赖安装或用户并发编辑后再次检查，避免覆盖刚出现的文件。
+        pairs = mappings(component)
         replace = mac_link_conflicts(pairs)
+        originals = zsh_config.local_entries(HOME, pairs)
+        changed = zsh_config.mac_changes(HOME, runtime/'dotfiles', profile_receipt(STATE/'mac.json').get('files', {}))
+        storage = zsh_config.storage_link(HOME)
         runtime_files = {src: Path('dotfiles')/target.relative_to(HOME) for src, target in pairs.values()}
         env_history = Path('bootstrap/env-history.py')
         runtime_files[base/env_history] = env_history
         history_plist = HOME/'Library/LaunchAgents'/(ENV_HISTORY_LABEL+'.plist')
         # 父目录是旧目录链接时，只备份该链接，避免通过它写入子文件。
-        paths = [runtime, history_plist, *replace, *(
+        paths = [runtime, history_plist, STATE/'mac.json', *originals.values(), *replace, *(
             target for _, target in pairs.values() if not any(parent in replace for parent in target.parents)
         )]
+        if storage:
+            paths.append(storage[0])
     elif component == 'skills':
         clients = {'codex': '.codex', 'cursor': '.cursor', 'claudecode': '.claude', 'qwen': '.qwen',
                    'qoder': '.qoder', 'openclaw': '.openclaw', '': '.agents'}
@@ -437,6 +452,11 @@ def install(component, agent=None, skill=None, group=None):
         paths = [t for _, t in pairs.values()] + [HOME/'.openclaw/.env']
     with rollback_on_failure(paths):
         if component == 'mac':
+            zsh_config.preserve_entries(STATE, originals, changed)
+            if storage:
+                link, target = storage
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(os.path.relpath(target, link.parent))
             snapshot(base, runtime, runtime_files)
             for path in replace:
                 path.unlink()
@@ -446,7 +466,9 @@ def install(component, agent=None, skill=None, group=None):
             environment.pop('STOW_DIR', None)
             run([*stow, '--simulate', 'dotfiles'], cwd=runtime, env=environment)
             run([*stow, 'dotfiles'], cwd=runtime, env=environment)
+            receipt(component, pairs)
             run([sys.executable, runtime/env_history, 'install'])
+            return
         elif component == 'skills':
             run(['bash', ROOT/'scripts/install_skills.sh', '--copy', *skill_args])
             receipt_client = 'claude' if agent == 'claudecode' else agent
@@ -481,7 +503,8 @@ def doctor(component):
     for name in chosen:
         print('\n['+name+']', flush=True)
         if name in ('mac', 'openclaw', 'services'):
-            failed |= bool(differences(name))
+            changed = differences(name)
+            failed |= bool(changed)
         if name == 'linux':
             bootstrap = ROOT/'components/linux/bootstrap'
             try:
@@ -509,6 +532,14 @@ def doctor(component):
                 print('Codex 档位的来源或安装位置无法确认。')
                 failed = True
         elif name == 'mac':
+            package = RUNTIME/'mac/dotfiles'
+            if not changed and (package/'.zshenv').is_file():
+                try:
+                    zsh_config.check_mac_environment(HOME, package, ENV_HISTORY_LABEL)
+                    print('共享 Zsh、子进程和环境历史监听配置正常。')
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    print('Mac 开发环境检查失败：' + str(error))
+                    failed = True
             for command in ['brew', 'git', 'stow', 'zsh', 'nvim', 'node', 'python3', 'podman']:
                 found = shutil.which(command)
                 if not found:
@@ -648,6 +679,9 @@ def mac_link_conflicts(pairs):
     replace = sorted(legacy)
     manifest = STATE/'mac.json'
     known = json.loads(manifest.read_text()).get('files', {}) if manifest.is_file() else {}
+    zsh_config.check_entries(HOME)
+    originals = zsh_config.local_entries(HOME, pairs)
+    zsh_config.mac_changes(HOME, package, known)
     for path in (runtime, runtime.parent, runtime.parent.parent, HOME/'Library/LaunchAgents'):
         if path.is_symlink() or (path.exists() and not path.is_dir()):
             raise ValueError('发布目录存在冲突：' + str(path))
@@ -666,6 +700,8 @@ def mac_link_conflicts(pairs):
                 continue
             if resolved not in (expected, source.resolve(), (runtime/name).resolve()):
                 raise ValueError('配置链接存在冲突：' + str(target))
+            replace.append(target)
+        elif target in originals:
             replace.append(target)
         elif target.exists():
             current = digest(target)

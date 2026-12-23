@@ -118,7 +118,7 @@ opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 
 | 安装目标 | 行为和生效方式 |
 | --- | --- |
-| `mac` | 补齐工具链、Agent CLI 和桌面依赖。将 dotfiles 发布到 `~/.local/share/feipi-workbench/mac/dotfiles`，用 Stow 链接 Zsh 入口和模块、Neovim、Qwen 语言配置、Karabiner 与 iTerm2。`.env` 由本机维护，单文件 `.zshrc` 只用于临时换机 |
+| `mac` | 补齐工具链、Agent CLI 和桌面依赖。将 dotfiles 发布到 `~/.local/share/feipi-workbench/mac/dotfiles`，用 Stow 链接 Zsh 入口和模块、Neovim、Qwen 语言配置、Karabiner 与 iTerm2。[共享开发环境](../components/zsh/README.md)供终端和 Agent 使用，私有配置在本机维护 |
 | [`linux`](../components/linux/README.md) | 在 Alibaba Cloud Linux 3 安装 Zsh、Oh My Zsh、Spaceship、Neovim、pyenv、nvm 和 SDKMAN!。备份原有普通文件 `~/.zshrc`，将入口链接到独立运行副本。安装和检查支持 Python 3.6+。用安装结束时打印的命令试用 |
 | `skills` | 发布到已安装客户端，下次新建对话时发现 |
 | `codex` | 将两个命名 Profile 发布到 `CODEX_HOME`（默认 `~/.codex`）。启动 CLI 时显式选择 |
@@ -331,7 +331,7 @@ OpenClaw 使用原生 LaunchAgent。`service openclaw up` 按需注册或启动�
 
 ## `.env` 本地历史
 
-`./workbench install mac` 将普通 `~/.env` 的内容原样写入 `~/.local/state/feipi-workbench/env-history/.env`，权限设为 `0600`，再把 `~/.env` 改为指向它的相对符号链接。首次安装可创建空文件。已有有效的自定义 vault 链接继续使用。两份现有文件内容冲突时，安装保留两份并报错。
+`./workbench install mac` 将 `~/.env`、`~/.env.shared` 和 `~/.env.interactive` 原样保存在 `~/.local/state/feipi-workbench/env-history/` 的同名文件中，权限设为 `0600`，按原名建立相对链接。三份文件在同一个 Git 提交中记录，原有单文件历史继续保留。首次安装可创建空文件。已有有效的自定义 vault 链接继续使用。两份现有文件内容冲突时，安装保留两份并报错。
 
 macOS 用户 LaunchAgent `com.feipi.env-history` 在安装、登录和文件变更时记录内容，每分钟补查。没有图形登录会话时，下次登录再加载任务。
 
@@ -339,14 +339,14 @@ macOS 用户 LaunchAgent `com.feipi.env-history` 在安装、登录和文件变�
 
 ```bash
 git --git-dir="$HOME/.local/state/feipi-workbench/env-history.git" \
-  log --date=iso --format='%h %ad' -- .env
+  log --date=iso --format='%h %ad' -- .env .env.shared .env.interactive
 ```
 
 用 `git --git-dir="$HOME/.local/state/feipi-workbench/env-history.git" show <提交编号>:.env` 取出某一版，将输出重定向到权限为 `0600` 的本机文件。
 
 ## 换机传输
 
-全新重建时，将凭据手动写入新机的 `~/.env`，设为仅当前用户可读写（`chmod 600 ~/.env`）。已有 env vault 链接时，更新它指向的文件。用仓库安装 `.zshrc` 和受管配置。新 Mac 使用自己的 SSH 密钥和授权。
+全新重建时，将凭据手动写入新机的 `~/.env`，设为仅当前用户可读写（`chmod 600 ~/.env`）。已有 env vault 链接时，更新它指向的文件。按需恢复 `.env.shared` 和 `.env.interactive`，用仓库安装三个 Zsh 入口和受管配置。新 Mac 使用自己的 SSH 密钥和授权。
 
 一次性脚本 `tmp/copy-data.sh` 已被 Git 忽略。它只复制 `~/Documents/life/` 下的 `child-growth-diary`、`家庭健康`、`2028.装修/home-renovation-playbook-2028` 和 `2030.房地产`。
 

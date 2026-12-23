@@ -267,7 +267,8 @@ class ComposePortabilityTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("podman-compose"), "静态展开校验需要 podman-compose")
     def test_podman_provider_accepts_service_definitions_on_new_home(self):
         with tempfile.TemporaryDirectory(prefix="feipi podman config ") as folder:
-            env = {"PATH": os.environ["PATH"], "HOME": folder}
+            # 让版本探测也使用隔离目录，避免接触日常用户的 Podman 运行状态。
+            env = {"PATH": os.environ["PATH"], "HOME": folder, "XDG_RUNTIME_DIR": folder}
             for rel in ["tools/search/searxng/compose/docker-compose.yml",
                         "tools/crawl/crawl4ai/compose/docker-compose.yml",
                         "tools/gateway/fastmcp/compose/docker-compose.yml",
