@@ -1,5 +1,5 @@
 # 仅在调用管理命令时加载 Shell 函数，普通解释器不执行 init，也不写 rehash 缓存。
-if (( ${+commands[pyenv]} && ! ${+functions[pyenv]} )); then
+if (( ! ${+functions[pyenv]} )) && whence -p pyenv >/dev/null; then
   pyenv() {
     unfunction pyenv
     local init
@@ -8,7 +8,7 @@ if (( ${+commands[pyenv]} && ! ${+functions[pyenv]} )); then
     pyenv "$@"
   }
 fi
-if (( ${+commands[rbenv]} && ! ${+functions[rbenv]} )); then
+if (( ! ${+functions[rbenv]} )) && whence -p rbenv >/dev/null; then
   rbenv() {
     unfunction rbenv
     local init

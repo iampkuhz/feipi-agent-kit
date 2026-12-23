@@ -10,7 +10,7 @@ fi
 export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}"
 export PATH="$CARGO_HOME/bin:$PATH"
 if ! command -v rustup >/dev/null 2>&1; then
-  # 禁止安装器改写 .zshrc/.profile；PATH 已由受管的 50-dev-paths.zsh 提供。
+  # 禁止安装器改写 .zshrc/.profile；PATH 已由受管的 50-rust-and-go-tools.zsh 提供。
   curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
     sh -s -- -y --no-modify-path --profile minimal --default-toolchain stable
 else

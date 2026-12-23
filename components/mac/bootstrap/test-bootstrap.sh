@@ -77,7 +77,7 @@ printf '#!/bin/sh\necho COMPAT_CLI\n' >"$cli_home/.local/bin/omlx"
 chmod +x "$cli_home/.local/bin/omlx"
 # 测试脚本里的变量由子进程展开，不能在父进程提前替换 HOME。
 # shellcheck disable=SC2016
-env -i HOME="$cli_home" PATH="/usr/bin:/bin" ZSH_RC="$REPO_ROOT/zsh/.zshrc" \
+env -i HOME="$cli_home" PATH="/usr/bin:/bin" ZSH_RC="$REPO_ROOT/../zsh/.zshenv" \
   zsh -fc '
   source "$ZSH_RC"
   [[ "$(omlx)" == COMPAT_CLI ]] || exit 1

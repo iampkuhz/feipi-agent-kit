@@ -1,12 +1,12 @@
-# Zsh 启动入口。私有环境变量取自本机，公开配置按编号加载。
-if [[ -r "$HOME/.env" ]]; then
-  set -a
-  source "$HOME/.env"
-  set +a
-fi
-
-# :a 保留 Stow 入口所在目录，正常启动从 HOME 读取各模块，源码调试从检出目录读取。
-for _feipi_module in "${${(%):-%N}:a:h}/.zsh_config"/*.zsh(N); do
-  source "$_feipi_module"
+# 只在交互终端加载编辑器、补全和主题。受管模块来自本次发布的运行副本。
+[[ -o interactive ]] || return 0
+_feipi_root="${${(%):-%N}:A:h}"
+source "$_feipi_root/.shared_zsh_config/read-settings.zsh" interactive
+for _feipi_part in "$_feipi_root/.interactive_zsh_config"/[0-9][0-9]-*.zsh(N); do
+  source "$_feipi_part"
 done
-unset _feipi_module
+# 兼容原目录中自行维护的扩展，不把这些脚本交给非交互 Zsh。
+for _feipi_part in "$HOME"/.zsh_config/*.zsh(N); do
+  source "$_feipi_part"
+done
+unset _feipi_part _feipi_root

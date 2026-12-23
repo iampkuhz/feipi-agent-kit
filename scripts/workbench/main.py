@@ -34,6 +34,7 @@ sys.path.insert(0, str(ROOT/'scripts/harness'))
 from validate_registry import SEGMENT, parse_registry
 from service_health import wait_service
 from rollback import rollback_on_failure
+import zsh_config
 from agent_config import (MODES, current_project, initialize_project, installation_lock,
                           profile_mappings, profile_receipt, profile_updates, session_brief, write_atomic)
 
@@ -104,8 +105,10 @@ def mappings(component, selections=None):
             raise ValueError('Linux Neovim 配置来源无效：' + str(editor))
         result['neovim/init.lua'] = (editor, RUNTIME/'linux/dotfiles/init.lua')
     elif component == 'mac':
+        for relative, src in zsh_config.shared_files(ROOT, source_files):
+            result['zsh/'+str(relative)] = (src, HOME/relative)
         result['zsh/.zshrc'] = (base/'zsh/.zshrc', HOME/'.zshrc')
-        for package, directory in [('zsh', '.zsh_config'), ('neovim', '.config'), ('qwen', '.qwen')]:
+        for package, directory in [('zsh', '.interactive_zsh_config'), ('neovim', '.config'), ('qwen', '.qwen')]:
             for src in source_files(base/package/directory):
                 relative = src.relative_to(base/package)
                 if any(part == '.env' or part.startswith('.env.') for part in relative.parts):
@@ -374,15 +377,21 @@ def install(component, agent=None, skill=None, group=None):
         mac_link_conflicts(pairs)
         run(['bash', base/'bootstrap/run.sh'])
         # 依赖安装或用户并发编辑后再次检查，避免覆盖刚出现的文件。
+        pairs = mappings(component)
         replace = mac_link_conflicts(pairs)
+        originals = zsh_config.local_entries(HOME, pairs)
+        changed = zsh_config.mac_changes(HOME, runtime/'dotfiles', profile_receipt(STATE/'mac.json').get('files', {}))
+        storage = zsh_config.storage_link(HOME)
         runtime_files = {src: Path('dotfiles')/target.relative_to(HOME) for src, target in pairs.values()}
         env_history = Path('bootstrap/env-history.py')
         runtime_files[base/env_history] = env_history
         history_plist = HOME/'Library/LaunchAgents'/(ENV_HISTORY_LABEL+'.plist')
         # 父目录是旧目录链接时，只备份该链接，避免通过它写入子文件。
-        paths = [runtime, history_plist, *replace, *(
+        paths = [runtime, history_plist, STATE/'mac.json', *originals.values(), *replace, *(
             target for _, target in pairs.values() if not any(parent in replace for parent in target.parents)
         )]
+        if storage:
+            paths.append(storage[0])
     elif component == 'skills':
         clients = {'codex': '.codex', 'cursor': '.cursor', 'claudecode': '.claude', 'qwen': '.qwen',
                    'qoder': '.qoder', 'openclaw': '.openclaw', '': '.agents'}
@@ -437,6 +446,11 @@ def install(component, agent=None, skill=None, group=None):
         paths = [t for _, t in pairs.values()] + [HOME/'.openclaw/.env']
     with rollback_on_failure(paths):
         if component == 'mac':
+            zsh_config.preserve_entries(STATE, originals, changed)
+            if storage:
+                link, target = storage
+                link.parent.mkdir(parents=True, exist_ok=True)
+                link.symlink_to(os.path.relpath(target, link.parent))
             snapshot(base, runtime, runtime_files)
             for path in replace:
                 path.unlink()
@@ -446,7 +460,9 @@ def install(component, agent=None, skill=None, group=None):
             environment.pop('STOW_DIR', None)
             run([*stow, '--simulate', 'dotfiles'], cwd=runtime, env=environment)
             run([*stow, 'dotfiles'], cwd=runtime, env=environment)
+            receipt(component, pairs)
             run([sys.executable, runtime/env_history, 'install'])
+            return
         elif component == 'skills':
             run(['bash', ROOT/'scripts/install_skills.sh', '--copy', *skill_args])
             receipt_client = 'claude' if agent == 'claudecode' else agent
@@ -648,6 +664,9 @@ def mac_link_conflicts(pairs):
     replace = sorted(legacy)
     manifest = STATE/'mac.json'
     known = json.loads(manifest.read_text()).get('files', {}) if manifest.is_file() else {}
+    zsh_config.check_entries(HOME)
+    originals = zsh_config.local_entries(HOME, pairs)
+    zsh_config.mac_changes(HOME, package, known)
     for path in (runtime, runtime.parent, runtime.parent.parent, HOME/'Library/LaunchAgents'):
         if path.is_symlink() or (path.exists() and not path.is_dir()):
             raise ValueError('发布目录存在冲突：' + str(path))
@@ -666,6 +685,8 @@ def mac_link_conflicts(pairs):
                 continue
             if resolved not in (expected, source.resolve(), (runtime/name).resolve()):
                 raise ValueError('配置链接存在冲突：' + str(target))
+            replace.append(target)
+        elif target in originals:
             replace.append(target)
         elif target.exists():
             current = digest(target)

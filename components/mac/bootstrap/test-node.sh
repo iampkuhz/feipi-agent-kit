@@ -22,10 +22,13 @@ EOF
   cp "$TEST_ROOT/.nvm/bin/$node_command" "$TEST_ROOT/system/$node_command"
 done
 
+mkdir -p "$TEST_ROOT/.nvm/alias" "$TEST_ROOT/.nvm/versions/node/v20.1.0"
+ln -s "$TEST_ROOT/.nvm/bin" "$TEST_ROOT/.nvm/versions/node/v20.1.0/bin"
+printf 'v20.1.0\n' >"$TEST_ROOT/.nvm/alias/default"
 for first_command in nvm node npm npx; do
-  HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/.nvm" \
+  HOME="$TEST_ROOT" PATH="/usr/bin:/bin" NVM_DIR="$TEST_ROOT/.nvm" \
     zsh -f -c '
-      source "$1/zsh/.zshrc"
+      source "$1/../zsh/.zshenv"
       [[ "$("$2" --version)" == "$2 --version" ]] || exit 1
       # 首次命令在子 shell 中验证后，再在当前 shell 真正触发懒加载。
       "$2" --version >/dev/null || exit 1
@@ -40,12 +43,13 @@ done
 # 不需要先执行 node 来触发懒加载。也保留带 v 的旧配置和多级 LTS 别名。
 mkdir -p "$TEST_ROOT/.nvm/alias/lts" "$TEST_ROOT/.nvm/versions/node/v24.22.3/bin"
 cp "$TEST_ROOT/system/node" "$TEST_ROOT/.nvm/versions/node/v24.22.3/bin/openclaw"
+cp "$TEST_ROOT/system/node" "$TEST_ROOT/.nvm/versions/node/v24.22.3/bin/node"
 printf 'lts/krypton\n' >"$TEST_ROOT/.nvm/alias/lts/*"
 printf '24.22.3\n' >"$TEST_ROOT/.nvm/alias/lts/krypton"
 for default_alias in 24.22.3 v24.22.3 'lts/*'; do
   printf '%s\n' "$default_alias" >"$TEST_ROOT/.nvm/alias/default"
-  HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/.nvm" zsh -f -c '
-    source "$1/zsh/.zshrc"
+  HOME="$TEST_ROOT" PATH="/usr/bin:/bin" NVM_DIR="$TEST_ROOT/.nvm" zsh -f -c '
+    source "$1/../zsh/.zshenv"
     [[ "$(command -v openclaw)" == "$NVM_DIR/versions/node/v24.22.3/bin/openclaw" ]] || exit 1
     [[ "$(openclaw --version)" == "openclaw --version" ]] || exit 1
     [[ "$NVM_BIN" == "$NVM_DIR/versions/node/v24.22.3/bin" ]] || exit 1
@@ -56,7 +60,7 @@ echo "通过：新终端直接使用带 v、不带 v 和多级别名的 nvm 默�
 # 没有 nvm 时，node/npm/npx 仍应落到系统版本；nvm 自身要明确报缺失。
 HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/missing-nvm" PATH="$TEST_ROOT/system:$PATH" \
   zsh -f -c '
-    source "$1/zsh/.zshrc"
+    source "$1/../zsh/.zshenv"
     path=("$HOME/system" $path)
     [[ "$(node --version)" == "node --version" ]] || exit 1
     [[ "$(npm --version)" == "npm --version" ]] || exit 1
@@ -67,7 +71,7 @@ echo "通过：无 nvm 时复用系统 Node/npm/npx。"
 # nvm 缺失应返回明确的 127，而不是加载后把函数误删导致命令失踪。
 HOME="$TEST_ROOT" NVM_DIR="$TEST_ROOT/missing-nvm" \
   zsh -f -c '
-    source "$1/zsh/.zshrc"
+    source "$1/../zsh/.zshenv"
     nvm --version >/dev/null 2>&1
     [[ $? -eq 127 ]]
   ' -- "$REPO_ROOT"

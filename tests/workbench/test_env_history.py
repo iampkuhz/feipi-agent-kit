@@ -167,3 +167,30 @@ class EnvHistory(unittest.TestCase):
         with patch.object(history, 'read_env', side_effect=lambda p: None if p.name == '.env.shared' else read(p)):
             history.snapshot(self.home)
         self.assertEqual(self.git('show', 'HEAD:.env'), b'TEST=original')
+
+    def test_failed_agent_switch_restores_managed_links_and_plist(self):
+        original = self.home/'.env'
+        original.write_bytes(b'PRIVATE=unchanged\n')
+        plist = self.home/'Library/LaunchAgents'/(history.LABEL+'.plist')
+        plist.parent.mkdir(parents=True)
+        plist.write_bytes(b'old agent')
+        run = subprocess.run
+        bootstraps = []
+
+        def launch(args, **kwargs):
+            if args[0] != '/bin/launchctl':
+                return run(args, **kwargs)
+            if args[1] == 'bootstrap':
+                bootstraps.append(plist.read_bytes())
+                if len(bootstraps) == 1:
+                    raise subprocess.CalledProcessError(1, 'bootstrap')
+            return subprocess.CompletedProcess(args, int(args[1] == 'print' and bool(bootstraps)))
+
+        with patch.object(history.subprocess, 'run', side_effect=launch):
+            with self.assertRaises(subprocess.CalledProcessError):
+                history.install(self.home, SCRIPT)
+        self.assertEqual(bootstraps[-1], b'old agent')
+        self.assertFalse(original.is_symlink())
+        self.assertEqual(original.read_bytes(), b'PRIVATE=unchanged\n')
+        self.assertFalse((self.home/'.env.shared').is_symlink())
+        self.assertFalse((self.home/'.env.interactive').is_symlink())

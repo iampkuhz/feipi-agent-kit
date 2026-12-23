@@ -155,9 +155,35 @@ def install(home, program):
     for name in ENV_FILES:
         ensure_env_link(home, name, check=True)
     snapshot(home)
-    for name in ENV_FILES:
-        ensure_env_link(home, name)
-    snapshot(home)
+    # 失败时还原新接管的入口。保留已有外部 vault 和迁移过程中并发编辑的内容。
+    with tempfile.TemporaryDirectory(prefix='.feipi-env-', dir=home) as scratch:
+        pending = []
+        try:
+            for name in ENV_FILES:
+                source, target = home/name, home/STATE/'env-history'/name
+                if not source.is_symlink():
+                    saved = Path(scratch)/name
+                    if source.exists():
+                        os.link(source, saved)
+                    pending.append((source, target, saved, target.exists()))
+                ensure_env_link(home, name)
+            snapshot(home)
+            install_agent(home, program)
+        except BaseException:
+            for source, target, saved, existed in reversed(pending):
+                if source.is_symlink() and source.resolve() == target:
+                    if saved.exists():
+                        if read_env(target) != read_env(saved):
+                            continue
+                        os.replace(saved, source)
+                    else:
+                        source.unlink()
+                    if not existed and target.is_file() and read_env(target) == (read_env(source) if source.exists() else b''):
+                        target.unlink()
+            raise
+
+
+def install_agent(home, program):
     plist = home/'Library/LaunchAgents'/(LABEL+'.plist')
     plist.parent.mkdir(parents=True, exist_ok=True)
     python = next((str(path) for path in (Path('/opt/homebrew/bin/python3'), Path('/usr/local/bin/python3'))
