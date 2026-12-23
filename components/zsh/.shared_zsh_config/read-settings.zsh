@@ -12,9 +12,11 @@
       [[ $line =~ $assignment ]] || continue
       key=$match[2]
       # 保护调用方显式给出的值（包括空串），以及 Shell 的启动状态。
+      [[ $key != (HOME|PATH|ZDOTDIR|IFS|BASH_ENV|ENV) ]] || continue
       (( ${+parameters[$key]} )) && continue
       if [[ $file == "$HOME/.env" ]]; then
         case "$scope:$key" in
+          shared:(CODEX_HOME|OPENCLAW_HOME|AGENT_DRAWIO_BUILD_PROXY)) ;;
           shared:(HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|LITELLM_BASE_URL|AGENT_CHROME_PROFILE|AGENT_VIDEO_PROXY_PORT|AGENT_DRAWIO_SERVER_PORT|AGENT_PLANTUML_SERVER_PORT|AGENT_YOUTUBE_COOKIE_FILE|AGENT_BILIBILI_COOKIE_FILE)) ;;
           shared:(NVM_DIR|PYENV_ROOT|RBENV_ROOT|SDKMAN_DIR|CARGO_HOME|GOPATH|GOBIN|JAVA_HOME|GRADLE_HOME|MAVEN_HOME|FONTCONFIG_FILE)) ;;
           shared:LITELLM_LOCAL_API_KEY)

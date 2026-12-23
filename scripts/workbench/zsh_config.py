@@ -9,12 +9,12 @@ import tempfile
 def shared_files(root, source_files):
     base = root/'components/zsh'
     modules = base/'.shared_zsh_config'
-    files = [base/'.zshenv', base/'.zprofile', *source_files(modules)]
+    files = [base/'.zshenv', base/'.zprofile', *(p for p in source_files(modules) if p.parent == modules)]
     for source in files:
         relative = source.relative_to(base)
         if not source.is_file() or source.resolve() != base.resolve()/relative:
             raise ValueError('共享 Zsh 配置来源无效：' + str(source))
-        if source.parent == modules and not source.match('*.zsh'):
+        if source.parent == modules and not (source.match('[0-9][0-9]-*.zsh') or source.name == 'read-settings.zsh'):
             continue
         yield relative, source
 

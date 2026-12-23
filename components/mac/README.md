@@ -30,7 +30,7 @@ bash components/mac/bootstrap/brew.sh check
 Agent CLI 的安装渠道、升级方式及账号准备见 [首次安装](docs/setup.md)。
 这用于首次准备或补齐环境，不是每次开机要运行的流程，也不自动启动后台服务。
 
-`./workbench install mac` 用 Stow 将运行目录中的 Zsh、Neovim、Qwen 语言配置、Karabiner 和 iTerm2 配置链接到 HOME。`.zshrc` 按编号加载 `.zsh_config/` 中的模块，`~/.env` 由本机维护。`bash components/mac/bootstrap/check.sh` 核对链接与源码。系统授权及按键在应用中验证。
+`./workbench install mac` 用 Stow 将运行目录中的 Zsh、Neovim、Qwen 语言配置、Karabiner 和 iTerm2 配置链接到 HOME。[共享 Zsh 配置](../zsh/README.md) 先准备开发工具，`.zshrc` 只加载交互模块和原有个人扩展。`bash components/mac/bootstrap/check.sh` 核对链接与源码。系统授权及按键在应用中验证。
 修改初始化脚本后执行 `bash components/mac/bootstrap/test.sh`，在隔离 HOME 中验证 Bash、Zsh 和安装顺序。
 
 密钥、认证、模型、缓存和生成物不入 Git；临时分析放 `tmp/`，不作为配置来源。

@@ -195,7 +195,7 @@ bash components/mac/bootstrap/neovim.sh
 仍可在编辑器中用 `:checkhealth` 和实际项目检查更多功能。
 私密环境变量按自己的安全备份渠道恢复，不在仓库保存真实 `.env`。
 Minuet AI 行内补全需要当前 Neovim 进程收到 `AUTOCOMPLETE_API_BASE`、`AUTOCOMPLETE_API_KEY` 和 `AUTOCOMPLETE_MODEL`。
-缺少任意一项时跳过 AI 补全初始化。补齐后从已加载 `~/.env` 的交互 Zsh 重新打开 Neovim。
+缺少任意一项时跳过 AI 补全初始化。按[共享环境说明](../../zsh/README.md)补齐后，从新开的交互 Zsh 启动 Neovim。
 Minuet 通过 LiteLLM 的 `local_llm` 补全，凭据使用 `LITELLM_LOCAL_API_KEY`。上游模型通过 `OMLX_TEXT_MODEL` 切换，模板见仓库根目录 `.env.example`。
 
 HHKB/iTerm2 所需应用与字体已列入 `components/mac/Brewfile.apps`；完整新机安装需要显式安装该清单，
@@ -210,7 +210,7 @@ python3 components/mac/bootstrap/verify-apps.py
 
 它用独立临时浏览器和 Office Profile 导出中英文 PDF，检查正文及中文字体嵌入并渲染 PNG。
 Chrome 可嵌入 Noto Sans CJK SC 或系统苹方，LibreOffice 须嵌入 Noto Sans CJK SC。
-Java 验收用本机默认 JDK 编译并运行小程序。报告、日志、源码版本和产物保存在
+Java 验收依次使用显式 `JAVA_HOME`、共享环境选择的 JDK 和 macOS 注册的 JDK，编译并运行小程序。报告、日志、源码版本和产物保存在
 `~/.local/state/feipi-workbench/validation/mac-apps-*`。此检查不代表各客户端登录或键盘权限已完成。
 共享清单显式包含 Fontconfig，应用清单包含 Noto Sans CJK SC；新终端默认使用 Homebrew 的
 `fonts.conf`，保留已有 `FONTCONFIG_FILE`。非交互验收也显式使用同一配置，避免 LibreOffice

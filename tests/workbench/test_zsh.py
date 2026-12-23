@@ -41,13 +41,14 @@ class ShellEnvironment(unittest.TestCase):
         return result.stdout
 
     def test_settings_and_client_access(self):
-        self.write('.env', 'export NO_PROXY=localhost\nLITELLM_BASE_URL="http://localhost:4000/v1"\n'
+        self.write('.env', 'CODEX_HOME=$HOME/.codex\nexport NO_PROXY=localhost\nLITELLM_BASE_URL="http://localhost:4000/v1"\n'
                    'LITELLM_LOCAL_API_KEY=client\nLITELLM_MASTER_KEY=admin\n'
                    'POSTGRES_PASSWORD=hidden\ntouch executed\nAGENT_VIDEO_PROXY_PORT=$(touch executed)\n')
-        self.write('.env.shared', 'export TEST_VISIBLE="hello world"\nNO_PROXY=shared\n'
+        self.write('.env.shared', 'ZDOTDIR=/bad\nPATH=/bad\nexport TEST_VISIBLE="hello world"\nNO_PROXY=shared\n'
                    'PYENV_ROOT="${HOME}/py env"\nCARGO_HOME=$HOME/cargo\nTEST_LAST=ok')
         self.write('.env.interactive', 'TEST_UI=interactive\n')
-        check = ('[[ $TEST_VISIBLE == "hello world" && $TEST_LAST == ok && $CARGO_HOME == "$HOME/cargo" '
+        check = ('[[ $CODEX_HOME == "$HOME/.codex" && ${ZDOTDIR:-} != /bad ]] || exit 4; '
+                 '[[ $TEST_VISIBLE == "hello world" && $TEST_LAST == ok && $CARGO_HOME == "$HOME/cargo" '
                  '&& $PYENV_ROOT == "$HOME/py env" && $LITELLM_BASE_URL == http://localhost:4000/v1 '
                  '&& ! -e executed && -z $AGENT_VIDEO_PROXY_PORT && -z $POSTGRES_PASSWORD '
                  '&& -z $TEST_UI && -z $LITELLM_MASTER_KEY ]] || exit 2; '
@@ -132,3 +133,26 @@ assert subprocess.check_output(["/bin/sh", "-c", "java"]).strip()==b"java-ok"
         (self.home/'.env.shared').unlink()
         with self.assertRaisesRegex(ValueError, '监听路径'):
             zsh_config.check_mac_environment(self.home, package, 'test')
+
+    @unittest.skipUnless(sys.platform == 'darwin', 'OpenClaw 部署仅支持 macOS')
+    def test_service_consumers_keep_original_file(self):
+        # 同一个 HOME 同时供 Zsh、OpenClaw 和 LiteLLM 使用。后两个只运行只读检查。
+        self.write('.env', 'NO_PROXY=localhost\nHTTPS_PROXY=\nCLASH_PROXY=fixture\n'
+                   'LITELLM_API_KEY_OPENAI=test\nLITELLM_BASE_URL=http://localhost:4000/v1\n'
+                   'OPENCLAW_GATEWAY_TOKEN=fixture\nOPENCLAW_TG_BOT_TOKEN=fixture\n')
+        self.write('.env.shared', 'DEVELOPMENT=ok\n')
+        self.write('.env.interactive', 'EDITOR=nvim\n')
+        for tool in ('node', 'npm', 'jq'):
+            executable = shutil.which(tool)
+            self.assertTrue(executable, '需要安装 '+tool)
+            path = self.home/'.local/bin'/tool
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.symlink_to(executable)
+        self.assertEqual(self.shell('[[ $DEVELOPMENT == ok && $NO_PROXY == localhost && '
+                                    '-z $OPENCLAW_TG_BOT_TOKEN && -z $LITELLM_API_KEY_OPENAI ]]'), '')
+        for script, args in [('components/openclaw/scripts/deploy.sh', ['--check']),
+                             ('tools/gateway/litellm/scripts/litellm.sh', ['check-client-env', 'openai'])]:
+            env = dict(self.env, PATH=str(self.home/'.local/bin')+':/usr/bin:/bin:/usr/sbin:/sbin')
+            result = subprocess.run(['/bin/bash', ROOT/script, *args], env=env, cwd=self.home,
+                                    capture_output=True, text=True, timeout=20)
+            self.assertEqual(result.returncode, 0, result.stderr)

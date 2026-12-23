@@ -20,6 +20,8 @@
 | CLT 无法定位 clang | 在系统界面完成 CLT 安装，再运行 `./workbench install mac` |
 | .zshrc 或 Neovim 配置冲突 | 核对内容/链接来源，备份并移走确认不用的冲突项，再运行 `./workbench install mac` |
 | `.zshrc` 来源不符 | 用 `workbench doctor mac` 确认状态。选择保留本机修改或发布仓库版本 |
+| 新会话工具路径不符 | 见[共享环境](../../zsh/README.md)。Doctor 在干净 PATH 下验证两个非交互入口，个人启动脚本另在新会话核对 |
+| 提示受管 Zsh 文件有本机修改 | 先保留手改内容，将交互扩展移到 `~/.zsh_config/98-local.zsh`，再恢复受管文件。可识别的旧存储工具 PATH 追加行自动备份，工具改由 `~/.local/bin/feipi-storage` 进入 |
 | nvm default 无效 | 人工选择已有版本，例如 `nvm alias default <已安装版本>`，不以重装替代版本选择 |
 | 已有 Rust 工具链但默认版本不可用 | 按提示执行 `rustup default <已安装版本>`，再重试 |
 | oh-my-zsh 仓库有本地修改 | 自己审查和处理改动；升级不自动 stash/reset |
