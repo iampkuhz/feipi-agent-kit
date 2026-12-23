@@ -12,7 +12,7 @@ import tempfile
 
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE))
-from job import OWNER, REPO, USER_ID, WORKFLOW, require
+from job import REPO, USER_ID, WORKFLOW, require
 from isolated import PATH
 
 ROOT = Path.home()/'.local/share/feipi-workbench/kit-runner'
@@ -92,6 +92,10 @@ def deploy():
         staged.rename(CONTROL)
     if not (ROOT/'mirror.git').exists():
         subprocess.run(['git', 'init', '--bare', '--quiet', '--template=', ROOT/'mirror.git'], check=True)
+    # 首次运行复用本机已有的公开 Git 对象。FETCH_HEAD 只由任务钩子从 GitHub 写入。
+    subprocess.run(['git', '--git-dir='+str(ROOT/'mirror.git'), 'fetch', '--quiet', '--no-tags',
+                    '--no-write-fetch-head', '--depth=2', repo.as_uri(), '+HEAD:refs/heads/installed',
+                    '+refs/remotes/origin/main:refs/heads/base'], check=True)
 
 
 def start():

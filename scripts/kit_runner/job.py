@@ -59,7 +59,7 @@ def authorize(env, event, fetch):
     ref, sha, parents = identity(env, event)
     cache = HERE.parent/'mirror.git/FETCH_HEAD'
     if fetch and (not cache.is_file() or git('rev-parse', 'FETCH_HEAD').decode().strip() != sha):
-        git('fetch', '--quiet', '--no-tags', '--depth=2', '--no-recurse-submodules',
+        git('fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
             f'https://github.com/{REPO}.git', ref)
     require(git('rev-parse', 'FETCH_HEAD').decode().strip() == sha, '远端候选已变化')
     if parents:
