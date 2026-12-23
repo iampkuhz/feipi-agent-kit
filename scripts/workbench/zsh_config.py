@@ -89,3 +89,35 @@ def preserve_entries(state, originals, changed):
     for entry, local in originals.items():
         # 同目录硬链接保证目标已存在时不会覆盖，随后由发布程序替换原入口。
         os.link(str(entry), str(local))
+
+
+def check_mac_environment(home, package, label):
+    """在受管副本中检查非交互命令，不执行个人启动脚本或输出任何配置值。"""
+    import plistlib
+    import subprocess
+
+    check_entries(home)
+    plist = home/'Library/LaunchAgents'/(label+'.plist')
+    watched = set(plistlib.loads(plist.read_bytes()).get('WatchPaths', ()))
+    for name in ('.env', '.env.shared', '.env.interactive'):
+        source = home/name
+        if not source.is_file() or not {str(source), str(source.resolve())} <= watched:
+            raise ValueError('环境历史缺少有效入口或监听路径：' + name)
+    # 不继承当前终端、IDE 或 Agent 注入的开发工具路径。
+    # 使用运行目录的相对入口，兼容 macOS 系统 Zsh 对中文 ZDOTDIR 的处理。
+    env = dict(HOME=str(home), ZDOTDIR='.', PATH='/usr/bin:/bin:/usr/sbin:/sbin', TERM='dumb')
+    probe = """set -e
+node --version >/dev/null
+python3 -IB -c 'import subprocess; subprocess.run(["node", "--version"], check=True, stdout=subprocess.DEVNULL)'
+if [[ -n ${JAVA_HOME:-} ]]; then
+  [[ $(whence -p java) == "$JAVA_HOME/bin/java" ]] || exit 2
+  java -version >/dev/null 2>&1
+  javac -version >/dev/null 2>&1
+fi
+print -r -- ready
+"""
+    for mode in ('-c', '-lc'):
+        result = subprocess.run(['/bin/zsh', mode, probe], env=env, cwd=package,
+                                capture_output=True, timeout=15)
+        if result.returncode or result.stdout != b'ready\n' or result.stderr:
+            raise ValueError('Zsh '+mode+' 检查失败，请检查启动输出、Node、Python 和所选 JDK。')

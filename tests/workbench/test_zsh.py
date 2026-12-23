@@ -13,12 +13,12 @@ SHARED = ROOT/'components/zsh'
 
 class ShellEnvironment(unittest.TestCase):
     def setUp(self):
-        directory = tempfile.TemporaryDirectory(prefix='kit zsh ')
+        directory = tempfile.TemporaryDirectory(prefix='中文 kit zsh ')
         self.addCleanup(directory.cleanup)
         self.home = Path(directory.name).resolve()
         shutil.copytree(SHARED, self.home, dirs_exist_ok=True)
         self.env = dict(PATH=os.defpath, HOME=str(self.home), TERM='dumb',
-                        SDKMAN_DIR=str(self.home/'.sdkman'), ZDOTDIR=str(self.home), TMPDIR=str(self.home), LANG='C')
+                        SDKMAN_DIR=str(self.home/'.sdkman'), TMPDIR=str(self.home), LANG='C')
         self.zsh = shutil.which('zsh')
         self.assertTrue(self.zsh, '需要安装 Zsh')
         self.write('.sdkman/bin/sdkman-init.sh', 'sdk() { print "sdk $*"; }\n')
@@ -107,3 +107,28 @@ assert subprocess.check_output(["/bin/sh", "-c", "java"]).strip()==b"java-ok"
         for minor in (3, 11):
             self.tool(f'.nvm/versions/node/v22.{minor}.0/bin/node', str(minor))
         self.assertEqual(self.shell('node'), '11\n')
+
+    @unittest.skipUnless(sys.platform == 'darwin', '需要 macOS 系统 Zsh')
+    def test_doctor_checks_runtime_from_clean_path(self):
+        import plistlib
+        sys.path.insert(0, str(ROOT/'scripts/workbench'))
+        self.addCleanup(sys.path.pop, 0)
+        import zsh_config
+        package = self.home/'runtime'
+        shutil.copytree(SHARED, package)
+        self.write('.zshenv.local', 'echo should-not-run\n')
+        self.write('.zprofile.local', 'exit 72\n')
+        self.write('.env.shared', 'SDKMAN_DIR=$HOME/.sdkman\n')
+        self.write('.env.interactive', '')
+        self.write('.env', '')
+        self.tool('.local/bin/node', 'test')
+        job = self.write('Library/LaunchAgents/test.plist', '')
+        job.write_bytes(plistlib.dumps({'WatchPaths': [str(self.home/p) for p in
+                                                      ('.env', '.env.shared', '.env.interactive')]}))
+        zsh_config.check_mac_environment(self.home, package, 'test')
+        self.write('.local/bin/node', '#!/bin/sh\nexit 1\n')
+        with self.assertRaisesRegex(ValueError, 'Zsh -c'):
+            zsh_config.check_mac_environment(self.home, package, 'test')
+        (self.home/'.env.shared').unlink()
+        with self.assertRaisesRegex(ValueError, '监听路径'):
+            zsh_config.check_mac_environment(self.home, package, 'test')

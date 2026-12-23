@@ -497,7 +497,8 @@ def doctor(component):
     for name in chosen:
         print('\n['+name+']', flush=True)
         if name in ('mac', 'openclaw', 'services'):
-            failed |= bool(differences(name))
+            changed = differences(name)
+            failed |= bool(changed)
         if name == 'linux':
             bootstrap = ROOT/'components/linux/bootstrap'
             try:
@@ -525,6 +526,14 @@ def doctor(component):
                 print('Codex 档位的来源或安装位置无法确认。')
                 failed = True
         elif name == 'mac':
+            package = RUNTIME/'mac/dotfiles'
+            if not changed and (package/'.zshenv').is_file():
+                try:
+                    zsh_config.check_mac_environment(HOME, package, ENV_HISTORY_LABEL)
+                    print('共享 Zsh、子进程和环境历史监听配置正常。')
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    print('Mac 开发环境检查失败：' + str(error))
+                    failed = True
             for command in ['brew', 'git', 'stow', 'zsh', 'nvim', 'node', 'python3', 'podman']:
                 found = shutil.which(command)
                 if not found:
