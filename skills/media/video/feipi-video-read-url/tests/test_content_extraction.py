@@ -120,6 +120,18 @@ class ManifestTests(unittest.TestCase):
         for line in r.stdout.splitlines():
             self.assertIn("--format bestaudio[abr<=96]/bestaudio --extract-audio", line)
 
+    def test_bilibili_audio_disconnect_is_not_a_subtitle_login_failure(self):
+        m = cm.new_manifest("https://www.bilibili.com/video/BVexample", "bilibili", "video")
+        logs = self.root / "text" / "sample" / "logs"
+        logs.mkdir(parents=True)
+        (logs / "bilibili-subtitle.log").write_text("diagnostic_code=bilibili_downloader_auth_required\n")
+        (logs / "bilibili-whisper.log").write_text(
+            "pipeline_stage=media_download\nUNEXPECTED_EOF_WHILE_READING\nRequested format is not available")
+        with patch.object(content, "run_logged", return_value=(1, b"")):
+            content.collect_text(m["original_url"], self.root, m)
+        self.assertEqual(m["channels"]["subtitles"]["reasons"], ["bilibili_downloader_auth_required"])
+        self.assertIn("bilibili_audio_connection_failed", m["channels"]["asr"]["reasons"])
+
     def test_subtitle_and_asr_provenance_from_entrypoint_output(self):
         text_dir = self.root / "text"; text_dir.mkdir()
         text = text_dir / "voice.txt"; text.write_text("[00:00:01.000 --> 00:00:02.000] 转写证据")
@@ -141,6 +153,55 @@ class ManifestTests(unittest.TestCase):
 
 
 class FrameTests(unittest.TestCase):
+    def test_bilibili_network_fallback_does_not_mix_sources_or_forward_credentials(self):
+        info = {"formats": [
+            {"url": "https://invalid.example/a", "height": 720, "ext": "mp4", "vcodec": "none"},
+            {"url": "https://first.example/b", "height": 720, "ext": "mp4"},
+            {"url": "https://second.example/c", "height": 720, "ext": "mp4",
+             "http_headers":{"Referer":"https://example.org/", "Cookie":"not-forwarded"}}]}
+        def probe(media, headers):
+            if "first.example" in media["url"]:
+                raise OSError("TLS EOF")
+            self.assertEqual(headers, {"Referer": "https://example.org/"})
+            return "http_range"
+        with patch.object(frames, "check_seekable", side_effect=probe) as check:
+            media, headers, mode = frames.seekable_media(info, "bilibili")
+            self.assertEqual((media["url"], mode), ("https://second.example/c", "http_range"))
+            self.assertEqual(check.call_count, 2)
+            with self.assertRaises(OSError):
+                frames.seekable_media(info, "youtube")
+            self.assertEqual(check.call_count, 3)
+
+    def test_bilibili_denial_and_rate_limit_stop_without_retry(self):
+        from urllib.error import HTTPError
+        info = {"formats":[{"url":"https://example.org/"+str(n),"ext":"mp4"} for n in range(9)]}
+        for code in (403,429):
+            with patch.object(frames,"check_seekable",side_effect=HTTPError("",code,"",{},None)) as check:
+                with self.assertRaises(HTTPError):
+                    frames.seekable_media(info, "bilibili")
+                self.assertEqual(check.call_count,1)
+        with patch.object(frames,"check_seekable",side_effect=OSError("EOF")) as check:
+            with self.assertRaises(OSError):
+                frames.seekable_media(info,"bilibili")
+            self.assertLessEqual(check.call_count,4)
+
+    def test_bilibili_whisper_checks_only_independent_audio_candidates(self):
+        script = (SCRIPTS/"download_bilibili.sh").read_text()
+        function = script[script.index("run_whisper_mode() {"):].split("\n}",1)[0] + "\n}"
+        code = r'''
+source "$1"
+OUT_DIR="$2"
+export AGENT_VIDEO_CONTENT_EXTRACTION=1
+yt_common_run_whisper_mode_from_url(){ yt_common_mode_whisper_audio url; }
+yt_common_run_with_success_log(){ printf "%s\n" "${YT_COMMON_ARGS[*]} $*" > "$OUT_DIR/args"; return 1; }
+''' + function + "\nrun_whisper_mode || true"
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(["bash","-c",code,"test",str(SCRIPTS/"lib/yt_dlp_common.sh"),folder],check=True)
+            args=(Path(folder)/"args").read_text().split()
+            self.assertIn("--check-formats",args)
+            self.assertEqual(args[args.index("--format")+1],"bestaudio[abr<=96]/bestaudio")
+            self.assertEqual(args[args.index("--retries")+1],"1")
+
     def test_time_plan_and_input_seek(self):
         self.assertEqual(frames.frame_times(60), [0])
         self.assertEqual(frames.frame_times(None), [0])

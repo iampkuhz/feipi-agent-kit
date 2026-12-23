@@ -350,6 +350,11 @@ run_subtitle_mode() {
 run_whisper_mode() {
   local whisper_log used_device used_model audio_file text_file
 
+  # 仅对取证使用的独立音轨做小样检测。首选线路不可读时由 yt-dlp 继续选择同分集的音轨。
+  if [[ "${AGENT_VIDEO_CONTENT_EXTRACTION:-0}" == 1 ]]; then
+    YT_COMMON_ARGS+=(--check-formats --retries 1)
+  fi
+
   whisper_log="$(mktemp "$OUT_DIR/.whisper-mode.XXXXXX")"
   if ! yt_common_run_whisper_mode_from_url "$URL" "$OUT_DIR" "${AGENT_VIDEO_LANGUAGE:-zh}" >"$whisper_log" 2>&1; then
     cat "$whisper_log"
