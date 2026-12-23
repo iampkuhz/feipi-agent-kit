@@ -92,8 +92,10 @@ def mappings(component, selections=None):
         return profile_mappings(ROOT, codex_home())
     if component == 'linux':
         package = base/'zsh'
-        modules = [src for src in source_files(package/'.zsh_config')
-                   if src.parent == package/'.zsh_config' and src.match('[0-9][0-9]-*.zsh')]
+        for relative, src in zsh_config.shared_files(ROOT, source_files):
+            result['zsh/'+str(relative)] = (src, RUNTIME/'linux/dotfiles'/relative)
+        modules = [src for src in source_files(package/'.interactive_zsh_config')
+                   if src.parent == package/'.interactive_zsh_config' and src.match('[0-9][0-9]-*.zsh')]
         if not modules:
             raise ValueError('缺少 Linux Zsh 配置模块')
         for src in [package/'.zshrc', *modules]:
@@ -257,33 +259,33 @@ def linux_config_current(pairs):
     """只接管入口及有回执的运行副本，避免覆盖用户手改的模块。"""
     runtime = RUNTIME/'linux'
     package = runtime/'dotfiles'
-    entry = HOME/'.zshrc'
-    link = (package/'.zshrc').relative_to(HOME)
+    entries = [HOME/name for name in ('.zshenv', '.zprofile', '.zshrc')]
     for directory in (HOME/'.local', RUNTIME.parent, RUNTIME, runtime, STATE.parent, STATE,
                       runtime/'custom', runtime/'custom/themes', runtime/'custom/plugins', package):
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             raise ValueError('Linux 发布目录冲突：' + str(directory))
-    # Zsh 可能优先执行编译缓存，即使入口已链接到工作台。
-    if os.path.lexists(HOME/'.zshrc.zwc'):
-        raise ValueError('请先移走旧的 Zsh 编译缓存：' + str(HOME/'.zshrc.zwc'))
-    if entry.is_symlink():
-        if Path(os.readlink(entry)) != link:
-            raise ValueError('保留已有的外部链接：' + str(entry))
-    elif entry.exists() and not entry.is_file():
-        raise ValueError('Zsh 入口冲突：' + str(entry))
+    zsh_config.check_entries(HOME)
+    zsh_config.local_entries(HOME, pairs)
+    for entry in entries:
+        if entry.is_symlink():
+            if Path(os.readlink(entry)) != (package/entry.name).relative_to(HOME):
+                raise ValueError('保留已有的外部链接：' + str(entry))
+        elif entry.exists() and not entry.is_file():
+            raise ValueError('Zsh 入口冲突：' + str(entry))
     record = profile_receipt(STATE/'linux.json')
     if record and record.get('component') != 'linux':
         raise ValueError('Linux 组件安装回执不符')
     known = record.get('files', {})
     for path in package.rglob('*'):
-        if path == package/'.zsh_config' and path.is_dir() and not path.is_symlink():
+        if (path.parent == package and path.name in ('.zsh_config', '.interactive_zsh_config', '.shared_zsh_config')
+                and path.is_dir() and not path.is_symlink()):
             continue
         name = 'neovim/init.lua' if path == package/'init.lua' else 'zsh/' + str(path.relative_to(package))
         if path.is_symlink() or not path.is_file() or digest(path) != known.get(name):
             raise ValueError('保留运行目录中的本机改动：' + str(path))
     wanted = {name: digest(src) for name, (src, _) in pairs.items()}
     editor = linux_nvim_entry()
-    return entry.is_symlink() and (editor is None or editor.is_symlink()) and known == wanted and all(
+    return all(p.is_symlink() for p in entries) and (editor is None or editor.is_symlink()) and known == wanted and all(
         digest(target) == wanted[name] for name, (_, target) in pairs.items())
 
 
@@ -326,15 +328,19 @@ def install_linux():
                 backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=str(STATE)))/'.zshrc'
                 shutil.copy2(entry, backup)
                 print('已备份原有 Zsh 配置：' + str(backup), flush=True)
-            paths = [package, stage, entry, record, record.with_name('linux.json.new')]
+            entries = [HOME/name for name in ('.zshenv', '.zprofile', '.zshrc')]
+            originals = zsh_config.local_entries(HOME, checked)
+            paths = [package, stage, *entries, *originals.values(), record, record.with_name('linux.json.new')]
             if editor is not None and not editor.is_symlink():
                 paths.append(editor)
             with rollback_on_failure(paths):
                 snapshot(base, package, {src: target.relative_to(package) for src, target in checked.values()})
-                if not entry.is_symlink():
-                    with suppress(FileNotFoundError):
-                        entry.unlink()
-                    entry.symlink_to((package/'.zshrc').relative_to(HOME))
+                zsh_config.preserve_entries(STATE, originals, [])
+                for path in entries:
+                    if not path.is_symlink():
+                        with suppress(FileNotFoundError):
+                            path.unlink()
+                        path.symlink_to((package/path.name).relative_to(HOME))
                 if editor is not None and not editor.is_symlink():
                     editor.parent.mkdir(parents=True, exist_ok=True)
                     editor.symlink_to(package/'init.lua')

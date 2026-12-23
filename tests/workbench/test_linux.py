@@ -105,7 +105,7 @@ class LinuxTerminal(unittest.TestCase):
         files = [source/'bootstrap/ohmyzsh.sh', source/'bootstrap/tools.sh', source/'bootstrap/releases.py',
                  *(src for src, _ in wb.mappings('linux').values())]
         for item in files:
-            target = self.component/item.relative_to(source)
+            target = self.root/item.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(item, target)
         self.entry = self.home/'.zshrc'
@@ -178,7 +178,10 @@ class LinuxTerminal(unittest.TestCase):
 
     def test_login_reinstall_and_update(self):
         self.entry.write_text('旧配置\n')
-        (self.home/'.env').write_text('FEIPI_FIXTURE=ok\nEDITOR=custom\n')
+        (self.home/'.env').write_text('POSTGRES_PASSWORD=hidden\nEDITOR=custom\n')
+        (self.home/'.env.interactive').write_text('FEIPI_FIXTURE=ok\n')
+        (self.home/'.env.shared').write_text('FEIPI_SHARED=yes\n')
+        (self.home/'.zshenv').write_text('export FEIPI_ORIGINAL=preserved\n')
         (self.home/'.local/bin').mkdir(parents=True)
         (self.home/'.zsh_config').mkdir()
         (self.home/'.zsh_config/15-local.zsh').write_text('echo unexpected\n')
@@ -191,22 +194,26 @@ class LinuxTerminal(unittest.TestCase):
         backups = list(self.state.glob('linux-backup-*/.zshrc'))
         self.assertEqual([path.read_text() for path in backups], ['旧配置\n'])
         self.assertTrue(wb.linux_config_current(wb.mappings('linux')))
-        new = self.component/'zsh/.zsh_config/80-test.zsh'
+        new = self.component/'zsh/.interactive_zsh_config/80-test.zsh'
         new.write_text('export KIT_REFRESH=yes\n')
         self.assertFalse(wb.linux_config_current(wb.mappings('linux')))
         wb.install('linux')
         # 移开源码后仍从运行副本加载，且不执行 HOME 下其他同名目录中的模块。
         self.root.rename(self.root.with_name('moved'))
         command = ('print -r -- "$EDITOR $LANG $KIT_REFRESH $plugins"; '
-                   'print -r -- "$path[1]"; printenv FEIPI_FIXTURE; bindkey "^I"')
+                   '[[ "${path[(Ie)$HOME/.local/bin]}" != 0 && -z $POSTGRES_PASSWORD ]] || exit 3; '
+                   'printenv FEIPI_FIXTURE; bindkey "^I"')
         # Ubuntu 的全局 zshrc 可能在加载用户配置前要求从终端确认补全目录。
         shell = ['zsh', '--no-globalrcs']
         result = subprocess.run([*shell, '-ic', command], cwd=self.home, capture_output=True, text=True, check=True)
         self.assertEqual(result.stderr, '')
         self.assertEqual(result.stdout.splitlines(), [
             'custom C yes git zsh-autosuggestions fast-syntax-highlighting',
-            str(self.home/'.local/bin'), 'ok', '"^I" expand-or-complete-prefix'])
-        self.assertEqual(subprocess.check_output([*shell, '-c', 'echo "$FEIPI_FIXTURE"'], text=True), '\n')
+            'ok', '"^I" expand-or-complete-prefix'])
+        for mode in ('-c', '-lc'):
+            result = subprocess.check_output([*shell, mode, 'print -r -- "$FEIPI_SHARED $FEIPI_ORIGINAL"; '
+                                               '[[ -z $FEIPI_FIXTURE && -z $POSTGRES_PASSWORD ]]'], text=True)
+            self.assertEqual(result, 'yes preserved\n')
 
     def test_preserve_unmanaged_links_and_local_changes(self):
         self.entry.symlink_to('other')

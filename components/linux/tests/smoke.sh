@@ -8,7 +8,9 @@ git init -q
 git add -f .
 git -c user.name=Kit -c user.email=kit@example.org commit -qm 'Linux 验证副本'
 echo '# 原配置' >"$HOME/.zshrc"
-echo 'KIT_PROBE=ok' >"$HOME/.env"
+echo 'POSTGRES_PASSWORD=fixture' >"$HOME/.env"
+echo 'KIT_PROBE=ok' >"$HOME/.env.interactive"
+echo 'KIT_DEV=ok' >"$HOME/.env.shared"
 export LC_ALL=C
 export NVM_DIR="$HOME/managed/node/nvm" SDKMAN_DIR="$HOME/managed/sdk/home"
 ./workbench install linux
@@ -27,7 +29,8 @@ grep -qx system "$HOME/.pyenv/version"
 grep -qx system "$NVM_DIR/alias/default"
 [[ "$(sha256sum "$receipt")" == "$before" ]]
 grep -qx '# 原配置' "$HOME"/.local/state/feipi-workbench/linux-backup-*/.zshrc
-grep -qx 'KIT_PROBE=ok' "$HOME/.env"
+grep -qx 'POSTGRES_PASSWORD=fixture' "$HOME/.env"
+PATH="$HOME/.local/bin:$PATH" zsh -c '[[ $KIT_DEV == ok && -z $KIT_PROBE && -z $POSTGRES_PASSWORD ]] && (( $+functions[nvm] && $+functions[sdk] ))'
 if [[ -L "$HOME/.local/bin/zsh" ]]; then
   # 切换配置目录不能加载原账号的 .env，切换 HOME 也不应丢失解释器。
   mkdir "$HOME/isolated"
