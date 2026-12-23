@@ -102,7 +102,14 @@ def main():
         inspect_pdf('office', artifacts/'sample.pdf', ('NotoSansCJKsc',))
 
     def java():
-        java_home = Path(command('java-home', ['/usr/libexec/java_home']))
+        # SDKMAN 安装的 JDK 不一定在系统注册。优先验证开发环境明确选中的编译器。
+        configured = os.environ.get('JAVA_HOME')
+        if not configured:
+            configured = command('zsh-java-home', ['/bin/zsh', '-fc',
+                                 'source "$ZDOTDIR/.zshenv" && print -r -- "${JAVA_HOME:-}"'],
+                                 env=dict(os.environ, ZDOTDIR=str(root/'components/zsh')))
+        java_home = Path(configured or command('java-home', ['/usr/libexec/java_home']))
+        report['java_home'] = str(java_home)
         version = command('javac-version', [java_home/'bin/javac', '-version'])
         report['javac_version'] = version
         source = artifacts/'NewMacCheck.java'

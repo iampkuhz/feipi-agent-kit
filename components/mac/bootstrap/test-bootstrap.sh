@@ -87,3 +87,22 @@ env -i HOME="$cli_home" PATH="/usr/bin:/bin" ZSH_RC="$REPO_ROOT/../zsh/.zshenv" 
   [[ "$(omlx)" == NATIVE_CLI ]] || exit 1
 '
 echo "通过：Bash/Zsh 无需手工改 PATH，首次创建后优先使用 oMLX 原生入口。"
+
+# 自定义目录含空格，Bash 必须复用同一套解析结果，且不能运行用户启动脚本或导出服务密钥。
+isolated="$TEST_ROOT/shared home"
+mkdir -p "$isolated/custom NVM/alias" "$isolated/custom NVM/versions/node/v22.1.0/bin" "$isolated/JDK/bin"
+cp "$TEST_ROOT/home/.nvm/test-bin/node" "$isolated/custom NVM/versions/node/v22.1.0/bin/node"
+cp "$TEST_ROOT/home/.nvm/test-bin/node" "$isolated/JDK/bin/java"
+echo v22.1.0 >"$isolated/custom NVM/alias/default"
+cat >"$isolated/.env.shared" <<'SETTINGS'
+NVM_DIR="$HOME/custom NVM"
+JAVA_HOME="$HOME/JDK"
+SETTINGS
+echo 'exit 35' >"$isolated/.zshenv.local"
+echo 'LITELLM_MASTER_KEY=hidden' >"$isolated/.env"
+# shellcheck disable=SC2016
+env -i HOME="$isolated" PATH=/usr/bin:/bin /bin/bash -euc '
+  source "$1"
+  [[ "$NVM_DIR" == "$HOME/custom NVM" && "$(node)" == TEST_NODE_READY &&
+    "$(command -v java)" == "$HOME/JDK/bin/java" && -z "${LITELLM_MASTER_KEY:-}" ]]
+' check "$REPO_ROOT/bootstrap/environment.sh"

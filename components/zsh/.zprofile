@@ -1,5 +1,5 @@
 # 本机原有的登录设置（例如 brew shellenv）先完成，再恢复工具优先级。
-if [[ -r "$HOME/.zprofile.local" && -f "$HOME/.zprofile.local" ]]; then
+if [[ ${ZDOTDIR:-$HOME} == "$HOME" && -r "$HOME/.zprofile.local" && -f "$HOME/.zprofile.local" ]]; then
   source "$HOME/.zprofile.local"
 fi
 if (( ${+_feipi_login_path} )); then
