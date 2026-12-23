@@ -1,0 +1,17 @@
+# 只在部署受信版本时构建。运行 PR 时不联网、不挂载宿主目录。
+FROM docker.io/library/ubuntu@sha256:b70dd3c4c01054b2d52f59986b17a9b070612a0a8eee1bc8a8dde885bd120e18 AS ubuntu
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+    ca-certificates curl git gzip jq python3 tar unzip zip zsh && \
+    apt-get clean && useradd -m admin
+USER admin
+ENV HOME=/home/admin
+WORKDIR /home/admin
+
+# 与 Linux 普通用户安装验收使用同一阿里云基础镜像。提前装好离线检查依赖。
+FROM alibaba-cloud-linux-3-registry.cn-hangzhou.cr.aliyuncs.com/alinux3/alinux3@sha256:36089366479c8e6ea40797bc527fa1bc1e3e9ebd10365e778c08ef407c9c35bd AS alinux3
+RUN sed -i 's|http://mirrors.cloud.aliyuncs.com/|https://mirrors.aliyun.com/|g' /etc/yum.repos.d/*.repo && \
+    dnf -y --disablerepo='*' --enablerepo=alinux3-os --setopt=install_weak_deps=False install git-core tar zsh && \
+    dnf clean all && useradd -m admin
+USER admin
+ENV HOME=/home/admin
+WORKDIR /home/admin

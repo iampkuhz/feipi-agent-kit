@@ -12,6 +12,7 @@ OPERATIONS = 'skills/collaboration/feipi-multica-operations'
 COMPONENTS = tuple(f'multica-{i}' for i in range(1, GROUPS + 1))
 CHECKS = {
     'governance': ['python3 -m unittest discover -s tests/workbench -p test_kit_ci.py',
+                   'python3 -m unittest discover -s tests/workbench -p test_kit_runner.py',
                    'bash scripts/harness/doctor.sh'],
     'mac': ['bash components/mac/bootstrap/test.sh',
             'python3 -m unittest discover -s tests/workbench -p test_zsh.py',

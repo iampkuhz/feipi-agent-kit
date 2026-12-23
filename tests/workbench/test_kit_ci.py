@@ -59,7 +59,13 @@ class Contract(unittest.TestCase):
         self.assertEqual(ci.select(['tests/workbench/test_zsh.py']), ['governance', 'mac', 'linux'])
         for name in ('test.sh', 'test_env_history.py', 'test_startup.py', 'test_service_bootstrap.py', 'test_zsh.py'):
             self.assertTrue(any(command.endswith('/'+name) or command.endswith(' '+name) for command in ci.CHECKS['mac']))
-        self.assertIn("matrix.check == 'mac' && 'macos-latest'", (ROOT/'.github/workflows/kit.yml').read_text())
+        workflow = (ROOT/'.github/workflows/kit.yml').read_text()
+        self.assertEqual(workflow.count('runs-on: feipi-kit-arm64'), 3)
+        for marker in ('github.actor_id', 'github.triggering_actor', 'github.event.pull_request.head.repo.id',
+                       'permissions: {}', '$KIT_CONTROLLER/job.py'):
+            self.assertIn(marker, workflow)
+        for marker in ('uses:', 'schedule:', 'pull_request_target:', 'ubuntu-latest', 'macos-latest'):
+            self.assertNotIn(marker, workflow)
 
     def test_shared_unknown_or_missing_inputs_run_everything(self):
         for path in ('workbench', '.github/workflows/kit.yml', 'scripts/harness/kit_ci.py', 'tools/runtime/progress.py',

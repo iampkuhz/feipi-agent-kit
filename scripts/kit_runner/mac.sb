@@ -1,0 +1,18 @@
+(version 1)
+; 测试只能读系统工具和本轮副本。无网络、本地套接字、用户目录或 Runner 工作区权限。
+(deny default)
+(allow process-exec process-fork sysctl-read)
+(allow signal (target self))
+(allow file-read*
+    (literal "/" "/private" "/private/var" "/private/tmp" "/tmp" "/var" "/etc" "/opt" "/opt/homebrew"
+             "/Library" "/Applications" "/opt/homebrew/etc/openssl@3/openssl.cnf"
+             "/opt/homebrew/etc/openssl@4/openssl.cnf")
+    (subpath "/bin" "/sbin" "/usr" "/System" "/Library/Developer" "/Library/Apple"
+             "/opt/homebrew/Cellar" "/opt/homebrew/opt" "/opt/homebrew/bin" "/opt/homebrew/lib"
+             "/opt/homebrew/share" "/opt/homebrew/etc/fonts" "/private/etc" "/private/var/db/timezone"
+             "/private/var/select")
+    (literal "/dev" "/dev/null" "/dev/zero" "/dev/tty" "/dev/random" "/dev/urandom")
+    (subpath "/dev/fd"))
+(allow file-read* file-write* (subpath (param "SCRATCH")))
+(allow file-write* (literal "/dev/null" "/dev/tty"))
+(allow mach-lookup (global-name "com.apple.system.logger") (global-name "com.apple.system.opendirectoryd.libinfo"))
