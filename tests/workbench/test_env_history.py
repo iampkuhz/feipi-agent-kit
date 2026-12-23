@@ -47,10 +47,11 @@ class EnvHistory(unittest.TestCase):
         self.snapshot()
         source.unlink()
         self.snapshot()
-        self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'2\n')
-        self.assertEqual(self.git('show', 'HEAD~1:.env'), b'TEST_VALUE=first\n')
-        self.assertEqual(self.git('show', 'HEAD:.env'), b'TEST_VALUE=second\n')
-        self.assertEqual(self.git('ls-tree', '--name-only', 'HEAD'), b'.env\n')
+        self.assertEqual(self.git('ls-tree', '--name-only', 'HEAD'), b'')
+        self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'3\n')
+        self.assertEqual(self.git('show', 'HEAD~2:.env'), b'TEST_VALUE=first\n')
+        self.assertEqual(self.git('show', 'HEAD~1:.env'), b'TEST_VALUE=second\n')
+        self.assertEqual(self.git('ls-tree', '--name-only', 'HEAD~1'), b'.env\n')
         self.assertEqual(self.git('remote'), b'')
         self.assertEqual(self.git('config', '--local', '--get', 'protocol.allow'), b'never\n')
         self.assertEqual(self.repo.stat().st_mode & 0o777, 0o700)
@@ -79,7 +80,13 @@ class EnvHistory(unittest.TestCase):
         plist = self.home/'Library/LaunchAgents'/(history.LABEL+'.plist')
         definition = plistlib.loads(plist.read_bytes())
         self.assertEqual(definition['ProgramArguments'][1:], [str(SCRIPT)])
-        self.assertEqual(definition['WatchPaths'], [str(self.home/'.env'), str(self.target)])
+        expected = []
+        for name in ('.env', '.env.shared', '.env.interactive'):
+            path, target = self.home/name, self.target.parent/name
+            self.assertEqual(path.resolve(), target)
+            self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+            expected.extend([str(path), str(target)])
+        self.assertEqual(definition['WatchPaths'], expected)
         self.assertTrue(definition['RunAtLoad'])
         self.assertEqual(definition['StartInterval'], 60)
         self.assertEqual([args[1:] for args in calls if args[1] != 'print'], [['bootstrap', domain, str(plist)]])
@@ -112,3 +119,51 @@ class EnvHistory(unittest.TestCase):
         self.assertFalse(source.is_symlink())
         self.assertEqual(source.read_bytes(), b'active\n')
         self.assertEqual(self.target.read_bytes(), b'other\n')
+
+    def test_group_tracks_edits_deletion_and_atomic_save_without_extra_files(self):
+        (self.home/'.env').write_text('ORIGINAL=1')
+        self.snapshot()
+        shared = self.home/'.env.shared'
+        shared.write_text('TEST=one')
+        interactive = self.home/'.env.interactive'
+        other = self.home/'other-vault'
+        other.write_text('TEST_UI=ok')
+        interactive.symlink_to(other)
+        (self.home/'.env.extra').write_text('ignored')
+        for name in history.ENV_FILES:
+            history.ensure_env_link(self.home, name)
+        self.assertEqual(interactive.resolve(), other)
+        self.snapshot()
+        replacement = self.home/'editing'
+        replacement.write_text('TEST=two')
+        replacement.replace(shared.resolve())
+        self.snapshot()
+        shared.resolve().unlink()
+        self.snapshot()
+        self.snapshot()
+        self.assertEqual(self.git('rev-list', '--count', 'HEAD'), b'4\n')
+        self.assertEqual(self.git('show', 'HEAD~3:.env'), b'ORIGINAL=1')
+        self.assertEqual(self.git('show', 'HEAD~2:.env.shared'), b'TEST=one')
+        self.assertEqual(self.git('show', 'HEAD~1:.env.shared'), b'TEST=two')
+        self.assertEqual(self.git('show', 'HEAD:.env.interactive'), b'TEST_UI=ok')
+        self.assertEqual(self.git('ls-tree', '--name-only', 'HEAD'), b'.env\n.env.interactive\n')
+
+    def test_late_conflict_prevents_any_link_change(self):
+        (self.home/'.env').write_text('TEST=first')
+        (self.home/'.env.interactive').write_text('TEST=conflict')
+        self.target.parent.mkdir(mode=0o700, parents=True)
+        (self.target.parent/'.env.interactive').write_text('TEST=keep')
+        with self.assertRaisesRegex(ValueError, 'env.interactive'):
+            history.install(self.home, SCRIPT)
+        self.assertFalse((self.home/'.env').is_symlink())
+        self.assertFalse((self.home/'.env.shared').exists())
+
+    def test_unstable_member_delays_entire_commit(self):
+        (self.home/'.env').write_text('TEST=original')
+        self.snapshot()
+        (self.home/'.env').write_text('TEST=updated')
+        (self.home/'.env.shared').write_text('TEST=changing')
+        read = history.read_env
+        with patch.object(history, 'read_env', side_effect=lambda p: None if p.name == '.env.shared' else read(p)):
+            history.snapshot(self.home)
+        self.assertEqual(self.git('show', 'HEAD:.env'), b'TEST=original')
