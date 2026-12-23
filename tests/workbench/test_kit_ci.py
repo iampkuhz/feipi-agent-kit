@@ -45,14 +45,25 @@ class Contract(unittest.TestCase):
                               ['governance', 'video', 'openclaw', *ci.COMPONENTS])
         self.assertEqual(ci.select(['scripts/workbench/main.py']), list(ci.CHECKS))
         self.assertEqual(ci.select(['CHANGELOG.md']), ['governance'])
-        self.assertEqual(ci.select(['components/openclaw/scripts/bootstrap.sh']), ['governance', 'openclaw'])
+        self.assertEqual(ci.select(['components/openclaw/scripts/bootstrap.sh']), ['governance', 'mac', 'openclaw'])
         paths = ['skills/media/video/feipi-video-read-url/scripts/video.py', 'tests/workbench/test_local_gate.py']
         self.assertCountEqual(ci.select(paths), ['governance', 'video', 'openclaw', 'gate', *ci.COMPONENTS])
         for path in ('components/multica/runtime/main.py', ci.OPERATIONS + '/scripts/project.py'):
             self.assertCountEqual(ci.select([path]), ['governance', 'operations', *ci.COMPONENTS])
 
+    def test_terminal_install_and_history_have_real_consumers(self):
+        for path in ('components/mac/zsh/.zshrc', 'components/mac/bootstrap/env-history.py',
+                     'tests/workbench/test_env_history.py', 'tests/workbench/test_startup.py',
+                     'tests/test_service_bootstrap.py'):
+            self.assertEqual(ci.select([path]), ['governance', 'mac'])
+        self.assertEqual(ci.select(['tests/workbench/test_zsh.py']), ['governance', 'mac', 'linux'])
+        for name in ('test.sh', 'test_env_history.py', 'test_startup.py', 'test_service_bootstrap.py', 'test_zsh.py'):
+            self.assertTrue(any(command.endswith('/'+name) or command.endswith(' '+name) for command in ci.CHECKS['mac']))
+        self.assertIn("matrix.check == 'mac' && 'macos-latest'", (ROOT/'.github/workflows/kit.yml').read_text())
+
     def test_shared_unknown_or_missing_inputs_run_everything(self):
         for path in ('workbench', '.github/workflows/kit.yml', 'scripts/harness/kit_ci.py', 'tools/runtime/progress.py',
+                     'components/zsh/.zshenv', 'scripts/workbench/zsh_config.py',
                      'components/multica/runtime/config/workspace-skills.json', 'README.md.bak', 'new/path'):
             self.assertEqual(ci.select(['CHANGELOG.md', path]), list(ci.CHECKS))
         self.assertEqual(ci.select([]), list(ci.CHECKS))

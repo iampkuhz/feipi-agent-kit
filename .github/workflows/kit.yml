@@ -29,7 +29,7 @@ jobs:
 
   check:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.check == 'mac' && 'macos-latest' || 'ubuntu-latest' }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -42,6 +42,11 @@ jobs:
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
         with:
           python-version: '3.12'
+      - name: 准备 macOS 终端回归依赖
+        if: matrix.check == 'mac'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install stow shellcheck shfmt neovim
       - name: 准备 Linux 终端回归依赖
         if: matrix.check == 'linux'
         run: bash components/linux/bootstrap/packages.sh install

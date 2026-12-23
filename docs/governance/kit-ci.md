@@ -33,14 +33,17 @@
 | CHANGELOG.md | 无 |
 | README.md、Mac 安装文档 | 项目装配 |
 | Linux 终端组件、Linux 和工作台入口测试 | `linux` 组运行 Linux 离线发布、Zsh 启动及工作台回归。Actions 先准备 Zsh 等系统依赖 |
-| OpenClaw、双语阅读 | 各自回归 |
+| Mac 组件、环境历史及服务启动测试 | `mac` 组在 macOS 上用真实 Stow 和 Zsh 验证迁移、离线安装、环境历史与启动配置 |
+| Zsh 行为测试 | macOS 和 Linux 各跑一次。共享的 `components/zsh/` 与 Workbench 发布代码走全量 |
+| OpenClaw | 原有离线回归和 macOS 安装、微信凭据链接检查 |
+| 双语阅读 | 运行对应 Skill 的回归 |
 | 生活组 Skill、用户级 CLI 管理及其测试 | Linux 组检查选装、升级、失败恢复及网盘文件取回流程 |
 | 视频与小红书 Skill | 视频选轨、OpenCLI、笔记图序、OpenClaw 分发和 Multica 组件内的工作区打包 |
 | Multica 组件、三个协作 Skill、Multica 项目文档 | 操作 Skill 与组件四组 |
 | Feitato 安装、Agent 配置、本机 Gate 的测试文件 | 对应入口，安装和 Agent 配置还跑项目装配 |
 | CI、工作区技能清单、公共框架、共享依赖及未列范围 | 全量 |
 
-选择器和汇总门禁的契约用 `python3 -m unittest discover -s tests/workbench -p test_kit_ci.py` 验证。范围阶段新增 3 项，共 5 项约 0.3 秒，包括真实 Git 试合并和改名、跨模块、未知路径与失败情况。全量仍为组件 698 项和 Skill 234 项。没有跨提交或跨环境复用测试结果。
+选择器和汇总门禁的契约用 `python3 -m unittest discover -s tests/workbench -p test_kit_ci.py` 验证。覆盖真实 Git 试合并和改名、跨模块、双平台终端、未知路径与失败情况。全量仍为组件 698 项和 Skill 234 项。没有跨提交或跨环境复用测试结果。
 
 ## 慢项复测
 
