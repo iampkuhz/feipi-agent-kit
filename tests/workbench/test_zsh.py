@@ -36,7 +36,7 @@ class ShellEnvironment(unittest.TestCase):
 
     def shell(self, program, mode='-c', **extra):
         result = subprocess.run([self.zsh, mode, program], env=dict(self.env, **extra), cwd=self.home,
-                                capture_output=True, text=True, timeout=10)
+                                stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
         self.assertEqual((result.returncode, result.stderr), (0, ''), result.stdout)
         return result.stdout
 
@@ -108,6 +108,18 @@ assert subprocess.check_output(["/bin/sh", "-c", "java"]).strip()==b"java-ok"
         for minor in (3, 11):
             self.tool(f'.nvm/versions/node/v22.{minor}.0/bin/node', str(minor))
         self.assertEqual(self.shell('node'), '11\n')
+
+    @unittest.skipUnless(sys.platform.startswith('linux'), '需要 Linux 全局 Zsh 配置')
+    def test_no_tty_completion_ignores_insecure_directory(self):
+        shutil.copytree(ROOT/'components/linux/zsh', self.home, dirs_exist_ok=True)
+        # 仅在隔离 HOME 内模拟 Ubuntu Runner 上权限过宽的系统补全目录。
+        directory = self.write('unsafe/_fixture', '#compdef fixture\n').parent
+        directory.chmod(0o777)
+        fpath = str(directory)+':'+self.shell('print -r -- "$FPATH"').strip()
+        for mode in ('-ic', '-lic'):
+            self.assertEqual(self.shell('(( $+functions[compdef] )) && [[ -z ${_comps[fixture]} ]]',
+                                        mode, FPATH=fpath), '')
+        self.assertEqual(self.shell('[[ -z $skip_global_compinit ]]', FPATH=fpath), '')
 
     @unittest.skipUnless(sys.platform == 'darwin', '需要 Mac 交互配置')
     def test_aws_plugin_requires_local_completion(self):

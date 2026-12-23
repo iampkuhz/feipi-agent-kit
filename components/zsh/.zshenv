@@ -7,6 +7,12 @@ for _feipi_part in "${_feipi_entry:A:h}/.shared_zsh_config"/[0-9][0-9]-*.zsh(N);
 done
 unset _feipi_part _feipi_entry
 
+# Ubuntu 在用户交互配置之前启动全局补全。无终端的 -ic 无法回答目录权限提示，
+# 在系统读取开关前跳过该步骤。普通 -c 不设置该选项。
+if [[ $OSTYPE == linux* && -o interactive && ! -t 0 ]]; then
+  : "${skip_global_compinit=1}"
+fi
+
 # macOS 的系统 zprofile 会重排 PATH。只在本次登录内记住已经解析好的顺序。
 if [[ -o login ]]; then
   _feipi_login_path=("${path[@]}")
