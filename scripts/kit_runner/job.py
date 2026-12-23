@@ -47,10 +47,25 @@ def identity(env, event):
     return ref, sha, parents
 
 
-def git(*args, output=subprocess.PIPE):
+def github_proxy():
+    # 只信任 macOS 已启用的回环代理，不从任务环境读取代理地址或凭据。
+    if sys.platform != 'darwin':
+        return None
+    settings = subprocess.check_output(['/usr/sbin/scutil', '--proxy'], text=True, timeout=5)
+    fields = dict(re.findall(r'^[ \t]*(HTTPS(?:Enable|Proxy|Port)) : (\S+)[ \t]*$', settings, re.M))
+    port = fields.get('HTTPSPort', '')
+    if (fields.get('HTTPSEnable') == '1' and fields.get('HTTPSProxy') in ('127.0.0.1', 'localhost')
+            and port.isdecimal() and 0 < int(port) <= 65535):
+        return 'http://127.0.0.1:'+port
+    return None
+
+
+def git(*args, output=subprocess.PIPE, proxy=None):
     env = dict(PATH=isolated.PATH, HOME=os.environ['HOME'], GIT_CONFIG_NOSYSTEM='1',
                GIT_CONFIG_GLOBAL='/dev/null', GIT_TERMINAL_PROMPT='0',
                GIT_ALLOW_PROTOCOL='https', GIT_NO_REPLACE_OBJECTS='1')
+    if proxy:
+        env['HTTPS_PROXY'] = proxy
     return subprocess.run(['git', '--git-dir='+str(HERE.parent/'mirror.git'), *args],
                           env=env, stdout=output, check=True, timeout=100).stdout
 
@@ -63,11 +78,12 @@ def authorize(env, event, fetch):
     ref, sha, parents = identity(env, event)
     # 传输失败可能留下空的 FETCH_HEAD。只在成功取回对象后原子更新受管引用。
     if fetch and candidate() != sha:
+        proxy = github_proxy()
         for attempt in range(2):
             try:
                 git('-c', 'http.version=HTTP/1.1', 'fetch', '--quiet', '--no-tags',
                     '--no-write-fetch-head', '--no-recurse-submodules',
-                    f'https://github.com/{REPO}.git', f'+{ref}:refs/kit/candidate')
+                    f'https://github.com/{REPO}.git', f'+{ref}:refs/kit/candidate', proxy=proxy)
                 break
             except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
                 if attempt:

@@ -55,13 +55,27 @@ class OwnerGuard(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         job.authorize(self.env, self.event, False)
 
-    def test_interrupted_fetch_retries_without_trusting_previous_reference(self):
+    def test_only_enabled_system_loopback_proxy_is_used(self):
+        settings = '  HTTPSEnable : 1\n  HTTPSPort : 8888\n  HTTPSProxy : 127.0.0.1\n'
+        with patch.object(job.sys, 'platform', 'darwin'), patch.object(job.subprocess, 'check_output') as read:
+            read.return_value = settings
+            self.assertEqual(job.github_proxy(), 'http://127.0.0.1:8888')
+            for invalid in ('', settings.replace('Enable : 1', 'Enable : 0'),
+                            settings.replace('127.0.0.1', 'example.org'), settings.replace('8888', '65536'),
+                            settings.replace('8888', 'invalid')):
+                read.return_value = invalid
+                self.assertIsNone(job.github_proxy())
+
+    @patch.object(job, 'github_proxy', return_value='http://127.0.0.1:8888')
+    def test_interrupted_fetch_retries_without_trusting_previous_reference(self, _proxy):
         failure = subprocess.CalledProcessError(128, 'git')
         with tempfile.TemporaryDirectory() as d, patch.object(job, 'HERE', Path(d)):
             (Path(d)/'kit.yml').write_bytes(b'approved')
             replies = [b'', failure, b'', self.sha.encode(), b'c'*40+b' '+b'b'*40, b'approved']
             with patch.object(job, 'git', side_effect=replies) as git:
                 self.assertEqual(job.authorize(self.env, self.event, True)[0], self.sha)
+                self.assertEqual([call.kwargs.get('proxy') for call in git.call_args_list],
+                                 [None, _proxy.return_value, _proxy.return_value, None, None, None])
                 for call in git.call_args_list[1:3]:
                     self.assertIn('--no-write-fetch-head', call.args)
                     self.assertIn('+refs/pull/2/merge:refs/kit/candidate', call.args)
