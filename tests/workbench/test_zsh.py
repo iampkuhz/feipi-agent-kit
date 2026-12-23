@@ -119,6 +119,37 @@ assert subprocess.check_output(["/bin/sh", "-c", "java"]).strip()==b"java-ok"
         self.tool('bin/aws_completer', 'test')
         self.assertEqual(self.shell(command, '-ic', PLUGIN=str(module)), 'aws\n')
 
+    @unittest.skipUnless(sys.platform == 'darwin', '需要 Mac 交互配置')
+    def test_completion_cache_under_non_ascii_home(self):
+        module = ROOT/'components/mac/zsh/.interactive_zsh_config/10-oh-my-zsh-plugins.zsh'
+        cache = self.home/'.oh-my-zsh/cache'
+        cache.mkdir(parents=True)
+        self.write('.oh-my-zsh/oh-my-zsh.sh', '''[[ $ZSH_CACHE_DIR -ef "$HOME/.oh-my-zsh/cache" ]] || exit 7
+if (( ${plugins[(Ie)kubectl]} )); then
+  TMPPREFIX="$ZSH_CACHE_DIR/completions/._kubectl"
+  /bin/cat =( print generated )
+else
+  print cached
+fi
+''')
+        with tempfile.TemporaryDirectory(prefix='omz-') as directory:
+            tmp = Path(directory)
+            def check():
+                return self.shell('source "$PLUGIN"', '-ic', PLUGIN=str(module), TMPDIR=directory)
+            tmp.chmod(0o755)
+            self.assertEqual(check(), 'cached\n')
+            self.assertFalse(list(tmp.iterdir()))
+            tmp.chmod(0o700)
+            if directory.isascii():
+                self.assertEqual(check(), 'generated\n')
+                self.assertEqual(check(), 'generated\n')
+                link = tmp/'feipi-omz-cache'
+                self.assertEqual(link.resolve(), cache)
+                link.unlink()
+                link.symlink_to(self.home)
+                self.assertEqual(check(), 'cached\n')
+                self.assertEqual(link.resolve(), self.home)
+
     @unittest.skipUnless(sys.platform == 'darwin', '需要 macOS 系统 Zsh')
     def test_doctor_checks_runtime_from_clean_path(self):
         import plistlib
