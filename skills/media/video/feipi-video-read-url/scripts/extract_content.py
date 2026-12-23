@@ -60,7 +60,11 @@ def collect_text(text_source, root, manifest, mode="auto", env=None):
         whisper_logs = list((root / "text").glob("*/logs/*whisper*.log"))
         sub_reason = diagnostic(subtitle_logs[-1]) if subtitle_logs else reason
         asr_reason = diagnostic(whisper_logs[-1]) if whisper_logs else reason
-        if whisper_logs and "Requested format is not available" in whisper_logs[-1].read_text(errors="replace"):
+        audio_log = whisper_logs[-1].read_text(errors="replace") if whisper_logs else ""
+        if (manifest["platform"] == "bilibili" and "pipeline_stage=transcription" not in audio_log
+                and ("UNEXPECTED_EOF_WHILE_READING" in audio_log or "Connection reset by peer" in audio_log)):
+            asr_reason = "bilibili_audio_connection_failed"
+        elif "Requested format is not available" in audio_log:
             asr_reason = "independent_audio_stream_unavailable"
         channel(manifest, "subtitles", "unavailable", sub_reason)
         previous_reasons = manifest["channels"]["asr"]["reasons"]

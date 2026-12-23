@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import sys
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
@@ -27,7 +28,7 @@ def frame_times(duration, requested=None):
     return sorted(set([0.0] + values))
 
 
-def media_candidate(info):
+def media_candidates(info):
     candidates = info.get("formats") or [info]
     valid = [f for f in candidates if f.get("url") and f.get("vcodec") != "none"
              and urlsplit(f["url"]).scheme in ("http", "https")
@@ -36,7 +37,32 @@ def media_candidate(info):
     if not valid:
         raise ValueError("on_demand_video_stream_unavailable")
     # 优先足够读字的分辨率，避免选择纯音频或分片专有协议。
-    return min(valid, key=lambda f: (abs((f.get("height") or 720) - 720), f.get("tbr") or 0))
+    return sorted(valid, key=lambda f: (abs((f.get("height") or 720) - 720), f.get("tbr") or 0))
+
+
+def media_candidate(info):
+    return media_candidates(info)[0]
+
+
+def seekable_media(info, platform):
+    """在同一视频的可用格式中选择支持按需读取的线路，不跨视频或分集。"""
+    formats = media_candidates(info)
+    # 不重复探测同一地址。其他平台保留原有选流和授权行为。
+    unique = {}
+    for item in formats:
+        unique.setdefault(item["url"], item)
+    options = list(unique.values())[:4 if platform == "bilibili" else 1]
+    for index, media in enumerate(options):
+        headers = request_headers(info, media)
+        try:
+            return media, headers, check_seekable(media, headers)
+        except (OSError, ValueError) as exc:
+            if isinstance(exc, HTTPError) and exc.code not in (500, 502, 503, 504):
+                raise
+            if isinstance(exc, ValueError) and str(exc) != "http_range_not_supported":
+                raise
+            if index + 1 == len(options):
+                raise
 
 
 def browser_media(root, manifest):
@@ -137,9 +163,7 @@ def extract_frames(url, root, manifest, scripts, info=None, times=None, plan=Non
             duration = finite_seconds(info["duration"]) if info.get("duration") else duration
             sample = [t for t in frame_times(duration, requested) if t not in previous_times]
             sampling["range_seconds"] = [0, duration]
-            media = media_candidate(info)
-            headers = request_headers(info, media)
-            sampling["transport"] = check_seekable(media, headers)
+            media, headers, sampling["transport"] = seekable_media(info, manifest["platform"])
             dest = root / "frames"
             dest.mkdir(exist_ok=True)
             for i, second in enumerate(sample, start + 1):
