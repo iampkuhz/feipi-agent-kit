@@ -55,6 +55,20 @@ class OwnerGuard(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         job.authorize(self.env, self.event, False)
 
+    def test_interrupted_fetch_retries_without_trusting_previous_reference(self):
+        failure = subprocess.CalledProcessError(128, 'git')
+        with tempfile.TemporaryDirectory() as d, patch.object(job, 'HERE', Path(d)):
+            (Path(d)/'kit.yml').write_bytes(b'approved')
+            replies = [b'', failure, b'', self.sha.encode(), b'c'*40+b' '+b'b'*40, b'approved']
+            with patch.object(job, 'git', side_effect=replies) as git:
+                self.assertEqual(job.authorize(self.env, self.event, True)[0], self.sha)
+                for call in git.call_args_list[1:3]:
+                    self.assertIn('--no-write-fetch-head', call.args)
+                    self.assertIn('+refs/pull/2/merge:refs/kit/candidate', call.args)
+            with patch.object(job, 'git', side_effect=[b'old', failure, failure]):
+                with self.assertRaises(subprocess.CalledProcessError):
+                    job.authorize(self.env, self.event, True)
+
     @unittest.skipUnless(sys.platform == 'darwin', '需要原生 macOS 沙箱')
     def test_private_file_and_network_are_unavailable(self):
         with tempfile.TemporaryDirectory(dir='/private/tmp') as outer, socket.socket() as listener:

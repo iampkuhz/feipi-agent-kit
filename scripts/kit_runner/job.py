@@ -55,13 +55,24 @@ def git(*args, output=subprocess.PIPE):
                           env=env, stdout=output, check=True, timeout=100).stdout
 
 
+def candidate():
+    return git('for-each-ref', '--format=%(objectname)', 'refs/kit/candidate').decode().strip()
+
+
 def authorize(env, event, fetch):
     ref, sha, parents = identity(env, event)
-    cache = HERE.parent/'mirror.git/FETCH_HEAD'
-    if fetch and (not cache.is_file() or git('rev-parse', 'FETCH_HEAD').decode().strip() != sha):
-        git('fetch', '--quiet', '--no-tags', '--no-recurse-submodules',
-            f'https://github.com/{REPO}.git', ref)
-    require(git('rev-parse', 'FETCH_HEAD').decode().strip() == sha, '远端候选已变化')
+    # 传输失败可能留下空的 FETCH_HEAD。只在成功取回对象后原子更新受管引用。
+    if fetch and candidate() != sha:
+        for attempt in range(2):
+            try:
+                git('-c', 'http.version=HTTP/1.1', 'fetch', '--quiet', '--no-tags',
+                    '--no-write-fetch-head', '--no-recurse-submodules',
+                    f'https://github.com/{REPO}.git', f'+{ref}:refs/kit/candidate')
+                break
+            except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                if attempt:
+                    raise
+    require(candidate() == sha, '远端候选已变化')
     if parents:
         require(git('show', '-s', '--format=%P', sha).decode().split() == parents, '试合并父提交不一致')
     # 在任何工作流步骤之前校验实际工作流，PR 不能自行添加宿主命令或换掉执行入口。

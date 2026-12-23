@@ -92,7 +92,7 @@ def deploy():
         staged.rename(CONTROL)
     if not (ROOT/'mirror.git').exists():
         subprocess.run(['git', 'init', '--bare', '--quiet', '--template=', ROOT/'mirror.git'], check=True)
-    # 首次运行复用本机已有的公开 Git 对象。FETCH_HEAD 只由任务钩子从 GitHub 写入。
+    # 首次运行复用本机已有的 Git 对象。候选引用只由任务钩子从 GitHub 写入。
     subprocess.run(['git', '--git-dir='+str(ROOT/'mirror.git'), 'fetch', '--quiet', '--no-tags',
                     '--no-write-fetch-head', '--depth=2', repo.as_uri(), '+HEAD:refs/heads/installed',
                     '+refs/remotes/origin/main:refs/heads/base'], check=True)
