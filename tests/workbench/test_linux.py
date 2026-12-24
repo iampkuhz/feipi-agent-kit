@@ -1,4 +1,5 @@
 """用本地 Git 替身验证 Linux 发布、回滚和 Zsh 启动，不安装系统软件。"""
+import io
 import os
 from pathlib import Path
 import re
@@ -62,6 +63,15 @@ class ManagerUpgrade(unittest.TestCase):
 
 
 class LinuxPackages(unittest.TestCase):
+    def test_help_and_invalid_arguments_do_not_install(self):
+        for component, option in [('mac', '--full'), ('linux', '--backup-and-replace')]:
+            for flag in ('-h', '--h', '--help', '--backup'):
+                result = subprocess.run([ROOT/'workbench', 'install', component, flag],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2 if flag == '--backup' else 0, result.stderr)
+                if not result.returncode:
+                    self.assertIn(option, result.stdout)
+
     def test_alinux3_existing_tools_do_not_require_sudo_or_python311(self):
         with tempfile.TemporaryDirectory(prefix='kit alinux ') as directory:
             home = Path(directory)
@@ -132,6 +142,8 @@ class LinuxTerminal(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, env, clear=True))
         self.enterContext(patch.multiple(wb, HOME=self.home, STATE=self.state, RUNTIME=self.runtime, ROOT=self.root))
         self.enterContext(patch.object(sys, 'platform', 'linux'))
+        self.enterContext(patch.object(sys, 'stdin', io.StringIO()))
+        (self.component/'bootstrap/packages.sh').write_text('exit 0\n')
         self.dependencies = self.component/'bootstrap/ohmyzsh.sh'
         script = self.dependencies.read_text()
         # 四个仓库共用一份只含入口的本地提交，保留真实的 fetch、checkout 和来源核对。
@@ -223,9 +235,75 @@ class LinuxTerminal(unittest.TestCase):
         self.entry.unlink()
         wb.install('linux')
         self.entry.write_text('本机改动')
-        with self.assertRaisesRegex(ValueError, '本机改动'):
+        with patch.object(wb, 'run') as run, self.assertRaisesRegex(ValueError, '本机改动') as error:
             wb.install('linux')
+        run.assert_not_called()
+        message = str(error.exception)
+        self.assertIn('~/.zshrc → ', message)
+        self.assertIn('git diff --no-index -- components/linux/zsh/.zshrc ', message)
+        self.assertIn('./workbench install linux --backup-and-replace', message)
         self.assertEqual(self.entry.read_text(), '本机改动')
+
+    def test_prompt_defaults_to_keep_then_backs_up_each_change_once(self):
+        wb.install('linux')
+        original = self.record.read_bytes()
+        module = next((self.package/'.interactive_zsh_config').glob('*.zsh'))
+        self.entry.write_text('# private value')
+        module.write_bytes(b'old module')
+        with patch.object(sys, 'stdin', io.StringIO('\nn\ny\n')), patch.object(sys, 'stderr', io.StringIO()):
+            with patch.object(sys.stdin, 'isatty', return_value=True), patch.object(sys.stderr, 'isatty', return_value=True):
+                with patch.object(wb, 'run'):
+                    self.assertEqual(wb.doctor('linux'), 1)
+                for _ in range(2):
+                    with self.assertRaisesRegex(wb.LinuxConfigConflict, '取消安装'):
+                        wb.install('linux')
+                self.assertEqual(self.record.read_bytes(), original)
+                self.assertEqual(self.entry.read_text(), '# private value')
+                self.assertFalse(list(self.state.glob('linux-backup-*')))
+                wb.install('linux')
+                self.assertIn('[y/N]', sys.stderr.getvalue())
+                self.assertNotIn('# private value', sys.stderr.getvalue())
+        wb.install('linux')
+        backup, = self.state.glob('linux-backup-*')
+        self.assertEqual(backup.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((backup/'.zshrc').read_text(), '# private value')
+        self.assertEqual((backup/module.relative_to(self.package)).read_bytes(), b'old module')
+        self.assertTrue(wb.linux_config_current(wb.mappings('linux')))
+
+    def test_explicit_backup_never_overwrites_unknown_or_later_edits(self):
+        wb.install('linux')
+        original = self.record.read_bytes()
+        self.entry.write_text('# first edit')
+        private = self.package/'extra'
+        private.write_text('private')
+        with self.assertRaisesRegex(wb.LinuxConfigConflict, 'extra'):
+            wb.install_linux(backup_and_replace=True)
+        self.assertEqual(private.read_text(), 'private')
+        private.unlink()
+        self.record.unlink()
+        with self.assertRaisesRegex(wb.LinuxConfigConflict, 'linux.json'):
+            wb.install_linux(backup_and_replace=True)
+        self.record.write_bytes(original)
+        self.assertEqual(self.entry.read_text(), '# first edit')
+        with self.dependencies.open('a') as script:
+            script.write('echo "# later edit" > "$HOME/.zshrc"\n')
+        with self.assertRaisesRegex(wb.LinuxConfigConflict, '再次变化'):
+            wb.install_linux(backup_and_replace=True)
+        self.assertEqual(self.entry.read_text(), '# later edit\n')
+        self.assertEqual(self.record.read_bytes(), original)
+        self.assertFalse(list(self.state.glob('linux-backup-*')))
+
+    def test_backup_and_publication_failures_keep_local_changes(self):
+        wb.install('linux')
+        original = self.record.read_bytes()
+        self.entry.write_text('# local')
+        for action in ('backup_linux_changes', 'receipt'):
+            with patch.object(wb, action, side_effect=OSError), self.assertRaises(OSError):
+                wb.install_linux(backup_and_replace=True)
+            self.assertEqual(self.entry.read_text(), '# local')
+            self.assertEqual(self.record.read_bytes(), original)
+        backup, = self.state.glob('linux-backup-*/.zshrc')
+        self.assertEqual(backup.read_text(), '# local')
 
     def test_preserve_editor_and_managers(self):
         config = self.home/'custom config'
@@ -256,6 +334,17 @@ class LinuxTerminal(unittest.TestCase):
             wb.install('linux')
         self.assertTrue(versions.is_dir())
         self.assertFalse(self.entry.is_symlink())
+
+    def test_cli_explains_failed_dependency_and_how_to_retry(self):
+        self.entry.write_text('原配置')
+        self.dependencies.write_text('exit 1\n')
+        with patch.object(sys, 'argv', ['workbench', 'install', 'linux']), patch.object(sys, 'stderr', io.StringIO()):
+            self.addCleanup(os.umask, os.umask(0o077))
+            self.assertEqual(wb.main(), 1)
+            self.assertIn('Zsh 插件准备失败', sys.stderr.getvalue())
+            self.assertIn('./workbench install linux', sys.stderr.getvalue())
+        self.assertEqual(self.entry.read_text(), '原配置')
+        self.assertFalse(self.record.exists())
 
     def test_compiled_entry_is_preserved_and_reported(self):
         wb.install('linux')

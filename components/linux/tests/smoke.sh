@@ -13,6 +13,10 @@ echo 'KIT_PROBE=ok' >"$HOME/.env.interactive"
 echo 'KIT_DEV=ok' >"$HOME/.env.shared"
 export LC_ALL=C
 export NVM_DIR="$HOME/managed/node/nvm" SDKMAN_DIR="$HOME/managed/sdk/home"
+for option in -h --h --help; do
+  ./workbench install linux "$option" | grep -- '--backup-and-replace'
+done
+[[ ! -e "$HOME/.local/state/feipi-workbench/linux.json" ]]
 ./workbench install linux
 ./workbench doctor linux
 # 拦截复装时的下载，保留已选版本、原始备份、回执和环境文件。
@@ -24,11 +28,23 @@ echo system >"$HOME/.pyenv/version"
 printf '#!/bin/bash\nexit 1\n' >"$HOME/.local/bin/curl"
 chmod 700 "$HOME/.local/bin/curl"
 GIT_ALLOW_PROTOCOL='file' ./workbench install linux
-rm "$HOME/.local/bin/curl"
 grep -qx system "$HOME/.pyenv/version"
 grep -qx system "$NVM_DIR/alias/default"
 [[ "$(sha256sum "$receipt")" == "$before" ]]
 grep -qx '# 原配置' "$HOME"/.local/state/feipi-workbench/linux-backup-*/.zshrc
+# 通过用户入口修改运行副本。脚本模式不能吃掉管道输入或把内容写进日志。
+echo '# local-only-probe' >>"$HOME/.zshrc"
+if echo y | ./workbench install linux >"$HOME/conflict.log" 2>&1; then exit 1; fi
+grep -q 'git diff --no-index -- components/linux/zsh/.zshrc' "$HOME/conflict.log"
+grep -q './workbench install linux --backup-and-replace' "$HOME/conflict.log"
+if grep -q 'local-only-probe' "$HOME/conflict.log"; then exit 1; fi
+grep -qx '# local-only-probe' "$HOME/.zshrc"
+[[ "$(sha256sum "$receipt")" == "$before" ]]
+GIT_ALLOW_PROTOCOL='file' ./workbench install linux --backup-and-replace
+rm "$HOME/.local/bin/curl"
+grep -qx '# local-only-probe' "$HOME"/.local/state/feipi-workbench/linux-backup-*/.zshrc
+git diff --no-index -- "$(readlink -f "$HOME/.zshrc")" components/linux/zsh/.zshrc
+./workbench doctor linux
 grep -qx 'POSTGRES_PASSWORD=fixture' "$HOME/.env"
 PATH="$HOME/.local/bin:$PATH" zsh -c '[[ $KIT_DEV == ok && -z $KIT_PROBE && -z $POSTGRES_PASSWORD ]] && (( $+functions[nvm] && $+functions[sdk] ))'
 if [[ -L "$HOME/.local/bin/zsh" ]]; then
