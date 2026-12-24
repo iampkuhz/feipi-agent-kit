@@ -23,6 +23,7 @@
 
 | 提示/现象 | 处理方法 |
 | --- | --- |
+| 安装时 Git 提示无法读取系统配置，如 `/opt/homebrew/etc/gitconfig` | 拉取新版后重跑 `./workbench install mac`。工作台确认系统配置访问被拒绝后，仅在列出源码和读取提交号时跳过它。无需用 sudo 安装或修改文件权限。日常 Git 命令和联网升级仍沿用原配置。 |
 | CLT 无法定位 clang | 在系统界面完成 CLT 安装，再运行 `./workbench install mac --full` |
 | `.zshrc` 或 Neovim 配置链接冲突 | 按报错中 `->` 后的路径核对来源。断链或未知链接原样保留。先用 `ls -ld ~/.zshrc ~/.zsh_config ~/.config/nvim` 查看链接，确认需要保留的内容后再处理 |
 | `.zshrc` 来源不符 | 用 `workbench doctor mac` 确认状态。选择保留本机修改或发布仓库版本 |

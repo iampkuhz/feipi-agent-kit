@@ -72,10 +72,28 @@ def private_json(path, data):
     os.replace(temp, path)
 
 
+def source_git(*args):
+    """仅用于读取工作台源码清单和安装回执的提交号。"""
+    git = ['git', '-C', str(ROOT)]
+    env = dict(os.environ, LC_ALL='C')
+    result = subprocess.run([*git, *args], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    denied = result.stderr.rstrip().endswith((b': Permission denied', b': Operation not permitted'))
+    if result.returncode == 128 and denied:
+        # 由 Git 自己定位系统配置。只有它重现同一权限错误时，才为本次查询跳过系统配置。
+        system = subprocess.run([*git, 'config', '--system', '--list', '--name-only'], env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        if system.returncode and system.stderr == result.stderr:
+            return subprocess.check_output([*git, *args], env=dict(os.environ, GIT_CONFIG_NOSYSTEM='1'))
+    if result.stderr:
+        sys.stderr.write(os.fsdecode(result.stderr))
+    result.check_returncode()
+    return result.stdout
+
+
 def source_files(directory):
     """沿用 Git 忽略规则，包括用户尚未提交的源码，排除缓存与私有目录。"""
-    data = subprocess.check_output(['git', '-C', str(ROOT), 'ls-files', '--cached',
-                                    '--others', '--exclude-standard', '-z', '--', str(directory.relative_to(ROOT))])
+    data = source_git('ls-files', '--cached', '--others', '--exclude-standard', '-z', '--',
+                      str(directory.relative_to(ROOT)))
     return sorted({ROOT / name for name in data.decode().split('\0') if name and (ROOT/name).is_file()})
 
 
@@ -220,7 +238,7 @@ def snapshot(source, target, files=None):
 def receipt(component, pairs, **metadata):
     private_json(STATE/(component+'.json'), {
         'source': str(ROOT), 'component': component, **metadata,
-        'head': subprocess.check_output(['git', '-C', str(ROOT), 'rev-parse', 'HEAD'], universal_newlines=True).strip(),
+        'head': source_git('rev-parse', 'HEAD').decode('ascii').strip(),
         'applied_at': datetime.datetime.now().astimezone().isoformat(),
         'files': {name: digest(src) for name, (src, _) in pairs.items()},
         'note': '包含未提交工作，以文件摘要为准；不代表真实功能验收通过。'})
