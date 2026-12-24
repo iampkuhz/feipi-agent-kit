@@ -4,22 +4,26 @@
 
 | 用途 | 命令 |
 | --- | --- |
-| 补齐机器环境 | `./workbench install mac` |
+| 日常发布配置和环境历史 | `./workbench install mac` |
+| 新机一次装齐软件并发布配置 | `./workbench install mac --full` |
+| 只更新软件，含缺失项 | `./workbench upgrade mac` |
+| 共享 Homebrew 清单和本机 Brewfile.local | `./workbench upgrade mac brew` |
+| Node/npm、Rust、Agent CLI、oh-my-zsh 和补全 | `./workbench upgrade mac tools` |
+| Homebrew 桌面清单和原生应用 | `./workbench upgrade mac apps` |
 | 检查配置差异 | `./workbench doctor mac` |
-| 发布配置 | `./workbench install mac` |
 | 核对工具、脚本语法与配置来源 | `bash components/mac/bootstrap/check.sh` |
 | 检查 Homebrew 清单 | `bash components/mac/bootstrap/brew.sh check` |
 | 运行离线回归 | `bash components/mac/bootstrap/test.sh` |
 
 ## 失败后怎样继续
 
-出现下载或安装错误时，处理原始报错后重跑 `./workbench install mac`。已经完成的项会核对并复用。
+日常发布不运行 Homebrew 或软件升级。缺少 Git、Python 3.11+ 或 Stow 时先补齐工具。更新失败时可单独重跑对应组，已完成的项会核对并复用。`tools` 中的部分 Agent CLI 和 `apps` 中的桌面软件也使用 Homebrew。
 
 从独立的 `iampkuhz/dotfiles` 升级时，直接运行 `./workbench install mac`，保留旧仓库直到安装完成。工作台从 `~/.zshrc` 确认旧仓库来源，迁移同一来源的配置链接，移除已退役的 Zsh 模块链接。旧仓库的文件不变，原链接目标记录在 `~/.local/state/feipi-workbench/mac-links-*/links.json`。个人扩展仍可放在 `~/.zsh_config/98-local.zsh`。
 
 | 提示/现象 | 处理方法 |
 | --- | --- |
-| CLT 无法定位 clang | 在系统界面完成 CLT 安装，再运行 `./workbench install mac` |
+| CLT 无法定位 clang | 在系统界面完成 CLT 安装，再运行 `./workbench install mac --full` |
 | `.zshrc` 或 Neovim 配置链接冲突 | 按报错中 `->` 后的路径核对来源。断链或未知链接原样保留。先用 `ls -ld ~/.zshrc ~/.zsh_config ~/.config/nvim` 查看链接，确认需要保留的内容后再处理 |
 | `.zshrc` 来源不符 | 用 `workbench doctor mac` 确认状态。选择保留本机修改或发布仓库版本 |
 | 新会话工具路径不符 | 见[共享环境](../../zsh/README.md)。Doctor 在干净 PATH 下验证两个非交互入口，个人启动脚本另在新会话核对 |
@@ -33,9 +37,9 @@
 
 补全先生成临时文件，成功且通过 Zsh 语法检查后替换；错误输出不混入补全。
 补全失败作为非致命警告计数，不把已安装的主题和插件判为失败；没有旧缓存时不会凭空生成可用缓存。
-桌面配置先整体检查再复制，正确副本跳过；应用侧修改不会自动回写仓库。
+已有桌面配置的处理见[桌面与开发验证](#桌面与开发验证)。
 
-## 安装时同步更新
+## 软件更新范围
 
 普通工具随稳定渠道更新。Node 跟随最新 LTS，Markdown 预览仅构建时使用 Yarn Classic 以兼容插件锁文件。
 
@@ -78,7 +82,7 @@ oh-my-zsh upgrade 只允许干净仓库 `git pull --ff-only`。显式执行 `bas
 
 ## Markdown 文档转换
 
-`./workbench install mac` 从共享 Homebrew 清单安装 Pandoc。已有环境可单独执行 `brew install pandoc`，再用 `pandoc --version` 检查。
+`./workbench upgrade mac brew` 从共享 Homebrew 清单安装 Pandoc。已有环境可单独执行 `brew install pandoc`，再用 `pandoc --version` 检查。
 IntelliJ IDEA 在 **Tools → Markdown → Configure Pandoc…** 中配置 Word 导入和导出。手动配置时使用 `$(brew --prefix pandoc)/bin/pandoc` 的展开路径。
 
 导出带 GitHub Alerts 的 PDF 时，先生成独立 HTML，再用 Chrome 打印为 PDF。`gfm+alerts` 会识别 `[!NOTE]`、`[!TIP]` 等标记。

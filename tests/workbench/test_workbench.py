@@ -125,7 +125,7 @@ class Recovery(unittest.TestCase):
                  patch.object(wb.shutil, 'which', return_value='/mock/bin'), patch('builtins.print'):
                 self.assertEqual(wb.doctor('mac'), 0)
 
-    def test_mac_install_uses_shared_orchestration_and_rejects_conflict_first(self):
+    def test_mac_install_only_runs_software_stages_for_full_and_rejects_conflicts_first(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d); home = root/'home'; home.mkdir()
             source = root/'components/mac/zsh/.zshrc'
@@ -140,20 +140,41 @@ class Recovery(unittest.TestCase):
                 snapshot = root/'runtime/mac'
                 stow = ['stow', '--dir', snapshot.resolve(), '--target', home.resolve(), '--no-folding']
                 (home/'bin').mkdir()
-                wb.install('mac')
-                self.assertEqual([entry.args[0] for entry in run.call_args_list], [
-                    ['bash', root/'components/mac/bootstrap/run.sh'],
+                publish_steps = [
                     [*stow, '--simulate', 'dotfiles'],
                     [*stow, 'dotfiles'],
                     [wb.sys.executable, root/'runtime/mac/bootstrap/env-history.py', 'install'],
-                ])
+                ]
+                wb.install('mac')
+                self.assertEqual([entry.args[0] for entry in run.call_args_list], publish_steps)
+                run.reset_mock()
+                wb.install('mac', full=True)
+                self.assertEqual([entry.args[0] for entry in run.call_args_list], [
+                    ['bash', root/'components/mac/bootstrap/run.sh'], *publish_steps])
                 self.assertEqual(publish.call_args.args[2][source], Path('dotfiles/.zshrc'))
                 self.assertEqual(run.call_args_list[1].kwargs['env']['HOME'], str(snapshot.resolve()))
                 run.reset_mock()
                 target.write_text('local configuration')
-                with self.assertRaisesRegex(ValueError, '内容不同'):
-                    wb.install('mac')
+                for full in (False, True):
+                    with self.assertRaisesRegex(ValueError, '内容不同'):
+                        wb.install('mac', full=full)
                 run.assert_not_called()
+
+    def test_mac_upgrade_does_not_read_or_publish_dotfiles(self):
+        for scope in ([], ['brew'], ['tools'], ['apps']):
+            with self.subTest(scope=scope), patch.object(sys, 'argv', ['workbench', 'upgrade', 'mac', *scope]), \
+                    patch.object(wb, 'run') as run, patch.object(wb, 'mappings') as mappings:
+                self.assertEqual(wb.main(), 0)
+                run.assert_called_once_with(['bash', wb.ROOT/'components/mac/bootstrap/run.sh', *scope])
+                mappings.assert_not_called()
+
+    def test_mac_install_missing_stow_does_not_start_software_install(self):
+        with patch.object(sys, 'argv', ['workbench', 'install', 'mac']), patch.object(sys, 'platform', 'darwin'), \
+                patch.object(wb.os, 'getuid', return_value=501), patch.object(wb, 'install') as install, \
+                patch.object(wb.shutil, 'which', side_effect=lambda name: None if name == 'stow' else name):
+            with self.assertRaisesRegex(ValueError, 'stow.*--full'):
+                wb.main()
+            install.assert_not_called()
 
     def test_openclaw_install_rolls_back_files_when_deployment_fails(self):
         with tempfile.TemporaryDirectory() as directory:

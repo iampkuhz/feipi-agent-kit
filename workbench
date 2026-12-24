@@ -2,12 +2,27 @@
 # 日常入口始终从此仓库找到实现，不依赖调用者的当前目录。
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-if [[ $# == 2 && "$1" == install && "$2" == mac ]]; then
-  if ! /bin/bash "$ROOT/scripts/bootstrap/prerequisites.sh" check >/dev/null; then
-    /bin/bash "$ROOT/scripts/bootstrap/prerequisites.sh" install
+if [[ "${2:-}" == mac && ("$1" == install || "$1" == upgrade) ]]; then
+  # 只有完整装机允许在 Python 启动前补装依赖。帮助和错误参数也不能触发下载。
+  if [[ $# == 3 && "$1" == install && "$3" == --full ]]; then
+    if ! /bin/bash "$ROOT/scripts/bootstrap/prerequisites.sh" check >/dev/null; then
+      /bin/bash "$ROOT/scripts/bootstrap/prerequisites.sh" install
+    fi
   fi
-  # shellcheck source=components/mac/bootstrap/environment.sh
-  source "$ROOT/components/mac/bootstrap/environment.sh"
+  # 干净的 SSH 会话可能只找到系统 Python。直接查本机目录，无需调用 brew 或激活 nvm。
+  for bin in /opt/homebrew/bin /usr/local/bin; do
+    if [[ -x "$bin/brew" ]]; then
+      case "$(command -v python3 || true)" in
+      '' | /usr/bin/python3) export PATH="$bin:$PATH" ;;
+      *) export PATH="$PATH:$bin" ;;
+      esac
+      break
+    fi
+  done
+  if ! command -v python3 >/dev/null; then
+    echo '缺少 Python 3.11+，新机请运行 ./workbench install mac --full。' >&2
+    exit 1
+  fi
 elif [[ $# == 2 && "$2" == linux && ("$1" == install || "$1" == doctor) ]]; then
   # Python 3.6 在 C 区域设置中默认用 ASCII 读写中文回执。仅调整当前子进程。
   case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in

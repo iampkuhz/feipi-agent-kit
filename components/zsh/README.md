@@ -1,6 +1,6 @@
 # Terminal 和 Agent 共用的 Zsh 开发环境
 
-从 Kit 根目录运行 `./workbench install mac` 或 `./workbench install linux`，然后新开终端或 Agent 会话。配置发布到当前用户的运行副本，工作区可以移走。无需手动加载 `.zshrc`。
+已有 Mac 从 Kit 根目录运行 `./workbench install mac` 即可快速发布配置，无需更新软件。新 Mac 首次装机用 `./workbench install mac --full`，Linux 用 `./workbench install linux`。然后新开终端或 Agent 会话。配置发布到当前用户的运行副本，工作区可以移走。无需手动加载 `.zshrc`。
 
 ## 启动与选版
 

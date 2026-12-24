@@ -11,8 +11,8 @@
 - `desktop/`：HHKB/Karabiner 和 iTerm2 的小型 JSON 配置；不保存应用缓存、源码或凭据。
 
 ## 构建、测试与开发命令
-- 仓库根 `./workbench install mac` 使用 `bootstrap/run.sh` 的固定安装顺序。
-- 仓库根 `./workbench install mac` 将受管配置发布到运行目录，用 Stow 链接到 HOME。来源检查由 `bootstrap/check.sh` 调用 `bootstrap/verify-config.sh`。
+- 仓库根 `./workbench install mac` 只发布本机配置和环境历史，用 Stow 链接到 HOME。来源检查由 `bootstrap/check.sh` 调用 `bootstrap/verify-config.sh`。
+- `./workbench upgrade mac` 用 `bootstrap/run.sh` 补装和更新软件，可指定 `brew`、`tools` 或 `apps`。新机用 `./workbench install mac --full` 先安装依赖再发布配置。
 - `bash bootstrap/brew.sh check|install|upgrade`：只管理根目录共享/单机 Homebrew 清单；安装时更新受管依赖，不主动 cleanup。
 - `bash bootstrap/node.sh install|upgrade`：更新官方 nvm、默认 Node LTS 与 npm 工具，保留系统 Node 和项目版本。
 - `bash bootstrap/rust.sh install|upgrade`、`bash bootstrap/ohmyzsh.sh install|upgrade`：安装同时更新稳定工具链及干净的受管仓库，不向 shell 启动文件追加内容。

@@ -6,9 +6,15 @@
 
 在仓库编辑配置，用 `./workbench install <组件>` 发布独立运行副本，再用 `./workbench doctor <组件>` 检查程序、配置或运行状态。安装失败时，工作台尝试恢复原受管文件。正常结束后清理本次临时副本。
 
+### Mac 日常发布与装机
+
+已有环境拉取代码后运行 `./workbench install mac`，然后新开终端或 Agent 会话。只需本机有 Git、Python 3.11+ 和 Stow，不会运行 Homebrew、更新软件或下载插件。新机用 `./workbench install mac --full` 一次完成依赖准备和配置发布。
+
+只更新软件用 `./workbench upgrade mac`。可在末尾加 `brew`、`tools` 或 `apps` 单独更新一组，详见 [Mac 维护指南](../components/mac/docs/maintenance.md)。软件更新不发布配置或改动环境历史。
+
 ### 工具版本怎么选
 
-显式安装时检查受管工具，缺失就安装，有更新就升级。默认使用软件源的最新稳定版，无正式发布的插件跟随上游维护分支。保留外部渠道的安装和本机修改。登录、普通使用和 `doctor` 不触发安装。版本选择和下载校验分开处理，签名、摘要、来源与运行能力检查仍生效。
+执行软件安装或升级时检查受管工具，缺失就安装，有更新就升级。默认使用软件源的最新稳定版，无正式发布的插件跟随上游维护分支。保留外部渠道的安装和本机修改。登录、普通使用和 `doctor` 不触发安装。版本选择和下载校验分开处理，签名、摘要、来源与运行能力检查仍生效。
 
 | 适用范围 | 选择和校验 |
 | --- | --- |
@@ -118,7 +124,7 @@ opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 
 | 安装目标 | 行为和生效方式 |
 | --- | --- |
-| `mac` | 补齐工具链、Agent CLI 和桌面依赖。将 dotfiles 发布到 `~/.local/share/feipi-workbench/mac/dotfiles`，用 Stow 链接 Zsh 入口和模块、Neovim、Qwen 语言配置。保留已有的 [Karabiner 与 iTerm2 本机配置](../components/mac/docs/maintenance.md#桌面与开发验证)，缺少时补入模板。[共享开发环境](../components/zsh/README.md)供终端和 Agent 使用，私有配置在本机维护 |
+| `mac` | 将 dotfiles 发布到 `~/.local/share/feipi-workbench/mac/dotfiles`，用 Stow 链接 Zsh 入口和模块、Neovim、Qwen 语言配置。保留已有的 [Karabiner 与 iTerm2 本机配置](../components/mac/docs/maintenance.md#桌面与开发验证)，缺少时补入模板。[共享开发环境](../components/zsh/README.md)供终端和 Agent 使用，私有配置在本机维护 |
 | [`linux`](../components/linux/README.md) | 在 Alibaba Cloud Linux 3 安装 Zsh、Oh My Zsh、Spaceship、Neovim、pyenv、nvm 和 SDKMAN!。备份原有普通文件 `~/.zshrc`，将入口链接到独立运行副本。安装和检查支持 Python 3.6+。用安装结束时打印的命令试用 |
 | `skills` | 发布到已安装客户端，下次新建对话时发现 |
 | `codex` | 将两个命名 Profile 发布到 `CODEX_HOME`（默认 `~/.codex`）。启动 CLI 时显式选择 |
@@ -126,7 +132,7 @@ opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 | `openclaw` | 安装锁定程序及插件并发布配置。用 `./workbench service openclaw up` 启动网关 |
 | `openclash` | 校验并应用路由覆写模块。有变化时由路由器流程重启并恢复选择，内容相同时直接接管。SSH、API 和真实网络验收见 [OpenClash 手册](../components/openclash/README.md) |
 
-`install mac` 也通过 Homebrew 安装 Multica CLI。用官方 CLI 将本机执行机接入 Multica Cloud。详见 [Multica 使用说明](../components/multica/README.md)。
+`upgrade mac brew` 和 `install mac --full` 也通过 Homebrew 安装 Multica CLI。用官方 CLI 将本机执行机接入 Multica Cloud。详见 [Multica 使用说明](../components/multica/README.md)。
 
 ### 单个 Skill 发布
 
@@ -268,6 +274,8 @@ stats = progress.record()
 | --- | --- |
 | `workbench doctor [组件]` | `mac / linux / skills / services / openclaw / openclash / codex`。省略时，Linux 检查终端和有回执的其他非 Mac 组件。Mac 沿用原检查范围，Codex 以安装回执为准 |
 | `workbench install <组件>` | `mac / linux / skills / services / openclaw / openclash / codex`。仅 `skills` 可选 `--agent <客户端>`、`--skill <已注册名称>` 或 `--group life` |
+| `workbench install mac [--full]` | 默认只发布本地配置。`--full` 先安装和更新软件 |
+| `workbench upgrade mac [分组]` | 仅更新软件。可选 `brew`、`tools` 或 `apps`，省略时更新全部受管软件 |
 | `workbench install cli opencli [版本]` | [按用户安装](#安装和升级版本)，默认取最新稳定版 |
 | `workbench upgrade cli opencli [版本]` | 更新到指定版本或范围内的最高稳定版 |
 | `workbench doctor cli opencli` | 检查本机命令和 PATH。[浏览器和站点检查](#检查-opencli)另行执行 |

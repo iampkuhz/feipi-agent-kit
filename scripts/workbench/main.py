@@ -355,7 +355,7 @@ def install_linux():
     print(f'Linux 终端配置已就绪。运行 {shutil.which("zsh")} -l 试用，未更改登录 Shell。')
 
 
-def install(component, agent=None, skill=None, group=None):
+def install(component, agent=None, skill=None, group=None, *, full=False):
     if group:
         if component != 'skills' or skill or group != 'life':
             raise ValueError('请单独指定 Skill 分组 life')
@@ -387,10 +387,11 @@ def install(component, agent=None, skill=None, group=None):
     pairs = {} if component == 'skills' else mappings(component)
     if component == 'mac':
         runtime = RUNTIME/'mac'
-        mac_link_conflicts(pairs)
-        run(['bash', base/'bootstrap/run.sh'])
-        # 依赖安装或用户并发编辑后再次检查，避免覆盖刚出现的文件。
-        pairs = mappings(component)
+        if full:
+            mac_link_conflicts(pairs)
+            run(['bash', base/'bootstrap/run.sh'])
+            # 依赖安装或用户并发编辑后再次检查，避免覆盖刚出现的文件。
+            pairs = mappings(component)
         replace, standalone, local_desktop = mac_link_conflicts(pairs)
         # 私有文件不进入 Stow 包、受管摘要或回滚清单，失败时也不改写它们。
         pairs = {name: pair for name, pair in pairs.items() if name not in local_desktop}
@@ -491,6 +492,9 @@ def install(component, agent=None, skill=None, group=None):
             run([*stow, 'dotfiles'], cwd=runtime, env=environment)
             receipt(component, pairs, local_desktop=sorted(local_desktop))
             run([sys.executable, runtime/env_history, 'install'])
+            print('Mac 配置已发布，新开终端或 Agent 会话生效。')
+            if not full:
+                print('本次未更新软件。按需运行 ./workbench upgrade mac。')
             return
         elif component == 'skills':
             run(['bash', ROOT/'scripts/install_skills.sh', '--copy', *skill_args])
@@ -573,7 +577,7 @@ def doctor(component):
                                              capture_output=True, text=True, timeout=30)
                     if checked.returncode == 0:
                         found = checked.stdout.splitlines()[0]
-                print(('发现' if found else '缺少')+': '+command+((' → '+found) if found else '；先 workbench install mac'))
+                print(('发现' if found else '缺少')+': '+command+((' → '+found) if found else '；先 workbench install mac --full'))
                 failed |= not bool(found)
         elif name == 'skills':
             print('更新技能：./workbench install skills')
@@ -782,15 +786,21 @@ def main():
     install_components.required = True
     for component in COMPONENTS:
         parser = install_components.add_parser(component, allow_abbrev=False)
-        if component == 'skills':
+        if component == 'mac':
+            parser.description = '默认仅发布本地配置和环境历史，不联网升级。单独更新软件用 ./workbench upgrade mac。'
+            parser.add_argument('--full', action='store_true', help='新机先联网安装和更新软件，再发布配置')
+        elif component == 'skills':
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
             selection = parser.add_mutually_exclusive_group()
             selection.add_argument('--skill', help='限定已注册的技能')
             selection.add_argument('--group', choices=('life',), help='仅安装选装分组及其 CLI 依赖')
-    upgrade_parser = sub.add_parser('upgrade', help='更新受管命令行工具')
+    upgrade_parser = sub.add_parser('upgrade', help='更新 Mac 软件或受管命令行工具')
     upgrades = upgrade_parser.add_subparsers(dest='component')
     upgrades.required = True
+    mac_upgrade = upgrades.add_parser('mac', help='补装并升级 Mac 软件，不发布配置', allow_abbrev=False)
+    mac_upgrade.add_argument('scope', nargs='?', choices=('brew', 'tools', 'apps'),
+                             help='brew 开发清单，tools 语言工具、Agent CLI 和 Zsh 插件，apps 桌面应用。省略时全部更新')
     for group in (install_components, upgrades):
         cli = group.add_parser('cli', help='用户级命令行工具', allow_abbrev=False)
         selection = cli.add_mutually_exclusive_group(required=True)
@@ -840,6 +850,8 @@ def main():
                 p.error('指定版本时请点名一个 CLI')
             return manage_group(RUNTIME, a.action, a.group)
         return manage(RUNTIME, a.action, a.name, a.version if a.version is not None else 'latest')
+    elif a.action == 'upgrade' and a.component == 'mac':
+        run(['bash', ROOT/'components/mac/bootstrap/run.sh', *([a.scope] if a.scope else [])])
     elif a.action == 'doctor':
         if a.component == 'feitato':
             from feitato import doctor_feitato
@@ -848,7 +860,16 @@ def main():
             doctor_parser.error('项目目录只适用于 doctor feitato')
         return doctor(a.component)
     elif a.action == 'install':
-        if a.component == 'feitato':
+        if a.component == 'mac':
+            if (sys.platform != 'darwin' or os.getuid() == 0 or not os.environ.get('HOME')
+                    or not HOME.is_absolute() or HOME == Path('/') or not HOME.is_dir()):
+                raise ValueError('请以 macOS 普通用户在有效的 HOME 下安装配置。')
+            if not a.full:
+                missing = [name for name in ('git', 'stow') if not shutil.which(name)]
+                if missing:
+                    raise ValueError('缺少 '+', '.join(missing)+'，请先准备这些工具或运行 ./workbench install mac --full。')
+            install('mac', full=a.full)
+        elif a.component == 'feitato':
             from feitato import install_feitato
             previous_handler = signal.signal(signal.SIGTERM, interrupt_feitato_install)
             try:

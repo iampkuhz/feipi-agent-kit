@@ -1,14 +1,14 @@
 # 首次安装与依赖顺序
 
 从 `feipi-agent-kit` 根目录使用工作台入口。这里的准备工作用于新 Mac 或缺失环境的机器，**不是每次开机都安装**。
-日常开机不运行 bootstrap，也不自动启动服务。已有机器先用 `./workbench doctor mac` 检查配置来源和差异。
+日常开机不运行 bootstrap，也不自动启动服务。已有机器只更新配置时运行 `./workbench install mac`。只更新软件用 `./workbench upgrade mac`，分组见[维护指南](maintenance.md)。
 
 ## 首次安装
 
 从已取得的源码目录执行下列命令。入口在需要时先准备 CLT、Homebrew、Git 和 Python。
 
 ```bash
-./workbench install mac
+./workbench install mac --full
 ```
 
 裸机需要系统管理员授权时，在终端运行 `sudo -v` 后重试安装。已有 Homebrew 和 CLT 时直接检查和更新清单。
@@ -28,9 +28,7 @@
 | 4 | Git、curl 与本仓库 | `command -v git curl`；`components/mac/Brewfile` 存在 | CLT/系统工具与自行克隆 |
 | 5 | 可选单机软件 | 按需复制 Brewfile.local.example 为 Brewfile.local | 人工选择，不从旧机软件快照生成 |
 
-总入口会检查 macOS、普通用户、HOME、CLT 编译器、Homebrew/Git/curl 入口和共享清单。
-它不测试网络、不打开 CLT 安装界面、不代装 Homebrew；前置条件不满足就停止。
-发现命令入口不等于版本、网络或实际运行已经验收。
+快速发布只使用本机已有的 Git、Python 3.11+ 和 Stow。缺少依赖时会提示处理，不会转入联网装机。
 
 ## 安装范围与授权
 
@@ -69,7 +67,7 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 
 ### OpenWhispr 全局听写
 
-`./workbench install mac` 会从 `Brewfile.apps` 补装 OpenWhispr。已有环境只补这一项时运行
+`./workbench upgrade mac apps` 会从 `Brewfile.apps` 补装 OpenWhispr。已有环境只补这一项时运行
 `brew install --cask openwhispr`。首次启动可使用无账号模式。按系统提示给 OpenWhispr 开启
 麦克风和辅助功能，分别用于录音和把文字填回当前输入框。
 
@@ -97,13 +95,13 @@ oMLX 服务配置由 `config/omlx-service.json` 管理。修改 host、port 或�
 
 ### Easydict 跨应用查词
 
-`./workbench install mac` 会从 `Brewfile.apps` 补装 Easydict。已有环境只补这一项时运行
+`./workbench upgrade mac apps` 会从 `Brewfile.apps` 补装 Easydict。已有环境只补这一项时运行
 `brew install --cask easydict`。首次启动后，在 macOS「隐私与安全性」中授权 Easydict 使用辅助功能。
 双击选中一个英文单词，再按 `⌥D`，确认查词结果出现在浮窗中。
 
 ### 原生桌面应用
 
-`install mac` 调用 `bootstrap/desktop-extras.sh install`。它从 `config/desktop-extras.tsv`
+`upgrade mac apps` 调用 `bootstrap/desktop-extras.sh install`。它从 `config/desktop-extras.tsv`
 列出的官方 GitHub 仓库解析 FlClash for oixCloud 和 oMLX GUI 的最新稳定发布。
 只支持 Apple Silicon，oMLX 按 macOS 15 与 26/27 区分下载包。
 安装前核对 GitHub 发布资产的 SHA-256、应用身份、版本和代码签名。
@@ -133,7 +131,7 @@ oMLX 公证票据及 CLI 入口；实际启动仍需单独验收。
 
 ## 依赖与配置发布顺序
 
-`install mac` 依次处理 Homebrew 依赖、Node/npm、Rust、Agent CLI、oh-my-zsh、Homebrew 桌面清单和原生桌面应用。补全在 CLI 就绪后统一生成。
+`install mac --full` 依次处理 Homebrew 依赖、Node/npm、Rust、Agent CLI、oh-my-zsh、Homebrew 桌面清单和原生桌面应用。补全在 CLI 就绪后统一生成。
 安装中断时保留已完成的软件，处理报错后重跑。依赖就绪后，同一次安装会发布配置。
 
 新机和已有 nvm 的默认 Node 都跟随最新 LTS。切换时在新环境中准备受管工具和 Agent CLI。已有 npm 版 OpenClaw 按原版本补齐，其他业务依赖保留在旧 Node 目录供项目 `.nvmrc` 使用。
@@ -143,7 +141,7 @@ Agent CLI 的验收应检查真实请求和工具产物。
 安装完成后再发布应用配置。
 单独执行 ohmyzsh.sh 时，生成补全所需的工具也应已在当前 PATH；全量入口会重新激活 nvm default。
 
-`install mac` 从共享 Homebrew 清单补齐 Codex，并在依赖阶段后运行 `bootstrap/agents.sh install` 补齐其他缺失 CLI。Qwen 使用 npm 的 `latest`，Claude Code 和 Qoder CLI 使用各自的 Homebrew cask。安装后检查 CLI 是否已进入 PATH。版本和发布包校验由各安装渠道管理。
+`install mac --full` 从共享 Homebrew 清单补齐 Codex，并在依赖阶段后运行 `bootstrap/agents.sh install` 补齐其他缺失 CLI。Qwen 使用 npm 的 `latest`，Claude Code 和 Qoder CLI 使用各自的 Homebrew cask。安装后检查 CLI 是否已进入 PATH。版本和发布包校验由各安装渠道管理。
 
 Multica CLI 也由共享 Homebrew 清单安装。登录 Cloud 和检查 daemon 的命令见 [Multica 使用说明](../../multica/README.md#multica-cloud)。
 

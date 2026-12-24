@@ -36,7 +36,7 @@ run_entry() {
   env -i HOME="$TEST_ROOT/home" PATH="$TEST_ROOT/bin:/usr/bin:/bin" \
     LANG="${TEST_LOCALE:-C}" LC_ALL="${TEST_LOCALE:-C}" \
     TEST_CALLS="$TEST_ROOT/calls" TEST_FAIL_STAGE="${fail_stage:-}" TEST_UID="${test_uid:-501}" \
-    /bin/bash "$TEST_ROOT/repo/bootstrap/run.sh"
+    /bin/bash "$TEST_ROOT/repo/bootstrap/run.sh" "$@"
 }
 status=0
 test_uid=0
@@ -46,12 +46,67 @@ test_uid=501
 run_entry
 printf '%s\n' brew node rust agents ohmyzsh apps desktop-extras >"$TEST_ROOT/expected"
 cmp "$TEST_ROOT/expected" "$TEST_ROOT/calls"
+run_entry brew
+printf '%s\n' brew >"$TEST_ROOT/expected"
+cmp "$TEST_ROOT/expected" "$TEST_ROOT/calls"
+run_entry tools
+printf '%s\n' node rust agents ohmyzsh >"$TEST_ROOT/expected"
+cmp "$TEST_ROOT/expected" "$TEST_ROOT/calls"
+run_entry apps
+printf '%s\n' apps desktop-extras >"$TEST_ROOT/expected"
+cmp "$TEST_ROOT/expected" "$TEST_ROOT/calls"
+status=0
+run_entry unknown || status=$?
+[[ "$status" == 2 && ! -s "$TEST_ROOT/calls" ]]
 for fail_stage in brew node rust agents ohmyzsh apps desktop-extras; do
   status=0
   run_entry || status=$?
   [[ "$status" == 42 && "$(tail -n 1 "$TEST_ROOT/calls")" == "$fail_stage" ]]
 done
 echo "通过：固定安装顺序，Agent CLI 和补全继承运行环境，失败立即停止。"
+
+# 在临时仓库运行真实命令入口和 Stow。软件和自启均使用记录调用的替身。
+if [[ "$(uname -s)" == Darwin ]]; then
+  kit="$TEST_ROOT/kit"
+  mac="$kit/components/mac"
+  mkdir -p "$kit/scripts/"{bootstrap,harness,workbench} "$kit/tools/runtime" "$mac/"{zsh,neovim,qwen} "$kit/components/zsh"
+  cp "$REPO_ROOT/../../workbench" "$kit/"
+  cp "$REPO_ROOT"/../../scripts/workbench/*.py "$kit/scripts/workbench/"
+  cp "$REPO_ROOT/../../scripts/harness/validate_registry.py" "$kit/scripts/harness/"
+  cp "$REPO_ROOT/../../tools/runtime/service_health.py" "$kit/tools/runtime/"
+  cp -R "$TEST_ROOT/repo/bootstrap" "$mac/"
+  cp -R "$REPO_ROOT/desktop" "$mac/"
+  touch "$mac/zsh/.zshrc" "$kit/components/zsh/.zshenv" "$kit/components/zsh/.zprofile"
+  cat >"$kit/scripts/bootstrap/prerequisites.sh" <<'PRE'
+echo "prerequisites $1" >>"$TEST_CALLS"
+[[ "$1" == install ]]
+PRE
+  cat >"$mac/bootstrap/env-history.py" <<'PY'
+import os
+with open(os.environ['TEST_CALLS'], 'a') as log:
+    print('env-history', file=log)
+PY
+  git -C "$kit" init -q
+  git -C "$kit" add -f .
+  git -C "$kit" -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
+  workbench_test() {
+    : >"$TEST_ROOT/calls"
+    HOME="$TEST_ROOT/home" NVM_DIR="$TEST_ROOT/home/.nvm" CARGO_HOME="$TEST_ROOT/home/.cargo" \
+      TEST_CALLS="$TEST_ROOT/calls" "$kit/workbench" "$@"
+  }
+  workbench_test install mac
+  [[ "$(cat "$TEST_ROOT/calls")" == env-history && -L "$TEST_ROOT/home/.zshrc" ]]
+  workbench_test upgrade mac brew
+  [[ "$(cat "$TEST_ROOT/calls")" == brew ]]
+  workbench_test install mac --help >/dev/null
+  [[ ! -s "$TEST_ROOT/calls" ]]
+  if workbench_test install mac --full --unknown 2>/dev/null; then exit 1; fi
+  [[ ! -s "$TEST_ROOT/calls" ]]
+  workbench_test install mac --full
+  printf '%s\n' 'prerequisites check' 'prerequisites install' brew node rust agents ohmyzsh apps desktop-extras env-history >"$TEST_ROOT/expected"
+  cmp "$TEST_ROOT/expected" "$TEST_ROOT/calls"
+  echo "通过：配置发布跳过前置和升级，单组升级不发布，完整装机保持原顺序。"
+fi
 
 # 首次打开应用会新建 ~/.omlx/bin；激活时目录尚不存在也必须预留其 PATH 优先级。
 # 只有通用入口时可调用，原生入口出现后必须自动使用它，不依赖手工追加 PATH。

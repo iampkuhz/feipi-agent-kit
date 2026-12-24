@@ -97,7 +97,7 @@ def brew_command():
     for candidate in ('/opt/homebrew/bin/brew', '/usr/local/bin/brew'):
         if Path(candidate).is_file():
             return candidate
-    raise ValueError('找不到 Homebrew；请先 workbench install mac。')
+    raise ValueError('找不到 Homebrew，请先运行 ./workbench install mac --full。')
 
 
 def brew(*args, capture=False):
