@@ -51,7 +51,14 @@ run_verify() {
   HOME="$1" bash "$REPO_ROOT/bootstrap/verify-config.sh" >"$TEST_ROOT/output.log" 2>&1
 }
 
-run_install
+# 模拟多用户 Mac 上不可读的系统 Git 配置。首次安装要能枚举源码、记录 HEAD 并核对链接。
+(
+  export GIT_CONFIG_SYSTEM="$TEST_ROOT/system gitconfig" GIT_CONFIG_NOSYSTEM=0
+  : >"$GIT_CONFIG_SYSTEM"
+  chmod 000 "$GIT_CONFIG_SYSTEM"
+  run_install
+  run_verify "$test_home"
+)
 run_install
 run_verify "$test_home" || {
   cat "$TEST_ROOT/output.log" >&2
