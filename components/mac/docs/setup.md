@@ -152,7 +152,7 @@ Multica CLI 也由共享 Homebrew 清单安装。登录 Cloud 和检查 daemon �
 Agent CLI 就绪后统一补装 oh-my-zsh 插件并生成补全。
 
 安装组件软件前检查配置目录和父路径。发布中断时尝试还原本机目标。
-配置发布由 Stow 建立链接。工作台识别自己发布过的旧链接和同内容副本，遇到用户自行修改的文件时先停止，由用户检查冲突。
+配置发布由 Stow 建立链接。工作台识别自己发布过的旧链接和同内容副本。已有的桌面配置按下文保留，其他受管配置遇到无法识别的改动时会停止并指出冲突路径。
 
 ## 安装后确认
 
@@ -198,9 +198,7 @@ Minuet AI 行内补全需要当前 Neovim 进程收到 `AUTOCOMPLETE_API_BASE`�
 缺少任意一项时跳过 AI 补全初始化。按[共享环境说明](../../zsh/README.md)补齐后，从新开的交互 Zsh 启动 Neovim。
 Minuet 通过 LiteLLM 的 `local_llm` 补全，凭据使用 `LITELLM_LOCAL_API_KEY`。上游模型通过 `OMLX_TEXT_MODEL` 切换，模板见仓库根目录 `.env.example`。
 
-HHKB/iTerm2 所需应用与字体已列入 `components/mac/Brewfile.apps`；完整新机安装需要显式安装该清单，
-`workbench install mac` 会复制仓库配置。
-尽量在首次配置应用前恢复，减少默认文件冲突；之后人工授予权限、选择 Profile 并测试按键。
+HHKB/iTerm2 所需应用与字体已列入 `components/mac/Brewfile.apps`。Karabiner 主配置与 iTerm2 的 Dotfiles 动态 Profile 已有普通文件时，`./workbench install mac` 保留原件。缺少时用 Stow 链接仓库模板。安装后在应用里授予权限、选择 Profile 并测试按键，详见[桌面与开发验证](maintenance.md#桌面与开发验证)。
 
 桌面安装后可独立验证实际文档/编译能力：
 

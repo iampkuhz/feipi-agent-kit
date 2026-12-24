@@ -94,9 +94,11 @@ open -a "Google Chrome" README.html
 ## 桌面与开发验证
 
 桌面仅限 HHKB/Karabiner 和 iTerm2。Brewfile.local 可选 iterm2、karabiner-elements、font-jetbrains-mono-nerd-font。
-Karabiner 恢复普通 JSON 副本，保留 HHKB-test，设备匹配 vendor 1278 / product 33；更换键盘需核对编号。
-iTerm2 动态 Profile 写入 `~/Library/Application Support/iTerm2/DynamicProfiles/dotfiles.json`，在应用里选择 Dotfiles；
-不替换其他 Profile，不恢复会话、认证或偏好数据库。应用权限、字体和按键均需人工验收。
+安装时保留 `~/.config/karabiner/karabiner.json` 和 `~/Library/Application Support/iTerm2/DynamicProfiles/dotfiles.json` 已有的普通文件。缺少哪一项就用 Stow 补入该项模板。若应用通过工作台链接改写了配置，重装时会把改动保存在原路径的独立文件里。无需先删除文件。
+
+`./workbench doctor mac` 会列出沿用的本机配置，只检查这些文件是否仍在原位。仓库管理的链接仍核对来源和内容。外部链接、目录占位等冲突仍需核对。
+
+Karabiner 模板包含 HHKB-test，设备匹配 vendor 1278 / product 33。更换键盘需核对编号。使用 iTerm2 模板时在应用里选择 Dotfiles。工作台不替换其他 Profile，不恢复会话、认证或偏好数据库。应用权限、字体和按键均需人工验收。
 
 `test.sh` 要求已有 Bash、Zsh、Git、ShellCheck 和 shfmt。
 它逐文件检查 Bash 语法，运行 ShellCheck/shfmt，再执行链接、Node、总入口和补全缓存离线测试。

@@ -42,6 +42,10 @@ HOME = Path.home()
 STATE = HOME / '.local/state/feipi-workbench'
 RUNTIME = HOME / '.local/share/feipi-workbench'
 ENV_HISTORY_LABEL = 'com.feipi.env-history'
+MAC_DESKTOP = {
+    'desktop/karabiner/karabiner.json': '.config/karabiner/karabiner.json',
+    'desktop/iterm2/profile.json': 'Library/Application Support/iTerm2/DynamicProfiles/dotfiles.json',
+}
 COMPONENTS = ('mac', 'linux', 'skills', 'services', 'openclaw', 'openclash', 'codex')
 SERVICE_SCRIPTS = {'litellm': 'gateway/litellm/scripts/litellm.sh',
                    'searxng': 'search/searxng/scripts/searxng.sh',
@@ -118,9 +122,7 @@ def mappings(component, selections=None):
                 if not src.resolve().is_relative_to((base/package).resolve()):
                     raise ValueError('dotfile 来源越过包目录：' + str(src))
                 result[str(src.relative_to(base))] = (src, HOME/relative)
-        for relative, target in [
-            ('desktop/karabiner/karabiner.json', '.config/karabiner/karabiner.json'),
-            ('desktop/iterm2/profile.json', 'Library/Application Support/iTerm2/DynamicProfiles/dotfiles.json')]:
+        for relative, target in MAC_DESKTOP.items():
             result[relative] = (base/relative, HOME/target)
     elif component == 'openclaw':
         for rel in ['openclaw.json', 'scripts/transcribe-audio-omlx.sh']:
@@ -182,7 +184,12 @@ def mappings(component, selections=None):
 
 def differences(component):
     changed = []
+    local = profile_receipt(STATE/'mac.json').get('local_desktop', []) if component == 'mac' else []
     for name, (src, live) in mappings(component).items():
+        if (name in MAC_DESKTOP and name in local and not live.is_symlink()
+                and live.is_file() and live.resolve() == HOME.resolve()/MAC_DESKTOP[name]):
+            print('使用本机桌面配置：' + str(live))
+            continue
         linked = component != 'mac' or (
             live.is_symlink() and live.resolve() == (RUNTIME/'mac/dotfiles'/live.relative_to(HOME)).resolve()
         )
@@ -384,7 +391,10 @@ def install(component, agent=None, skill=None, group=None):
         run(['bash', base/'bootstrap/run.sh'])
         # 依赖安装或用户并发编辑后再次检查，避免覆盖刚出现的文件。
         pairs = mappings(component)
-        replace, standalone = mac_link_conflicts(pairs)
+        replace, standalone, local_desktop = mac_link_conflicts(pairs)
+        # 私有文件不进入 Stow 包、受管摘要或回滚清单，失败时也不改写它们。
+        pairs = {name: pair for name, pair in pairs.items() if name not in local_desktop}
+        detach = [path for path in local_desktop.values() if path.is_symlink()]
         originals = zsh_config.local_entries(HOME, pairs)
         changed = zsh_config.mac_changes(HOME, runtime/'dotfiles', profile_receipt(STATE/'mac.json').get('files', {}))
         storage = zsh_config.storage_link(HOME)
@@ -393,7 +403,7 @@ def install(component, agent=None, skill=None, group=None):
         runtime_files[base/env_history] = env_history
         history_plist = HOME/'Library/LaunchAgents'/(ENV_HISTORY_LABEL+'.plist')
         # 父目录是旧目录链接时，只备份该链接，避免通过它写入子文件。
-        paths = [runtime, history_plist, STATE/'mac.json', *originals.values(), *replace, *(
+        paths = [runtime, history_plist, STATE/'mac.json', *originals.values(), *replace, *detach, *(
             target for _, target in pairs.values() if not any(parent in replace for parent in target.parents)
         )]
         if storage:
@@ -452,6 +462,14 @@ def install(component, agent=None, skill=None, group=None):
         paths = [t for _, t in pairs.values()] + [HOME/'.openclaw/.env']
     with rollback_on_failure(paths):
         if component == 'mac':
+            # 桌面应用可能沿受管链接原地保存。发布会重建运行目录，先把改动转为本机文件。
+            for path in detach:
+                with tempfile.TemporaryDirectory(dir=path.parent, prefix='.desktop-') as tmp:
+                    saved = Path(tmp)/'saved'
+                    shutil.copy2(path, saved)
+                    os.replace(saved, path)
+            for path in local_desktop.values():
+                print('保留本机桌面配置：' + str(path), flush=True)
             if standalone:
                 STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
                 backup = Path(tempfile.mkdtemp(prefix='mac-links-', dir=str(STATE)))/'links.json'
@@ -471,7 +489,7 @@ def install(component, agent=None, skill=None, group=None):
             environment.pop('STOW_DIR', None)
             run([*stow, '--simulate', 'dotfiles'], cwd=runtime, env=environment)
             run([*stow, 'dotfiles'], cwd=runtime, env=environment)
-            receipt(component, pairs)
+            receipt(component, pairs, local_desktop=sorted(local_desktop))
             run([sys.executable, runtime/env_history, 'install'])
             return
         elif component == 'skills':
@@ -687,8 +705,8 @@ def mac_link_conflicts(pairs):
     standalone = set(zsh_config.retired_mac_links(HOME, old_root)) if old_root else set()
     legacy.update(standalone)
     replace = sorted(legacy)
-    manifest = STATE/'mac.json'
-    known = json.loads(manifest.read_text()).get('files', {}) if manifest.is_file() else {}
+    local_desktop = {}
+    known = profile_receipt(STATE/'mac.json').get('files', {})
     zsh_config.check_entries(HOME)
     originals = zsh_config.local_entries(HOME, pairs)
     zsh_config.mac_changes(HOME, package, known)
@@ -708,6 +726,11 @@ def mac_link_conflicts(pairs):
         expected = (package/relative).resolve()
         if target.is_symlink():
             resolved = target.resolve()
+            # 仅识别工作台运行目录里的已发布链接。外部链接继续按原有冲突规则检查。
+            if (name in MAC_DESKTOP and resolved in (package.resolve()/relative, runtime.resolve()/name)
+                    and target.is_file() and digest(target) not in (known.get(name), digest(source))):
+                local_desktop[name] = target
+                continue
             if resolved == expected and not target.readlink().is_absolute():
                 continue
             if (old_root and (name == 'zsh/.zshrc' or name.startswith(('neovim/', 'qwen/')))
@@ -719,6 +742,8 @@ def mac_link_conflicts(pairs):
             replace.append(target)
         elif target in originals:
             replace.append(target)
+        elif name in MAC_DESKTOP and target.is_file():
+            local_desktop[name] = target
         elif target.exists():
             current = digest(target)
             if current is None or current not in (digest(source), digest(runtime/name), known.get(name)):
@@ -731,7 +756,7 @@ def mac_link_conflicts(pairs):
         if (old.is_file() and target not in targets and target.is_symlink()
                 and not any(parent.is_symlink() for parent in parents) and target.resolve() == old.resolve()):
             replace.append(target)
-    return replace, standalone
+    return replace, standalone, local_desktop
 
 
 def interrupt_feitato_install(_signum, _frame):
