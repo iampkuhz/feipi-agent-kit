@@ -1,0 +1,48 @@
+name: 跨平台持续集成
+run-name: >-
+  ${{ github.event_name == 'pull_request' && format('PR #{0} · {1}', github.event.pull_request.number, github.event.pull_request.title) || 'main · 全量回归' }}
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify_repository:
+    # 分支保护和 Multica 使用这个固定检查名。
+    name: Kit verification
+    runs-on: feipi-kit-arm64
+    timeout-minutes: 30
+    steps:
+      - name: 核对候选来源并准备检查计划
+        env:
+          ALLOWED: >-
+            ${{ github.repository_id == '1155548285' && github.actor_id == '4539861' &&
+                github.triggering_actor == 'iampkuhz' &&
+                ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+                (github.event_name == 'pull_request' && github.event.pull_request.user.id == 4539861 &&
+                github.event.pull_request.head.repo.id == 1155548285)) }}
+        run: |
+          test "$ALLOWED" = true
+          /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" prepare
+
+      - parallel:
+          - name: macOS 安装与终端
+            run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" run mac
+          - name: 仓库治理与合入门禁 · Multica 1/4
+            run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" run governance gate multica-1
+          - name: Feitato 与项目装配 · Multica 2/4
+            run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" run feitato project multica-2
+          - name: 协作与内容技能 · Multica 3/4
+            run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" run operations reading video multica-3
+          - name: Linux 终端与 OpenClaw · Multica 4/4
+            run: /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" run linux openclaw multica-4
+
+      - name: 核验检查覆盖并汇总耗时
+        if: always()
+        run: |
+          /opt/homebrew/bin/python3 -IB "$KIT_CONTROLLER/job.py" summarize
+          test "${{ job.status }}" = success
