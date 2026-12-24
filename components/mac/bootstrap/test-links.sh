@@ -146,7 +146,23 @@ ln -s Documents/tools/dotfiles/zsh/.zshrc "$test_home/.zshrc"
 ln -s Documents/tools/dotfiles/zsh/.zsh_config "$test_home/.zsh_config"
 ln -s ../Documents/tools/dotfiles/neovim/.config/nvim "$test_home/.config/nvim"
 printf 'export OLD_SHARED=kept\n' >"$test_home/.zshenv"
+# 已使用的桌面应用有自己的配置。用硬链接检查安装和回滚均未替换原文件。
+keyboard="$test_home/.config/karabiner/karabiner.json"
+terminal="$test_home/Library/Application Support/iTerm2/DynamicProfiles/dotfiles.json"
+mkdir -p "$(dirname "$keyboard")" "$(dirname "$terminal")"
+printf '{"profiles":[{"name":"local HHKB"}]}\n' >"$keyboard"
+printf '{"Profiles":[{"Name":"personal"}]}\n' >"$terminal"
+ln "$keyboard" "$TEST_ROOT/original-keyboard"
+ln "$terminal" "$TEST_ROOT/original-terminal"
+check_desktop() {
+  [[ ! -L "$keyboard" && "$keyboard" -ef "$TEST_ROOT/original-keyboard" ]]
+  [[ ! -L "$terminal" && "$terminal" -ef "$TEST_ROOT/original-terminal" ]]
+  grep -Fqx '{"profiles":[{"name":"local HHKB"}]}' "$keyboard"
+  grep -Fqx '{"Profiles":[{"Name":"personal"}]}' "$terminal"
+}
 if FAIL_ENV_INSTALL=1 run_install >"$TEST_ROOT/output.log" 2>&1; then exit 1; fi
+grep -q '正在还原' "$TEST_ROOT/output.log"
+check_desktop
 [[ "$(readlink "$test_home/.zshrc")" == Documents/tools/dotfiles/zsh/.zshrc ]]
 [[ "$(readlink "$test_home/.zsh_config")" == Documents/tools/dotfiles/zsh/.zsh_config ]]
 [[ "$(readlink "$test_home/.config/nvim")" == ../Documents/tools/dotfiles/neovim/.config/nvim ]]
@@ -155,11 +171,41 @@ grep -qx 'export OLD_SHARED=kept' "$test_home/.zshenv"
 run_install
 run_install
 run_verify "$test_home"
+check_desktop
+grep -Fq 'karabiner.json' "$TEST_ROOT/output.log"
+grep -Fq 'dotfiles.json' "$TEST_ROOT/output.log"
+# 文件缺失仍需报告。再次安装只补入缺失的模板，另一份个人配置不受影响。
+mv "$terminal" "$TEST_ROOT/saved-terminal"
+if run_verify "$test_home"; then exit 1; fi
+grep -Fq 'desktop/iterm2/profile.json' "$TEST_ROOT/output.log"
+run_install
+run_verify "$test_home"
+[[ -L "$terminal" && "$keyboard" -ef "$TEST_ROOT/original-keyboard" ]]
+cmp "$terminal" "$REPO_ROOT/desktop/iterm2/profile.json"
+# 应用沿着受管链接写入时，重新安装也要保留改动。
+printf '{"Profiles":[{"Name":"updated"}]}\n' >"$terminal"
+if run_verify "$test_home"; then exit 1; fi
+if FAIL_ENV_INSTALL=1 run_install >"$TEST_ROOT/output.log" 2>&1; then exit 1; fi
+[[ -L "$terminal" ]]
+grep -q 'updated' "$terminal"
+run_install
+run_verify "$test_home"
+[[ ! -L "$terminal" && -f "$terminal" ]]
+grep -Fqx '{"Profiles":[{"Name":"updated"}]}' "$terminal"
 [[ ! -L "$test_home/.zsh_config" && ! -L "$test_home/.config/nvim" ]]
 [[ -f "$old/zsh/.zsh_config/00-core.zsh" && ! -e "$old/neovim/.config/nvim/lua" ]]
 mv "$old" "$TEST_ROOT/moved"
 # shellcheck disable=SC2016
 HOME="$test_home" ZDOTDIR="$test_home" zsh -lic '[[ $OLD_SHARED == kept && -z $OLD_CONFIG ]]'
+
+# 本机文件改为外部链接后，旧回执不能屏蔽新的冲突。
+mv "$keyboard" "$TEST_ROOT/saved-keyboard"
+ln -s "$TEST_ROOT/saved-keyboard" "$keyboard"
+if run_verify "$test_home"; then exit 1; fi
+if run_install >"$TEST_ROOT/output.log" 2>&1; then exit 1; fi
+grep -Fq 'karabiner.json ->' "$TEST_ROOT/output.log"
+[[ "$(readlink "$keyboard")" == "$TEST_ROOT/saved-keyboard" ]]
+echo "通过：桌面个人设置原位保留、缺失补装、改动保护和外部链接检查。"
 
 # 外部同名目录和断链均不能只凭路径后缀被接管。
 test_home="$TEST_ROOT/personal"

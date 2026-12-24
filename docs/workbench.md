@@ -118,7 +118,7 @@ opencli xiaohongshu search '自然风景' --limit 3 --window background -f table
 
 | 安装目标 | 行为和生效方式 |
 | --- | --- |
-| `mac` | 补齐工具链、Agent CLI 和桌面依赖。将 dotfiles 发布到 `~/.local/share/feipi-workbench/mac/dotfiles`，用 Stow 链接 Zsh 入口和模块、Neovim、Qwen 语言配置、Karabiner 与 iTerm2。[共享开发环境](../components/zsh/README.md)供终端和 Agent 使用，私有配置在本机维护 |
+| `mac` | 补齐工具链、Agent CLI 和桌面依赖。将 dotfiles 发布到 `~/.local/share/feipi-workbench/mac/dotfiles`，用 Stow 链接 Zsh 入口和模块、Neovim、Qwen 语言配置。保留已有的 [Karabiner 与 iTerm2 本机配置](../components/mac/docs/maintenance.md#桌面与开发验证)，缺少时补入模板。[共享开发环境](../components/zsh/README.md)供终端和 Agent 使用，私有配置在本机维护 |
 | [`linux`](../components/linux/README.md) | 在 Alibaba Cloud Linux 3 安装 Zsh、Oh My Zsh、Spaceship、Neovim、pyenv、nvm 和 SDKMAN!。备份原有普通文件 `~/.zshrc`，将入口链接到独立运行副本。安装和检查支持 Python 3.6+。用安装结束时打印的命令试用 |
 | `skills` | 发布到已安装客户端，下次新建对话时发现 |
 | `codex` | 将两个命名 Profile 发布到 `CODEX_HOME`（默认 `~/.codex`）。启动 CLI 时显式选择 |
