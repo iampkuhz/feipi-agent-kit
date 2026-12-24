@@ -18,7 +18,7 @@ class AgentTasks(unittest.TestCase):
         self.base = Path(self.temp.name)
         self.home = self.base/'home'; self.home.mkdir()
         self.bin = self.base/'bin'; self.bin.mkdir()
-        for name in ('qwen', 'claude'):
+        for name in ('codex', 'qwen', 'qodercli', 'claude'):
             program = self.bin/name
             program.write_text('''#!/usr/bin/env python3
 import os, pathlib, sys
@@ -44,6 +44,10 @@ else:
         self.assertNotIn('fixture_secret', result.stdout+result.stderr)
         self.assertEqual(reports[0].stat().st_mode & 0o777, 0o600)
         return result, json.loads(reports[0].read_text())
+
+    def test_default_verification_skips_even_an_installed_claude(self):
+        _, report = self.verify([])
+        self.assertEqual(set(report['checks']), {'codex', 'qwen', 'qodercli'})
 
     def test_zero_exit_without_artifact_fails_and_next_cli_still_runs(self):
         result, report = self.verify(['qwen', 'claude'])

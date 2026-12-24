@@ -141,7 +141,9 @@ Agent CLI 的验收应检查真实请求和工具产物。
 安装完成后再发布应用配置。
 单独执行 ohmyzsh.sh 时，生成补全所需的工具也应已在当前 PATH；全量入口会重新激活 nvm default。
 
-`install mac --full` 从共享 Homebrew 清单补齐 Codex，并在依赖阶段后运行 `bootstrap/agents.sh install` 补齐其他缺失 CLI。Qwen 使用 npm 的 `latest`，Claude Code 和 Qoder CLI 使用各自的 Homebrew cask。安装后检查 CLI 是否已进入 PATH。版本和发布包校验由各安装渠道管理。
+`install mac --full` 从共享 Homebrew 清单补齐 Codex，并在依赖阶段后运行 `bootstrap/agents.sh install` 补齐其他缺失 CLI。Qwen 使用 npm 的 `latest`，Qoder CLI 使用 Homebrew cask。安装后检查 CLI 是否已进入 PATH。版本和发布包校验由各安装渠道管理。
+
+Claude Code 由用户自行管理。工作台默认不安装、升级或检查它。已自行安装时，可用 `bash components/mac/bootstrap/verify-agents.sh --cli claude` 单独验收。
 
 Multica CLI 也由共享 Homebrew 清单安装。登录 Cloud 和检查 daemon 的命令见 [Multica 使用说明](../../multica/README.md#multica-cloud)。
 

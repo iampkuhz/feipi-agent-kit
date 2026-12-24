@@ -8,7 +8,6 @@ import subprocess
 INSTALL_COMMANDS = {
     'codex': ('brew', 'install', '--cask', 'codex'),
     'qwen': ('npm', 'install', '-g', '--no-audit', '--no-fund', '@qwen-code/qwen-code@latest'),
-    'claude': ('brew', 'install', '--cask', 'claude-code'),
     'qodercli': ('brew', 'install', '--cask', 'qoderai/qoder/qodercli'),
 }
 
@@ -56,7 +55,7 @@ def main():
         subprocess.run(command, check=True, timeout=1200)
         if not shutil.which(name):
             raise ValueError(name+' 安装后未出现在 PATH 中。')
-    print('四个 Agent CLI 均已找到；账号认证和真实任务另行验收。')
+    print('已找到全部受管 Agent CLI。账号认证和真实任务另行验收。')
 
 
 if __name__ == '__main__':

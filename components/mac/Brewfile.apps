@@ -57,6 +57,6 @@ cask "itsycal", greedy: true
 cask "menumeters", greedy: true
 cask "openinterminal", greedy: true
 
-# Codex CLI 见共享 Brewfile；Claude Code 与 Qoder CLI 由 bootstrap/agents.sh 按需补装。
+# Codex CLI 见共享 Brewfile。Qoder CLI 由 bootstrap/agents.sh 按需补装。
 # FlClash 和 oMLX 图形应用使用 desktop-extras.sh。
 # Chromium 只剩旧安装元数据且当前 cask 已停用，不作为可恢复的软件安装。
