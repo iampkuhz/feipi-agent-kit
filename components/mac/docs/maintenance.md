@@ -105,9 +105,26 @@ open -a "Google Chrome" README.html
 
 Karabiner 模板包含 HHKB-test，设备匹配 vendor 1278 / product 33。更换键盘需核对编号。使用 iTerm2 模板时在应用里选择 Dotfiles。工作台不替换其他 Profile，不恢复会话、认证或偏好数据库。应用权限、字体和按键均需人工验收。
 
-`test.sh` 要求已有 Bash、Zsh、Git、ShellCheck 和 shfmt。
+## 提交前验收
+
+先按[验证范围](../../../docs/governance/kit-ci.md#范围与依赖)对待提交内容做沙箱回归。Mac 组的 `test.sh` 要求已有 Bash、Zsh、Git、Stow、ShellCheck、shfmt、Neovim 和 Homebrew 安装的 `tree`。
 它逐文件检查 Bash 语法，运行 ShellCheck/shfmt，再执行链接、Node、总入口和补全缓存离线测试。
 可单独执行 `test-links.sh`、`test-node.sh`、`test-bootstrap.sh`、`test-completion-cache.sh` 定位失败。
-测试使用隔离 HOME 和本地替身。提交前另运行 `git diff --check`。
+测试使用隔离 HOME 和本地替身，Homebrew 只核验 `tree` 的安装回执和实际输出。
 
-真实 Zsh/Neovim 启动、插件下载、GUI 和业务项目在目标环境验证。
+沙箱通过后，在日常 Mac 账号下对同一份代码执行实际操作。检查已有配置和备份，保留真实 HOME、Git 配置、PATH 和系统权限。涉及配置发布时，以下命令会更新本机运行副本和 ENV 监听。核对安装、检查结果及新登录 Shell 的子进程。
+
+```bash
+./workbench install mac
+./workbench doctor mac
+/bin/zsh -lc 'git rev-parse --verify HEAD && python3 -c "import subprocess; subprocess.run([\"node\", \"--version\"], check=True)"'
+```
+
+涉及 Homebrew 时，宿主机只用共享清单中的小工具 `tree` 验证单包安装，已装则复用。不要用全量装机、全量升级或桌面应用下载代替回归。
+
+```bash
+printf '%s\n' 'brew "tree"' | HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew bundle install --no-upgrade --file=-
+tree --version
+```
+
+真实插件、GUI 或业务项目有改动时，在其目标环境补验对应操作。宿主机验证失败时，修复后从受影响的沙箱检查重新开始。两阶段和 `git diff --cached --check` 都通过再提交。

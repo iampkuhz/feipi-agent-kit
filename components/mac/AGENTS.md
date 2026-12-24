@@ -33,13 +33,13 @@
 - 注释尽量多，可以连续多行都有注释。但是对于非常简单、重复出现的格式，不需要重复注释
 
 ## 测试与验证
-- `bash bootstrap/test.sh`：统一离线入口，要求已有 Zsh/Git/ShellCheck/shfmt；在 C 与可用 UTF-8 locale 分别隔离回归，缺依赖不安装。
+- `bash bootstrap/test.sh`：统一离线入口，要求已有 Zsh/Git/ShellCheck/shfmt。macOS 只抽查 Homebrew 的 tree 一个安装样本。C 与可用 UTF-8 locale 分别隔离回归，缺依赖不安装。
 - `bash bootstrap/test-bootstrap.sh`、`bash bootstrap/test-completion-cache.sh`：替身验证阶段顺序与失败传播，以及补全生成失败时保全旧缓存。
 - `bash bootstrap/test-links.sh`：在临时 HOME 中离线验证工作台发布的配置来源。
 - `bash bootstrap/test-node.sh`：离线验证 NVM/Node/npm/npx 首次懒加载后保留 nvm 函数，系统 Node 回退、最新 LTS 迁移与重复更新。
 - 每个脚本分别运行语法检查：`for script_file in bootstrap/*.sh; do bash -n "$script_file" || break; done`；`bash -n bootstrap/*.sh` 不会检查全部文件。
 - 格式检查：`shfmt -i 2 -d bootstrap/*.sh`；ShellCheck 可用时执行 `shellcheck bootstrap/*.sh`。
-- 日常通过仓库根 `workbench` 使用运行副本；离线测试不操作真实 HOME；用户明确要求切换时，备份后逐组件应用并做真实终端/应用验收。
+- 离线测试不操作真实 HOME。通过后按本组件 `docs/maintenance.md`「提交前验收」在宿主机备份并验证受影响的入口。
 - 保全任务开始前的未提交修改，按文件职责区分归属，工具或网络缺失如实报告。
 
 ## 提交与 PR 规范
