@@ -30,18 +30,11 @@ tap "jundot/omlx", "https://github.com/jundot/omlx", trusted: { formula: "omlx" 
 brew "jundot/omlx/omlx", args: ["with-custom-kernel"], trusted: true
 
 # 旧机已安装的研发应用；Qoder 编辑器与锁定安装的 qodercli 分开管理。
-cask "datagrip", greedy: true
-cask "goland", greedy: true
-cask "pycharm", greedy: true
-cask "webstorm", greedy: true
-cask "rustrover", greedy: true
-cask "zed", greedy: true
 cask "qoder", greedy: true
 cask "comfy", greedy: true
 cask "podman-desktop", greedy: true
 
-# 旧机已有的浏览器、文档、绘图及媒体客户端。
-cask "microsoft-edge", greedy: true
+# 旧机已有的文档、绘图及媒体客户端。
 cask "wpsoffice", greedy: true
 cask "xmind", greedy: true
 cask "omnigraffle", greedy: true
@@ -51,8 +44,7 @@ cask "qqmusic", greedy: true
 cask "videofusion", greedy: true
 cask "chatgpt-classic", greedy: true
 
-# 旧机已有的网络、同步、远程连接及桌面工具；安装不复制账号或授权。
-cask "clash-verge-rev", greedy: true
+# 桌面工具安装时不复制账号或授权。
 cask "itsycal", greedy: true
 cask "menumeters", greedy: true
 cask "openinterminal", greedy: true
