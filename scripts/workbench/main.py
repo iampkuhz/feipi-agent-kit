@@ -384,7 +384,7 @@ def install(component, agent=None, skill=None, group=None):
         run(['bash', base/'bootstrap/run.sh'])
         # 依赖安装或用户并发编辑后再次检查，避免覆盖刚出现的文件。
         pairs = mappings(component)
-        replace = mac_link_conflicts(pairs)
+        replace, standalone = mac_link_conflicts(pairs)
         originals = zsh_config.local_entries(HOME, pairs)
         changed = zsh_config.mac_changes(HOME, runtime/'dotfiles', profile_receipt(STATE/'mac.json').get('files', {}))
         storage = zsh_config.storage_link(HOME)
@@ -452,6 +452,11 @@ def install(component, agent=None, skill=None, group=None):
         paths = [t for _, t in pairs.values()] + [HOME/'.openclaw/.env']
     with rollback_on_failure(paths):
         if component == 'mac':
+            if standalone:
+                STATE.mkdir(parents=True, exist_ok=True, mode=0o700)
+                backup = Path(tempfile.mkdtemp(prefix='mac-links-', dir=str(STATE)))/'links.json'
+                private_json(backup, {str(p.relative_to(HOME)): os.readlink(p) for p in sorted(standalone)})
+                print('已记录旧 dotfiles 链接，原仓库保留：' + str(backup), flush=True)
             zsh_config.preserve_entries(STATE, originals, changed)
             if storage:
                 link, target = storage
@@ -676,6 +681,11 @@ def mac_link_conflicts(pairs):
     legacy = {HOME/target for target, source in [
         ('.zsh_config', 'zsh/.zsh_config'), ('bin', 'zsh/bin'), ('.config/nvim', 'neovim/.config/nvim'),
     ] if (HOME/target).is_symlink() and (HOME/target).resolve() == (runtime/source).resolve()}
+    old_root = zsh_config.standalone_mac_root(HOME, ROOT/'components/mac')
+    if old_root == runtime.resolve():
+        old_root = None
+    standalone = set(zsh_config.retired_mac_links(HOME, old_root)) if old_root else set()
+    legacy.update(standalone)
     replace = sorted(legacy)
     manifest = STATE/'mac.json'
     known = json.loads(manifest.read_text()).get('files', {}) if manifest.is_file() else {}
@@ -688,8 +698,10 @@ def mac_link_conflicts(pairs):
     for name, (source, target) in pairs.items():
         relative = target.relative_to(HOME)
         parents = [HOME/parent for parent in relative.parents if parent != Path('.')]
-        for parent in parents:
-            if parent not in legacy and (parent.is_symlink() or (parent.exists() and not parent.is_dir())):
+        for parent in reversed(parents):
+            if parent in legacy:
+                break
+            if parent.is_symlink() or (parent.exists() and not parent.is_dir()):
                 raise ValueError('配置父路径存在冲突：' + str(parent))
         if any(parent in legacy for parent in parents):
             continue
@@ -698,8 +710,12 @@ def mac_link_conflicts(pairs):
             resolved = target.resolve()
             if resolved == expected and not target.readlink().is_absolute():
                 continue
-            if resolved not in (expected, source.resolve(), (runtime/name).resolve()):
-                raise ValueError('配置链接存在冲突：' + str(target))
+            if (old_root and (name == 'zsh/.zshrc' or name.startswith(('neovim/', 'qwen/')))
+                    and resolved == old_root/name):
+                standalone.add(target)
+            elif resolved not in (expected, source.resolve(), (runtime/name).resolve()):
+                raise ValueError(f'配置链接存在冲突：{target} -> {os.readlink(target)}。'
+                                 '未改动原链接，请核对来源并保留需要的个人配置。')
             replace.append(target)
         elif target in originals:
             replace.append(target)
@@ -715,7 +731,7 @@ def mac_link_conflicts(pairs):
         if (old.is_file() and target not in targets and target.is_symlink()
                 and not any(parent.is_symlink() for parent in parents) and target.resolve() == old.resolve()):
             replace.append(target)
-    return replace
+    return replace, standalone
 
 
 def interrupt_feitato_install(_signum, _frame):

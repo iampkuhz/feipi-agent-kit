@@ -26,6 +26,52 @@ def check_entries(home):
             raise ValueError('请先移走旧的 Zsh 编译缓存：' + str(cache))
 
 
+# 两代旧包曾用不同的 Homebrew 文件名。个人编号脚本不在迁移范围内。
+OLD_MAC_MODULES = (
+    '00-core.zsh', '04-homebrew.zsh', '05-completion-fpath.zsh', '09-nvm-path.zsh',
+    '10-ohmyzsh.zsh', '20-aliases.zsh', '30-completion.zsh', '40-homebrew.zsh',
+    '50-dev-paths.zsh', '60-pyenv.zsh', '61-rbenv.zsh', '62-nvm.zsh', '70-ai.zsh', '99-sdkman.zsh',
+)
+
+
+def standalone_mac_root(home, source):
+    """从 Stow 入口确认旧仓库，不凭目录名接管个人链接。"""
+    entry = home/'.zshrc'
+    if not entry.is_symlink():
+        return None
+    path = entry.resolve()
+    if path.parts[-2:] != ('zsh', '.zshrc') or not path.is_file():
+        return None
+    root = path.parent.parent
+    if root == source.resolve():
+        return root
+    readme = root/'README.md'
+    if (root/'bootstrap/macosinit.sh').is_file() and readme.is_file():
+        with readme.open('rb') as stream:
+            if stream.readline(128).strip() == b'# iampkuhz dotfiles':
+                return root
+    return None
+
+
+def retired_mac_links(home, root):
+    # 新 .zshrc 仍加载个人扩展，旧包的模块不能再执行一次。
+    for directory, names in (('.zsh_config', OLD_MAC_MODULES), ('bin', ('doctor-zsh-config',))):
+        folder = home/directory
+        if folder.is_symlink():
+            if folder.resolve() == root/'zsh'/directory:
+                if directory == '.zsh_config' and any(p.name not in names for p in folder.glob('*.zsh')):
+                    raise ValueError(f'旧目录有个人扩展，请先保留并移出这些脚本：{folder} -> {folder.readlink()}')
+                yield folder
+            continue
+        for name in names:
+            link = folder/name
+            if link.is_symlink() and link.resolve() == root/'zsh'/directory/name:
+                yield link
+    nvim = home/'.config/nvim'
+    if not nvim.parent.is_symlink() and nvim.is_symlink() and nvim.resolve() == root/'neovim/.config/nvim':
+        yield nvim
+
+
 def local_entries(home, pairs):
     """保留用户已有的启动逻辑。新入口会在相同阶段读取 .local 文件。"""
     originals = {}
