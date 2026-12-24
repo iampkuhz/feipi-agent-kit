@@ -20,11 +20,22 @@ class AgentInstaller(unittest.TestCase):
         for name, path, expected in (
                 ('codex', '/managed/codex/1/codex', ('brew', 'upgrade', '--cask', 'codex')),
                 ('qwen', '/managed/@qwen-code/qwen-code/bin/qwen', agents.INSTALL_COMMANDS['qwen']),
-                ('claude', '/other/bin/claude', None)):
+                ('qodercli', '/other/bin/qodercli', None)):
             self.assertEqual(agents.managed_update(agents.INSTALL_COMMANDS[name], path), expected)
 
+    def test_claude_is_not_required_installed_or_upgraded(self):
+        paths = {name: '/local/bin/'+name for name in ('codex', 'qwen', 'qodercli')}
+        for action in ('plan', 'check', 'install'):
+            with self.subTest(action=action), \
+                    patch.object(agents.shutil, 'which', side_effect=paths.get) as which, \
+                    patch.object(agents.subprocess, 'run') as run, \
+                    patch('sys.argv', ['agents.py', action]):
+                agents.main()
+                self.assertEqual({call.args[0] for call in which.call_args_list}, set(paths))
+                run.assert_not_called()
+
     def test_existing_codex_is_preserved_while_missing_qwen_is_installed(self):
-        paths = ['/brew/bin/codex', None, '/local/bin/claude', '/local/bin/qodercli', '/npm/bin/qwen']
+        paths = ['/brew/bin/codex', None, '/local/bin/qodercli', '/npm/bin/qwen']
         with patch.object(agents.shutil, 'which', side_effect=paths), \
                 patch.object(agents.subprocess, 'run') as run, \
                 patch('sys.argv', ['agents.py', 'install']):
@@ -34,7 +45,7 @@ class AgentInstaller(unittest.TestCase):
                          ('npm', 'install', '-g', '--no-audit', '--no-fund', '@qwen-code/qwen-code@latest'))
 
     def test_missing_codex_is_installed_with_homebrew(self):
-        paths = [None, '/npm/bin/qwen', '/local/bin/claude', '/local/bin/qodercli', '/brew/bin/codex']
+        paths = [None, '/npm/bin/qwen', '/local/bin/qodercli', '/brew/bin/codex']
         with patch.object(agents.shutil, 'which', side_effect=paths), \
                 patch.object(agents.subprocess, 'run') as run, \
                 patch('sys.argv', ['agents.py', 'install']):
@@ -56,7 +67,7 @@ class AgentInstaller(unittest.TestCase):
         run.assert_not_called()
 
     def test_successful_install_must_put_command_on_path(self):
-        paths = [None, '/npm/bin/qwen', '/local/bin/claude', '/local/bin/qodercli', None]
+        paths = [None, '/npm/bin/qwen', '/local/bin/qodercli', None]
         with patch.object(agents.shutil, 'which', side_effect=paths), \
                 patch.object(agents.subprocess, 'run'), patch('sys.argv', ['agents.py', 'install']), \
                 self.assertRaisesRegex(ValueError, 'codex 安装后未出现在 PATH'):

@@ -73,8 +73,8 @@ def check(name, base):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--cli', choices=tuple(INSTALL_COMMANDS), action='append',
-                        help='只验收所选 CLI；默认逐项验收全部四个，单项失败不跳过其余项')
+    parser.add_argument('--cli', choices=(*INSTALL_COMMANDS, 'claude'), action='append',
+                        help='默认验收受管 CLI。可重复指定，Claude Code 仅在显式选择时验收。')
     args = parser.parse_args()
     os.umask(0o077)
     state = Path.home()/'.local/state/feipi-workbench/validation'
@@ -90,9 +90,7 @@ def main():
     }
     path = base/'report.json'
     print('私有日志及验收报告：'+str(path), flush=True)
-    for name in INSTALL_COMMANDS:
-        if args.cli and name not in args.cli:
-            continue
+    for name in dict.fromkeys(args.cli or INSTALL_COMMANDS):
         try:
             result = check(name, base)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
