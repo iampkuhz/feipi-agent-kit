@@ -37,7 +37,7 @@ def run_local_stow(args, **kwargs):
         return run(args, **kwargs)
     if args[1].name == 'env-history.py' and os.getenv('FAIL_ENV_INSTALL'):
         raise SystemExit(9)
-    if args[1].name in ('run.sh', 'env-history.py'):
+    if args[1].name == 'env-history.py':
         return
     raise AssertionError(f'Unexpected installation command: {args}')
 
