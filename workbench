@@ -23,7 +23,7 @@ if [[ "${2:-}" == mac && ("$1" == install || "$1" == upgrade) ]]; then
     echo '缺少 Python 3.11+，新机请运行 ./workbench install mac --full。' >&2
     exit 1
   fi
-elif [[ $# == 2 && "$2" == linux && ("$1" == install || "$1" == doctor) ]]; then
+elif [[ "${2:-}" == linux && ("$1" == install || "$1" == doctor) ]]; then
   # Python 3.6 在 C 区域设置中默认用 ASCII 读写中文回执。仅调整当前子进程。
   case "${LC_ALL:-${LC_CTYPE:-${LANG:-C}}}" in
   C | POSIX) export LC_ALL=C.UTF-8 ;;
@@ -32,7 +32,9 @@ elif [[ $# == 2 && "$2" == linux && ("$1" == install || "$1" == doctor) ]]; then
   if ! command -v zsh >/dev/null; then
     export PATH="$PATH:$HOME/.local/bin"
   fi
-  if [[ "$1" == install ]]; then
+  # 仅在无法启动配置检查时提前补齐依赖。帮助和参数错误都不触发安装。
+  if [[ "$1" == install && ($# == 2 || ($# == 3 && "$3" == --backup-and-replace)) ]] &&
+    { ! command -v git >/dev/null || { ! command -v python3 >/dev/null && [[ ! -x /usr/libexec/platform-python ]]; }; }; then
     /bin/bash "$ROOT/components/linux/bootstrap/packages.sh" install
   fi
   # Alibaba Cloud Linux 3 极简镜像自带 DNF 的解释器，保留系统 Python 的指向。

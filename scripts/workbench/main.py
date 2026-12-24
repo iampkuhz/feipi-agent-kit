@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -15,7 +16,7 @@ import sys
 import tempfile
 import urllib.request
 
-MIN_PYTHON = (3, 6) if sys.argv[1:] in (['install', 'linux'], ['doctor', 'linux']) else (3, 11)
+MIN_PYTHON = (3, 6) if sys.argv[1:3] in (['install', 'linux'], ['doctor', 'linux']) else (3, 11)
 if sys.version_info < MIN_PYTHON:
     # 管理终端可能先找到 macOS 自带的 Python。仅对 Multica 复用 PATH 中可用的新版解释器。
     if sys.argv[1:2] == ['multica']:
@@ -280,7 +281,26 @@ def linux_nvim_entry():
     return entry
 
 
-def linux_config_current(pairs):
+class LinuxConfigConflict(ValueError):
+    """本机配置尚未发布，错误中已给出对应的处理步骤。"""
+
+
+def linux_changes_message(pairs, changes):
+    lines = ['以下文件有本机改动。继续安装会先备份，再换成仓库版本。原改动不会自动生效。']
+    for name, (path, _) in sorted(changes.items()):
+        entry = HOME/path.name
+        label = f'~/{path.name} → ' if entry.is_symlink() and entry.resolve() == path else ''
+        lines.append(f'  {label}{path}')
+        if name in pairs:
+            source = pairs[name][0].relative_to(ROOT)
+            lines.append('  在仓库根目录查看差异（仓库 → 本机）')
+            lines.append(f'  git diff --no-index -- {shlex.quote(str(source))} {shlex.quote(str(path))}')
+        else:
+            lines.append('  仓库已移除此文件，继续后只保留备份。')
+    return '\n'.join(lines)
+
+
+def linux_config_current(pairs, changes=None):
     """只接管入口及有回执的运行副本，避免覆盖用户手改的模块。"""
     runtime = RUNTIME/'linux'
     package = runtime/'dotfiles'
@@ -294,22 +314,39 @@ def linux_config_current(pairs):
     for entry in entries:
         if entry.is_symlink():
             if Path(os.readlink(entry)) != (package/entry.name).relative_to(HOME):
-                raise ValueError('保留已有的外部链接：' + str(entry))
+                raise LinuxConfigConflict(f'保留已有的外部链接 {entry} → {os.readlink(entry)}\n'
+                                          '请先核对并移走该链接，再运行 ./workbench install linux。')
         elif entry.exists() and not entry.is_file():
             raise ValueError('Zsh 入口冲突：' + str(entry))
     record = profile_receipt(STATE/'linux.json')
     if record and record.get('component') != 'linux':
         raise ValueError('Linux 组件安装回执不符')
     known = record.get('files', {})
-    for path in package.rglob('*'):
+    if not known and package.is_dir() and any(package.iterdir()):
+        raise LinuxConfigConflict(f'没有找到上次安装的文件记录，已保留整个运行目录 {package}\n'
+                                  f'请检查 {STATE / "linux.json"}。确认记录丢失后，将运行目录整体移到备份位置，'
+                                  '再运行 ./workbench install linux。')
+    wanted = {name: digest(src) for name, (src, _) in pairs.items()}
+    modified = {}
+    for path in sorted(package.rglob('*')):
         if (path.parent == package and path.name in ('.zsh_config', '.interactive_zsh_config', '.shared_zsh_config')
                 and path.is_dir() and not path.is_symlink()):
             continue
         name = 'neovim/init.lua' if path == package/'init.lua' else 'zsh/' + str(path.relative_to(package))
-        if path.is_symlink() or not path.is_file() or digest(path) != known.get(name):
-            raise ValueError('保留运行目录中的本机改动：' + str(path))
-    wanted = {name: digest(src) for name, (src, _) in pairs.items()}
+        if path.is_symlink() or not path.is_file() or name not in known:
+            raise LinuxConfigConflict(
+                f'无法确认由工作台管理，已保留 {path}\n'
+                f'请核对并将该项移到 {package} 之外，再运行 ./workbench install linux。')
+        actual = digest(path)
+        if actual != known[name] and actual != wanted.get(name):
+            modified[name] = (path, actual)
     editor = linux_nvim_entry()
+    if modified:
+        if changes is None:
+            raise LinuxConfigConflict(linux_changes_message(pairs, modified) +
+                                      '\n请运行 ./workbench install linux 选择是否备份并继续。')
+        changes.update(modified)
+        return False
     return all(p.is_symlink() for p in entries) and (editor is None or editor.is_symlink()) and known == wanted and all(
         digest(target) == wanted[name] for name, (_, target) in pairs.items())
 
@@ -320,17 +357,46 @@ def check_zsh(pairs, scratch):
          *(source for name, (source, _) in pairs.items() if name.startswith('zsh/'))])
 
 
-def install_linux():
+def confirm_linux_changes(pairs, changes):
+    summary = linux_changes_message(pairs, changes)
+    if sys.stdin.isatty() and sys.stderr.isatty():
+        print(summary, file=sys.stderr)
+        print('备份上述文件并继续安装？输入 y 继续，回车保留现状并退出 [y/N] ', end='', file=sys.stderr, flush=True)
+        if sys.stdin.readline().strip().lower() in ('y', 'yes'):
+            return
+        raise LinuxConfigConflict('已取消安装，原配置未变。需要时重新运行 ./workbench install linux。')
+    raise LinuxConfigConflict(summary + '\n无交互终端，已保留原配置。确认要备份并替换时，运行 ./workbench install linux --backup-and-replace。')
+
+
+def backup_linux_changes(package, changes):
+    backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=str(STATE)))
+    for path, expected in changes.values():
+        target = backup/path.relative_to(package)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(path, target, follow_symlinks=False)
+        if target.is_symlink() or digest(target) != expected:
+            raise LinuxConfigConflict(f'备份校验失败，未替换 {path}。请检查后重新运行 ./workbench install linux。')
+    print(f'已备份本机改动到 {backup}，请按需从中迁移个人设置。', flush=True)
+
+
+def install_linux(*, backup_and_replace=False):
     if sys.platform != 'linux':
         raise ValueError('请在支持的 Linux 系统上安装终端组件')
     base = ROOT/'components/linux'
     package = RUNTIME/'linux/dotfiles'
     entry, record = HOME/'.zshrc', STATE/'linux.json'
+    print('正在检查 Linux 终端配置和本机改动…', flush=True)
     pairs = mappings('linux')
-    linux_config_current(pairs)
+    changes = {}
+    linux_config_current(pairs, changes)
+    if changes and not backup_and_replace:
+        confirm_linux_changes(pairs, changes)
+    print('正在检查系统依赖，缺少的软件包需要联网安装…', flush=True)
+    run(['bash', base/'bootstrap/packages.sh', 'install'])
     with installation_lock(STATE, '.linux.lock'), tempfile.TemporaryDirectory(prefix='linux-zsh-') as scratch:
         # 插件更新独立于配置回滚，先排除源码中已有的语法错误。
         check_zsh(pairs, scratch)
+        print('正在检查 Zsh 插件和开发工具的上游版本…', flush=True)
         run(['bash', base/'bootstrap/ohmyzsh.sh', 'install'])
         run(['bash', base/'bootstrap/tools.sh', 'install'])
         # 下载期间源码可能已变，最终检查、发布和回执使用同一份副本。
@@ -344,11 +410,20 @@ def install_linux():
         editor = linux_nvim_entry()
         if editor is None:
             print('保留本机 Neovim 配置。')
-        if not linux_config_current(checked):
+        current_changes = {}
+        current = linux_config_current(checked, current_changes)
+        if current_changes != changes:
+            raise LinuxConfigConflict('安装期间本机配置再次变化，未替换配置。请重新运行 ./workbench install linux 核对。')
+        if current:
+            print('终端配置已是最新，保留现有文件。')
+        else:
+            print('正在发布 Linux 终端配置…', flush=True)
             stage = package.with_name('dotfiles.new')
             for path in (stage, record.with_name('linux.json.new')):
                 if os.path.lexists(path):
                     raise ValueError('发布临时路径已存在：' + str(path))
+            if changes:
+                backup_linux_changes(package, changes)
             if entry.is_file() and not entry.is_symlink():
                 backup = Path(tempfile.mkdtemp(prefix='linux-backup-', dir=str(STATE)))/'.zshrc'
                 shutil.copy2(entry, backup)
@@ -370,7 +445,8 @@ def install_linux():
                     editor.parent.mkdir(parents=True, exist_ok=True)
                     editor.symlink_to(package/'init.lua')
                 receipt('linux', checked)
-    print(f'Linux 终端配置已就绪。运行 {shutil.which("zsh")} -l 试用，未更改登录 Shell。')
+    print('Linux 终端配置已就绪。运行 ./workbench doctor linux 检查安装。')
+    print(f'运行 {shlex.quote(shutil.which("zsh"))} -l 试用，未更改登录 Shell。')
 
 
 def install(component, agent=None, skill=None, group=None, *, full=False):
@@ -804,9 +880,16 @@ def main():
     install_components.required = True
     for component in COMPONENTS:
         parser = install_components.add_parser(component, allow_abbrev=False)
+        if component in ('mac', 'linux'):
+            parser.add_argument('--h', action='help', help=argparse.SUPPRESS)
         if component == 'mac':
             parser.description = '默认仅发布本地配置和环境历史，不联网升级。单独更新软件用 ./workbench upgrade mac。'
             parser.add_argument('--full', action='store_true', help='新机先联网安装和更新软件，再发布配置')
+        elif component == 'linux':
+            parser.description = ('检查并安装 Zsh、插件和开发工具，发布终端配置。发现受管文件有本机改动时询问是否备份并替换，'
+                                  '默认保留并退出。安装后运行 ./workbench doctor linux 检查。')
+            parser.add_argument('--backup-and-replace', action='store_true',
+                                help='无需询问，先备份有改动的受管配置，再用仓库版本替换。原改动不会自动生效')
         elif component == 'skills':
             parser.add_argument('--agent', choices=('codex', 'cursor', 'claudecode', 'qwen', 'qoder', 'openclaw'),
                                 help='限定目标客户端')
@@ -887,6 +970,20 @@ def main():
                 if missing:
                     raise ValueError('缺少 '+', '.join(missing)+'，请先准备这些工具或运行 ./workbench install mac --full。')
             install('mac', full=a.full)
+        elif a.component == 'linux':
+            try:
+                install_linux(backup_and_replace=a.backup_and_replace)
+            except LinuxConfigConflict as exc:
+                print('Linux 安装未完成。' + str(exc), file=sys.stderr)
+                return 1
+            except subprocess.CalledProcessError as exc:
+                if len(exc.cmd) < 2 or exc.cmd[0] != 'bash':
+                    raise
+                stage = {'packages.sh': '系统依赖', 'ohmyzsh.sh': 'Zsh 插件', 'tools.sh': '开发工具'}
+                name = stage.get(Path(exc.cmd[1]).name, '依赖')
+                print(f'Linux 安装未完成。{name}准备失败，尚未替换终端配置。'
+                      '请按上方提示处理后重新运行 ./workbench install linux。', file=sys.stderr)
+                return 1
         elif a.component == 'feitato':
             from feitato import install_feitato
             previous_handler = signal.signal(signal.SIGTERM, interrupt_feitato_install)

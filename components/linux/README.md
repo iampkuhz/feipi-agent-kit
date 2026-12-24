@@ -21,6 +21,16 @@
 
 工作台保留原登录 Shell。试用后输入 `exit` 返回。若希望以后登录自动进入 Zsh，在系统允许时自行运行 `chsh -s "$(command -v zsh)"`，重新登录生效。
 
+### 安装提示有本机改动
+
+`~/.zshrc` 是运行副本的链接。编辑这个入口也会改变 `~/.local/share/feipi-workbench/linux/dotfiles/.zshrc`。更新仓库后重新安装，工作台会列出和上次发布记录不一致的文件。
+
+1. 想先检查时，按回车退出，原配置继续生效。在 Kit 根目录运行提示中的 `git diff --no-index` 命令，左侧是仓库版本，右侧是本机版本。输出可能包含个人设置，只在本机查看。
+2. 确认使用仓库版本时，重新运行 `./workbench install linux` 并输入 `y`。工作台先将有改动的受管文件按原目录结构备份到 `~/.local/state/feipi-workbench/linux-backup-*/`，校验成功后再发布。请记下终端打印的具体目录。
+3. 运行 `./workbench doctor linux` 检查结果。备份不会自动执行。需要保留的环境变量按用途迁到 `~/.env.shared` 或 `~/.env.interactive`，再打开新的 Zsh 会话。
+
+无交互终端时，发现本机改动会保留原配置并返回非零。确认允许备份并替换后，可运行 `./workbench install linux --backup-and-replace`。这个选项不能接管外部链接、未登记的文件或安装期间新增的改动。遇到未登记的文件，请先核对路径，将个人文件移出运行目录后再重试。
+
 ## 编辑器和版本管理
 
 在新 Zsh 中运行以下命令。安装只提供管理工具，不下载或指定 Python、Node、Java 等运行时，不安装容器工具、Rust 或 AI 组件。
