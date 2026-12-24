@@ -67,7 +67,7 @@ def linux(image, program, args, **kwargs):
     try:
         subprocess.run([*docker, 'run', '--name', name, '--rm', '--init', '--pull=never',
                         '--network=none', '--cap-drop=ALL', '--security-opt=no-new-privileges',
-                        '--pids-limit=512', '--memory=4g', '--user=admin', '-i', config[image],
+                        '--pids-limit=512', '--memory=768m', '--user=admin', '-i', config[image],
                         '/bin/bash', '-ec', program, 'kit', *args], env=env, **kwargs)
     except (subprocess.TimeoutExpired, KeyboardInterrupt):
         subprocess.run([*docker, 'stop', '--time', '3', name], env=env, capture_output=True, timeout=30)

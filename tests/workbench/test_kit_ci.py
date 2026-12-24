@@ -5,6 +5,7 @@ import sys
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
+WORKFLOW = ROOT / '.github/workflows/continuous-integration.yml'
 sys.path.insert(0, str(ROOT / 'scripts/harness'))
 import kit_ci as ci
 import multica_tests as components
@@ -23,18 +24,26 @@ class Contract(unittest.TestCase):
             with self.assertRaises(ValueError):
                 components.partition(bad, weights)
 
-    def test_aggregate_requires_both_jobs_and_no_cancellation(self):
-        workflow = (ROOT / '.github/workflows/kit.yml').read_text()
-        gate = workflow.split('  verify:\n', 1)[1]
-        for marker in ('name: Kit verification', 'needs: [plan, check]', 'if: always()',
-                       'needs.plan.result', 'needs.check.result', 'if: cancelled()\n        run: exit 1'):
-            self.assertIn(marker, gate)
-        script = gate.split('run: |\n', 1)[1]
-        for plan in ('success', 'failure', 'skipped', 'cancelled', ''):
-            for check in ('success', 'failure', 'skipped', 'cancelled', ''):
-                result = subprocess.run(['bash', '-e', '-c', script], capture_output=True,
-                                        env=dict(PLAN_RESULT=plan, CHECK_RESULT=check))
-                self.assertEqual(result.returncode == 0, plan == check == 'success', (plan, check))
+    def test_one_required_job_with_complete_parallel_groups(self):
+        workflow = WORKFLOW.read_text()
+        setup, rest = workflow.split('      - parallel:\n')
+        parallel, summary = rest.split('\n      - name:')
+        self.assertIn('name: Kit verification', setup)
+        self.assertNotIn('\n    if:', setup)
+        self.assertIn('test "$ALLOWED" = true', setup)
+        self.assertIn('"$KIT_CONTROLLER/job.py" prepare', setup)
+        self.assertNotIn('continue-on-error:', workflow)
+        groups = [line.split('"$KIT_CONTROLLER/job.py" run ')[1].split()
+                  for line in parallel.splitlines() if 'run:' in line]
+        self.assertEqual(len(groups), 5)
+        self.assertEqual(parallel.count('- name:'), len(groups))
+        self.assertIn(['mac'], groups)
+        self.assertCountEqual([name for group in groups for name in group], ci.CHECKS.keys())
+        for group in groups:
+            self.assertLessEqual(len(set(group) & set(ci.COMPONENTS)), 1)
+        self.assertIn('if: always()', summary)
+        self.assertIn('"$KIT_CONTROLLER/job.py" summarize', summary)
+        self.assertIn('test "${{ job.status }}" = success', summary)
 
     def test_small_and_cross_module_changes(self):
         for path in ('skills/life/feipi-baidupan-retrieve-files/scripts/pan.py',
@@ -59,8 +68,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(ci.select(['tests/workbench/test_zsh.py']), ['governance', 'mac', 'linux'])
         for name in ('test.sh', 'test_env_history.py', 'test_startup.py', 'test_service_bootstrap.py', 'test_zsh.py'):
             self.assertTrue(any(command.endswith('/'+name) or command.endswith(' '+name) for command in ci.CHECKS['mac']))
-        workflow = (ROOT/'.github/workflows/kit.yml').read_text()
-        self.assertEqual(workflow.count('runs-on: feipi-kit-arm64'), 3)
+        workflow = WORKFLOW.read_text()
+        self.assertEqual(workflow.count('runs-on: feipi-kit-arm64'), 1)
         for marker in ('github.actor_id', 'github.triggering_actor', 'github.event.pull_request.head.repo.id',
                        'permissions: {}', '$KIT_CONTROLLER/job.py'):
             self.assertIn(marker, workflow)
@@ -68,7 +77,7 @@ class Contract(unittest.TestCase):
             self.assertNotIn(marker, workflow)
 
     def test_shared_unknown_or_missing_inputs_run_everything(self):
-        for path in ('workbench', '.github/workflows/kit.yml', 'scripts/harness/kit_ci.py', 'tools/runtime/progress.py',
+        for path in ('workbench', WORKFLOW.relative_to(ROOT).as_posix(), 'scripts/harness/kit_ci.py', 'tools/runtime/progress.py',
                      'components/zsh/.zshenv', 'scripts/workbench/zsh_config.py',
                      'components/multica/runtime/config/workspace-skills.json', 'README.md.bak', 'new/path'):
             self.assertEqual(ci.select(['CHANGELOG.md', path]), list(ci.CHECKS))

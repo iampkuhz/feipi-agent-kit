@@ -5,7 +5,7 @@
 Kit 只接受仓库所有者在本仓库向 `main` 发起的 PR，以及所有者从 `main` 手动触发的全量检查。已关闭每周定时触发。GitHub 仍负责身份、事件、检查结果和分支保护。所有任务由本机专用标签 `feipi-kit-arm64` 执行，离线期间任务会排队。
 
 - 仓库保持公开。新建 PR 限协作者，目前唯一协作者为所有者。所有外部贡献者工作流需要审批。不要为外部 PR 开放此 Runner。新增协作者、授权应用或改变仓库权限前，先停用 Runner 并复核边界。
-- [工作流](../../.github/workflows/kit.yml) 不签出候选，不使用外部 Action。每项任务开始前，[本机入口](../../scripts/kit_runner/job.py) 校验账号 ID、初始发起人、重跑人、PR 作者、同仓来源、试合并父提交及工作流原文。拒绝 fork、其他工作流和未核准改动。身份检查识别 GitHub 账号，无法区分本人点击和已获本人授权的工具。
+- [跨平台持续集成](../../.github/workflows/continuous-integration.yml) 按 PR 编号和标题标识运行，手动全量检查显示为「main · 全量回归」。工作流不签出候选，不使用外部 Action。作业启动时，[本机入口](../../scripts/kit_runner/job.py) 校验账号 ID、初始发起人、重跑人、PR 作者、同仓来源、试合并父提交及工作流原文。拒绝 fork、其他工作流和未核准改动。身份检查识别 GitHub 账号，无法区分本人点击和已获本人授权的工具。
 - macOS 任务只读系统工具和本轮副本，在临时目录内写入并禁止联网。其他组用本机 Podman 的 Docker 兼容接口，Ubuntu 24.04 和 Alibaba Cloud Linux 3 均为 ARM64。每次用无网络、无宿主挂载的普通账号容器，测试只能收到候选归档。Linux 组额外验证阿里云系统 Zsh、环境选项与 Python 子进程。真实联网装机另用 `python3 -B components/linux/tests/verify.py --containers` 验证。
 - Runner 随当前账户登录启动，需要联网取回公开仓库的 Git 对象并上报结果。只有受信入口拉取 Git 对象时会使用 macOS 已启用的本机回环 HTTPS 代理，未配置时直连。测试进程不继承代理。GitHub 日志公开，勿在测试中使用真实凭据。若需开放外部贡献，请先迁往独立的受控执行环境。
 
@@ -38,13 +38,17 @@ gh api repos/iampkuhz/feipi-agent-kit/actions/runners --jq '.runners[] | {name,s
 
 ## 并行验证
 
-`python3 scripts/harness/kit_ci.py plan` 输出计划。用 `python3 scripts/harness/kit_ci.py multica-1` 等命令单独复现。操作 Skill 原有 `tests/run.sh` 默认仍连跑两套测试，矩阵中的 `operations` 传 `--skill-only`，组件只由四个分组执行。
+GitHub 上只有一个必需作业 `Kit verification`，分支保护和 Multica 按此名称识别结果。单个自托管 Runner 一次只接一个作业。[原全量运行](https://github.com/iampkuhz/feipi-agent-kit/actions/runs/51540772228) 的 14 个矩阵作业逐一执行。现在使用 [GitHub Actions 并行步骤](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsparallel)，在同一次作业内完成以下步骤。
+
+1. 按试合并差异生成检查计划，将候选归档一次。计划、归档与单项结果放在 Runner 为该作业清理的临时目录内，候选进程不能访问该目录。
+2. 同时启动一个 macOS 组和四个 Linux 组。每组按工作流中的清单依次运行与计划相交的检查。各组分摊 Multica 四个分片，其他检查按职责和实测耗时搭配。每项检查各自解包到新的隔离环境。Linux 容器每个最多使用 768 MiB，四组共计不超过 3 GiB。
+3. 运行摘要逐项列出通过、失败或缺失及耗时。空计划、重复执行、计划内缺项、失败和取消都阻止合入。组内单项失败后继续收集后续检查结果。
+
+新增检查时，在 [检查清单](../../scripts/harness/kit_ci.py) 登记命令和影响范围，在工作流选择一个执行组。契约测试要求全部检查恰好分配一次。用 `python3 scripts/harness/kit_ci.py plan` 查看计划，用 `python3 scripts/harness/kit_ci.py multica-1` 等命令单独复现。操作 Skill 原有 `tests/run.sh` 默认仍连跑两套测试，CI 中的 `operations` 传 `--skill-only`，组件只由四个分组执行。
 
 每个组件进程重新发现全部用例，按预计秒数从长到短分给累计最短的一组。测试 ID 决定同权重次序，执行仍保留发现顺序。耗时表记录主要慢项和其余用例的模块均值，新用例自动入组。计时只影响分组，不决定是否执行。发现失败、重复 ID、无法分满四组都必须失败。
 
 清理后的 698 个 ID 与四组并集逐一相等且无重叠。Linux 同环境并发实测 173、174、177、174 项，分别 67.2、66.7、60.9、63.5 秒。Skill 234 项 22.7 秒。包含 1 项 macOS 专属跳过。两项 CI 契约测试覆盖分配和门禁。各任务耗时不包含 GitHub 排队和检出。
-
-`Kit verification` 始终汇总计划和矩阵结果。两者都成功且工作流未取消才能通过。矩阵不按条件跳过任务，未命中的检查从计划中排除。任何已选任务失败、被取消或整个矩阵跳过，都不能视为验证成功。
 
 ## 范围与依赖
 

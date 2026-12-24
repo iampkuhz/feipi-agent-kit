@@ -1,5 +1,7 @@
 """只用合成事件验证所有者限制，私有文件与回环连接使用测试自己的临时资源。"""
 import copy
+import json
+import os
 from pathlib import Path
 import socket
 import subprocess
@@ -10,8 +12,68 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT/'scripts/kit_runner'))
+sys.path.insert(0, str(ROOT/'scripts/harness'))
 import isolated
 import job
+import kit_ci
+
+
+class ParallelChecks(unittest.TestCase):
+    def setUp(self):
+        workspace = tempfile.TemporaryDirectory()
+        self.addCleanup(workspace.cleanup)
+        self.root = Path(workspace.name)
+        self.summary = self.root/'summary'
+        env = patch.dict(os.environ, RUNNER_TEMP=workspace.name, GITHUB_ENV=str(self.root/'env'),
+                         GITHUB_STEP_SUMMARY=str(self.summary))
+        env.start()
+        self.addCleanup(env.stop)
+
+    def test_single_archive_for_selected_checks_and_mapping_fallback(self):
+        harness = ROOT/'scripts/harness'
+        for current in (True, False):
+            def git(action, *args, output=None):
+                if action == 'show':
+                    return (harness/Path(args[0]).name).read_bytes() if current else b'changed'
+                if action == 'diff':
+                    return b'components/linux/README.md\0'
+                self.assertEqual((action, args), ('archive', ('sha',)))
+                output.write(b'content')
+            with patch.object(job, 'HERE', harness), patch.object(job, 'git', side_effect=git) as calls:
+                job.prepare('sha', ['base', 'head'])
+            self.assertEqual(sum(call.args[0] == 'archive' for call in calls.call_args_list), 1)
+            run = Path((self.root/'env').read_text().splitlines()[-1].split('=', 1)[1])
+            self.assertEqual((run/'kit.tar').read_bytes(), b'content')
+            plan = json.loads((run/'plan.json').read_text())
+            self.assertEqual(plan['checks'], ['governance', 'linux'] if current else list(kit_ci.CHECKS))
+
+    def test_only_selected_checks_run_once_and_share_the_archive(self):
+        checks = ['governance', 'linux']
+        with patch.object(isolated, 'check') as check:
+            job.run_group(self.root, checks, ['mac'])
+            job.run_group(self.root, checks, ['governance', 'gate'])
+            job.run_group(self.root, checks, ['linux'])
+            with self.assertRaises(FileExistsError):
+                job.run_group(self.root, checks, ['linux'])
+            self.assertEqual([c.args for c in check.call_args_list], [(self.root/'kit.tar', k) for k in checks])
+        job.summarize(self.root, checks)
+        self.assertEqual(self.summary.read_text().count('通过'), 2)
+
+    def test_failure_does_not_hide_later_checks_or_allow_success(self):
+        checks = ['governance', 'gate', 'multica-1']
+        with patch.object(isolated, 'check', side_effect=[SystemExit('用例失败'), subprocess.TimeoutExpired('cmd', 1), None]):
+            with self.assertRaisesRegex(ValueError, 'governance, gate'):
+                job.run_group(self.root, checks, checks)
+        with self.assertRaisesRegex(ValueError, 'governance, gate'):
+            job.summarize(self.root, checks)
+        self.assertIn('`multica-1` | 通过', self.summary.read_text())
+
+    def test_empty_missing_or_interrupted_checks_block_merge(self):
+        (self.root/'mac').touch()
+        for checks in ([], ['linux'], ['mac']):
+            with self.assertRaises(ValueError):
+                job.summarize(self.root, checks)
+        self.assertIn('缺少结果', self.summary.read_text())
 
 
 class OwnerGuard(unittest.TestCase):
@@ -49,7 +111,7 @@ class OwnerGuard(unittest.TestCase):
 
     def test_workflow_or_parents_change_stops_before_execution(self):
         with tempfile.TemporaryDirectory() as d, patch.object(job, 'HERE', Path(d)):
-            (Path(d)/'kit.yml').write_bytes(b'approved')
+            (Path(d)/Path(job.WORKFLOW).name).write_bytes(b'approved')
             for parents, workflow in [(b'wrong', b'approved'), (b'c'*40+b' '+b'b'*40, b'changed')]:
                 with patch.object(job, 'git', side_effect=[self.sha.encode(), parents, workflow]):
                     with self.assertRaises(ValueError):
@@ -70,7 +132,7 @@ class OwnerGuard(unittest.TestCase):
     def test_interrupted_fetch_retries_without_trusting_previous_reference(self, _proxy):
         failure = subprocess.CalledProcessError(128, 'git')
         with tempfile.TemporaryDirectory() as d, patch.object(job, 'HERE', Path(d)):
-            (Path(d)/'kit.yml').write_bytes(b'approved')
+            (Path(d)/Path(job.WORKFLOW).name).write_bytes(b'approved')
             replies = [b'', failure, b'', self.sha.encode(), b'c'*40+b' '+b'b'*40, b'approved']
             with patch.object(job, 'git', side_effect=replies) as git:
                 self.assertEqual(job.authorize(self.env, self.event, True)[0], self.sha)

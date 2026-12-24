@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -15,7 +16,7 @@ REPO = 'iampkuhz/feipi-agent-kit'
 OWNER = 'iampkuhz'
 USER_ID = 4539861
 REPO_ID = 1155548285
-WORKFLOW = '.github/workflows/kit.yml'
+WORKFLOW = '.github/workflows/continuous-integration.yml'
 
 
 def require(condition, reason):
@@ -92,8 +93,64 @@ def authorize(env, event, fetch):
     if parents:
         require(git('show', '-s', '--format=%P', sha).decode().split() == parents, '试合并父提交不一致')
     # 在任何工作流步骤之前校验实际工作流，PR 不能自行添加宿主命令或换掉执行入口。
-    require(git('show', f'{sha}:{WORKFLOW}') == (HERE/'kit.yml').read_bytes(), '工作流未在本机核准')
+    require(git('show', f'{sha}:{WORKFLOW}') == (HERE/Path(WORKFLOW).name).read_bytes(), '工作流未在本机核准')
     return sha, parents
+
+
+def prepare(sha, parents):
+    # 范围表变化时先跑全量，避免本机旧映射缩窄检查范围。
+    import kit_ci
+    current = all(git('show', f'{sha}:scripts/harness/{name}') == (HERE/name).read_bytes()
+                  for name in ('kit_ci.py', 'multica_tests.py'))
+    paths = []
+    if parents and current:
+        diff = git('diff', '--name-only', '--no-renames', '-z', parents[0], sha)
+        paths = os.fsdecode(diff).split('\0')[:-1]
+    checks = kit_ci.select(paths)
+    # 仅受信步骤共享作业临时目录。每次检查单独打开归档，沙箱只收到字节流。
+    root = Path(tempfile.mkdtemp(prefix='kit-', dir=os.environ['RUNNER_TEMP']))
+    with (root/'kit.tar').open('xb') as out:
+        git('archive', sha, output=out)
+    (root/'plan.json').write_text(json.dumps(dict(sha=sha, checks=checks)))
+    with open(os.environ['GITHUB_ENV'], 'a') as env:
+        print(f'KIT_RUN_DIR={root}', file=env)
+    print('本次检查：', ', '.join(checks))
+
+
+def run_group(root, checks, names):
+    import kit_ci
+    require(names and set(names) <= kit_ci.CHECKS.keys(), '未知检查组')
+    selected = [name for name in names if name in checks]
+    if not selected:
+        print('本组不在检查范围内')
+    failed = []
+    for name in selected:
+        # 独占创建，重复调度直接失败。进程中断时空文件也不能算通过。
+        with (root/name).open('x') as result:
+            start = time.monotonic()
+            try:
+                isolated.check(root/'kit.tar', name)
+            except (OSError, subprocess.SubprocessError, SystemExit) as error:
+                print(f'{name} 失败：{error}', file=sys.stderr)
+                failed.append(name)
+            json.dump(dict(passed=name not in failed, seconds=round(time.monotonic()-start, 1)), result)
+    require(not failed, '未通过：'+', '.join(failed))
+
+
+def summarize(root, checks):
+    rows = ['## 跨平台回归', '', '| 检查 | 结果 | 用时（秒） |', '| --- | --- | ---: |']
+    failed = []
+    for name in checks:
+        path = root/name
+        result = json.loads(path.read_text() or '{}') if path.exists() else {}
+        status = '通过' if result.get('passed') is True else '失败' if result else '缺少结果'
+        if status != '通过':
+            failed.append(name)
+        rows.append(f"| `{name}` | {status} | {result.get('seconds', '—')} |")
+    with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
+        print('\n'.join(rows), file=summary)
+    require(checks and not failed, '检查未全部通过：'+', '.join(failed))
+    print(f'全部 {len(checks)} 项检查通过')
 
 
 def main():
@@ -103,24 +160,17 @@ def main():
                              command == 'guard')
     if command == 'guard':
         print('已核对仓库、发起人、工作流和候选', sha)
-        return
-    # 范围表变化时先跑全量，避免本机旧映射缩窄检查范围。
-    import kit_ci
-    current = all(git('show', f'{sha}:scripts/harness/{name}') == (HERE/name).read_bytes()
-                  for name in ('kit_ci.py', 'multica_tests.py'))
-    if command == 'plan':
-        paths = []
-        if parents and current:
-            diff = git('diff', '--name-only', '--no-renames', '-z', parents[0], sha)
-            paths = os.fsdecode(diff).split('\0')[:-1]
-        print('checks='+json.dumps(kit_ci.select(paths)))
-        return
-    require(command == 'check' and sys.argv[2] in kit_ci.CHECKS, '未知验证任务')
-    with tempfile.TemporaryDirectory(prefix='kit-archive-') as directory:
-        archive = Path(directory)/'kit.tar'
-        with archive.open('wb') as out:
-            git('archive', sha, output=out)
-        isolated.check(archive, sys.argv[2])
+    elif command == 'prepare':
+        prepare(sha, parents)
+    else:
+        root = Path(os.environ['KIT_RUN_DIR'])
+        plan = json.loads((root/'plan.json').read_text())
+        require(plan['sha'] == sha, '检查计划与候选不一致')
+        if command == 'run':
+            run_group(root, plan['checks'], sys.argv[2:])
+        else:
+            require(command == 'summarize', '未知验证任务')
+            summarize(root, plan['checks'])
 
 
 if __name__ == '__main__':
