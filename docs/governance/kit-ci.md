@@ -11,7 +11,7 @@ Kit 只接受仓库所有者在本仓库向 `main` 发起的 PR，以及所有�
 
 ### 安装与维护
 
-在所有者的 Apple Silicon Mac 上准备好 GitHub CLI 管理权限、Homebrew Python 3.11 以上、Git、Stow、ShellCheck、shfmt、Neovim、jq、Zsh、Docker CLI 和已启动的默认 Podman 机器。仅在本机已审阅、已提交的受信代码上运行以下命令。不要从待验 PR 自动部署。
+在所有者的 Apple Silicon Mac 上准备好 GitHub CLI 管理权限、Homebrew Python 3.11 以上、Git、Stow、ShellCheck、shfmt、Neovim、jq、Zsh、Docker CLI 和已启动的默认 Podman 机器。Homebrew 抽样只需要 `brew install tree` 一项，已有时复用。仅在本机已审阅、已提交的受信代码上运行以下命令。不要从待验 PR 自动部署。
 
 ```bash
 python3 -IB scripts/kit_runner/install.py
@@ -55,7 +55,7 @@ gh api repos/iampkuhz/feipi-agent-kit/actions/runners --jq '.runners[] | {name,s
 | CHANGELOG.md | 无 |
 | README.md、Mac 安装文档 | 项目装配 |
 | Linux 终端组件、Linux 和工作台入口测试 | `linux` 组运行 Linux 离线发布、Zsh 启动及工作台回归。Actions 先准备 Zsh 等系统依赖 |
-| Mac 组件、环境历史及服务启动测试 | `mac` 组在 macOS 上用真实 Stow 和 Zsh 验证迁移、离线安装、环境历史与启动配置 |
+| Mac 组件、环境历史及服务启动测试 | `mac` 组用真实 Stow 和 Zsh 验证迁移、离线安装、环境历史与启动配置。Homebrew 只读核对 `tree` 的安装回执并运行一次，禁止批量安装、更新及下载桌面应用。[提交前的真实宿主机验证](../../components/mac/docs/maintenance.md#提交前验收)由开发者在 CI 外完成 |
 | Zsh 行为测试 | macOS 和 Linux 各跑一次。共享的 `components/zsh/` 与 Workbench 发布代码走全量 |
 | OpenClaw | 原有离线回归和 macOS 安装、微信凭据链接检查 |
 | 双语阅读 | 运行对应 Skill 的回归 |
