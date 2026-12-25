@@ -85,9 +85,9 @@ def concurrency_problem(agent, limit):
     return ''
 
 
-def agent_configs(provider):
+def agent_configs(provider, *, directory='agents'):
     roles = {}
-    for path in sorted((CONFIG / 'agents').glob('*/agent.json')):
+    for path in sorted((CONFIG / directory).glob('*/agent.json')):
         data = load_json(path)
         types = AGENT_FIELDS | POLICY_FIELDS | {'version': int}
         invalid = [key for key, value in data.items()

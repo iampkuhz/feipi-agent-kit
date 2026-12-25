@@ -231,15 +231,17 @@ def publish(client, roles, sources, versions, squad, workflow):
     print('本批写入已回读。默认范围可盘点全部项目，无差异时不执行独立验收。')
 
 
-def choose_full_release():
-    print('\n1. 盘点全部在用项目，补齐缺失组件、升级并验收（默认）\n2. 按组件选择安装、升级或切换执行机')
+def choose_scope():
+    print('\n1. 盘点全部在用项目，补齐缺失组件、升级并验收（默认）'
+          '\n2. 按组件选择安装、升级或切换执行机'
+          '\n3. 仅安装或补齐 Feitato（直派，自动补齐所需 Skill）')
     while True:
-        choice = read_selection('选择发布范围 [1/2]，回车选 1，q 取消：')
-        if choice in ('', '1', '2'):
-            return choice != '2'
+        choice = read_selection('选择发布范围 [1/2/3]，回车选 1，q 取消：')
+        if choice in ('', '1', '2', '3'):
+            return choice or '1'
         if choice in (None, 'q'):
             raise CommandError('已取消发布，未写入')
-        print('请输入 1、2 或 q。')
+        print('请输入 1、2、3 或 q。')
 
 
 def main():
@@ -251,7 +253,7 @@ def main():
     actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
                        description='只读核对全部在用项目，列出待变更项和阻断项。')
     actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
-                       description='默认盘点全部在用项目，有变更时升级并验收，也可以按组件选择安装、升级或换绑。')
+                       description='默认盘点全部在用项目，也可按组件选择，或仅安装直派 Feitato 并补齐 Skill。')
     args = parser.parse_args()
     try:
         snapshot = config_snapshot()
@@ -269,9 +271,13 @@ def main():
                          started=started)
             return 0
         client = Multica()
-        full = choose_full_release()
+        scope = choose_scope()
         check_config(snapshot)
-        if full:
+        if scope == '3':
+            from lib.feitato import install_feitato
+            install_feitato(client, snapshot, sources)
+            return 0
+        if scope == '1':
             from lib.release_apply import rollout
             return rollout(client, roles, sources, versions, squad, workflow, started=started)
         publish(client, roles, sources, versions, squad, [workflow, declarations()[1]])
