@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "provider": "codex",
+  "name": "Feitato",
+  "description": "独立工程交付，按需调用 Codex 原生子代理，直接对受派工单负责。",
+  "permission_mode": "private",
+  "model": "gpt-6.2-sol",
+  "thinking_level": "medium",
+  "service_tier": "default",
+  "max_concurrent_tasks": 3,
+  "custom_args": [
+    "-c",
+    "agents.enabled=true",
+    "-c",
+    "features.multi_agent=true",
+    "-c",
+    "features.multi_agent_v2.enabled=true",
+    "-c",
+    "features.respect_system_proxy=true"
+  ]
+}
