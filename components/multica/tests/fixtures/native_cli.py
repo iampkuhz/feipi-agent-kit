@@ -86,6 +86,10 @@ def multica(args, state):
         state['writes'].append(['property-update', response['name']])
     elif command == ('agent', 'list'):
         response = list(agents.values())
+    elif command == ('agent', 'get'):
+        response = {'runtime_bound': True, 'has_custom_env': False, 'mcp_config': None,
+                    'mcp_config_redacted': False, 'runtime_config': {}, 'disabled_runtime_skills': [],
+                    **agents[args[2]]}
     elif command == ('agent', 'create') or command == ('agent', 'update'):
         pairs = args[2:] if command[1] == 'create' else args[3:]
         options = {flag[2:].replace('-', '_'): value for flag, value in zip(pairs[::2], pairs[1::2], strict=True)}
@@ -111,6 +115,15 @@ def multica(args, state):
     elif args[:3] == ['agent', 'skills', 'list']:
         assert not state.get('forbid_agent_skill_details'), '已同步 Agent 应复用列表中的 Skill 挂载'
         response = agents[args[3]].get('skills', [])
+    elif args[:3] == ['agent', 'skills', 'add']:
+        assert args[4] == '--skill-ids'
+        attached = agents[args[3]].setdefault('skills', [])
+        for key in args[5].split(','):
+            assert key not in {s['id'] for s in attached}
+            attached.append({'id': key, 'name': state['skills'][key]['name'], 'enabled': True})
+        state['writes'].append(['add-skills', args[3]])
+        if state.pop('lost_skill_reply', False):
+            sys.exit('已写入，回执丢失')
     elif args[:3] == ['agent', 'skills', 'set']:
         agents[args[3]]['skills'] = [{'id': value, 'enabled': True}
                                    for value in args[4].split('=', 1)[1].split(',') if value]
