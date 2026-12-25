@@ -81,6 +81,8 @@
 
 在另一台设备并用时看[独立试跑](maintenance/device.md)。按需加入工程四席。原设备角色继续处理原卡。
 
+只想把一张卡直接交给 Feitato 时，用[单 Agent 直派试用模板](maintenance/feitato-trial/README.md)。模板沿用 Default 和本机 Codex Runtime，独立于受管发布，不修改 Engineering 四席。
+
 ## 跨项目受理需求
 
 在 Chat 选 **Multica Requirements Manager**（需求管理员）。可在输入框的「+」指定项目，或直接写项目全名、项目链接或工单编号。开场提示只填入草稿，可以编辑后再发。
