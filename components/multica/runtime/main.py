@@ -275,7 +275,7 @@ def main():
         check_config(snapshot)
         if scope == '3':
             from lib.feitato import install_feitato
-            install_feitato(client, snapshot, sources)
+            install_feitato(client, snapshot, sources, roles)
             return 0
         if scope == '1':
             from lib.release_apply import rollout

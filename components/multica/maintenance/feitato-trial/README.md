@@ -13,7 +13,7 @@
 ```
 
 1. 选择目标工作区，发布范围选 **3**。若有多台可用的本机 Codex Runtime，选择支持本地隔离工作树和原生子代理的那台。先确认它支持[指定模型和推理档位](../../runtime/config/optional/feitato/agent.json)。
-2. 回车接受建议名称。原机已占用 Feitato 或有同名归档记录时，默认名带当前 Runtime 的短标识。曾手动创建过其他名称时，输入原名即可核对和补挂。配置不符时换一个新名称，保留原对象。
+2. 回车接受建议名称。原机已占用 Feitato 或有同名归档记录时，默认名带当前 Runtime 的短标识。曾手动创建过其他名称时，输入原名即可核对和补挂。常规角色名称保留给原流程。名称冲突或配置不符时换一个新名称，保留原对象。
 3. 查看计划，确认后输入 `y`。安装器只导入缺包、创建缺失的私有 Agent、追加缺少的挂载，最后回读。回车取消。若已经齐备，直接退出，不写入。写入中断后重新选择相同工作区、Runtime 和名称，先查回原对象，保留待查回执。
 
 [Agent 指令](../../runtime/config/optional/feitato/instructions.md)和[Skill 清单](../../runtime/config/optional/feitato/skills.toml)随 Kit 分发。模型由 Agent 字段指定。仅此角色通过 `custom_args` 开启原生子代理和系统代理，不改 daemon 全局配置。并发上限 3 指同时接单的 Run 数，子代理数量服从业务仓规。

@@ -103,7 +103,7 @@ def plan_packages(client, names, state, standard):
     return sources, parallel(inspect, names)
 
 
-def install_feitato(client, snapshot, standard):
+def install_feitato(client, snapshot, standard, managed_roles):
     role = agent_configs('codex', directory='optional')['feitato']
     require(role['permission_mode'] == 'private' and role['inherit_runtime_skills']
             and not role['forbidden'], '直派只支持私有 Agent 和继承本机 Skill')
@@ -111,6 +111,8 @@ def install_feitato(client, snapshot, standard):
     client = client.for_runtime(runtime)
     check_target(client, runtime)
     role['name'] = choose_name(client, role['name'], runtime)
+    require(role['name'].casefold() not in {r['name'].casefold() for r in managed_roles.values()},
+            '该名称已为常规角色保留，请另取直派名称')
     fields = {key: value for key, value in role.items()
               if key in AGENT_FIELDS or key in ('instructions', 'permission_mode')}
     fields['runtime_id'] = runtime

@@ -87,6 +87,8 @@ class DirectTrial(unittest.TestCase):
         self.assertEqual(self.cli.state()['writes'], [])
 
     def test_conflicts_stop_before_writes(self):
+        self.assertIn('常规角色保留', self.run_apply('  KIT Feitato analyst  \ny\n', status=1).stderr)
+        self.assertEqual(self.cli.state()['writes'], [])
         for path, value, label in [
             (('runtime_rows', 0, 'status'), 'offline', '在线'),
             (('runtime_rows', 0, 'metadata', 'capabilities'), [], '隔离工作树'),
