@@ -39,6 +39,13 @@ def apply_proxy(client, snapshot):
     except ValueError:
         raise CommandError('请提供完整的 Agent UUID') from None
     before = read_coordinator(client, uid)
+    publisher = client
+    if len(client.connections) > 1:
+        client.load_runtimes()
+        rid = before['runtime_id']
+        require(rid in client.runtime_candidates, '未找到 Coordinator 对应的本机 Codex 连接')
+        client = client.for_runtime(rid)
+        require(read_coordinator(client, uid) == before, '执行机连接与工作区读到的 Coordinator 不一致')
     check_runtime(client, before)
     print(f"工作区 {client.workspace} · 私有 Coordinator {uid} · Codex Runtime {before['runtime_id']}")
     if before['custom_args'] == PROXY_ARGS:
@@ -47,18 +54,19 @@ def apply_proxy(client, snapshot):
     # CLI 替换整个数组。遇到其他参数不猜测覆盖顺序，也不把现场值传回命令行。
     require(before['custom_args'] == [], 'Coordinator 已有其他 custom_args，保留原参数，请先核对')
     print(f'仅更新 custom_args：[] → {encoded(PROXY_ARGS)}')
+    print('CLI 会整体替换参数，无法锁定其他终端或网页的编辑。请确保本次独占修改。')
     if read_selection('确认更新此 Coordinator？[y/N] ') not in ('y', 'yes'):
         print('已取消，未写入。')
         return
-    with release_lock(client):
+    with release_lock(publisher):
         check_runtime(client, before)
         check_config(snapshot)
         require(read_coordinator(client, uid) == before, '确认期间 Coordinator 已变化，请重新盘点')
         try:
             client('agent', 'update', uid, '--custom-args', encoded(PROXY_ARGS), output=False)
-        except (CommandError, TimeoutExpired):
+        except (CommandError, TimeoutExpired, KeyboardInterrupt):
             print('更新回执不明，查回同一 Agent，不重发。')
         saved = read_coordinator(client, uid)
         expected = dict(before, custom_args=PROXY_ARGS, updated_at=saved['updated_at'], status=saved['status'])
         require(saved == expected, 'Coordinator 回读与预期不符，请核对原对象，勿重复写入')
-    print('已回读 Coordinator，系统代理参数已保存，其他配置未变。')
+    print('已回读 Coordinator，系统代理参数已保存，其他配置与预览一致。')

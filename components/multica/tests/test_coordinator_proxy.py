@@ -39,6 +39,17 @@ class CoordinatorProxy(unittest.TestCase):
         self.assertIn('无需写入', self.apply().stdout)
         self.assertEqual(self.cli.state(), expected)
 
+    def test_write_through_runtime_profile(self):
+        self.cli.add_profile('team')
+        self.initial.update(
+            daemon_workspaces={'desktop': [dict(id=cli.WORKSPACE, runtimes=[cli.SECOND_RUNTIME])],
+                               'team': [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]},
+            expected_runtime_profiles={cli.RUNTIME: 'team'},
+            runtime_list_profiles=['desktop', 'team'], workspace_read_profiles=['desktop', 'team'])
+        self.cli.save(self.initial)
+        self.assertIn('已回读', self.apply().stdout)
+        self.assertEqual(self.cli.state()['writes'], [['update', cli.AGENT]])
+
     def test_cancel_and_wrong_target(self):
         self.assertIn('已取消', self.apply('').stdout)
         self.assertEqual(self.cli.state(), self.initial)
@@ -71,9 +82,12 @@ class CoordinatorProxy(unittest.TestCase):
             ([before, changed], '确认期间', 0),
             ([before, before, None, dict(saved, model='意外变化')], '回读', 1),
             ([before, before, CommandError('丢失回执'), saved], '', 1),
+            ([before, before, KeyboardInterrupt(), saved], '', 1),
+            ([before, before, KeyboardInterrupt(), before], '回读', 1),
         ):
             with self.subTest(error=error):
                 client = Mock(workspace=cli.WORKSPACE, config_path=self.cli.path, side_effect=responses)
+                client.connections = ['desktop']
                 with patch.object(coordinator, 'check_runtime'), patch('builtins.input', side_effect=[cli.AGENT, 'y']):
                     if error:
                         with self.assertRaisesRegex(CommandError, error):
