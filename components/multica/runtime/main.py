@@ -106,18 +106,24 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
                 with ExitStack() as locks:
                     locked = {publisher.config_path}
 
-                    def check_scope(job, *, primary_checked=False):
-                        runtimes = (publisher.for_runtime(rid) for rid in job.facts['runtimes'])
-                        clients = profiles(publisher, preview.client, *runtimes)
+                    def lock_profiles(clients):
                         for current in clients:
                             if current.config_path not in locked:
                                 lock_packages(locks, [current], set(sources), {})
                                 locked.add(current.config_path)
+
+                    def check_scope(job, *, primary_checked=False):
+                        runtimes = (publisher.for_runtime(rid) for rid in job.facts['runtimes'])
+                        clients = profiles(publisher, preview.client, *runtimes)
+                        lock_profiles(clients)
                         others = [c for c in clients if not primary_checked or c.config_path != publisher.config_path]
                         if projects != set(job.projects) or (others and projects != project_scope(
                                 *others, progress=job.client.progress)):
                             raise CommandError('全量升级期间项目范围变化，请重新运行 apply')
 
+                    known = (publisher.for_runtime(change.current['runtime_id']) for change in agents.values()
+                             if change.current and change.current.get('runtime_id'))
+                    lock_profiles(profiles(preview.client, *known))
                     return rollout(client, roles, sources, versions, squad, workflow[0],
                                    started=started, preview=preview.packages, check_projects_scope=check_scope)
 

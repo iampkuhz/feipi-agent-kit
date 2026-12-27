@@ -48,8 +48,11 @@ class DirectTrial(unittest.TestCase):
         state['pending'][name] = dict(id=package['id'], target=package['manifest'])
         normal.write_text(json.dumps(state))
         before = self.cli.state()['writes']
+        self.cli.env.update(MULTICA_FIXTURE_TTY='1', TERM='xterm-256color')
+        self.cli.env.pop('NO_COLOR', None)
         self.cli.save(dict(self.cli.state(), failed_workflow_profiles=['desktop']))
         result = self.cli.apply('apply', stdin='all\nnone\nnone\nnone\ny\n')
+        self.assertIn('\033[35m查回', result.stdout)
         self.assertIn('已补回执，未重发', result.stdout)
         self.assertFalse(json.loads(normal.read_text())['pending'])
         self.assertEqual(self.cli.state()['writes'], before)

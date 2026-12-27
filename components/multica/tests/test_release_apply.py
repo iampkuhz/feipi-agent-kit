@@ -246,6 +246,20 @@ class Apply(unittest.TestCase):
         job.flows['g']['description'] = workflow_description(dict(general, version=1, description='说明'))
         self.assertEqual(app.migration_flows(job.flows, general, engineering), {'e', 'g'})
 
+    def test_migration_rechecks_all_profiles_after_scanning_original_projects(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client, job.projects, job.flows, job.before = Mock(), {}, {}, object()
+        job.scan_window = Mock(return_value=job.before)
+
+        def check_profiles(current, *, primary_checked):
+            current.scan_window.assert_called_once()
+            self.assertFalse(primary_checked)
+            raise CommandError('项目范围变化')
+
+        job.check_projects_scope = check_profiles
+        with patch.object(app, 'check_scope'), self.assertRaisesRegex(CommandError, '项目范围变化'):
+            job.check(full=True)
+
     def test_package_checks_files_and_mounts_without_activity(self):
         job = app.Rollout.__new__(app.Rollout)
         item = dict(id='s', name='demo', enabled=True, description='旧说明')
