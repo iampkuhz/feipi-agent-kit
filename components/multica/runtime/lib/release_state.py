@@ -216,13 +216,15 @@ class Window:
         return {rid for uid, (active_runs, _) in self.states.items() if self.cards[uid]['project_id'] in pids
                 for rid in active_runs}
 
-    def recheck(self, client):
+    def recheck(self, client, *, include_idle=False):
         def confirm(uid):
             state = self.states[uid]
             if any(state):
                 card = client('issue', 'get', uid)
                 require(all(card[k] == v for k, v in self.cards[uid].items()) and active(client, uid) == state,
                         '原卡、执行或唤醒有变化')
+            elif include_idle:
+                require(active(client, uid) == state, '原卡出现新增执行或唤醒')
         parallel(confirm, self.states)
 
 

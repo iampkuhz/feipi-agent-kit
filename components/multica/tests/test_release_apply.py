@@ -246,9 +246,24 @@ class Apply(unittest.TestCase):
         job.flows['g']['description'] = workflow_description(dict(general, version=1, description='说明'))
         self.assertEqual(app.migration_flows(job.flows, general, engineering), {'e', 'g'})
 
+    def test_new_activity_during_profile_check_blocks_migration(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client, job.projects, job.flows = Mock(progress=None), {}, {}
+        job.before = state.Window({'a': {}}, {'a': ({}, {})}, {}, 'same')
+        job.scan_window = Mock(return_value=job.before)
+        for changed in (({'run': {}}, {}), ({}, {'wake': {}})):
+            with self.subTest(changed=changed), patch.object(app, 'check_scope'), \
+                    patch.object(state, 'active', return_value=({}, {})) as active, \
+                    self.assertRaisesRegex(CommandError, '新增执行或唤醒'):
+                def start_task(current, *, primary_checked):
+                    active.return_value = changed
+                job.check_projects_scope = start_task
+                job.verify_flow_input()
+            active.assert_called_once_with(job.client, 'a')
+
     def test_migration_rechecks_all_profiles_after_scanning_original_projects(self):
         job = app.Rollout.__new__(app.Rollout)
-        job.client, job.projects, job.flows, job.before = Mock(), {}, {}, object()
+        job.client, job.projects, job.flows, job.before = Mock(progress=None), {}, {}, object()
         job.scan_window = Mock(return_value=job.before)
 
         def check_profiles(current, *, primary_checked):

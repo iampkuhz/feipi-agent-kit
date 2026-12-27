@@ -437,15 +437,21 @@ class Rollout:
         planning = isinstance(c.progress, Progress)
         with c.progress.stage('复核项目范围') if planning else nullcontext():
             check_scope(c, self.projects, self.flows)
-        if self.before is not None:
-            if full:
-                current = self.scan_window('复核迁移范围')
-                require(current == self.before, '原卡、任务、等待或调度变化')
-            else:
-                self.before.recheck(c)
-        if self.check_projects_scope:
-            # 迁移扫描只覆盖原项目，扫描结束后须重新读取所有连接的在用项目。
-            self.check_projects_scope(self, primary_checked=self.before is None)
+            if self.check_projects_scope and (self.before is None or not full):
+                self.check_projects_scope(self, primary_checked=True)
+        if self.before is None:
+            return
+        if full:
+            current = self.scan_window('复核迁移范围')
+            require(current == self.before, '原卡、任务、等待或调度变化')
+            if self.check_projects_scope:
+                # 迁移扫描只覆盖原项目，查完各连接的项目后再确认期间没有新增执行或唤醒。
+                with stage(c, '复核迁移后的项目范围'):
+                    self.check_projects_scope(self, primary_checked=False)
+                with stage(c, '复核原卡执行与唤醒'):
+                    self.before.recheck(c, include_idle=True)
+        else:
+            self.before.recheck(c)
 
     def confirm_plan(self):
         # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及配置前态。
