@@ -213,7 +213,7 @@ def multica(args, state):
             sys.exit(f'Fixture 不支持 Squad 命令：{args[:3]}')
     elif command == ('project', 'list'):
         assert not state.get('forbid_project_list'), '指定对象升级不应访问项目'
-        response = state.get('new_projects', [])
+        response = state.get('visible_projects', {}).get(profile, state.get('new_projects', []))
         if state.pop('project_during_confirmation', False):
             state['new_projects'] = [{'id': 'new'}]
     elif command == ('workflow', 'get'):

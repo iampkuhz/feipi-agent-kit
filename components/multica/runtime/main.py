@@ -48,6 +48,31 @@ def component_inventory(client, roles, versions, squad, workflow, sources, previ
     raise failure
 
 
+def profiles(*clients):
+    return {c.config_path: c for c in clients if c is not None}.values()
+
+
+def project_scope(*clients):
+    scopes = set()
+    for current in profiles(*clients):
+        projects = ReleaseClient(current)('project', 'list')
+        if not isinstance(projects, list):
+            raise CommandError('无法核实在用项目，请检查工作区连接')
+        scopes.add(frozenset(row['id'] for row in projects))
+    if len(scopes) != 1:
+        raise CommandError('多个 CLI profile 可见的在用项目不一致，请核对工作区连接')
+    return scopes.pop()
+
+
+def lock_packages(locks, clients, imports):
+    for current in profiles(*clients):
+        locks.enter_context(release_lock(current))
+        pending = skill_receipts(current)[1]['pending']
+        conflicts = imports.intersection(pending)
+        if conflicts:
+            raise CommandError('所选连接仍有未确认的导入，请先按原回执查回：' + '、'.join(sorted(conflicts)))
+
+
 def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     snapshot = config_snapshot()
     print('正在读取工作区组件…', flush=True)
@@ -67,9 +92,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     rebind = None
     empty_workspace = False
     if defaults and default_agents:
-        projects = ReleaseClient(publisher)('project', 'list')
-        if not isinstance(projects, list):
-            raise CommandError('无法核实在用项目，请检查工作区连接')
+        projects = project_scope(publisher, preview.client)
         empty_workspace = not projects
         if projects:
             # 全量升级依据原回执核对同版更新及其依赖，不套用手动选装的限制。
@@ -79,8 +102,11 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
                 check_config(snapshot)
                 if skill_versions(sources) != versions:
                     raise CommandError('组件选择期间本地 Skill 版本发生变化，请重新运行 apply')
-                return rollout(client, roles, sources, versions, squad, workflow[0],
-                               started=started, preview=preview.packages)
+                with ExitStack() as locks:
+                    if preview.client.config_path != publisher.config_path:
+                        lock_packages(locks, [preview.client], set(sources))
+                    return rollout(client, roles, sources, versions, squad, workflow[0],
+                                   started=started, preview=preview.packages)
 
     skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
     if skipped is None:
@@ -122,7 +148,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         print_group_plan(label, changes)
     print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
     proxy = prepare_proxy(publisher, snapshot) if 'coordinator' in extras else None
-    direct = None
+    direct = direct_client = None
     if 'feitato' in extras:
         runtime = publisher.choose_runtime()
         direct_client = publisher.for_runtime(runtime)
@@ -240,15 +266,18 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
 
     with ExitStack() as locks:
-        if skill_refs or proxy:
+        if skill_refs or direct:
+            imports = {key for key, change in skill_refs.items() if change.selected and change.action != '查回'}
+            if direct:
+                imports.update(direct.imports)
+            lock_packages(locks, (publisher, preview.client, client, direct_client), imports)
+        elif proxy:
             locks.enter_context(release_lock(publisher))
         if direct:
-            if not (skill_refs or proxy) or direct_client.config_path != publisher.config_path:
-                locks.enter_context(release_lock(direct_client))
             direct.before_import()
         if proxy and (regular or direct):
             proxy.recheck()
-        if empty_workspace and ReleaseClient(publisher)('project', 'list') != []:
+        if empty_workspace and project_scope(publisher, preview.client, client):
             raise CommandError('确认期间工作区项目范围变化，请重新运行 apply')
         confirmed = {}
         if skill_refs:

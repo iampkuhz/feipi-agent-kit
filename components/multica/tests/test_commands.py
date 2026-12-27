@@ -642,6 +642,25 @@ class MulticaCase(unittest.TestCase):
         self.assertIn('发布工作区：Kit 测试工作区 · CLI profile desktop', output)
         self.assertEqual({agent['runtime_id'] for agent in self.state()['agents'].values()}, {RUNTIME})
 
+    def test_fallback_profile_cannot_hide_projects_or_pending_imports(self):
+        self.add_profile('team')
+        initial = self.state()
+        initial.update(daemon_workspaces={'desktop': [dict(id=WORKSPACE, runtimes=[])],
+                                          'team': [dict(id=WORKSPACE, runtimes=[RUNTIME])]},
+                       runtime_list_profiles=['desktop', 'team'], failed_workflow_profiles=['desktop'],
+                       visible_projects={'team': [dict(id=PROJECT)]})
+        self.save(initial)
+        self.assertIn('在用项目不一致', self.install(status=1).stderr)
+        self.assertEqual(self.state()['writes'], [])
+        del initial['visible_projects']
+        self.save(initial)
+        path = self.directory / '.multica/profiles/team' / f'kit-skill-releases-{WORKSPACE}.json'
+        pending = {'pending': {'feipi-video-read-url': dict(id='old', target='unconfirmed')}}
+        path.write_text(json.dumps(pending))
+        self.assertIn('未确认的导入', self.install(status=1).stderr)
+        self.assertEqual(self.state()['writes'], [])
+        self.assertEqual(json.loads(path.read_text()), pending)
+
     def test_apply_uses_an_equivalent_profile_if_runtime_lookup_fails(self):
         self.add_profile('team', token='team-admin')
         connected = [{'id': WORKSPACE, 'runtimes': [RUNTIME]}]
