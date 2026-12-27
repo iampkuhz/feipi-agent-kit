@@ -52,10 +52,10 @@ def profiles(*clients):
     return {c.config_path: c for c in clients if c is not None}.values()
 
 
-def project_scope(*clients):
+def project_scope(*clients, progress=None):
     scopes = set()
     for current in profiles(*clients):
-        projects = ReleaseClient(current)('project', 'list')
+        projects = ReleaseClient(current, progress)('project', 'list')
         if not isinstance(projects, list):
             raise CommandError('无法核实在用项目，请检查工作区连接')
         scopes.add(frozenset(row['id'] for row in projects))
@@ -103,13 +103,21 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
                 if skill_versions(sources) != versions:
                     raise CommandError('组件选择期间本地 Skill 版本发生变化，请重新运行 apply')
 
-                def check_scope(planned):
-                    if projects != set(planned) or projects != project_scope(publisher, preview.client):
-                        raise CommandError('全量升级期间项目范围变化，请重新运行 apply')
-
                 with ExitStack() as locks:
-                    if preview.client.config_path != publisher.config_path:
-                        lock_packages(locks, [preview.client], set(sources), {})
+                    locked = {publisher.config_path}
+
+                    def check_scope(job, *, primary_checked=False):
+                        runtimes = (publisher.for_runtime(rid) for rid in job.facts['runtimes'])
+                        clients = profiles(publisher, preview.client, *runtimes)
+                        for current in clients:
+                            if current.config_path not in locked:
+                                lock_packages(locks, [current], set(sources), {})
+                                locked.add(current.config_path)
+                        others = [c for c in clients if not primary_checked or c.config_path != publisher.config_path]
+                        if projects != set(job.projects) or (others and projects != project_scope(
+                                *others, progress=job.client.progress)):
+                            raise CommandError('全量升级期间项目范围变化，请重新运行 apply')
+
                     return rollout(client, roles, sources, versions, squad, workflow[0],
                                    started=started, preview=preview.packages, check_projects_scope=check_scope)
 
@@ -274,9 +282,12 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     clients = (publisher, preview.client, client, direct_client, *(item[0] for item in prepared.values()))
     with ExitStack() as locks:
         if skill_refs or direct:
-            required = set(skill_refs)
-            recoveries = {publisher.config_path: {key for key, change in skill_refs.items()
-                                                  if change.selected and change.action == '查回'}}
+            # 仅补当前连接的回执不使用其他连接的包，也不核销它们的待查记录。
+            recovery = {key for key, change in skill_refs.items() if change.selected and change.action == '查回'}
+            required = set(skill_refs) - recovery | dependencies
+            if existing_flows or transfers:
+                required.add(PLATFORM)
+            recoveries = {publisher.config_path: recovery}
             if direct:
                 required.update(direct.dependencies)
                 recoveries.setdefault(direct_client.config_path, set()).update(direct.recoveries)

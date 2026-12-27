@@ -190,6 +190,8 @@ def switch_general(client, prior, target, verify):
 
 
 class Rollout:
+    check_projects_scope = None
+
     def __init__(self, client, roles, sources, versions, squad, engineering):
         self.client, self.roles, self.sources, self.versions = client, roles, sources, versions
         self.squad, self.engineering = squad, engineering
@@ -435,6 +437,8 @@ class Rollout:
         planning = isinstance(c.progress, Progress)
         with c.progress.stage('复核项目范围') if planning else nullcontext():
             check_scope(c, self.projects, self.flows)
+            if self.check_projects_scope:
+                self.check_projects_scope(self, primary_checked=True)
         if self.before is None:
             return
         if full:
@@ -726,7 +730,7 @@ class Rollout:
         require(not self.errors, '未完成功能验收，保留实际回执。' + '、'.join(self.errors))
 
 
-def inspect_plan(client, roles, sources, versions, squad, engineering, *, started=None):
+def inspect_plan(client, roles, sources, versions, squad, engineering, *, started=None, check_projects_scope=None):
     snapshot = config_snapshot()
     active = getattr(client, 'progress', None)
     with (nullcontext(active) if active else Progress(started=started)) as progress:
@@ -741,6 +745,9 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, starte
                 job.plan()
             finally:
                 job.planning = False
+            if check_projects_scope and not job.errors:
+                job.check_projects_scope = check_projects_scope
+                check_projects_scope(job)
             require(local_revision() == revision, '盘点期间本地提交发生变化')
             check_config(snapshot)
         finally:
@@ -762,11 +769,9 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
     try:
         with release_lock(client):
             with timer.phase(1):
-                job, revision, key = inspect_plan(*args)
+                job, revision, key = inspect_plan(*args, check_projects_scope=check_projects_scope)
                 timer.commit = revision
                 require(key and not job.errors, '发布计划没有通过，未部署')
-                if check_projects_scope:
-                    check_projects_scope(job.projects)
             restarts = len(job.facts.get('restarts', {}))
             if not job.steps and not restarts:
                 print('盘点无差异，未写入，跳过部署和验收。', flush=True)
@@ -781,7 +786,7 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 check_config(snapshot)
                 job.confirm_selection()
                 if check_projects_scope:
-                    check_projects_scope(job.projects)
+                    check_projects_scope(job)
                 job.journal = Journal(job, revision, key)
                 check_config(snapshot)
                 job.execute(revision)
@@ -791,8 +796,6 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 if restarts or job.needs_functional():
                     job.test(revision)
                 job.check(full=True)
-                if check_projects_scope:
-                    check_projects_scope(job.projects)
                 require(local_revision() == revision, '验收期间本地提交变化')
                 check_config(snapshot)
                 if restarts:

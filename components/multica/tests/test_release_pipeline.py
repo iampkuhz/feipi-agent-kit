@@ -438,6 +438,16 @@ class Pipeline(unittest.TestCase):
         self.assertFalse(self.cloud.events)
         self.assertEqual(self.actor['instructions'], '原说明')
 
+    def test_scope_conflict_on_runtime_profile_stops_before_reporting(self):
+        other = Workspace(self.root, self.packages, self.roles)
+        other.config_path = self.root / 'team' / 'config.json'
+        other.config_path.parent.mkdir()
+        other.projects.pop(uid(11))
+        with patch.object(self.cloud, 'for_runtime', return_value=other):
+            self.publish(None, failure='可见的在用项目不一致')
+        history = self.root / '.local/state/feipi-workbench/multica-plan'
+        self.assertFalse(list(history.glob('record-*.json')))
+
     def test_scope_change_after_confirmation_prevents_full_upgrade(self):
         self.actor['instructions'] = '原说明'
         ids = frozenset(self.cloud.projects)
