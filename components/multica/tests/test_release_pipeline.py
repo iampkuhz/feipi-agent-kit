@@ -270,6 +270,14 @@ class Pipeline(unittest.TestCase):
         self.assertIn('盘点无差异', self.publish(0))
         self.assertFalse(self.cloud.events)
 
+    def test_regular_release_preserves_independent_coordinator(self):
+        coordinator = dict(self.actor, id=uid(600), name='Coordinator', description='独立协调',
+                           custom_args=['-c', 'features.respect_system_proxy=true'])
+        self.cloud.actors[coordinator['id']] = deepcopy(coordinator)
+        self.actor['instructions'] = '原说明'
+        self.publish(1)
+        self.assertEqual(self.cloud.actors[coordinator['id']], coordinator)
+
     def missing_engineering(self):
         self.cloud.workflows.pop(0)
         self.cloud.projects.pop(uid(11))

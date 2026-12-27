@@ -45,6 +45,7 @@ def multica(args, state):
         reported = state.get('daemon_workspaces', {'desktop': [{'id': workspace, 'runtimes': [runtime]}]}).get(profile, [])
         running = bool(reported) and not state.get('stopped')
         response = {'status': 'running' if running else 'stopped', 'server_url': server,
+                    'daemon_id': state.get('daemon_id'),
                     'workspaces': reported if running else []}
     elif command == ('workspace', 'list'):
         response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
