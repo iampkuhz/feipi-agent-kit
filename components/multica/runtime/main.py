@@ -234,14 +234,15 @@ def publish(client, roles, sources, versions, squad, workflow):
 def choose_scope():
     print('\n1. 盘点全部在用项目，补齐缺失组件、升级并验收（默认）'
           '\n2. 按组件选择安装、升级或切换执行机'
-          '\n3. 仅安装或补齐 Feitato（直派，自动补齐所需 Skill）')
+          '\n3. 仅安装或补齐 Feitato（直派，自动补齐所需 Skill）'
+          '\n4. 仅为已有的私有 Coordinator 补齐 Codex 系统代理参数')
     while True:
-        choice = read_selection('选择发布范围 [1/2/3]，回车选 1，q 取消：')
-        if choice in ('', '1', '2', '3'):
+        choice = read_selection('选择发布范围 [1/2/3/4]，回车选 1，q 取消：')
+        if choice in ('', '1', '2', '3', '4'):
             return choice or '1'
         if choice in (None, 'q'):
             raise CommandError('已取消发布，未写入')
-        print('请输入 1、2、3 或 q。')
+        print('请输入 1、2、3、4 或 q。')
 
 
 def main():
@@ -253,7 +254,7 @@ def main():
     actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
                        description='只读核对全部在用项目，列出待变更项和阻断项。')
     actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
-                       description='默认盘点全部在用项目，也可按组件选择，或仅安装直派 Feitato 并补齐 Skill。')
+                       description='默认盘点全部在用项目，也可按组件选择、安装直派 Feitato 或补齐 Coordinator 系统代理参数。')
     args = parser.parse_args()
     try:
         snapshot = config_snapshot()
@@ -273,6 +274,10 @@ def main():
         client = Multica()
         scope = choose_scope()
         check_config(snapshot)
+        if scope == '4':
+            from lib.coordinator import apply_proxy
+            apply_proxy(client, snapshot)
+            return 0
         if scope == '3':
             from lib.feitato import install_feitato
             install_feitato(client, snapshot, sources, roles)

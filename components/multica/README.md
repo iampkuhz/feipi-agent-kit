@@ -5,7 +5,7 @@
 | 命令 | 作用 |
 | --- | --- |
 | `./workbench multica plan` | 只读检查全部在用项目，显示待变更项。存在可处理差异时仍可通过。 |
-| `./workbench multica apply` | 回车默认盘点全部项目，选 2 按组件发布，选 3 仅安装或补齐直派 Feitato。无需先跑 plan。 |
+| `./workbench multica apply` | 回车默认盘点全部项目，选 2 按组件发布，选 3 安装或补齐直派 Feitato，选 4 补齐通用 Coordinator 的系统代理参数。无需先跑 plan。 |
 
 ## 生产发布验收
 
@@ -74,6 +74,16 @@
 同版包自动更新须有原工作区同 ID、同修订和同清单的发布回执。需求定义和需求管理包继续按各自来源与摘要约束处理。包是否可覆盖由实际内容、挂载和发布回执决定。旧记录的兼容性用隔离回放验证，接手时再核对原卡证据。General 原帖迁移规则见[原帖兼容](maintenance/general.md#general-v1-原帖跨到-v2)。
 
 回归运行 `python3 -B -m unittest discover -s components/multica/tests -p 'test_release*.py'`。
+
+## 通用 Coordinator 的系统代理
+
+独立私有 Agent `Coordinator` 的配置保存在 Multica 工作区。多个项目复用同一 Agent 时共享它的启动参数。常规发布保留这个对象，工程四席的 [Kit Feitato Coordinator](runtime/config/agents/feitato-coordinator/agent.json) 和[直派 Feitato](runtime/config/optional/feitato/agent.json) 各自使用独立声明。
+
+在绑定该 Agent 的本机运行 `./workbench multica apply`，选 **4**，输入已授权的完整 Agent ID。核对工作区、Agent 和在线本机 Codex Runtime。多个 profile 连接同一工作区时，工具通过目标 Runtime 对应的连接更新和回读。
+
+确保从预览到回读期间独占编辑该 Agent，再输入 `y` 将空的 `custom_args` 更新为 [`-c features.respect_system_proxy=true`](runtime/lib/coordinator.py)。CLI 整体替换数组，写前复核无法排除最后一次读取和写入之间的并发修改。只更新这一字段，保留原有指令、挂载和权限，不开启子代理，不派工。该设置用于后续新运行。
+
+切换工作区或复用其他 Coordinator 时，按实际 ID 重新核对。重复选择同一对象可查回参数，已就绪时跳过写入。已有其他参数时保留原值并停止。回执不明时先查回同一 ID，不重发。此项只验收指定 Agent 的配置，全量发布仍按[生产发布验收](#生产发布验收)执行。
 
 ## 官方 Cloud 和本机 daemon
 

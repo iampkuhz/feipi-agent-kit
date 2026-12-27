@@ -45,6 +45,7 @@ def multica(args, state):
         reported = state.get('daemon_workspaces', {'desktop': [{'id': workspace, 'runtimes': [runtime]}]}).get(profile, [])
         running = bool(reported) and not state.get('stopped')
         response = {'status': 'running' if running else 'stopped', 'server_url': server,
+                    'daemon_id': state.get('daemon_id'),
                     'workspaces': reported if running else []}
     elif command == ('workspace', 'list'):
         response = state.get('workspace_names', [{'id': workspace, 'name': 'Kit 测试工作区'}])
@@ -85,8 +86,9 @@ def multica(args, state):
         response['description'] = args[args.index('--description') + 1]
         state['writes'].append(['property-update', response['name']])
     elif command == ('agent', 'list'):
-        response = list(agents.values())
+        response = [] if profile in state.get('hidden_agent_profiles', []) else list(agents.values())
     elif command == ('agent', 'get'):
+        assert profile not in state.get('hidden_agent_profiles', [])
         response = {'runtime_bound': True, 'has_custom_env': False, 'mcp_config': None,
                     'mcp_config_redacted': False, 'runtime_config': {}, 'disabled_runtime_skills': [],
                     **agents[args[2]]}
@@ -106,6 +108,10 @@ def multica(args, state):
             agents[agent_id] = {'id': agent_id, 'workspace_id': workspace}
         agents[agent_id].update(options)
         state['writes'].append([command[1], agent_id])
+        if state.get('interrupt_agent_update'):
+            import signal
+            assert os.getpid() == os.getpgrp(), '应由发布入口直接接收前台信号'
+            signal.raise_signal(signal.SIGINT)
         response = agents[agent_id]
     elif command == ('agent', 'restore'):
         response = agents[args[2]]
