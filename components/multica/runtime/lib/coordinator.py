@@ -7,32 +7,18 @@ from lib.agents import agent_identity, encoded
 from lib.bindings import require
 from lib.cli import CommandError, select
 from lib.config import check_config
-from lib.engineering_check import local_devices, runtime_problem
+from lib.engineering_check import READ_ERRORS, local_devices, runtime_problem
 from lib.maintenance import release_lock
 from lib.plan import read_selection
 
 PROXY_ARGS = ['-c', 'features.respect_system_proxy=true']
 
 
-def coordinator_client(publisher, uid):
-    if len(publisher.connections) == 1:
-        return publisher
-    # 私有 Agent 在不同 profile 的可见性不同。按可见 ID 和绑定定位，写前只复核该连接。
-    for connection in publisher.connections:
-        scoped = copy(publisher)
-        scoped.use_connection(connection)
-        scoped.connections = [connection]
-        if any(row['id'] == uid and row['workspace_id'] == publisher.workspace
-               and row.get('runtime_id') in connection.runtime_ids for row in scoped('agent', 'list')):
-            return scoped
-    raise CommandError('未找到可见且绑定 Coordinator 的本机连接')
-
-
 def read_coordinator(client, uid):
     row = client('agent', 'get', uid)
     require(row['workspace_id'] == client.workspace and row['id'] == uid and row['name'] == 'Coordinator'
             and not agent_identity(row)[0] and not row.get('archived_at') and row.get('enabled', True)
-            and row['status'] in ('idle', 'busy') and row['permission_mode'] == row['visibility'] == 'private'
+            and row['status'] in ('idle', 'working', 'busy') and row['permission_mode'] == row['visibility'] == 'private'
             and not row.get('invocation_targets'), '目标须为当前工作区已启用的独立私有 Coordinator')
     return row
 
@@ -46,6 +32,29 @@ def check_runtime(client, row):
     require(not problem, f'Coordinator 执行机异常，{problem}')
 
 
+def preview(publisher, uid):
+    # 私有 Agent 在不同 profile 的可见性不同。只在预览前尝试同工作区的其他连接。
+    failure = None
+    for connection in publisher.connections:
+        client = publisher
+        try:
+            if len(publisher.connections) > 1:
+                client = copy(publisher)
+                client.use_connection(connection)
+                client.connections = [connection]
+                if not any(row['id'] == uid and row['workspace_id'] == publisher.workspace
+                           and row.get('runtime_id') in connection.runtime_ids for row in client('agent', 'list')):
+                    continue
+            before = read_coordinator(client, uid)
+            check_runtime(client, before)
+            return client, before
+        except READ_ERRORS as error:
+            failure = error
+    if failure:
+        raise failure
+    raise CommandError('未找到可见且绑定 Coordinator 的本机连接')
+
+
 def apply_proxy(publisher, snapshot):
     uid = read_selection('输入通用 Coordinator 的完整 Agent ID，回车取消：')
     require(uid and uid != 'q', '已取消，未写入')
@@ -53,9 +62,7 @@ def apply_proxy(publisher, snapshot):
         uid = str(UUID(uid))
     except ValueError:
         raise CommandError('请提供完整的 Agent UUID') from None
-    client = coordinator_client(publisher, uid)
-    before = read_coordinator(client, uid)
-    check_runtime(client, before)
+    client, before = preview(publisher, uid)
     print(f"工作区 {client.workspace} · CLI profile {client.connections[0].profile} · "
           f"私有 Coordinator {uid} · Codex Runtime {before['runtime_id']}")
     if before['custom_args'] == PROXY_ARGS:

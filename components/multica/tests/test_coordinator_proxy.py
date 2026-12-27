@@ -54,6 +54,16 @@ class CoordinatorProxy(unittest.TestCase):
         self.assertIn('已回读', output)
         self.assertEqual(self.cli.state()['writes'], [['update', cli.AGENT]])
 
+    def test_equivalent_profile_when_first_lookup_fails(self):
+        self.cli.add_profile('team')
+        connected = [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]
+        self.initial.update(daemon_workspaces={'desktop': connected, 'team': connected},
+                            expected_runtime_profiles={cli.RUNTIME: 'team'}, failed_runtime_profiles=['desktop'])
+        self.initial['agents'][cli.AGENT]['status'] = 'working'
+        self.cli.save(self.initial)
+        self.assertIn('CLI profile team', self.apply().stdout)
+        self.assertEqual(self.cli.state()['writes'], [['update', cli.AGENT]])
+
     def test_runtime_moves_to_another_profile_after_preview(self):
         client = Mock(workspace=cli.WORKSPACE, config_path=self.cli.path, server='https://multica.invalid')
         desktop = Mock(profile='desktop', daemon_id='device', runtime_ids={cli.SECOND_RUNTIME})
@@ -110,6 +120,7 @@ class CoordinatorProxy(unittest.TestCase):
             ([before, changed], '确认期间', 0),
             ([before, before, None, dict(saved, model='意外变化')], '回读', 1),
             ([before, before, CommandError('丢失回执'), saved], '', 1),
+            ([before, before, None, dict(saved, status='working')], '', 1),
             ([before, before, KeyboardInterrupt(), saved], '', 1),
             ([before, before, KeyboardInterrupt(), before], '回读', 1),
         ):
