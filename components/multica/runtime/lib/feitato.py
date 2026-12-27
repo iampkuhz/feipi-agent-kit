@@ -1,3 +1,4 @@
+from typing import Callable, NamedTuple
 from uuid import UUID
 
 from lib.agents import agent_flags, published_skills_match
@@ -5,10 +6,9 @@ from lib.bindings import digest, require
 from lib.cli import CommandError, select
 from lib.config import AGENT_FIELDS, agent_configs, check_config
 from lib.device import device_tag
-from lib.maintenance import release_lock
-from lib.plan import Change, read_selection
+from lib.plan import Change
 from lib.release_reads import parallel
-from lib.skills import KIT, apply_skills, binding_ids, local_package, plan_skill, skill_receipts, skill_versions
+from lib.skills import KIT, binding_ids, local_package, plan_skill, skill_receipts, skill_versions
 
 
 def check_target(client, runtime_id):
@@ -103,12 +103,15 @@ def plan_packages(client, names, state, standard):
     return sources, parallel(inspect, names)
 
 
-def install_feitato(client, snapshot, standard, managed_roles):
+class DirectInstall(NamedTuple):
+    before_import: Callable[[], None]
+    install: Callable[[dict], None]
+
+
+def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, state, skill_refs):
     role = agent_configs('codex', directory='optional')['feitato']
     require(role['permission_mode'] == 'private' and role['inherit_runtime_skills']
             and not role['forbidden'], '直派只支持私有 Agent 和继承本机 Skill')
-    runtime = client.choose_runtime()
-    client = client.for_runtime(runtime)
     check_target(client, runtime)
     role['name'] = choose_name(client, role['name'], runtime)
     require(role['name'].casefold() not in {r['name'].casefold() for r in managed_roles.values()},
@@ -118,7 +121,7 @@ def install_feitato(client, snapshot, standard, managed_roles):
     fields['runtime_id'] = runtime
     names = role['workspace_skills']
     original = read_agent(client, fields)
-    path, state = skill_receipts(client)
+    require(skill_receipts(client) == (path, state), '直派执行机的 Skill 回执来源不符')
     sources, plans = plan_packages(client, names, state, standard)
     changes = {p.key: p for p in plans if p.selected}
     confirmed = {p.key: p.package_plan.before for p in plans if not p.selected}
@@ -126,8 +129,13 @@ def install_feitato(client, snapshot, standard, managed_roles):
     missing = missing_bindings(original, names, known)
     print(f"直派 Feitato · {'复用' if original else '新建'} {role['name']} · 私有 · {role['model']} "
           f"· {role['thinking_level']} · {role['service_tier']} · 并发 {role['max_concurrent_tasks']}")
-    for p in changes.values():
-        print(f'工作区 Skill  {p.action}  {p.key} · v{p.version}')
+    for key, change in changes.items():
+        if key in skill_refs:
+            require(skill_refs[key].package_plan == change.package_plan, f'{key} 的发布计划已变化')
+        else:
+            print(f'工作区 Skill  {change.action}  {key} · v{change.version}')
+            skill_refs[key] = change
+            standard[key] = sources[key]
     legacy = [n for n, receipt in confirmed.items() if receipt['version'] is None]
     if legacy:
         print('保留仅含执行文件的同内容旧包：' + '、'.join(legacy))
@@ -135,25 +143,22 @@ def install_feitato(client, snapshot, standard, managed_roles):
         print(f'已就绪，{len(names)} 个 Skill 均已挂载，无需写入。')
         return
     print(f"待挂载 {len(missing)} 个 Skill：" + '、'.join(missing))
-    if read_selection('只补齐以上内容，不改项目、Workflow 或其他 Agent。确认安装？[y/N] ') not in ('y', 'yes'):
-        print('已取消安装，未写入。')
-        return
 
     def recheck():
         check_config(snapshot)
         check_target(client, runtime)
         require(read_agent(client, fields) == original, 'Agent 在确认后已变化，请重新预览')
 
-    with release_lock(client):
+    def before_import():
         recheck()
         require(skill_receipts(client) == (path, state), 'Skill 回执已变化，请重新预览')
         for plan in plans:
             if not plan.selected:
                 require(digest(local_package(plan, sources[plan.key])) == plan.package_plan.target,
                         f'{plan.key} 的本地包已变化，请重新预览')
-        if changes:
-            confirmed.update(apply_skills(client, changes, sources, path, state))
-        ids = binding_ids(client, names, confirmed, path, state)
+
+    def install(imported):
+        ids = binding_ids(client, names, {**confirmed, **imported}, path, state)
         recheck()
         if original:
             agent_id = original['id']
@@ -170,4 +175,6 @@ def install_feitato(client, snapshot, standard, managed_roles):
         saved = read_agent(client, fields)
         require(saved and saved['id'] == agent_id and published_skills_match(saved, ids.values())
                 and not missing_bindings(saved, names, ids), 'Feitato 挂载回读不符，请查回原对象')
-    print(f"已核对 {role['name']} 和 {len(names)} 个 Skill。可在 Default 项目直接指派。")
+        print(f"已核对 {role['name']} 和 {len(names)} 个 Skill。可在 Default 项目直接指派。")
+
+    return DirectInstall(before_import, install)

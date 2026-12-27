@@ -69,6 +69,10 @@ class Workspace(Cloud):
         self.members = [dict(squad_id=uid(30), member_type='agent', member_id=self.ids[key], role=value)
                         for key, value in squad['members'].items()]
 
+    def load_runtimes(self):
+        self.runtime_candidates = {'rt': self.connections[0]}
+        self.runtime_lookup_error = None
+
     def use_connection(self, connection):
         assert connection.daemon_id == 'd'
 
@@ -213,12 +217,12 @@ class Pipeline(unittest.TestCase):
         prompts = []
 
         def answer(prompt):
-            self.assertFalse(self.cloud.events)
-            prompts.append(prompt)
-            if len(prompts) == 1:
-                self.assertIn('选择发布范围', prompt)
+            self.assertFalse([op for op, _ in self.cloud.events if op != 'list'])
+            self.assertNotIn('选择发布范围', prompt)
+            if '确认发布' not in prompt:
+                self.assertIn('选择', prompt)
                 return ''
-            self.assertIn('确认发布', prompt)
+            prompts.append(prompt)
             return confirm() if confirm else 'y'
 
         out = StringIO()
@@ -229,7 +233,7 @@ class Pipeline(unittest.TestCase):
             code = main.main()
         text = out.getvalue()
         self.assertEqual(code, int(bool(failure)), text[-1000:])
-        self.assertEqual(len(prompts), 1 + bool(changes))
+        self.assertEqual(len(prompts), int(bool(changes)))
         if failure:
             self.assertIn(failure, text)
         if changes is None:

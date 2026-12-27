@@ -52,30 +52,24 @@ class Apply(unittest.TestCase):
             journal.assert_not_called()
             job.execute.assert_not_called()
 
-    def test_default_command(self):
+    def test_apply_starts_deployment_without_mode_prompt(self):
         import main
-        with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run, \
+        with patch.object(main, 'Multica'), patch.object(app, 'inspect_plan') as inspect, \
                 patch.object(main, 'publish') as install, patch.object(sys, 'argv', ['main.py', 'apply']), \
-                patch('builtins.input', return_value='') as prompt:
+                patch('builtins.input') as prompt:
             self.assertEqual(main.main(), 0)
-        prompt.assert_called_once()
-        run.assert_called_once()
-        self.assertEqual(set(run.call_args.kwargs), {'started'})
-        self.assertIsInstance(run.call_args.kwargs['started'], float)
-        install.assert_not_called()
+        prompt.assert_not_called()
+        inspect.assert_not_called()
+        install.assert_called_once()
+        self.assertIsInstance(install.call_args.kwargs['started'], float)
 
-    def test_scope_selection_or_cancel_never_starts_full_release(self):
+    def test_plan_only_inspects(self):
         import main
-        with patch.object(sys, 'argv', ['main.py', 'apply']), patch.object(main, 'Multica'), \
-                patch.object(app, 'rollout') as run, patch.object(main, 'publish') as install:
-            for answer in ('q', EOFError(), KeyboardInterrupt()):
-                with patch('builtins.input', side_effect=[answer]):
-                    self.assertEqual(main.main(), 1)
-            install.assert_not_called()
-            with patch('builtins.input', side_effect=['invalid', '2']):
-                self.assertEqual(main.main(), 0)
-            install.assert_called_once()
-            run.assert_not_called()
+        with patch.object(main, 'Multica'), patch.object(app, 'inspect_plan') as inspect, \
+                patch.object(main, 'publish') as install, patch.object(sys, 'argv', ['main.py', 'plan']):
+            self.assertEqual(main.main(), 0)
+        inspect.assert_called_once()
+        install.assert_not_called()
 
     def test_retired_commands_and_options_rejected_before_workspace_access(self):
         import main

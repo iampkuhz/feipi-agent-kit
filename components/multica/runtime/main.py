@@ -10,6 +10,8 @@ from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agen
 from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica
 from lib.config import agent_configs, check_config, config_snapshot, squad_config, workflow_config
+from lib.coordinator import prepare_proxy
+from lib.feitato import prepare_feitato
 from lib.maintenance import release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
@@ -22,7 +24,7 @@ from lib.workflow import (apply_workflow, check_projects, check_release_window, 
                           workflow_steps)
 
 
-def publish(client, roles, sources, versions, squad, workflow):
+def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     snapshot = config_snapshot()
     publisher = client
     path, previous = skill_receipts(publisher)
@@ -31,21 +33,38 @@ def publish(client, roles, sources, versions, squad, workflow):
         client, roles, versions, previous, squad, workflow, workflow_rows,
         sources=sources)
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
+    print('各组回车接受常规安装和升级。在用项目按默认选择升级时，会核对全部受管配置并验收。')
+    defaults = True
     for label, changes in groups:
-        if not choose_group(label, changes):
+        choice = choose_group(label, changes)
+        if choice is None:
             print('已取消发布。')
             return
-    if not choose_group('Agent', agents, runtime_name=client.runtime_name):
+        accepted_default, _ = choice
+        defaults = defaults and accepted_default
+    optional = {'feitato': 'Feitato（直派，补齐所需 Skill）', 'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）'}
+    choice = choose_group('Agent', agents, runtime_name=client.runtime_name, optional=optional)
+    if choice is None:
         print('已取消发布。')
         return
-    skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
-    if skipped is None:
-        print('已取消发布。')
-        return
+    default_agents, extras = choice
     # 未选中组件或换绑时，允许单独修复原执行机的技能策略。
-    repair = not any(ch.selected for group in (skills, squads, workflows, agents) for ch in group.values())
+    repair = not extras and not any(ch.selected for group in (skills, squads, workflows, agents)
+                                    for ch in group.values())
     rebind, sync = choose_rebind(client, agents, repair=repair)
     if rebind is None:
+        print('已取消发布。')
+        return
+    if defaults and default_agents and not rebind:
+        projects = client('project', 'list')
+        if not isinstance(projects, list):
+            raise CommandError('无法核实在用项目，请检查工作区连接')
+        if projects:
+            from lib.release_apply import rollout
+            return rollout(client, roles, sources, versions, squad, workflow[0], started=started)
+
+    skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+    if skipped is None:
         print('已取消发布。')
         return
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
@@ -70,7 +89,8 @@ def publish(client, roles, sources, versions, squad, workflow):
             raise CommandError(f'所选 Agent 依赖未核实的工作区 Skill，请核对发布选择：{key}')
     if skipped:
         print(f'\n本次已跳过：{"、".join(skipped)}')
-    if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
+    regular = skill_changes or agent_changes or squad_change.selected or chosen_flows
+    if not (regular or extras):
         print('没有选中的变更。')
         return
 
@@ -78,6 +98,19 @@ def publish(client, roles, sources, versions, squad, workflow):
     for label, changes in groups:
         print_group_plan(label, changes)
     print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
+    proxy = prepare_proxy(publisher, snapshot) if 'coordinator' in extras else None
+    direct = None
+    if 'feitato' in extras:
+        runtime = publisher.choose_runtime()
+        direct_client = publisher.for_runtime(runtime)
+        if not regular:
+            # 单独安装时沿用执行机连接旁的原发布回执，供中断后查回。
+            publisher = client = direct_client
+            path, previous = skill_receipts(publisher)
+        sources = dict(sources)
+        direct = prepare_feitato(direct_client, runtime, snapshot, sources, roles, path, previous, skill_refs)
+    if not (regular or proxy or direct):
+        return
     agent_ids = {key: change.current['id'] for key, change in agents.items()
                  if change.current and (change.selected or not change.current.get('archived_at'))}
     engineering = workflows['kit-engineering']
@@ -160,7 +193,7 @@ def publish(client, roles, sources, versions, squad, workflow):
                 workflow_targets[change.current['id']] = target
         transfers = check_release_window(client, protected, workflow_targets)
         if transfers:
-            if not skills[PLATFORM].current or (shared and (agent_changes or squad_change.selected
+            if not skills[PLATFORM].current or (shared and (extras or agent_changes or squad_change.selected
                     or chosen_flows or len(skill_changes) != 1)):
                 raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
             if not shared:
@@ -188,7 +221,9 @@ def publish(client, roles, sources, versions, squad, workflow):
         projects = {flow['id']: visible_projects(flow) for flow in protected}
         transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
 
-    with release_lock(publisher) if skill_refs else nullcontext():
+    with release_lock(publisher) if skill_refs or direct or proxy else nullcontext():
+        if direct:
+            direct.before_import()
         confirmed = {}
         if skill_refs:
             if skill_receipts(publisher) != (path, previous):
@@ -200,6 +235,11 @@ def publish(client, roles, sources, versions, squad, workflow):
             recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
         skill_ids = binding_ids(client, dependencies, confirmed, path, previous)
         agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
+
+        if direct:
+            direct.install(confirmed)
+        if proxy:
+            proxy()
 
         def verify_package():
             if skill_receipts(publisher) != (path, previous):
@@ -228,21 +268,7 @@ def publish(client, roles, sources, versions, squad, workflow):
                            transfers=transfers.get((workflow_change.current or {}).get('id')))
             detail = f'{workflow_change.name} · {workflow_change.version_label()}'
             print(f'Workflow  {action_line(workflow_change.action, detail)}')
-    print('本批写入已回读。默认范围可盘点全部项目，无差异时不执行独立验收。')
-
-
-def choose_scope():
-    print('\n1. 盘点全部在用项目，补齐缺失组件、升级并验收（默认）'
-          '\n2. 按组件选择安装、升级或切换执行机'
-          '\n3. 仅安装或补齐 Feitato（直派，自动补齐所需 Skill）'
-          '\n4. 仅为已有的私有 Coordinator 补齐 Codex 系统代理参数')
-    while True:
-        choice = read_selection('选择发布范围 [1/2/3/4]，回车选 1，q 取消：')
-        if choice in ('', '1', '2', '3', '4'):
-            return choice or '1'
-        if choice in (None, 'q'):
-            raise CommandError('已取消发布，未写入')
-        print('请输入 1、2、3、4 或 q。')
+    print('本批写入已回读。')
 
 
 def main():
@@ -253,8 +279,8 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
                        description='只读核对全部在用项目，列出待变更项和阻断项。')
-    actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
-                       description='默认盘点全部在用项目，也可按组件选择、安装直派 Feitato 或补齐 Coordinator 系统代理参数。')
+    actions.add_parser('apply', allow_abbrev=False, help='安装、升级组件或切换执行机，确认后写入并回读',
+                       description='选择要安装、升级的组件或要切换执行机的 Agent，核对变更后确认发布。')
     args = parser.parse_args()
     try:
         snapshot = config_snapshot()
@@ -272,20 +298,8 @@ def main():
                          started=started)
             return 0
         client = Multica()
-        scope = choose_scope()
         check_config(snapshot)
-        if scope == '4':
-            from lib.coordinator import apply_proxy
-            apply_proxy(client, snapshot)
-            return 0
-        if scope == '3':
-            from lib.feitato import install_feitato
-            install_feitato(client, snapshot, sources, roles)
-            return 0
-        if scope == '1':
-            from lib.release_apply import rollout
-            return rollout(client, roles, sources, versions, squad, workflow, started=started)
-        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]])
+        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]], started=started)
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
         action = '只读计划未通过' if args.action == 'plan' else '配置发布失败'
         print(f'Multica {action}（{error}）', file=sys.stderr)

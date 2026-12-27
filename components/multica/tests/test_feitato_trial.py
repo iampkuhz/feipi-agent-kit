@@ -18,14 +18,37 @@ class DirectTrial(unittest.TestCase):
         state['runtime_rows'] = [dict(id=cli.RUNTIME, name='Codex', workspace_id=cli.WORKSPACE,
                                       provider='codex', status='online', runtime_mode='local',
                                       metadata={'capabilities': ['local-worktree-v1']})]
-        state['workflows']['default'] = dict(workspace_id=cli.WORKSPACE, is_default=True, steps=[
+        state['workflows']['default'] = dict(name='Default', workspace_id=cli.WORKSPACE, is_default=True, steps=[
             dict(status_key=key, handler={'type': 'none'}) for key in ('todo', 'in_progress', 'done', 'blocked')])
         state['workflows']['engineering'] = {'name': 'Engineering', 'steps': [{'handler': {'type': 'agent'}}]}
         self.cli.save(state)
         self.initial = state
 
     def run_apply(self, answers='\ny\n', status=0):
-        return self.cli.apply('apply', stdin='3\n' + answers, status=status)
+        return self.cli.apply('apply', stdin='none\nnone\nnone\n8\n' + answers, status=status)
+
+    def test_direct_install_uses_runtime_profile_receipts(self):
+        self.cli.add_profile('team')
+        self.initial.update(
+            daemon_workspaces={'desktop': [dict(id=cli.WORKSPACE, runtimes=[])],
+                               'team': [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]},
+            expected_profile='team', runtime_list_profiles=['desktop', 'team'],
+            workspace_read_profiles=['desktop', 'team'])
+        self.cli.save(self.initial)
+        self.run_apply()
+        profiles = self.cli.directory / '.multica/profiles'
+        receipt = f'kit-skill-releases-{cli.WORKSPACE}.json'
+        self.assertTrue((profiles / 'team' / receipt).is_file())
+        self.assertFalse((profiles / 'desktop' / receipt).exists())
+
+    def test_shared_package_selected_once_with_direct_agent(self):
+        output = self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n').stdout
+        self.assertEqual(output.count('确认发布'), 1)
+        state = self.cli.state()
+        imports = [name for action, name in state['writes'] if action == 'import']
+        self.assertCountEqual(imports, state['skills'])
+        self.assertEqual(len(state['agents']), 1)
+        self.assertEqual(len(next(iter(state['agents'].values()))['skills']), 50)
 
     def test_only_install_missing_then_repair_and_reuse(self):
         self.run_apply('\nn\n')

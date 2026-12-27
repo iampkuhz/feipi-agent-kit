@@ -69,11 +69,11 @@ def plan_package(client, rows, name, source, version, state):
 
 def role_patch(key, role, row):
     identity, version = agent_identity(row)
-    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 选 2 登记')
+    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 中登记')
     require(version <= role['version'], '线上角色版本更高，不能降级')
     require(not row.get('archived_at') and row.get('status') != 'disabled' and row.get('enabled') is not False,
             '原角色已归档或停用，请先核对原角色')
-    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 选 2 核对绑定')
+    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 中核对绑定')
     target = dict(row, description=description_with_release(role, row, key, role['version']))
     fields = ('instructions', 'max_concurrent_tasks', 'conversation_starters')
     for field in fields:
@@ -382,7 +382,7 @@ class Rollout:
             self.flow_versions.append((None, spec))
             self.add(f'新建 {spec["name"]} v{spec["version"]}', self.create_flow, spec)
             return
-        require(workflow_version(flow), '已有工作流未登记版本，请核实归属后在 apply 选 2 处理')
+        require(workflow_version(flow), '已有工作流未登记版本，请核实归属后在 apply 中处理')
         require(workflow_version(flow) <= spec['version'], '线上工作流版本更高，不能降级')
         check_projects(flow, list(self.flows.values()))
         self.flow_versions.append((flow, spec))

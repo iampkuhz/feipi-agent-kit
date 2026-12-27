@@ -79,7 +79,7 @@ def new_role_runtime(client, runtimes, devices):
                   and not runtime_problem(dict(runtime_id=rid, runtime_mode='local', runtime_bound=True),
                                           runtimes, devices, '', set())}
     require(candidates, '新建角色没有可用的本机 Codex 执行机，请核对设备和工作区连接')
-    require(len(candidates) == 1, '有多个可用的本机 Codex 执行机，请在 apply 选 2 指定新角色的执行机')
+    require(len(candidates) == 1, '有多个可用的本机 Codex 执行机，请在 apply 中指定新角色的执行机')
     return next(iter(candidates))
 
 

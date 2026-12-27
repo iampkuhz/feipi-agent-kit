@@ -21,8 +21,8 @@ def multica(args, state):
     assert args[-2:] == ['--output', 'json']
     args = args[:-2]
     command = tuple(args[:2])
-    if command[0] == 'project':
-        assert os.environ.get('MULTICA_TASK_ENV_FILE'), '工作区发布不应读取或绑定项目'
+    if command[0] == 'project' and command != ('project', 'list'):
+        assert os.environ.get('MULTICA_TASK_ENV_FILE'), '组件发布只需判断工作区有无项目'
     agents = state['agents']
     workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
     runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
@@ -36,7 +36,7 @@ def multica(args, state):
             assert profile == runtime_profiles[target]
         elif command == ('agent', 'skills') and runtime_profiles:
             assert profile == runtime_profiles[agents[args[3]]['runtime_id']]
-        elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad'):
+        elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad', 'project'):
             assert profile in state.get('workspace_read_profiles', [state.get('expected_profile', profile)])
         else:
             assert profile == state.get('expected_profile', profile)
@@ -205,6 +205,9 @@ def multica(args, state):
                 state['writes'].append([action + '-squad-member', member_id])
         else:
             sys.exit(f'Fixture 不支持 Squad 命令：{args[:3]}')
+    elif command == ('project', 'list'):
+        assert not state.get('forbid_project_list'), '指定对象升级不应访问项目'
+        response = []
     elif command == ('workflow', 'get'):
         response = state['workflows'][args[2]]
     elif command == ('workflow', 'list'):

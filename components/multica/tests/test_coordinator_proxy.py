@@ -1,4 +1,4 @@
-"""从 workbench 的发布菜单核对独立 Coordinator，原生 CLI 只连合成工作区。"""
+"""从 workbench 的Agent 清单核对独立 Coordinator，原生 CLI 只连合成工作区。"""
 from copy import deepcopy
 import subprocess
 import sys
@@ -22,23 +22,33 @@ class CoordinatorProxy(unittest.TestCase):
         target = dict(id=cli.AGENT, name='Coordinator', workspace_id=cli.WORKSPACE, status='idle', updated_at='初始',
                       runtime_mode='local', runtime_id=cli.RUNTIME, visibility='private', permission_mode='private',
                       custom_args=[], instructions='保留的平台指令', model='原模型', skills=[dict(id='s', enabled=True)])
-        state.update(daemon_id='device', runtime_rows=[dict(id=cli.RUNTIME, workspace_id=cli.WORKSPACE,
+        state.update(forbid_project_list=True, daemon_id='device', runtime_rows=[dict(id=cli.RUNTIME, workspace_id=cli.WORKSPACE,
                      provider='codex', runtime_mode='local', status='online', daemon_id='device')])
         state['agents'] = {cli.AGENT: target, 'other': dict(target, id='other', name='Kit Feitato Coordinator')}
         self.initial = state
         self.cli.save(state)
 
     def apply(self, answer='y', status=0):
-        return self.cli.apply('apply', stdin=f'4\n{cli.AGENT}\n{answer}\n', status=status)
+        return self.cli.apply('apply', stdin=f'none\nnone\nnone\n9\n{cli.AGENT}\n{answer}\n', status=status)
 
     def test_one_change_and_repeat(self):
-        self.assertIn('已回读', self.apply().stdout)
+        output = self.apply().stdout
+        self.assertNotIn('选择发布范围', output)
+        self.assertEqual(output.count('确认发布'), 1)
+        self.assertIn('已回读', output)
         expected = deepcopy(self.initial)
         expected['agents'][cli.AGENT]['custom_args'] = ['-c', 'features.respect_system_proxy=true']
         expected['writes'] = [['update', cli.AGENT]]
         self.assertEqual(self.cli.state(), expected)
         self.assertIn('无需写入', self.apply().stdout)
         self.assertEqual(self.cli.state(), expected)
+
+    def test_all_and_none_leave_optional_agents_unselected(self):
+        for selection in ('none', 'all'):
+            result = self.cli.apply('apply', stdin=f'none\nnone\nnone\n{selection}\nn\n')
+            self.assertNotIn('输入通用 Coordinator', result.stdout)
+            self.assertNotIn('直派 Agent 名称', result.stdout)
+            self.assertEqual(self.cli.state(), self.initial)
 
     def test_write_through_runtime_profile(self):
         self.cli.add_profile('team')
@@ -75,13 +85,13 @@ class CoordinatorProxy(unittest.TestCase):
         online = dict(daemon, workspaces=[dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])])
         removed = dict(daemon, workspaces=[dict(id=cli.WORKSPACE, runtimes=[])])
         client.side_effect = [[], [agent], agent, runtimes, online, runtimes, removed]
-        with patch('builtins.input', side_effect=[cli.AGENT, 'y']), self.assertRaisesRegex(CommandError, '执行机异常'):
-            coordinator.apply_proxy(client, config_snapshot())
+        with patch('builtins.input', side_effect=[cli.AGENT]), self.assertRaisesRegex(CommandError, '执行机异常'):
+            coordinator.prepare_proxy(client, config_snapshot())()
 
     def test_interrupt_at_workbench_entry(self):
         self.cli.save(dict(self.initial, interrupt_agent_update=True))
         result = subprocess.run([str(cli.ROOT / 'workbench'), 'multica', 'apply'],
-                                cwd=self.cli.directory, env=self.cli.env, input=f'4\n{cli.AGENT}\ny\n',
+                                cwd=self.cli.directory, env=self.cli.env, input=f'none\nnone\nnone\n9\n{cli.AGENT}\ny\n',
                                 start_new_session=True, capture_output=True, text=True, timeout=40)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('不重发', result.stdout)
@@ -127,12 +137,12 @@ class CoordinatorProxy(unittest.TestCase):
             with self.subTest(error=error):
                 client = Mock(workspace=cli.WORKSPACE, config_path=self.cli.path, side_effect=responses)
                 client.connections = [Mock(profile='desktop')]
-                with patch.object(coordinator, 'check_runtime'), patch('builtins.input', side_effect=[cli.AGENT, 'y']):
+                with patch.object(coordinator, 'check_runtime'), patch('builtins.input', side_effect=[cli.AGENT]):
                     if error:
                         with self.assertRaisesRegex(CommandError, error):
-                            coordinator.apply_proxy(client, config_snapshot())
+                            coordinator.prepare_proxy(client, config_snapshot())()
                     else:
-                        coordinator.apply_proxy(client, config_snapshot())
+                        coordinator.prepare_proxy(client, config_snapshot())()
                 writes = [call for call in client.call_args_list if call.args[:2] == ('agent', 'update')]
                 self.assertEqual(len(writes), calls)
                 if writes:
