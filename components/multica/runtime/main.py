@@ -26,15 +26,14 @@ from lib.workflow import (apply_workflow, check_projects, check_release_window, 
                           workflow_steps)
 
 
-def component_inventory(client, roles, versions, squad, workflow, sources):
-    # 单次预览只用一个连接。读取入口失效时换同工作区的连接，从头读取清单。
+def component_inventory(client, roles, versions, squad, workflow, sources, previous):
+    # 备用连接只用于重新读取组件，保留发布连接、原回执和锁。
     connections = getattr(client, 'connections', ())
     for connection in (None, *connections[1:]):
         current = client
         if connection:
             current = copy(client)
             current.use_connection(connection)
-        path, previous = skill_receipts(current)
         preview = ComponentPreview(current)
         try:
             rows = preview('workflow', 'list')
@@ -43,17 +42,19 @@ def component_inventory(client, roles, versions, squad, workflow, sources):
             failure = error
             continue
         if connection:
-            print(f'已通过同工作区的 CLI profile {connection.profile} 重新读取组件。')
-        return current, path, previous, preview, rows, groups
+            print(f'已通过同工作区的 CLI profile {connection.profile} 重新读取组件，保留原发布连接。')
+            preview.packages.clear()
+        return preview, rows, groups
     raise failure
 
 
 def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     snapshot = config_snapshot()
     print('正在读取工作区组件…', flush=True)
-    client, path, previous, preview, workflow_rows, inventory = component_inventory(
-        client, roles, versions, squad, workflow, sources)
     publisher = client
+    path, previous = skill_receipts(publisher)
+    preview, workflow_rows, inventory = component_inventory(
+        client, roles, versions, squad, workflow, sources, previous)
     skills, agents, squads, workflows = inventory
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     print('各组回车接受常规安装和升级。在用项目按默认选择升级时，会核对全部受管配置并验收。')
@@ -64,10 +65,12 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     optional = {'feitato': 'Feitato（直派，补齐所需 Skill）', 'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）'}
     default_agents, extras = choose_group('Agent', agents, runtime_name=client.runtime_name, optional=optional)
     rebind = None
+    empty_workspace = False
     if defaults and default_agents:
-        projects = preview('project', 'list')
+        projects = ReleaseClient(publisher)('project', 'list')
         if not isinstance(projects, list):
             raise CommandError('无法核实在用项目，请检查工作区连接')
+        empty_workspace = not projects
         if projects:
             # 全量升级依据原回执核对同版更新及其依赖，不套用手动选装的限制。
             rebind, sync = choose_rebind(client, agents)
@@ -243,6 +246,10 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
             if not (skill_refs or proxy) or direct_client.config_path != publisher.config_path:
                 locks.enter_context(release_lock(direct_client))
             direct.before_import()
+        if proxy and (regular or direct):
+            proxy.recheck()
+        if empty_workspace and ReleaseClient(publisher)('project', 'list') != []:
+            raise CommandError('确认期间工作区项目范围变化，请重新运行 apply')
         confirmed = {}
         if skill_refs:
             if skill_receipts(publisher) != (path, previous):
@@ -258,7 +265,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
 
         if proxy:
-            proxy()
+            proxy.update()
 
         def verify_package():
             if skill_receipts(publisher) != (path, previous):

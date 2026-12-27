@@ -91,6 +91,10 @@ def multica(args, state):
         response = [] if profile in state.get('hidden_agent_profiles', []) else list(agents.values())
     elif command == ('agent', 'get'):
         assert profile not in state.get('hidden_agent_profiles', [])
+        if state.get('change_proxy_on_recheck') and agents[args[2]]['name'] == 'Coordinator':
+            if state.get('proxy_seen'):
+                agents[args[2]]['instructions'] = '并发修改'
+            state['proxy_seen'] = True
         response = {'runtime_bound': True, 'has_custom_env': False, 'mcp_config': None,
                     'mcp_config_redacted': False, 'runtime_config': {}, 'disabled_runtime_skills': [],
                     **agents[args[2]]}
@@ -209,7 +213,9 @@ def multica(args, state):
             sys.exit(f'Fixture 不支持 Squad 命令：{args[:3]}')
     elif command == ('project', 'list'):
         assert not state.get('forbid_project_list'), '指定对象升级不应访问项目'
-        response = []
+        response = state.get('new_projects', [])
+        if state.pop('project_during_confirmation', False):
+            state['new_projects'] = [{'id': 'new'}]
     elif command == ('workflow', 'get'):
         response = state['workflows'][args[2]]
     elif command == ('workflow', 'list'):

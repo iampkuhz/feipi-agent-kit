@@ -136,6 +136,12 @@ class MulticaCase(unittest.TestCase):
     def gate(self, *args, status=0):
         return self.run_cli(sys.executable, str(DELIVERY), *args, '--issue', 'T-1', status=status)
 
+    def test_default_install_stops_when_first_project_appears(self):
+        self.save(dict(self.state(), project_during_confirmation=True))
+        result = self.install(status=1)
+        self.assertIn('确认期间工作区项目范围变化', result.stderr)
+        self.assertEqual(self.state()['writes'], [])
+
     def test_apply_publishes_workspace_workflows_without_project_binding(self):
         self.env['MULTICA_FIXTURE_API'] = '1'
         output = self.install().stdout

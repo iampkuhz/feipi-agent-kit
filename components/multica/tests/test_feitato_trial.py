@@ -48,9 +48,24 @@ class DirectTrial(unittest.TestCase):
         state['pending'][name] = dict(id=package['id'], target=package['manifest'])
         normal.write_text(json.dumps(state))
         before = self.cli.state()['writes']
+        self.cli.save(dict(self.cli.state(), failed_workflow_profiles=['desktop']))
         result = self.cli.apply('apply', stdin='all\nnone\nnone\nnone\ny\n')
         self.assertIn('已补回执，未重发', result.stdout)
         self.assertFalse(json.loads(normal.read_text())['pending'])
+        self.assertEqual(self.cli.state()['writes'], before)
+
+        target = profiles / 'team' / receipt
+        primary, other = [json.loads(file.read_text()) for file in (normal, target)]
+        shared = sorted(primary['skills'].keys() & other['skills'].keys())[0]
+        for file, journal in ((normal, primary), (target, other)):
+            package = journal['skills'].pop(shared)
+            journal['pending'][shared] = dict(id=package['id'], target=package['manifest'])
+            file.write_text(json.dumps(journal))
+        self.cli.save(dict(self.cli.state(), failed_workflow_profiles=[]))
+        result = self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n')
+        self.assertEqual(result.stdout.count('已补回执，未重发'), 2)
+        for file in (normal, target):
+            self.assertEqual(json.loads(file.read_text())['pending'], {})
         self.assertEqual(self.cli.state()['writes'], before)
 
     def test_shared_package_selected_once_with_direct_agent(self):

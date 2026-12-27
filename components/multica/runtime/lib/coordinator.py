@@ -1,6 +1,7 @@
 """独立 Coordinator 由平台保存，只按明确指定的 ID 维护 Codex 系统代理。"""
 from copy import copy
 from subprocess import TimeoutExpired
+from typing import Callable, NamedTuple
 from uuid import UUID
 
 from lib.agents import agent_identity, encoded
@@ -54,6 +55,11 @@ def preview(publisher, uid):
     raise CommandError('未找到可见且绑定 Coordinator 的本机连接')
 
 
+class ProxyUpdate(NamedTuple):
+    recheck: Callable[[], None]
+    update: Callable[[], None]
+
+
 def prepare_proxy(publisher, snapshot):
     uid = read_selection('输入通用 Coordinator 的完整 Agent ID，回车取消：')
     require(uid and uid != 'q', '已取消，未写入')
@@ -72,10 +78,13 @@ def prepare_proxy(publisher, snapshot):
     print(f'仅更新 custom_args：[] → {encoded(PROXY_ARGS)}')
     print('CLI 会整体替换参数，无法锁定其他终端或网页的编辑。请确保本次独占修改。')
 
-    def update():
+    def recheck():
         check_runtime(client, before)
         check_config(snapshot)
         require(read_coordinator(client, uid) == before, '确认期间 Coordinator 已变化，请重新盘点')
+
+    def update():
+        recheck()
         try:
             client('agent', 'update', uid, '--custom-args', encoded(PROXY_ARGS), output=False)
         except (CommandError, TimeoutExpired, KeyboardInterrupt):
@@ -85,4 +94,4 @@ def prepare_proxy(publisher, snapshot):
         require(saved == expected, 'Coordinator 回读与预期不符，请核对原对象，勿重复写入')
         print('已回读 Coordinator，系统代理参数已保存，其他配置与预览一致。')
 
-    return update
+    return ProxyUpdate(recheck, update)

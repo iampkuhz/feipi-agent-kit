@@ -122,7 +122,8 @@ def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, st
     names = role['workspace_skills']
     original = read_agent(client, fields)
     direct_path, direct_state = skill_receipts(client)
-    if direct_path != path:
+    separate = direct_path != path
+    if separate:
         path, state = direct_path, direct_state
     else:
         require(direct_state == state, '直派执行机的 Skill 回执已变化')
@@ -137,9 +138,11 @@ def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, st
     for key, change in changes.items():
         if key in skill_refs:
             require(skill_refs[key].package_plan == change.package_plan, f'{key} 的发布计划已变化')
-        else:
-            print(f'工作区 Skill  {change.action}  {key} · v{change.version}')
-            imports[key] = change
+            # 共用远端导入，同一个包在不同连接的待查回执仍须逐份核销。
+            if not separate or change.action != '查回':
+                continue
+        print(f'工作区 Skill  {change.action}  {key} · v{change.version}')
+        imports[key] = change
     legacy = [n for n, receipt in confirmed.items() if receipt['version'] is None]
     if legacy:
         print('保留仅含执行文件的同内容旧包：' + '、'.join(legacy))

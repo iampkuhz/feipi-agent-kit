@@ -87,7 +87,7 @@ class CoordinatorProxy(unittest.TestCase):
         removed = dict(daemon, workspaces=[dict(id=cli.WORKSPACE, runtimes=[])])
         client.side_effect = [[], [agent], agent, runtimes, online, runtimes, removed]
         with patch('builtins.input', side_effect=[cli.AGENT]), self.assertRaisesRegex(CommandError, '执行机异常'):
-            coordinator.prepare_proxy(client, config_snapshot())()
+            coordinator.prepare_proxy(client, config_snapshot()).update()
 
     def test_interrupt_at_workbench_entry(self):
         self.cli.save(dict(self.initial, interrupt_agent_update=True))
@@ -113,6 +113,12 @@ class CoordinatorProxy(unittest.TestCase):
                 self.cli.save(state)
                 self.apply(status=1)
                 self.assertEqual(self.cli.state(), state)
+
+    def test_mixed_publication_rechecks_target_before_any_import(self):
+        self.cli.save(dict(self.initial, change_proxy_on_recheck=True))
+        result = self.cli.apply('apply', stdin=f'1\nnone\nnone\n9\n{cli.AGENT}\ny\n', status=1)
+        self.assertIn('确认期间 Coordinator 已变化', result.stderr)
+        self.assertEqual(self.cli.state()['writes'], [])
 
     def test_wrong_runtime(self):
         for change in (dict(daemon_id='other'), dict(status='offline'), dict(provider='other')):
@@ -141,9 +147,9 @@ class CoordinatorProxy(unittest.TestCase):
                 with patch.object(coordinator, 'check_runtime'), patch('builtins.input', side_effect=[cli.AGENT]):
                     if error:
                         with self.assertRaisesRegex(CommandError, error):
-                            coordinator.prepare_proxy(client, config_snapshot())()
+                            coordinator.prepare_proxy(client, config_snapshot()).update()
                     else:
-                        coordinator.prepare_proxy(client, config_snapshot())()
+                        coordinator.prepare_proxy(client, config_snapshot()).update()
                 writes = [call for call in client.call_args_list if call.args[:2] == ('agent', 'update')]
                 self.assertEqual(len(writes), calls)
                 if writes:
