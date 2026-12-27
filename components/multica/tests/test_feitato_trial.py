@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 import sys
 import unittest
 
@@ -32,14 +33,25 @@ class DirectTrial(unittest.TestCase):
         self.initial.update(
             daemon_workspaces={'desktop': [dict(id=cli.WORKSPACE, runtimes=[])],
                                'team': [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]},
-            expected_profile='team', runtime_list_profiles=['desktop', 'team'],
+            expected_profile='team', skill_import_profiles=['desktop', 'team'], runtime_list_profiles=['desktop', 'team'],
             workspace_read_profiles=['desktop', 'team'])
         self.cli.save(self.initial)
         self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n')
         profiles = self.cli.directory / '.multica/profiles'
         receipt = f'kit-skill-releases-{cli.WORKSPACE}.json'
         self.assertTrue((profiles / 'team' / receipt).is_file())
-        self.assertFalse((profiles / 'desktop' / receipt).exists())
+        normal = profiles / 'desktop' / receipt
+        state = json.loads(normal.read_text())
+        name = 'feipi-video-read-url'
+        self.assertNotIn(name, json.loads((profiles / 'team' / receipt).read_text())['skills'])
+        package = state['skills'].pop(name)
+        state['pending'][name] = dict(id=package['id'], target=package['manifest'])
+        normal.write_text(json.dumps(state))
+        before = self.cli.state()['writes']
+        result = self.cli.apply('apply', stdin='all\nnone\nnone\nnone\ny\n')
+        self.assertIn('已补回执，未重发', result.stdout)
+        self.assertFalse(json.loads(normal.read_text())['pending'])
+        self.assertEqual(self.cli.state()['writes'], before)
 
     def test_shared_package_selected_once_with_direct_agent(self):
         output = self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n').stdout

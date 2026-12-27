@@ -132,7 +132,7 @@ def catalog_skill(client, rows, name):
 
 
 def read_package(client, row, *, preview=None):
-    saved = preview.get(row['id']) if preview else None
+    saved = preview.get(row['id']) if preview and row.get('revision') is not None else None
     if not isinstance(saved, dict) or any(saved.get(k) != row[k] for k in ('updated_at', 'revision') if k in row):
         saved = client('skill', 'get', row['id'], '--with-content')
     elif getattr(client, 'progress', None):

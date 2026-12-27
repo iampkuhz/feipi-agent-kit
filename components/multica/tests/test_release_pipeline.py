@@ -157,6 +157,8 @@ class Workspace(Cloud):
             self.members.append(dict(squad_id=args[3], member_type=row['type'], member_id=row['member_id'],
                                      role=row['role']))
             return
+        if op == ('skill', 'list') and getattr(self, 'show_revision', False):
+            return [dict(row, revision=self.packages[row['id']]['revision']) for row in super().__call__(*args)]
         if op == ('skill', 'get') and len(args) == 3:
             self.events.append(('verify', args[2]))
             row = deepcopy(self.packages[args[2]])
@@ -276,7 +278,12 @@ class Pipeline(unittest.TestCase):
         with patch.object(config, 'config_snapshot', side_effect=[snapshot, {}]):
             self.publish(None, failure='本轮本地发布配置发生变化')
 
+    def test_without_revision_rereads_after_selection(self):
+        self.publish(0)
+        self.assertEqual(self.cloud.calls['skill', 'get'], 2 * len(self.packages))
+
     def test_no_change_stops_after_plan(self):
+        self.cloud.show_revision = True
         self.assertIn('盘点无差异', self.publish(0))
         self.assertEqual(self.cloud.calls['skill', 'get'], len(self.packages))
         self.assertFalse(self.cloud.events)
@@ -295,6 +302,17 @@ class Pipeline(unittest.TestCase):
         self.cloud.team, self.cloud.members, self.cloud.fields = None, [], {}
         self.cloud.actors.pop(self.cloud.ids['feitato-analyst'])
         self.cloud.packages.pop('feitato-mode-analyst')
+
+    def test_default_upgrade_uses_trusted_same_version_dependency(self):
+        self.missing_engineering()
+        name = skills.PLATFORM
+        package = self.cloud.packages[name]
+        package['content'] += '旧的同版说明'
+        path, state = skills.skill_receipts(self.cloud)
+        state['skills'][name], _ = skills.read_package(self.cloud, package)
+        skills.save_skill_receipts(self.cloud, path, state)
+        self.assertIn('隔离回放通过', self.publish(5))
+        self.assertEqual(self.cloud.events[0], ('import', name))
 
     def test_new_agent_resolved_before_squad_and_workflow(self):
         self.missing_engineering()

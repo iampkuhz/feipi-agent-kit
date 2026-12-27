@@ -31,6 +31,8 @@ def multica(args, state):
         assert requested_workspace == workspace, (command, requested_workspace, workspace)
         if command == ('runtime', 'list'):
             assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
+        elif command == ('skill', 'import') and state.get('skill_import_profiles'):
+            assert profile in state['skill_import_profiles']
         elif command == ('agent', 'update') and runtime_profiles:
             target = args[args.index('--runtime-id') + 1] if '--runtime-id' in args else agents[args[2]]['runtime_id']
             assert profile == runtime_profiles[target]
@@ -211,6 +213,8 @@ def multica(args, state):
     elif command == ('workflow', 'get'):
         response = state['workflows'][args[2]]
     elif command == ('workflow', 'list'):
+        if profile in state.get('failed_workflow_profiles', []):
+            sys.exit(3)
         response = list(state['workflows'].values())
         if 'first_projects' in state:
             response = [dict(response[0], project_ids=state.pop('first_projects'))]

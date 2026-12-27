@@ -1,6 +1,7 @@
 """装配当前 Multica 工作区的工程配置。"""
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack
+from copy import copy
 import os
 import subprocess
 import sys
@@ -13,11 +14,11 @@ from lib.config import agent_configs, check_config, config_snapshot, squad_confi
 from lib.coordinator import prepare_proxy
 from lib.feitato import prepare_feitato
 from lib.maintenance import release_lock
-from lib.plan import (Change, choose_group, choose_rebind, include_dependencies, inspect_workspace,
+from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
 from lib.release_state import ComponentPreview, ReleaseClient
 from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_platform_package,
-                        plan_skill, save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
+                        save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_fields, apply_squad, resolve_squad
 from lib.terminal import action_line
 from lib.workflow import (apply_workflow, check_projects, check_release_window, plan_statuses,
@@ -25,27 +26,35 @@ from lib.workflow import (apply_workflow, check_projects, check_release_window, 
                           workflow_steps)
 
 
-def recheck_skill_plans(client, skill_refs, sources, state):
-    if not skill_refs:
-        return
-    rows = client('skill', 'list')
-    for key, change in skill_refs.items():
-        fresh = Change(key, key, change.version)
-        plan_skill(client, rows, fresh, sources[key], state, False)
-        if fresh.action != change.action or fresh.package_plan != change.package_plan:
-            raise CommandError(f'{key} 在所选执行机连接上的发布计划不同，请核对原包和回执')
+def component_inventory(client, roles, versions, squad, workflow, sources):
+    # 单次预览只用一个连接。读取入口失效时换同工作区的连接，从头读取清单。
+    connections = getattr(client, 'connections', ())
+    for connection in (None, *connections[1:]):
+        current = client
+        if connection:
+            current = copy(client)
+            current.use_connection(connection)
+        path, previous = skill_receipts(current)
+        preview = ComponentPreview(current)
+        try:
+            rows = preview('workflow', 'list')
+            groups = inspect_workspace(preview, roles, versions, previous, squad, workflow, rows, sources=sources)
+        except (CommandError, subprocess.TimeoutExpired) as error:
+            failure = error
+            continue
+        if connection:
+            print(f'已通过同工作区的 CLI profile {connection.profile} 重新读取组件。')
+        return current, path, previous, preview, rows, groups
+    raise failure
 
 
 def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     snapshot = config_snapshot()
-    publisher = client
-    path, previous = skill_receipts(publisher)
-    preview = ComponentPreview(client)
     print('正在读取工作区组件…', flush=True)
-    workflow_rows = preview('workflow', 'list')
-    skills, agents, squads, workflows = inspect_workspace(
-        preview, roles, versions, previous, squad, workflow, workflow_rows,
-        sources=sources)
+    client, path, previous, preview, workflow_rows, inventory = component_inventory(
+        client, roles, versions, squad, workflow, sources)
+    publisher = client
+    skills, agents, squads, workflows = inventory
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
     print('各组回车接受常规安装和升级。在用项目按默认选择升级时，会核对全部受管配置并验收。')
     defaults = True
@@ -54,27 +63,30 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         defaults = defaults and accepted_default
     optional = {'feitato': 'Feitato（直派，补齐所需 Skill）', 'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）'}
     default_agents, extras = choose_group('Agent', agents, runtime_name=client.runtime_name, optional=optional)
-    skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
-    if skipped is None:
-        print('已取消发布。')
-        return
-    # 未选中组件或换绑时，允许单独修复原执行机的技能策略。
-    repair = not extras and not any(ch.selected for group in (skills, squads, workflows, agents)
-                                    for ch in group.values())
-    rebind, sync = choose_rebind(client, agents, repair=repair)
-    adopted = any(ch.selected and not ch.automatic for ch in agents.values())
-    if defaults and default_agents and not (rebind or skipped or adopted):
+    rebind = None
+    if defaults and default_agents:
         projects = preview('project', 'list')
         if not isinstance(projects, list):
             raise CommandError('无法核实在用项目，请检查工作区连接')
         if projects:
-            from lib.release_apply import rollout
-            check_config(snapshot)
-            if skill_versions(sources) != versions:
-                raise CommandError('组件选择期间本地 Skill 版本发生变化，请重新运行 apply')
-            return rollout(client, roles, sources, versions, squad, workflow[0],
-                           started=started, preview=preview.packages)
+            # 全量升级依据原回执核对同版更新及其依赖，不套用手动选装的限制。
+            rebind, sync = choose_rebind(client, agents)
+            if not rebind:
+                from lib.release_apply import rollout
+                check_config(snapshot)
+                if skill_versions(sources) != versions:
+                    raise CommandError('组件选择期间本地 Skill 版本发生变化，请重新运行 apply')
+                return rollout(client, roles, sources, versions, squad, workflow[0],
+                               started=started, preview=preview.packages)
 
+    skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
+    if skipped is None:
+        print('已取消发布。')
+        return
+    if rebind is None:
+        repair = not extras and not any(ch.selected for group in (skills, squads, workflows, agents)
+                                        for ch in group.values())
+        rebind, sync = choose_rebind(client, agents, repair=repair)
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
     targets = ({key: agents[key].current['runtime_id'] for key in rebind} if sync
                else agent_targets(client, agent_changes, rebind))
@@ -111,12 +123,6 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     if 'feitato' in extras:
         runtime = publisher.choose_runtime()
         direct_client = publisher.for_runtime(runtime)
-        if direct_client.config_path != publisher.config_path:
-            # 工作区包共用一份回执。换连接后按其原回执复核已选包，避免覆盖未查回的导入。
-            publisher = direct_client
-            path, previous = skill_receipts(publisher)
-            recheck_skill_plans(ReleaseClient(publisher), skill_refs, sources, previous)
-        sources = dict(sources)
         direct = prepare_feitato(direct_client, runtime, snapshot, sources, roles, path, previous, skill_refs)
     if not (regular or proxy or direct):
         return
@@ -230,24 +236,27 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         projects = {flow['id']: visible_projects(flow) for flow in protected}
         transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
 
-    with release_lock(publisher) if skill_refs or direct or proxy else nullcontext():
+    with ExitStack() as locks:
+        if skill_refs or proxy:
+            locks.enter_context(release_lock(publisher))
         if direct:
+            if not (skill_refs or proxy) or direct_client.config_path != publisher.config_path:
+                locks.enter_context(release_lock(direct_client))
             direct.before_import()
         confirmed = {}
         if skill_refs:
             if skill_receipts(publisher) != (path, previous):
                 raise CommandError('Skill 回执已变化，请重新预览')
-            confirmed = apply_skills(publisher if 'feitato' in extras else client, skill_refs, sources, path, previous,
-                                     transfer=transfer)
+            confirmed = apply_skills(client, skill_refs, sources, path, previous, transfer=transfer)
+        if direct:
+            direct.install(confirmed)
         if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
             apply_fields(client)
-        if agent_refs and skill_changes:
+        if agent_refs and (skill_changes or direct):
             recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
         skill_ids = binding_ids(client, dependencies, confirmed, path, previous)
         agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
 
-        if direct:
-            direct.install(confirmed)
         if proxy:
             proxy()
 

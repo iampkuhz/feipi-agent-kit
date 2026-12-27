@@ -68,7 +68,8 @@ class CoordinatorProxy(unittest.TestCase):
         self.cli.add_profile('team')
         connected = [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]
         self.initial.update(daemon_workspaces={'desktop': connected, 'team': connected},
-                            expected_runtime_profiles={cli.RUNTIME: 'team'}, failed_runtime_profiles=['desktop'])
+                            expected_runtime_profiles={cli.RUNTIME: 'team'}, failed_runtime_profiles=['desktop'],
+                            failed_workflow_profiles=['desktop'])
         self.initial['agents'][cli.AGENT]['status'] = 'working'
         self.cli.save(self.initial)
         self.assertIn('CLI profile team', self.apply().stdout)

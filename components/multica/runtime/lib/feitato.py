@@ -8,7 +8,7 @@ from lib.config import AGENT_FIELDS, agent_configs, check_config
 from lib.device import device_tag
 from lib.plan import Change
 from lib.release_reads import parallel
-from lib.skills import KIT, binding_ids, local_package, plan_skill, skill_receipts, skill_versions
+from lib.skills import KIT, apply_skills, binding_ids, local_package, plan_skill, skill_receipts, skill_versions
 
 
 def check_target(client, runtime_id):
@@ -121,7 +121,11 @@ def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, st
     fields['runtime_id'] = runtime
     names = role['workspace_skills']
     original = read_agent(client, fields)
-    require(skill_receipts(client) == (path, state), '直派执行机的 Skill 回执来源不符')
+    direct_path, direct_state = skill_receipts(client)
+    if direct_path != path:
+        path, state = direct_path, direct_state
+    else:
+        require(direct_state == state, '直派执行机的 Skill 回执已变化')
     sources, plans = plan_packages(client, names, state, standard)
     changes = {p.key: p for p in plans if p.selected}
     confirmed = {p.key: p.package_plan.before for p in plans if not p.selected}
@@ -129,13 +133,13 @@ def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, st
     missing = missing_bindings(original, names, known)
     print(f"直派 Feitato · {'复用' if original else '新建'} {role['name']} · 私有 · {role['model']} "
           f"· {role['thinking_level']} · {role['service_tier']} · 并发 {role['max_concurrent_tasks']}")
+    imports = {}
     for key, change in changes.items():
         if key in skill_refs:
             require(skill_refs[key].package_plan == change.package_plan, f'{key} 的发布计划已变化')
         else:
             print(f'工作区 Skill  {change.action}  {key} · v{change.version}')
-            skill_refs[key] = change
-            standard[key] = sources[key]
+            imports[key] = change
     legacy = [n for n, receipt in confirmed.items() if receipt['version'] is None]
     if legacy:
         print('保留仅含执行文件的同内容旧包：' + '、'.join(legacy))
@@ -158,6 +162,9 @@ def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, st
                         f'{plan.key} 的本地包已变化，请重新预览')
 
     def install(imported):
+        require(skill_receipts(client) == (path, state), 'Skill 回执已变化，请重新预览')
+        if imports:
+            confirmed.update(apply_skills(client, imports, sources, path, state))
         ids = binding_ids(client, names, {**confirmed, **imported}, path, state)
         recheck()
         if original:
