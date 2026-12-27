@@ -35,7 +35,7 @@ class DirectTrial(unittest.TestCase):
             expected_profile='team', runtime_list_profiles=['desktop', 'team'],
             workspace_read_profiles=['desktop', 'team'])
         self.cli.save(self.initial)
-        self.run_apply()
+        self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n')
         profiles = self.cli.directory / '.multica/profiles'
         receipt = f'kit-skill-releases-{cli.WORKSPACE}.json'
         self.assertTrue((profiles / 'team' / receipt).is_file())

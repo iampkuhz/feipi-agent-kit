@@ -44,11 +44,11 @@ def local_revision():
                           capture_output=True, text=True, timeout=45).stdout.strip()
 
 
-def plan_package(client, rows, name, source, version, state):
-    # 逐包从 Cloud 取件。第一次比对不使用时间戳缓存。
+def plan_package(client, rows, name, source, version, state, preview=None):
+    # 只复用本次组件清单从 Cloud 取得的实包，写前复核和验收仍重新取件。
     change = Change(name, name, version)
     fresh = dict(state, skills={} if name != SCOPE else state['skills'])
-    plan_skill(client, rows, change, source, fresh, name == PLATFORM)
+    plan_skill(client, rows, change, source, fresh, name == PLATFORM, preview=preview)
     plan = change.package_plan
     require(plan is not None, f'{name} 未取得发布清单')
     before = plan.before
@@ -242,7 +242,7 @@ class Rollout:
 
         def inspect(name):
             result = self.attempt(name, plan_package, c, catalog, name, self.sources[name],
-                                  self.versions[name], self.receipts)
+                                  self.versions[name], self.receipts, getattr(c, 'preview_packages', None))
             bar.advance()
             return result
 
@@ -751,9 +751,10 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, starte
     return job, revision, key
 
 
-def rollout(client, roles, sources, versions, squad, engineering, *, started=None):
+def rollout(client, roles, sources, versions, squad, engineering, *, started=None, preview=None):
     snapshot = config_snapshot()
     c = ReleaseClient(client)
+    c.preview_packages = preview
     args = (c, roles, sources, versions, squad, engineering)
     timer = ApplyProgress(c, started)
     success = False

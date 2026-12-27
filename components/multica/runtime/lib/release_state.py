@@ -70,6 +70,18 @@ class ReleaseClient:
         return self.client(*args, **kwargs)
 
 
+class ComponentPreview(ReleaseClient):
+    def __init__(self, client):
+        super().__init__(client)
+        self.packages = {}
+
+    def __call__(self, *args, **kwargs):
+        result = super().__call__(*args, **kwargs)
+        if args[:2] == ('skill', 'get') and args[3:] == ('--with-content',):
+            self.packages[args[2]] = result
+        return result
+
+
 def inventory(client, project):
     seen, total = {}, None
     while True:

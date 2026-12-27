@@ -63,6 +63,29 @@ class Apply(unittest.TestCase):
         install.assert_called_once()
         self.assertIsInstance(install.call_args.kwargs['started'], float)
 
+    def test_interrupted_component_selection_is_not_success(self):
+        import main
+        from lib.plan import Change
+        for error in (EOFError(), KeyboardInterrupt()):
+            with self.subTest(error=error), patch.object(sys, 'argv', ['main.py', 'apply']), \
+                    patch.object(main, 'Multica'), patch.object(main, 'skill_receipts', return_value=(None, {})), \
+                    patch.object(main, 'inspect_workspace', return_value=(
+                        {'demo': Change('demo', 'demo', 1, action='新建')}, {}, {}, {})), \
+                    patch('builtins.input', side_effect=error), patch.object(app, 'rollout') as run, \
+                    redirect_stderr(StringIO()) as err:
+                self.assertEqual(main.main(), 1)
+                self.assertIn('选择中断', err.getvalue())
+                run.assert_not_called()
+
+    def test_component_preview_retries_only_reads(self):
+        client = Mock(side_effect=[CommandError('断线'), [], CommandError('写入回执未知')])
+        preview = state.ComponentPreview(client)
+        with patch.object(state, 'sleep'):
+            self.assertEqual(preview('project', 'list'), [])
+            with self.assertRaises(CommandError):
+                preview('agent', 'update')
+        self.assertEqual(client.call_count, 3)
+
     def test_plan_only_inspects(self):
         import main
         with patch.object(main, 'Multica'), patch.object(app, 'inspect_plan') as inspect, \
@@ -191,7 +214,7 @@ class Apply(unittest.TestCase):
 
     def test_same_version_requires_trusted_receipt(self):
         before = dict(id='original', manifest='old', revision=3)
-        def plan(client, rows, change, *args):
+        def plan(client, rows, change, *args, preview=None):
             change.installed = change.version
             change.action = '受阻'
             change.package_plan = SimpleNamespace(before=before, target='new')

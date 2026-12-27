@@ -318,7 +318,7 @@ class MulticaCase(unittest.TestCase):
         verifier_id = agents['Kit Feitato Verifier']['id']
         drifted['agents'][verifier_id]['instructions'] = '线上改过的指令'
         self.save(drifted)
-        self.install(stdin='\n')
+        self.install(stdin='\n\n')
         self.assertEqual(self.state(), drifted)
 
     def test_upgrade_canonical_delivery_after_runtime_switch(self):
@@ -349,7 +349,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(saved['issue'], initial['issue'])
         self.assertEqual(saved['agents'], initial['agents'])
         self.assertEqual([op for op, _ in saved['writes']], ['update-workflow', 'create-workflow'])
-        self.install(stdin='\n')
+        self.install(stdin='\n\n')
         self.assertEqual(self.state(), saved)
 
         self.save(dict(initial, first_projects=[PROJECT, '00000000-0000-4000-8002-000000000019']))
@@ -437,13 +437,13 @@ class MulticaCase(unittest.TestCase):
         member = next(iter(drifted['squad_members'][squad_id].values()))
         member['role'] = '过期职责'
         self.save(drifted)
-        self.install(stdin='\n')
+        self.install(stdin='\n\n')
         self.assertEqual(self.state(), drifted)
 
         drifted['squads'][squad_id]['description'] = drifted['squads'][squad_id]['description'].replace(
             '[workbench squad version: 1]', '[workbench squad version: 2]')
         self.save(drifted)
-        self.assertIn('v2 · 已高于 v1', self.install(stdin='\n').stdout)
+        self.assertIn('v2 · 已高于 v1', self.install(stdin='\n\n').stdout)
         self.assertEqual(self.state(), drifted)
 
     def test_apply_adopts_legacy_uuid_even_when_declaration_is_renamed(self):
@@ -501,7 +501,7 @@ class MulticaCase(unittest.TestCase):
 
         with (source / 'SKILL.md').open('a', encoding='utf-8') as file:
             file.write('\n测试正文变化，发布版本保持原样。\n')
-        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='none\n')
+        self.run_cli(sys.executable, str(runtime / 'main.py'), 'apply', stdin='none\nnone\n')
         self.assertEqual(self.state(), after)
 
         before = self.state()
@@ -894,7 +894,7 @@ class MulticaCase(unittest.TestCase):
             self.assertIn('$' + name, entry)
         self.assertNotIn('multica', packages[INTAKE_SKILLS[1]]['content'].lower())
         self.assertFalse(saved['squads'] or saved['workflows'])
-        self.install(stdin='none\nnone\nnone\nnone\n')
+        self.install(stdin='none\nnone\nnone\nnone\nnone\n')
         self.assertEqual(saved, self.state())
 
     def test_precreate_general_without_operations(self):
@@ -974,6 +974,16 @@ class MulticaCase(unittest.TestCase):
             }
         return initial
 
+    def test_dependency_can_switch_runtime_after_add(self):
+        initial = self.legacy_engineering()
+        agent = next(iter(initial['agents'].values()))
+        agent['runtime_id'] = None
+        self.save(initial)
+        output = self.install(stdin='none\nall\nnone\nnone\nadd\nall\nn\n').stdout
+        self.assertLess(output.index('输入 add'), output.index('选择要切换 Runtime'))
+        self.assertIn('确认发布', output)
+        self.assertEqual(self.state(), initial)
+
     def test_apply_requires_a_decision_before_a_partial_plan(self):
         initial = self.legacy_engineering()
         self.save(initial)
@@ -1035,7 +1045,7 @@ class MulticaCase(unittest.TestCase):
             self.assertEqual(agent['runtime_id'], SECOND_RUNTIME)
             self.assertIn(f'[workbench agent key: feitato-{role.lower()} version: 9]', agent['description'])
             self.assertEqual(saved['writes'].count(['skills', agent_id]), 1)
-        self.install(stdin='none\nnone\n')
+        self.install(stdin='none\nnone\nnone\n')
         self.assertEqual(self.state(), saved)
 
     def test_apply_supplements_archived_role_and_reuses_registered_agent(self):

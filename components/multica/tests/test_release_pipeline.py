@@ -270,8 +270,15 @@ class Pipeline(unittest.TestCase):
                               functional='隔离回放通过' in text, failure=failure), ensure_ascii=False))
         return text
 
+    def test_declarations_change_during_component_selection(self):
+        from lib import config
+        snapshot = config.config_snapshot()
+        with patch.object(config, 'config_snapshot', side_effect=[snapshot, {}]):
+            self.publish(None, failure='本轮本地发布配置发生变化')
+
     def test_no_change_stops_after_plan(self):
         self.assertIn('盘点无差异', self.publish(0))
+        self.assertEqual(self.cloud.calls['skill', 'get'], len(self.packages))
         self.assertFalse(self.cloud.events)
 
     def test_regular_release_preserves_independent_coordinator(self):

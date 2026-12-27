@@ -5,6 +5,7 @@ import re
 from lib.agents import agent_identity, resolve_agent
 from lib.cli import CommandError
 from lib.config import MAINTAINER, concurrency_problem, maintainer_limit
+from lib.release_reads import parallel
 from lib.skills import SkillPlan, plan_skill
 from lib.squads import resolve_squad, squad_identity
 from lib.terminal import action_line, table
@@ -64,15 +65,17 @@ class Change:
 def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows=None, *,
                       sources=None):
     skill_rows = client('skill', 'list') if sources is not None else []
-    skills = {}
-    for key, version in sorted(versions.items()):
-        change = skills[key] = Change(key, key, version)
+
+    def inspect(key):
+        change = Change(key, key, versions[key])
         try:
             if sources is not None:
                 plan_skill(client, skill_rows, change, sources[key], previous, False)
         except CommandError as error:
             change.block(str(error))
+        return change
 
+    skills = {item.key: item for item in parallel(inspect, sorted(versions), limit=8)}
     agent_rows = client('agent', 'list', '--include-archived')
     agents = {}
     for key, desired in roles.items():
@@ -132,7 +135,7 @@ def choose_items(options, defaults, label, *, optional=()):
     while True:
         choice = read_selection(f'{label}（回车接受默认，{select_all}，none 清空，或输入序号）：')
         if choice is None:
-            return None, False
+            raise CommandError('选择中断，已取消发布，未写入')
         if not choice:
             return set(defaults), True
         if choice == 'all':
@@ -175,8 +178,6 @@ def choose_group(label, changes, *, runtime_name=None, optional=None):
         extra[str(number)] = key
         print(f'  {number:>{width}}. [ ] 选装  {name} · 仅按序号选择')
     chosen, default = choose_items(options, defaults, f'选择 {label}', optional=extra)
-    if chosen is None:
-        return None
     for number in chosen.intersection(options):
         options[number].selected = True
     return default, {extra[number] for number in chosen.intersection(extra)}
@@ -280,8 +281,6 @@ def choose_rebind(client, agents, *, repair=False):
         print('仅列出有其他可用本机 Codex 执行机的 Agent。回车保留原绑定。')
         table(('序号', 'Agent', '当前 Runtime', '可切换到'), rows)
         chosen, _ = choose_items(options, (), '选择要切换 Runtime 的 Agent')
-        if chosen is None:
-            return None, False
         if chosen:
             return tuple(key for number, key in options.items() if number in chosen), False
     if not same or client.runtime_lookup_error is not None:
@@ -290,7 +289,7 @@ def choose_rebind(client, agents, *, repair=False):
     table(('序号', 'Agent', '当前 Runtime'), [(number, agents[key].name,
           client.runtime_name(agents[key].current['runtime_id'])) for number, key in same.items()])
     chosen, _ = choose_items(same, (), '选择要同步本机技能的 Agent')
-    return (tuple(key for number, key in same.items() if number in chosen) if chosen is not None else None), True
+    return tuple(key for number, key in same.items() if number in chosen), True
 
 
 def print_group_plan(label, changes):
