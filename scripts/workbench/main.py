@@ -870,7 +870,8 @@ def main():
     sub.add_parser('multica', help='装配当前 Multica 工作区工程配置')
     if sys.argv[1:2] == ['multica']:
         entry = ROOT/'components/multica/runtime/main.py'
-        return subprocess.call([sys.executable, '-B', str(entry), *sys.argv[2:]])
+        # 让发布入口独自处理 Ctrl+C，避免外层收到同一信号后终止写入查回。
+        os.execv(sys.executable, [sys.executable, '-B', str(entry), *sys.argv[2:]])
     doctor_parser = sub.add_parser('doctor', help='检查配置与运行状态')
     doctor_parser.add_argument('component', choices=(*COMPONENTS, 'feitato', 'cli'), nargs='?')
     doctor_parser.add_argument('path', nargs='?', type=Path, help='Feitato 项目目录或 CLI 名称')

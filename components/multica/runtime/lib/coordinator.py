@@ -1,4 +1,5 @@
 """独立 Coordinator 由平台保存，只按明确指定的 ID 维护 Codex 系统代理。"""
+from copy import copy
 from subprocess import TimeoutExpired
 from uuid import UUID
 
@@ -11,6 +12,20 @@ from lib.maintenance import release_lock
 from lib.plan import read_selection
 
 PROXY_ARGS = ['-c', 'features.respect_system_proxy=true']
+
+
+def coordinator_client(publisher, uid):
+    if len(publisher.connections) == 1:
+        return publisher
+    # 私有 Agent 在不同 profile 的可见性不同。按可见 ID 和绑定定位，写前只复核该连接。
+    for connection in publisher.connections:
+        scoped = copy(publisher)
+        scoped.use_connection(connection)
+        scoped.connections = [connection]
+        if any(row['id'] == uid and row['workspace_id'] == publisher.workspace
+               and row.get('runtime_id') in connection.runtime_ids for row in scoped('agent', 'list')):
+            return scoped
+    raise CommandError('未找到可见且绑定 Coordinator 的本机连接')
 
 
 def read_coordinator(client, uid):
@@ -31,23 +46,18 @@ def check_runtime(client, row):
     require(not problem, f'Coordinator 执行机异常，{problem}')
 
 
-def apply_proxy(client, snapshot):
+def apply_proxy(publisher, snapshot):
     uid = read_selection('输入通用 Coordinator 的完整 Agent ID，回车取消：')
     require(uid and uid != 'q', '已取消，未写入')
     try:
         uid = str(UUID(uid))
     except ValueError:
         raise CommandError('请提供完整的 Agent UUID') from None
+    client = coordinator_client(publisher, uid)
     before = read_coordinator(client, uid)
-    publisher = client
-    if len(client.connections) > 1:
-        client.load_runtimes()
-        rid = before['runtime_id']
-        require(rid in client.runtime_candidates, '未找到 Coordinator 对应的本机 Codex 连接')
-        client = client.for_runtime(rid)
-        require(read_coordinator(client, uid) == before, '执行机连接与工作区读到的 Coordinator 不一致')
     check_runtime(client, before)
-    print(f"工作区 {client.workspace} · 私有 Coordinator {uid} · Codex Runtime {before['runtime_id']}")
+    print(f"工作区 {client.workspace} · CLI profile {client.connections[0].profile} · "
+          f"私有 Coordinator {uid} · Codex Runtime {before['runtime_id']}")
     if before['custom_args'] == PROXY_ARGS:
         print('系统代理参数已就绪，无需写入。')
         return

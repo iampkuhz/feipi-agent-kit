@@ -1,5 +1,6 @@
 """从 workbench 的发布菜单核对独立 Coordinator，原生 CLI 只连合成工作区。"""
 from copy import deepcopy
+import subprocess
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -45,9 +46,36 @@ class CoordinatorProxy(unittest.TestCase):
             daemon_workspaces={'desktop': [dict(id=cli.WORKSPACE, runtimes=[cli.SECOND_RUNTIME])],
                                'team': [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]},
             expected_runtime_profiles={cli.RUNTIME: 'team'},
+            hidden_agent_profiles=['desktop'],
             runtime_list_profiles=['desktop', 'team'], workspace_read_profiles=['desktop', 'team'])
         self.cli.save(self.initial)
-        self.assertIn('已回读', self.apply().stdout)
+        output = self.apply().stdout
+        self.assertIn('CLI profile team', output)
+        self.assertIn('已回读', output)
+        self.assertEqual(self.cli.state()['writes'], [['update', cli.AGENT]])
+
+    def test_runtime_moves_to_another_profile_after_preview(self):
+        client = Mock(workspace=cli.WORKSPACE, config_path=self.cli.path, server='https://multica.invalid')
+        desktop = Mock(profile='desktop', daemon_id='device', runtime_ids={cli.SECOND_RUNTIME})
+        team = Mock(profile='team', daemon_id='device', runtime_ids={cli.RUNTIME})
+        client.connections = [desktop, team]
+        agent = self.initial['agents'][cli.AGENT]
+        runtimes = self.initial['runtime_rows']
+        daemon = dict(status='running', server_url=client.server, daemon_id='device')
+        online = dict(daemon, workspaces=[dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])])
+        removed = dict(daemon, workspaces=[dict(id=cli.WORKSPACE, runtimes=[])])
+        client.side_effect = [[], [agent], agent, runtimes, online, runtimes, removed]
+        with patch('builtins.input', side_effect=[cli.AGENT, 'y']), self.assertRaisesRegex(CommandError, '执行机异常'):
+            coordinator.apply_proxy(client, config_snapshot())
+
+    def test_interrupt_at_workbench_entry(self):
+        self.cli.save(dict(self.initial, interrupt_agent_update=True))
+        result = subprocess.run([str(cli.ROOT / 'workbench'), 'multica', 'apply'],
+                                cwd=self.cli.directory, env=self.cli.env, input=f'4\n{cli.AGENT}\ny\n',
+                                start_new_session=True, capture_output=True, text=True, timeout=40)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('不重发', result.stdout)
+        self.assertIn('已回读', result.stdout)
         self.assertEqual(self.cli.state()['writes'], [['update', cli.AGENT]])
 
     def test_cancel_and_wrong_target(self):
@@ -87,7 +115,7 @@ class CoordinatorProxy(unittest.TestCase):
         ):
             with self.subTest(error=error):
                 client = Mock(workspace=cli.WORKSPACE, config_path=self.cli.path, side_effect=responses)
-                client.connections = ['desktop']
+                client.connections = [Mock(profile='desktop')]
                 with patch.object(coordinator, 'check_runtime'), patch('builtins.input', side_effect=[cli.AGENT, 'y']):
                     if error:
                         with self.assertRaisesRegex(CommandError, error):
