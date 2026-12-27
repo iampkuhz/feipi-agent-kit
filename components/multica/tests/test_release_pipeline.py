@@ -69,6 +69,10 @@ class Workspace(Cloud):
         self.members = [dict(squad_id=uid(30), member_type='agent', member_id=self.ids[key], role=value)
                         for key, value in squad['members'].items()]
 
+    def load_runtimes(self):
+        self.runtime_candidates = {'rt': self.connections[0]}
+        self.runtime_lookup_error = None
+
     def use_connection(self, connection):
         assert connection.daemon_id == 'd'
 
@@ -153,6 +157,8 @@ class Workspace(Cloud):
             self.members.append(dict(squad_id=args[3], member_type=row['type'], member_id=row['member_id'],
                                      role=row['role']))
             return
+        if op == ('skill', 'list') and getattr(self, 'show_revision', False):
+            return [dict(row, revision=self.packages[row['id']]['revision']) for row in super().__call__(*args)]
         if op == ('skill', 'get') and len(args) == 3:
             self.events.append(('verify', args[2]))
             row = deepcopy(self.packages[args[2]])
@@ -213,12 +219,12 @@ class Pipeline(unittest.TestCase):
         prompts = []
 
         def answer(prompt):
-            self.assertFalse(self.cloud.events)
-            prompts.append(prompt)
-            if len(prompts) == 1:
-                self.assertIn('选择发布范围', prompt)
+            self.assertFalse([op for op, _ in self.cloud.events if op != 'list'])
+            self.assertNotIn('选择发布范围', prompt)
+            if '确认发布' not in prompt:
+                self.assertIn('选择', prompt)
                 return ''
-            self.assertIn('确认发布', prompt)
+            prompts.append(prompt)
             return confirm() if confirm else 'y'
 
         out = StringIO()
@@ -229,7 +235,7 @@ class Pipeline(unittest.TestCase):
             code = main.main()
         text = out.getvalue()
         self.assertEqual(code, int(bool(failure)), text[-1000:])
-        self.assertEqual(len(prompts), 1 + bool(changes))
+        self.assertEqual(len(prompts), int(bool(changes)))
         if failure:
             self.assertIn(failure, text)
         if changes is None:
@@ -266,8 +272,20 @@ class Pipeline(unittest.TestCase):
                               functional='隔离回放通过' in text, failure=failure), ensure_ascii=False))
         return text
 
+    def test_declarations_change_during_component_selection(self):
+        from lib import config
+        snapshot = config.config_snapshot()
+        with patch.object(config, 'config_snapshot', side_effect=[snapshot, {}]):
+            self.publish(None, failure='本轮本地发布配置发生变化')
+
+    def test_without_revision_rereads_after_selection(self):
+        self.publish(0)
+        self.assertEqual(self.cloud.calls['skill', 'get'], 2 * len(self.packages))
+
     def test_no_change_stops_after_plan(self):
+        self.cloud.show_revision = True
         self.assertIn('盘点无差异', self.publish(0))
+        self.assertEqual(self.cloud.calls['skill', 'get'], len(self.packages))
         self.assertFalse(self.cloud.events)
 
     def test_regular_release_preserves_independent_coordinator(self):
@@ -284,6 +302,17 @@ class Pipeline(unittest.TestCase):
         self.cloud.team, self.cloud.members, self.cloud.fields = None, [], {}
         self.cloud.actors.pop(self.cloud.ids['feitato-analyst'])
         self.cloud.packages.pop('feitato-mode-analyst')
+
+    def test_default_upgrade_uses_trusted_same_version_dependency(self):
+        self.missing_engineering()
+        name = skills.PLATFORM
+        package = self.cloud.packages[name]
+        package['content'] += '旧的同版说明'
+        path, state = skills.skill_receipts(self.cloud)
+        state['skills'][name], _ = skills.read_package(self.cloud, package)
+        skills.save_skill_receipts(self.cloud, path, state)
+        self.assertIn('隔离回放通过', self.publish(5))
+        self.assertEqual(self.cloud.events[0], ('import', name))
 
     def test_new_agent_resolved_before_squad_and_workflow(self):
         self.missing_engineering()
@@ -408,6 +437,23 @@ class Pipeline(unittest.TestCase):
         self.publish(1, failure='取消发布', confirm=stop)
         self.assertFalse(self.cloud.events)
         self.assertEqual(self.actor['instructions'], '原说明')
+
+    def test_scope_conflict_on_runtime_profile_stops_before_reporting(self):
+        other = Workspace(self.root, self.packages, self.roles)
+        other.config_path = self.root / 'team' / 'config.json'
+        other.config_path.parent.mkdir()
+        other.projects.pop(uid(11))
+        with patch.object(self.cloud, 'for_runtime', return_value=other):
+            self.publish(None, failure='可见的在用项目不一致')
+        history = self.root / '.local/state/feipi-workbench/multica-plan'
+        self.assertFalse(list(history.glob('record-*.json')))
+
+    def test_scope_change_after_confirmation_prevents_full_upgrade(self):
+        self.actor['instructions'] = '原说明'
+        ids = frozenset(self.cloud.projects)
+        with patch.object(main, 'project_scope', side_effect=[ids, ids, frozenset()]):
+            self.publish(1, failure='全量升级期间项目范围变化')
+        self.assertFalse(self.cloud.events)
 
     def test_concurrent_edit_before_write(self):
         self.actor['instructions'] = '原说明'

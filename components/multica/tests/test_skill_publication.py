@@ -129,7 +129,7 @@ class Publication(unittest.TestCase):
                     item.selected = item.automatic
                 if label == 'Workflow' and flow and item.key == 'kit-general':
                     item.selected = item.automatic
-            return True
+            return False, set()
 
         roles = {'role': dict(name='合成角色', version=1, workspace_skills=list(self.sources),
                               inherit_runtime_skills=False, forbidden=[])}

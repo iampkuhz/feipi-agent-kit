@@ -52,30 +52,47 @@ class Apply(unittest.TestCase):
             journal.assert_not_called()
             job.execute.assert_not_called()
 
-    def test_default_command(self):
+    def test_apply_starts_deployment_without_mode_prompt(self):
         import main
-        with patch.object(main, 'Multica'), patch.object(app, 'rollout', return_value=0) as run, \
+        with patch.object(main, 'Multica'), patch.object(app, 'inspect_plan') as inspect, \
                 patch.object(main, 'publish') as install, patch.object(sys, 'argv', ['main.py', 'apply']), \
-                patch('builtins.input', return_value='') as prompt:
+                patch('builtins.input') as prompt:
             self.assertEqual(main.main(), 0)
-        prompt.assert_called_once()
-        run.assert_called_once()
-        self.assertEqual(set(run.call_args.kwargs), {'started'})
-        self.assertIsInstance(run.call_args.kwargs['started'], float)
-        install.assert_not_called()
+        prompt.assert_not_called()
+        inspect.assert_not_called()
+        install.assert_called_once()
+        self.assertIsInstance(install.call_args.kwargs['started'], float)
 
-    def test_scope_selection_or_cancel_never_starts_full_release(self):
+    def test_interrupted_component_selection_is_not_success(self):
         import main
-        with patch.object(sys, 'argv', ['main.py', 'apply']), patch.object(main, 'Multica'), \
-                patch.object(app, 'rollout') as run, patch.object(main, 'publish') as install:
-            for answer in ('q', EOFError(), KeyboardInterrupt()):
-                with patch('builtins.input', side_effect=[answer]):
-                    self.assertEqual(main.main(), 1)
-            install.assert_not_called()
-            with patch('builtins.input', side_effect=['invalid', '2']):
-                self.assertEqual(main.main(), 0)
-            install.assert_called_once()
-            run.assert_not_called()
+        from lib.plan import Change
+        for error in (EOFError(), KeyboardInterrupt()):
+            with self.subTest(error=error), patch.object(sys, 'argv', ['main.py', 'apply']), \
+                    patch.object(main, 'Multica'), patch.object(main, 'skill_receipts', return_value=(None, {})), \
+                    patch.object(main, 'inspect_workspace', return_value=(
+                        {'demo': Change('demo', 'demo', 1, action='新建')}, {}, {}, {})), \
+                    patch('builtins.input', side_effect=error), patch.object(app, 'rollout') as run, \
+                    redirect_stderr(StringIO()) as err:
+                self.assertEqual(main.main(), 1)
+                self.assertIn('选择中断', err.getvalue())
+                run.assert_not_called()
+
+    def test_component_preview_retries_only_reads(self):
+        client = Mock(side_effect=[CommandError('断线'), [], CommandError('写入回执未知')])
+        preview = state.ComponentPreview(client)
+        with patch.object(state, 'sleep'):
+            self.assertEqual(preview('project', 'list'), [])
+            with self.assertRaises(CommandError):
+                preview('agent', 'update')
+        self.assertEqual(client.call_count, 3)
+
+    def test_plan_only_inspects(self):
+        import main
+        with patch.object(main, 'Multica'), patch.object(app, 'inspect_plan') as inspect, \
+                patch.object(main, 'publish') as install, patch.object(sys, 'argv', ['main.py', 'plan']):
+            self.assertEqual(main.main(), 0)
+        inspect.assert_called_once()
+        install.assert_not_called()
 
     def test_retired_commands_and_options_rejected_before_workspace_access(self):
         import main
@@ -197,7 +214,7 @@ class Apply(unittest.TestCase):
 
     def test_same_version_requires_trusted_receipt(self):
         before = dict(id='original', manifest='old', revision=3)
-        def plan(client, rows, change, *args):
+        def plan(client, rows, change, *args, preview=None):
             change.installed = change.version
             change.action = '受阻'
             change.package_plan = SimpleNamespace(before=before, target='new')
@@ -228,6 +245,50 @@ class Apply(unittest.TestCase):
         self.assertEqual(app.migration_flows(job.flows, general, engineering), {'e'})
         job.flows['g']['description'] = workflow_description(dict(general, version=1, description='说明'))
         self.assertEqual(app.migration_flows(job.flows, general, engineering), {'e', 'g'})
+
+    def test_new_activity_during_profile_check_blocks_migration(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client, job.projects, job.flows = Mock(progress=None), {}, {}
+        job.before = state.Window({'a': {}}, {'a': ({}, {})}, {}, 'same')
+        job.scan_window = Mock(return_value=job.before)
+        for changed in (({'run': {}}, {}), ({}, {'wake': {}})):
+            with self.subTest(changed=changed), patch.object(app, 'check_scope'), \
+                    patch.object(state, 'active', return_value=({}, {})) as active, \
+                    self.assertRaisesRegex(CommandError, '新增执行或唤醒'):
+                def start_task(current, *, primary_checked):
+                    active.return_value = changed
+                job.check_projects_scope = start_task
+                job.verify_flow_input()
+            active.assert_called_once_with(job.client, 'a')
+
+    def test_migration_rechecks_all_profiles_after_scanning_original_projects(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client, job.projects, job.flows, job.before = Mock(progress=None), {}, {}, object()
+        job.scan_window = Mock(return_value=job.before)
+
+        def check_profiles(current, *, primary_checked):
+            current.scan_window.assert_called_once()
+            self.assertFalse(primary_checked)
+            raise CommandError('项目范围变化')
+
+        job.check_projects_scope = check_profiles
+        with patch.object(app, 'check_scope'), self.assertRaisesRegex(CommandError, '项目范围变化'):
+            job.check(full=True)
+
+    def test_migration_readback_rechecks_projects_before_confirming_batch(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client, job.projects, job.flows = Mock(progress=None), {}, {}
+        job.before = state.Window({'a': {}}, {'a': ({}, {'wake': {}})}, {}, 'same')
+
+        def check_profiles(current, *, primary_checked):
+            if current.client.called and not primary_checked:
+                raise CommandError('回读期间项目范围变化')
+
+        job.check_projects_scope = check_profiles
+        with patch.object(app, 'check_scope'), patch.object(state, 'active', return_value=job.before.states['a']), \
+                self.assertRaisesRegex(CommandError, '回读期间项目范围变化'):
+            job.check()
+        job.client.assert_called_once_with('issue', 'get', 'a')
 
     def test_package_checks_files_and_mounts_without_activity(self):
         job = app.Rollout.__new__(app.Rollout)

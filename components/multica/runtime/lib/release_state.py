@@ -70,6 +70,18 @@ class ReleaseClient:
         return self.client(*args, **kwargs)
 
 
+class ComponentPreview(ReleaseClient):
+    def __init__(self, client):
+        super().__init__(client)
+        self.packages = {}
+
+    def __call__(self, *args, **kwargs):
+        result = super().__call__(*args, **kwargs)
+        if args[:2] == ('skill', 'get') and args[3:] == ('--with-content',):
+            self.packages[args[2]] = result
+        return result
+
+
 def inventory(client, project):
     seen, total = {}, None
     while True:
@@ -204,13 +216,15 @@ class Window:
         return {rid for uid, (active_runs, _) in self.states.items() if self.cards[uid]['project_id'] in pids
                 for rid in active_runs}
 
-    def recheck(self, client):
+    def recheck(self, client, *, include_idle=False):
         def confirm(uid):
             state = self.states[uid]
             if any(state):
                 card = client('issue', 'get', uid)
                 require(all(card[k] == v for k, v in self.cards[uid].items()) and active(client, uid) == state,
                         '原卡、执行或唤醒有变化')
+            elif include_idle:
+                require(active(client, uid) == state, '原卡出现新增执行或唤醒')
         parallel(confirm, self.states)
 
 

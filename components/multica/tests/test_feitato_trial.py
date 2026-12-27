@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 import sys
 import unittest
 
@@ -18,14 +19,71 @@ class DirectTrial(unittest.TestCase):
         state['runtime_rows'] = [dict(id=cli.RUNTIME, name='Codex', workspace_id=cli.WORKSPACE,
                                       provider='codex', status='online', runtime_mode='local',
                                       metadata={'capabilities': ['local-worktree-v1']})]
-        state['workflows']['default'] = dict(workspace_id=cli.WORKSPACE, is_default=True, steps=[
+        state['workflows']['default'] = dict(name='Default', workspace_id=cli.WORKSPACE, is_default=True, steps=[
             dict(status_key=key, handler={'type': 'none'}) for key in ('todo', 'in_progress', 'done', 'blocked')])
         state['workflows']['engineering'] = {'name': 'Engineering', 'steps': [{'handler': {'type': 'agent'}}]}
         self.cli.save(state)
         self.initial = state
 
     def run_apply(self, answers='\ny\n', status=0):
-        return self.cli.apply('apply', stdin='3\n' + answers, status=status)
+        return self.cli.apply('apply', stdin='none\nnone\nnone\n8\n' + answers, status=status)
+
+    def test_direct_install_uses_runtime_profile_receipts(self):
+        self.cli.add_profile('team')
+        self.initial.update(
+            daemon_workspaces={'desktop': [dict(id=cli.WORKSPACE, runtimes=[])],
+                               'team': [dict(id=cli.WORKSPACE, runtimes=[cli.RUNTIME])]},
+            expected_profile='team', skill_import_profiles=['desktop', 'team'], runtime_list_profiles=['desktop', 'team'],
+            workspace_read_profiles=['desktop', 'team'])
+        self.cli.save(self.initial)
+        self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n')
+        profiles = self.cli.directory / '.multica/profiles'
+        receipt = f'kit-skill-releases-{cli.WORKSPACE}.json'
+        self.assertTrue((profiles / 'team' / receipt).is_file())
+        normal = profiles / 'desktop' / receipt
+        state = json.loads(normal.read_text())
+        name = 'feipi-video-read-url'
+        self.assertNotIn(name, json.loads((profiles / 'team' / receipt).read_text())['skills'])
+        package = state['skills'].pop(name)
+        state['pending'][name] = dict(id=package['id'], target=package['manifest'])
+        normal.write_text(json.dumps(state))
+        before = self.cli.state()['writes']
+        self.cli.env.update(MULTICA_FIXTURE_TTY='1', TERM='xterm-256color')
+        self.cli.env.pop('NO_COLOR', None)
+        self.cli.save(dict(self.cli.state(), failed_workflow_profiles=['desktop']))
+        result = self.cli.apply('apply', stdin='all\nnone\nnone\nnone\ny\n')
+        self.assertIn('\033[35m查回', result.stdout)
+        self.assertIn('已补回执，未重发', result.stdout)
+        self.assertFalse(json.loads(normal.read_text())['pending'])
+        self.assertEqual(self.cli.state()['writes'], before)
+
+        target = profiles / 'team' / receipt
+        primary, other = [json.loads(file.read_text()) for file in (normal, target)]
+        shared = sorted(primary['skills'].keys() & other['skills'].keys())[0]
+        for file, journal in ((normal, primary), (target, other)):
+            package = journal['skills'].pop(shared)
+            journal['pending'][shared] = dict(id=package['id'], target=package['manifest'])
+            file.write_text(json.dumps(journal))
+        result = self.cli.apply('apply', stdin='all\nnone\nnone\nnone\ny\n')
+        self.assertIn('已补回执，未重发', result.stdout)
+        self.assertFalse(json.loads(normal.read_text())['pending'])
+        self.assertEqual(json.loads(target.read_text()), other)
+        normal.write_text(json.dumps(primary))
+        self.cli.save(dict(self.cli.state(), failed_workflow_profiles=[]))
+        result = self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n')
+        self.assertEqual(result.stdout.count('已补回执，未重发'), 2)
+        for file in (normal, target):
+            self.assertEqual(json.loads(file.read_text())['pending'], {})
+        self.assertEqual(self.cli.state()['writes'], before)
+
+    def test_shared_package_selected_once_with_direct_agent(self):
+        output = self.cli.apply('apply', stdin='all\nnone\nnone\n8\n\ny\n').stdout
+        self.assertEqual(output.count('确认发布'), 1)
+        state = self.cli.state()
+        imports = [name for action, name in state['writes'] if action == 'import']
+        self.assertCountEqual(imports, state['skills'])
+        self.assertEqual(len(state['agents']), 1)
+        self.assertEqual(len(next(iter(state['agents'].values()))['skills']), 50)
 
     def test_only_install_missing_then_repair_and_reuse(self):
         self.run_apply('\nn\n')

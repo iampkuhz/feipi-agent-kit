@@ -21,8 +21,8 @@ def multica(args, state):
     assert args[-2:] == ['--output', 'json']
     args = args[:-2]
     command = tuple(args[:2])
-    if command[0] == 'project':
-        assert os.environ.get('MULTICA_TASK_ENV_FILE'), '工作区发布不应读取或绑定项目'
+    if command[0] == 'project' and command != ('project', 'list'):
+        assert os.environ.get('MULTICA_TASK_ENV_FILE'), '组件发布只需判断工作区有无项目'
     agents = state['agents']
     workspace = state.get('expected_workspace', '00000000-0000-4000-8000-000000000001')
     runtime = state.get('expected_runtime', '00000000-0000-4000-8003-000000000001')
@@ -31,12 +31,14 @@ def multica(args, state):
         assert requested_workspace == workspace, (command, requested_workspace, workspace)
         if command == ('runtime', 'list'):
             assert profile in state.get('runtime_list_profiles', [state.get('expected_profile', profile)])
+        elif command == ('skill', 'import') and state.get('skill_import_profiles'):
+            assert profile in state['skill_import_profiles']
         elif command == ('agent', 'update') and runtime_profiles:
             target = args[args.index('--runtime-id') + 1] if '--runtime-id' in args else agents[args[2]]['runtime_id']
             assert profile == runtime_profiles[target]
         elif command == ('agent', 'skills') and runtime_profiles:
             assert profile == runtime_profiles[agents[args[3]]['runtime_id']]
-        elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad'):
+        elif command[1] in ('list', 'get') and command[0] in ('agent', 'skill', 'workflow', 'squad', 'project'):
             assert profile in state.get('workspace_read_profiles', [state.get('expected_profile', profile)])
         else:
             assert profile == state.get('expected_profile', profile)
@@ -89,6 +91,10 @@ def multica(args, state):
         response = [] if profile in state.get('hidden_agent_profiles', []) else list(agents.values())
     elif command == ('agent', 'get'):
         assert profile not in state.get('hidden_agent_profiles', [])
+        if state.get('change_proxy_on_recheck') and agents[args[2]]['name'] == 'Coordinator':
+            if state.get('proxy_seen'):
+                agents[args[2]]['instructions'] = '并发修改'
+            state['proxy_seen'] = True
         response = {'runtime_bound': True, 'has_custom_env': False, 'mcp_config': None,
                     'mcp_config_redacted': False, 'runtime_config': {}, 'disabled_runtime_skills': [],
                     **agents[args[2]]}
@@ -205,9 +211,16 @@ def multica(args, state):
                 state['writes'].append([action + '-squad-member', member_id])
         else:
             sys.exit(f'Fixture 不支持 Squad 命令：{args[:3]}')
+    elif command == ('project', 'list'):
+        assert not state.get('forbid_project_list'), '指定对象升级不应访问项目'
+        response = state.get('visible_projects', {}).get(profile, state.get('new_projects', []))
+        if state.pop('project_during_confirmation', False):
+            state['new_projects'] = [{'id': 'new'}]
     elif command == ('workflow', 'get'):
         response = state['workflows'][args[2]]
     elif command == ('workflow', 'list'):
+        if profile in state.get('failed_workflow_profiles', []):
+            sys.exit(3)
         response = list(state['workflows'].values())
         if 'first_projects' in state:
             response = [dict(response[0], project_ids=state.pop('first_projects'))]

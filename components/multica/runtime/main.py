@@ -1,6 +1,7 @@
 """装配当前 Multica 工作区的工程配置。"""
 import argparse
-from contextlib import nullcontext
+from contextlib import ExitStack
+from copy import copy
 import os
 import subprocess
 import sys
@@ -10,9 +11,12 @@ from lib.agents import agent_targets, apply_agents, prepare_agents, recheck_agen
 from lib.bindings import declarations, digest
 from lib.cli import CommandError, Multica
 from lib.config import agent_configs, check_config, config_snapshot, squad_config, workflow_config
+from lib.coordinator import prepare_proxy
+from lib.feitato import prepare_feitato
 from lib.maintenance import release_lock
 from lib.plan import (choose_group, choose_rebind, include_dependencies, inspect_workspace,
                       print_agent_plan, print_group_plan, read_selection)
+from lib.release_state import ComponentPreview, ReleaseClient
 from lib.skills import (PLATFORM, TransferCheck, apply_skills, binding_ids, check_platform_package,
                         save_skill_receipts, skill_receipts, skill_versions, workspace_skill_sources)
 from lib.squads import apply_fields, apply_squad, resolve_squad
@@ -22,32 +26,115 @@ from lib.workflow import (apply_workflow, check_projects, check_release_window, 
                           workflow_steps)
 
 
-def publish(client, roles, sources, versions, squad, workflow):
+def component_inventory(client, roles, versions, squad, workflow, sources, previous):
+    # 备用连接只用于重新读取组件，保留发布连接、原回执和锁。
+    connections = getattr(client, 'connections', ())
+    for connection in (None, *connections[1:]):
+        current = client
+        if connection:
+            current = copy(client)
+            current.use_connection(connection)
+        preview = ComponentPreview(current)
+        try:
+            rows = preview('workflow', 'list')
+            groups = inspect_workspace(preview, roles, versions, previous, squad, workflow, rows, sources=sources)
+        except (CommandError, subprocess.TimeoutExpired) as error:
+            failure = error
+            continue
+        if connection:
+            print(f'已通过同工作区的 CLI profile {connection.profile} 重新读取组件，保留原发布连接。')
+            preview.packages.clear()
+        return preview, rows, groups
+    raise failure
+
+
+def profiles(*clients):
+    return {c.config_path: c for c in clients if c is not None}.values()
+
+
+def project_scope(*clients, progress=None):
+    scopes = set()
+    for current in profiles(*clients):
+        projects = ReleaseClient(current, progress)('project', 'list')
+        if not isinstance(projects, list):
+            raise CommandError('无法核实在用项目，请检查工作区连接')
+        scopes.add(frozenset(row['id'] for row in projects))
+    if len(scopes) != 1:
+        raise CommandError('多个 CLI profile 可见的在用项目不一致，请核对工作区连接')
+    return scopes.pop()
+
+
+def lock_packages(locks, clients, required, recoveries):
+    for current in profiles(*clients):
+        locks.enter_context(release_lock(current))
+        pending = skill_receipts(current)[1]['pending']
+        conflicts = required.intersection(pending) - recoveries.get(current.config_path, set())
+        if conflicts:
+            raise CommandError('所选连接仍有未确认的导入，请先按原回执查回：' + '、'.join(sorted(conflicts)))
+
+
+def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     snapshot = config_snapshot()
+    print('正在读取工作区组件…', flush=True)
     publisher = client
     path, previous = skill_receipts(publisher)
-    workflow_rows = client('workflow', 'list')
-    skills, agents, squads, workflows = inspect_workspace(
-        client, roles, versions, previous, squad, workflow, workflow_rows,
-        sources=sources)
+    preview, workflow_rows, inventory = component_inventory(
+        client, roles, versions, squad, workflow, sources, previous)
+    skills, agents, squads, workflows = inventory
     groups = (('工作区 Skill', skills), ('Squad', squads), ('Workflow', workflows))
+    print('各组回车接受常规安装和升级。在用项目按默认选择升级时，会核对全部受管配置并验收。')
+    defaults = True
     for label, changes in groups:
-        if not choose_group(label, changes):
-            print('已取消发布。')
-            return
-    if not choose_group('Agent', agents, runtime_name=client.runtime_name):
-        print('已取消发布。')
-        return
+        accepted_default, _ = choose_group(label, changes)
+        defaults = defaults and accepted_default
+    optional = {'feitato': 'Feitato（直派，补齐所需 Skill）', 'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）'}
+    default_agents, extras = choose_group('Agent', agents, runtime_name=client.runtime_name, optional=optional)
+    rebind = None
+    empty_workspace = False
+    if defaults and default_agents:
+        projects = project_scope(publisher, preview.client)
+        empty_workspace = not projects
+        if projects:
+            # 全量升级依据原回执核对同版更新及其依赖，不套用手动选装的限制。
+            rebind, sync = choose_rebind(client, agents)
+            if not rebind:
+                from lib.release_apply import rollout
+                check_config(snapshot)
+                if skill_versions(sources) != versions:
+                    raise CommandError('组件选择期间本地 Skill 版本发生变化，请重新运行 apply')
+
+                with ExitStack() as locks:
+                    locked = {publisher.config_path}
+
+                    def lock_profiles(clients):
+                        for current in clients:
+                            if current.config_path not in locked:
+                                lock_packages(locks, [current], set(sources), {})
+                                locked.add(current.config_path)
+
+                    def check_scope(job, *, primary_checked=False):
+                        runtimes = (publisher.for_runtime(rid) for rid in job.facts['runtimes'])
+                        clients = profiles(publisher, preview.client, *runtimes)
+                        lock_profiles(clients)
+                        others = [c for c in clients if not primary_checked or c.config_path != publisher.config_path]
+                        if projects != set(job.projects) or (others and projects != project_scope(
+                                *others, progress=job.client.progress)):
+                            raise CommandError('全量升级期间项目范围变化，请重新运行 apply')
+
+                    known = (publisher.for_runtime(change.current['runtime_id']) for change in agents.values()
+                             if change.current and change.current.get('runtime_id'))
+                    lock_profiles(profiles(preview.client, *known))
+                    return rollout(client, roles, sources, versions, squad, workflow[0],
+                                   started=started, preview=preview.packages, check_projects_scope=check_scope)
+
     skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
     if skipped is None:
         print('已取消发布。')
         return
-    # 未选中组件或换绑时，允许单独修复原执行机的技能策略。
-    repair = not any(ch.selected for group in (skills, squads, workflows, agents) for ch in group.values())
-    rebind, sync = choose_rebind(client, agents, repair=repair)
     if rebind is None:
-        print('已取消发布。')
-        return
+        repair = not extras and not any(ch.selected for group in (skills, squads, workflows, agents)
+                                        for ch in group.values())
+        rebind, sync = choose_rebind(client, agents, repair=repair)
     agent_changes = {key: change for key, change in agents.items() if change.selected or key in rebind}
     targets = ({key: agents[key].current['runtime_id'] for key in rebind} if sync
                else agent_targets(client, agent_changes, rebind))
@@ -70,7 +157,8 @@ def publish(client, roles, sources, versions, squad, workflow):
             raise CommandError(f'所选 Agent 依赖未核实的工作区 Skill，请核对发布选择：{key}')
     if skipped:
         print(f'\n本次已跳过：{"、".join(skipped)}')
-    if not (skill_changes or agent_changes or squad_change.selected or chosen_flows):
+    regular = skill_changes or agent_changes or squad_change.selected or chosen_flows
+    if not (regular or extras):
         print('没有选中的变更。')
         return
 
@@ -78,6 +166,14 @@ def publish(client, roles, sources, versions, squad, workflow):
     for label, changes in groups:
         print_group_plan(label, changes)
     print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
+    proxy = prepare_proxy(publisher, snapshot) if 'coordinator' in extras else None
+    direct = direct_client = None
+    if 'feitato' in extras:
+        runtime = publisher.choose_runtime()
+        direct_client = publisher.for_runtime(runtime)
+        direct = prepare_feitato(direct_client, runtime, snapshot, sources, roles, path, previous, skill_refs)
+    if not (regular or proxy or direct):
+        return
     agent_ids = {key: change.current['id'] for key, change in agents.items()
                  if change.current and (change.selected or not change.current.get('archived_at'))}
     engineering = workflows['kit-engineering']
@@ -160,7 +256,7 @@ def publish(client, roles, sources, versions, squad, workflow):
                 workflow_targets[change.current['id']] = target
         transfers = check_release_window(client, protected, workflow_targets)
         if transfers:
-            if not skills[PLATFORM].current or (shared and (agent_changes or squad_change.selected
+            if not skills[PLATFORM].current or (shared and (extras or agent_changes or squad_change.selected
                     or chosen_flows or len(skill_changes) != 1)):
                 raise CommandError('未消费原帖接管要求操作包单独发布，不得与流程或席位合批')
             if not shared:
@@ -188,18 +284,44 @@ def publish(client, roles, sources, versions, squad, workflow):
         projects = {flow['id']: visible_projects(flow) for flow in protected}
         transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
 
-    with release_lock(publisher) if skill_refs else nullcontext():
+    # 升级沿用原绑定时，各 Agent 可能分别通过不同的连接写入。
+    clients = (publisher, preview.client, client, direct_client, *(item[0] for item in prepared.values()))
+    with ExitStack() as locks:
+        if skill_refs or direct:
+            # 仅补当前连接的回执不使用其他连接的包，也不核销它们的待查记录。
+            recovery = {key for key, change in skill_refs.items() if change.selected and change.action == '查回'}
+            required = set(skill_refs) - recovery | dependencies
+            if existing_flows or transfers:
+                required.add(PLATFORM)
+            recoveries = {publisher.config_path: recovery}
+            if direct:
+                required.update(direct.dependencies)
+                recoveries.setdefault(direct_client.config_path, set()).update(direct.recoveries)
+            lock_packages(locks, clients, required, recoveries)
+        elif proxy:
+            locks.enter_context(release_lock(publisher))
+        if direct:
+            direct.before_import()
+        if proxy and (regular or direct):
+            proxy.recheck()
+        if empty_workspace and project_scope(*clients):
+            raise CommandError('确认期间工作区项目范围变化，请重新运行 apply')
         confirmed = {}
         if skill_refs:
             if skill_receipts(publisher) != (path, previous):
                 raise CommandError('Skill 回执已变化，请重新预览')
             confirmed = apply_skills(client, skill_refs, sources, path, previous, transfer=transfer)
+        if direct:
+            direct.install(confirmed)
         if squad_change.selected or any(d['key'] == squad['key'] for d, _ in chosen_flows):
             apply_fields(client)
-        if agent_refs and skill_changes:
+        if agent_refs and (skill_changes or direct):
             recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
         skill_ids = binding_ids(client, dependencies, confirmed, path, previous)
         agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
+
+        if proxy:
+            proxy.update()
 
         def verify_package():
             if skill_receipts(publisher) != (path, previous):
@@ -228,21 +350,7 @@ def publish(client, roles, sources, versions, squad, workflow):
                            transfers=transfers.get((workflow_change.current or {}).get('id')))
             detail = f'{workflow_change.name} · {workflow_change.version_label()}'
             print(f'Workflow  {action_line(workflow_change.action, detail)}')
-    print('本批写入已回读。默认范围可盘点全部项目，无差异时不执行独立验收。')
-
-
-def choose_scope():
-    print('\n1. 盘点全部在用项目，补齐缺失组件、升级并验收（默认）'
-          '\n2. 按组件选择安装、升级或切换执行机'
-          '\n3. 仅安装或补齐 Feitato（直派，自动补齐所需 Skill）'
-          '\n4. 仅为已有的私有 Coordinator 补齐 Codex 系统代理参数')
-    while True:
-        choice = read_selection('选择发布范围 [1/2/3/4]，回车选 1，q 取消：')
-        if choice in ('', '1', '2', '3', '4'):
-            return choice or '1'
-        if choice in (None, 'q'):
-            raise CommandError('已取消发布，未写入')
-        print('请输入 1、2、3、4 或 q。')
+    print('本批写入已回读。')
 
 
 def main():
@@ -253,8 +361,8 @@ def main():
     actions = parser.add_subparsers(dest='action', required=True)
     actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
                        description='只读核对全部在用项目，列出待变更项和阻断项。')
-    actions.add_parser('apply', allow_abbrev=False, help='交互选择发布范围，确认后写入并回读',
-                       description='默认盘点全部在用项目，也可按组件选择、安装直派 Feitato 或补齐 Coordinator 系统代理参数。')
+    actions.add_parser('apply', allow_abbrev=False, help='安装、升级组件或切换执行机，确认后写入并回读',
+                       description='选择要安装、升级的组件或要切换执行机的 Agent，核对变更后确认发布。')
     args = parser.parse_args()
     try:
         snapshot = config_snapshot()
@@ -265,27 +373,14 @@ def main():
         versions = skill_versions(sources)
         if args.action == 'plan':
             from lib.release_apply import inspect_plan
-            from lib.release_state import ReleaseClient
             client = ReleaseClient(Multica(purpose=None))
             check_config(snapshot)
             inspect_plan(client, roles, sources, versions, squad, workflow,
                          started=started)
             return 0
         client = Multica()
-        scope = choose_scope()
         check_config(snapshot)
-        if scope == '4':
-            from lib.coordinator import apply_proxy
-            apply_proxy(client, snapshot)
-            return 0
-        if scope == '3':
-            from lib.feitato import install_feitato
-            install_feitato(client, snapshot, sources, roles)
-            return 0
-        if scope == '1':
-            from lib.release_apply import rollout
-            return rollout(client, roles, sources, versions, squad, workflow, started=started)
-        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]])
+        publish(client, roles, sources, versions, squad, [workflow, declarations()[1]], started=started)
     except (ValueError, OSError, EOFError, KeyError, TypeError, subprocess.SubprocessError) as error:
         action = '只读计划未通过' if args.action == 'plan' else '配置发布失败'
         print(f'Multica {action}（{error}）', file=sys.stderr)

@@ -131,8 +131,12 @@ def catalog_skill(client, rows, name):
     return row
 
 
-def read_package(client, row):
-    saved = client('skill', 'get', row['id'], '--with-content')
+def read_package(client, row, *, preview=None):
+    saved = preview.get(row['id']) if preview and row.get('revision') is not None else None
+    if not isinstance(saved, dict) or any(saved.get(k) != row[k] for k in ('updated_at', 'revision') if k in row):
+        saved = client('skill', 'get', row['id'], '--with-content')
+    elif getattr(client, 'progress', None):
+        client.progress.count('reused')
     require(isinstance(saved, dict) and saved.get('id') == row['id'] and saved.get('name') == row['name']
             and saved.get('workspace_id') == client.workspace and saved.get('updated_at')
             and all(saved.get(k) == row[k] for k in ('updated_at', 'revision') if k in row),
@@ -145,7 +149,7 @@ def read_package(client, row):
     return receipt, contents
 
 
-def resolve_skill(client, rows, name, previous, *, local=None):
+def resolve_skill(client, rows, name, previous, *, local=None, preview=None):
     current = catalog_skill(client, rows, name)
     if not current:
         return None, None
@@ -155,7 +159,7 @@ def resolve_skill(client, rows, name, previous, *, local=None):
             and cached.get('version') == skill_version(local[VERSION_PATH])
             and ('revision' not in current or current['revision'] == cached.get('revision'))):
         return current, cached.copy()
-    receipt, remote = read_package(client, current)
+    receipt, remote = read_package(client, current, preview=preview)
     if local is not None and remote != local:
         extra = len(remote.keys() - local.keys())
         require(name != PLATFORM or not extra, f'线上有 {extra} 个独有文件，禁止整包覆盖，请核对主干')
@@ -220,7 +224,7 @@ def check_requirements_refresh(installed, version, source, target):
             '需求包版本或清单不在已核定的正向范围')
 
 
-def plan_skill(client, rows, change, source, state, refresh):
+def plan_skill(client, rows, change, source, state, refresh, *, preview=None):
     name = change.key
     local = local_package(change, source)
     target = manifest(local)
@@ -228,7 +232,7 @@ def plan_skill(client, rows, change, source, state, refresh):
     explicit = refresh is True and name == PLATFORM
     requirements = refresh == REQUIREMENTS and name == REQUIREMENTS
     previous = {} if explicit or requirements or pending else state['skills']
-    row, receipt = resolve_skill(client, rows, name, previous, local=local)
+    row, receipt = resolve_skill(client, rows, name, previous, local=local, preview=preview)
     if pending:
         require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,
                 f'{name} 上次未确认，须核对原对象与目标摘要，禁止重发')

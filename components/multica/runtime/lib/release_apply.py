@@ -44,11 +44,11 @@ def local_revision():
                           capture_output=True, text=True, timeout=45).stdout.strip()
 
 
-def plan_package(client, rows, name, source, version, state):
-    # 逐包从 Cloud 取件。第一次比对不使用时间戳缓存。
+def plan_package(client, rows, name, source, version, state, preview=None):
+    # 只复用本次组件清单从 Cloud 取得的实包，写前复核和验收仍重新取件。
     change = Change(name, name, version)
     fresh = dict(state, skills={} if name != SCOPE else state['skills'])
-    plan_skill(client, rows, change, source, fresh, name == PLATFORM)
+    plan_skill(client, rows, change, source, fresh, name == PLATFORM, preview=preview)
     plan = change.package_plan
     require(plan is not None, f'{name} 未取得发布清单')
     before = plan.before
@@ -69,11 +69,11 @@ def plan_package(client, rows, name, source, version, state):
 
 def role_patch(key, role, row):
     identity, version = agent_identity(row)
-    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 选 2 登记')
+    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 中登记')
     require(version <= role['version'], '线上角色版本更高，不能降级')
     require(not row.get('archived_at') and row.get('status') != 'disabled' and row.get('enabled') is not False,
             '原角色已归档或停用，请先核对原角色')
-    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 选 2 核对绑定')
+    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 中核对绑定')
     target = dict(row, description=description_with_release(role, row, key, role['version']))
     fields = ('instructions', 'max_concurrent_tasks', 'conversation_starters')
     for field in fields:
@@ -190,6 +190,8 @@ def switch_general(client, prior, target, verify):
 
 
 class Rollout:
+    check_projects_scope = None
+
     def __init__(self, client, roles, sources, versions, squad, engineering):
         self.client, self.roles, self.sources, self.versions = client, roles, sources, versions
         self.squad, self.engineering = squad, engineering
@@ -242,7 +244,7 @@ class Rollout:
 
         def inspect(name):
             result = self.attempt(name, plan_package, c, catalog, name, self.sources[name],
-                                  self.versions[name], self.receipts)
+                                  self.versions[name], self.receipts, getattr(c, 'preview_packages', None))
             bar.advance()
             return result
 
@@ -382,7 +384,7 @@ class Rollout:
             self.flow_versions.append((None, spec))
             self.add(f'新建 {spec["name"]} v{spec["version"]}', self.create_flow, spec)
             return
-        require(workflow_version(flow), '已有工作流未登记版本，请核实归属后在 apply 选 2 处理')
+        require(workflow_version(flow), '已有工作流未登记版本，请核实归属后在 apply 中处理')
         require(workflow_version(flow) <= spec['version'], '线上工作流版本更高，不能降级')
         check_projects(flow, list(self.flows.values()))
         self.flow_versions.append((flow, spec))
@@ -435,13 +437,24 @@ class Rollout:
         planning = isinstance(c.progress, Progress)
         with c.progress.stage('复核项目范围') if planning else nullcontext():
             check_scope(c, self.projects, self.flows)
+            if self.check_projects_scope and (self.before is None or not full):
+                self.check_projects_scope(self, primary_checked=True)
         if self.before is None:
             return
         if full:
             current = self.scan_window('复核迁移范围')
             require(current == self.before, '原卡、任务、等待或调度变化')
+            if self.check_projects_scope:
+                # 迁移扫描只覆盖原项目，查完各连接的项目后再确认期间没有新增执行或唤醒。
+                with stage(c, '复核迁移后的项目范围'):
+                    self.check_projects_scope(self, primary_checked=False)
+                with stage(c, '复核原卡执行与唤醒'):
+                    self.before.recheck(c, include_idle=True)
         else:
             self.before.recheck(c)
+            if self.check_projects_scope:
+                with stage(c, '复核原卡回读后的项目范围'):
+                    self.check_projects_scope(self, primary_checked=False)
 
     def confirm_plan(self):
         # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及配置前态。
@@ -726,7 +739,7 @@ class Rollout:
         require(not self.errors, '未完成功能验收，保留实际回执。' + '、'.join(self.errors))
 
 
-def inspect_plan(client, roles, sources, versions, squad, engineering, *, started=None):
+def inspect_plan(client, roles, sources, versions, squad, engineering, *, started=None, check_projects_scope=None):
     snapshot = config_snapshot()
     active = getattr(client, 'progress', None)
     with (nullcontext(active) if active else Progress(started=started)) as progress:
@@ -741,6 +754,9 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, starte
                 job.plan()
             finally:
                 job.planning = False
+            if check_projects_scope and not job.errors:
+                job.check_projects_scope = check_projects_scope
+                check_projects_scope(job)
             require(local_revision() == revision, '盘点期间本地提交发生变化')
             check_config(snapshot)
         finally:
@@ -751,16 +767,18 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, starte
     return job, revision, key
 
 
-def rollout(client, roles, sources, versions, squad, engineering, *, started=None):
+def rollout(client, roles, sources, versions, squad, engineering, *, started=None, preview=None,
+            check_projects_scope=None):
     snapshot = config_snapshot()
     c = ReleaseClient(client)
+    c.preview_packages = preview
     args = (c, roles, sources, versions, squad, engineering)
     timer = ApplyProgress(c, started)
     success = False
     try:
         with release_lock(client):
             with timer.phase(1):
-                job, revision, key = inspect_plan(*args)
+                job, revision, key = inspect_plan(*args, check_projects_scope=check_projects_scope)
                 timer.commit = revision
                 require(key and not job.errors, '发布计划没有通过，未部署')
             restarts = len(job.facts.get('restarts', {}))
@@ -776,6 +794,8 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 require(local_revision() == revision, '确认期间本地提交变化，未部署')
                 check_config(snapshot)
                 job.confirm_selection()
+                if check_projects_scope:
+                    check_projects_scope(job)
                 job.journal = Journal(job, revision, key)
                 check_config(snapshot)
                 job.execute(revision)
