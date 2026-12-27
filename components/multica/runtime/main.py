@@ -64,11 +64,11 @@ def project_scope(*clients):
     return scopes.pop()
 
 
-def lock_packages(locks, clients, imports):
+def lock_packages(locks, clients, required, recoveries):
     for current in profiles(*clients):
         locks.enter_context(release_lock(current))
         pending = skill_receipts(current)[1]['pending']
-        conflicts = imports.intersection(pending)
+        conflicts = required.intersection(pending) - recoveries.get(current.config_path, set())
         if conflicts:
             raise CommandError('所选连接仍有未确认的导入，请先按原回执查回：' + '、'.join(sorted(conflicts)))
 
@@ -102,11 +102,16 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
                 check_config(snapshot)
                 if skill_versions(sources) != versions:
                     raise CommandError('组件选择期间本地 Skill 版本发生变化，请重新运行 apply')
+
+                def check_scope(planned):
+                    if projects != set(planned) or projects != project_scope(publisher, preview.client):
+                        raise CommandError('全量升级期间项目范围变化，请重新运行 apply')
+
                 with ExitStack() as locks:
                     if preview.client.config_path != publisher.config_path:
-                        lock_packages(locks, [preview.client], set(sources))
+                        lock_packages(locks, [preview.client], set(sources), {})
                     return rollout(client, roles, sources, versions, squad, workflow[0],
-                                   started=started, preview=preview.packages)
+                                   started=started, preview=preview.packages, check_projects_scope=check_scope)
 
     skipped = include_dependencies(skills, agents, roles, squads, squad, workflows, workflow)
     if skipped is None:
@@ -265,19 +270,24 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         projects = {flow['id']: visible_projects(flow) for flow in protected}
         transfer = TransferCheck(digest([projects, transfers]), verify_transfer)
 
+    # 升级沿用原绑定时，各 Agent 可能分别通过不同的连接写入。
+    clients = (publisher, preview.client, client, direct_client, *(item[0] for item in prepared.values()))
     with ExitStack() as locks:
         if skill_refs or direct:
-            imports = {key for key, change in skill_refs.items() if change.selected and change.action != '查回'}
+            required = set(skill_refs)
+            recoveries = {publisher.config_path: {key for key, change in skill_refs.items()
+                                                  if change.selected and change.action == '查回'}}
             if direct:
-                imports.update(direct.imports)
-            lock_packages(locks, (publisher, preview.client, client, direct_client), imports)
+                required.update(direct.dependencies)
+                recoveries.setdefault(direct_client.config_path, set()).update(direct.recoveries)
+            lock_packages(locks, clients, required, recoveries)
         elif proxy:
             locks.enter_context(release_lock(publisher))
         if direct:
             direct.before_import()
         if proxy and (regular or direct):
             proxy.recheck()
-        if empty_workspace and project_scope(publisher, preview.client, client):
+        if empty_workspace and project_scope(*clients):
             raise CommandError('确认期间工作区项目范围变化，请重新运行 apply')
         confirmed = {}
         if skill_refs:

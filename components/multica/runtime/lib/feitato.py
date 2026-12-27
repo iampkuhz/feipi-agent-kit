@@ -104,7 +104,8 @@ def plan_packages(client, names, state, standard):
 
 
 class DirectInstall(NamedTuple):
-    imports: set[str]
+    dependencies: set[str]
+    recoveries: set[str]
     before_import: Callable[[], None]
     install: Callable[[dict], None]
 
@@ -188,5 +189,5 @@ def prepare_feitato(client, runtime, snapshot, standard, managed_roles, path, st
                 and not missing_bindings(saved, names, ids), 'Feitato 挂载回读不符，请查回原对象')
         print(f"已核对 {role['name']} 和 {len(names)} 个 Skill。可在 Default 项目直接指派。")
 
-    writes = {key for key, change in imports.items() if change.action != '查回'}
-    return DirectInstall(writes, before_import, install)
+    recoveries = {key for key, change in imports.items() if change.action == '查回'}
+    return DirectInstall(set(names), recoveries, before_import, install)

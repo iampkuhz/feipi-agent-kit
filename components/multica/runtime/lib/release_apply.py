@@ -751,7 +751,8 @@ def inspect_plan(client, roles, sources, versions, squad, engineering, *, starte
     return job, revision, key
 
 
-def rollout(client, roles, sources, versions, squad, engineering, *, started=None, preview=None):
+def rollout(client, roles, sources, versions, squad, engineering, *, started=None, preview=None,
+            check_projects_scope=None):
     snapshot = config_snapshot()
     c = ReleaseClient(client)
     c.preview_packages = preview
@@ -764,6 +765,8 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 job, revision, key = inspect_plan(*args)
                 timer.commit = revision
                 require(key and not job.errors, '发布计划没有通过，未部署')
+                if check_projects_scope:
+                    check_projects_scope(job.projects)
             restarts = len(job.facts.get('restarts', {}))
             if not job.steps and not restarts:
                 print('盘点无差异，未写入，跳过部署和验收。', flush=True)
@@ -777,6 +780,8 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 require(local_revision() == revision, '确认期间本地提交变化，未部署')
                 check_config(snapshot)
                 job.confirm_selection()
+                if check_projects_scope:
+                    check_projects_scope(job.projects)
                 job.journal = Journal(job, revision, key)
                 check_config(snapshot)
                 job.execute(revision)
@@ -786,6 +791,8 @@ def rollout(client, roles, sources, versions, squad, engineering, *, started=Non
                 if restarts or job.needs_functional():
                     job.test(revision)
                 job.check(full=True)
+                if check_projects_scope:
+                    check_projects_scope(job.projects)
                 require(local_revision() == revision, '验收期间本地提交变化')
                 check_config(snapshot)
                 if restarts:

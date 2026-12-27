@@ -1222,6 +1222,29 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(inventory, [f'/api/runtimes/{runtime_id}/local-skills'
                                      for runtime_id in (RUNTIME, SECOND_RUNTIME)])
 
+    def test_existing_agent_profile_protects_reused_dependency(self):
+        self.install_operations()
+        self.add_profile('team', token='team-admin')
+        initial = self.state()
+        initial['agents'][AGENT] = {
+            'id': AGENT, 'name': 'Kit Feitato Analyst', 'workspace_id': WORKSPACE, 'runtime_id': SECOND_RUNTIME,
+            'description': '[workbench agent key: feitato-analyst version: 4]',
+        }
+        initial.update(daemon_workspaces={'desktop': [dict(id=WORKSPACE, runtimes=[RUNTIME])],
+                                          'team': [dict(id=WORKSPACE, runtimes=[SECOND_RUNTIME])]},
+                       runtime_rows=[dict(id=rid, name=rid, provider='codex', runtime_mode='local',
+                                          status='online', workspace_id=WORKSPACE) for rid in (RUNTIME, SECOND_RUNTIME)],
+                       runtime_list_profiles=['desktop', 'team'], expected_runtime_tokens={SECOND_RUNTIME: 'team-admin'},
+                       admin_requests=[], writes=[])
+        self.save(initial)
+        path = self.directory / '.multica/profiles/team' / f'kit-skill-releases-{WORKSPACE}.json'
+        pending = {'pending': {'feipi-multica-operations': dict(id='lost', target='unconfirmed')}}
+        path.write_text(json.dumps(pending))
+        result = self.install(stdin='none\nnone\nnone\n1\n\ny\n', status=1)
+        self.assertIn('未确认的导入', result.stderr)
+        self.assertEqual(self.state()['writes'], [])
+        self.assertEqual(json.loads(path.read_text()), pending)
+
     def test_apply_upgrades_a_registered_agent_using_its_existing_runtime(self):
         initial = self.state()
         initial['agents'][AGENT] = {

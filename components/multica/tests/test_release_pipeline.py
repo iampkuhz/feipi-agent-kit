@@ -438,6 +438,13 @@ class Pipeline(unittest.TestCase):
         self.assertFalse(self.cloud.events)
         self.assertEqual(self.actor['instructions'], '原说明')
 
+    def test_scope_change_after_confirmation_prevents_full_upgrade(self):
+        self.actor['instructions'] = '原说明'
+        ids = frozenset(self.cloud.projects)
+        with patch.object(main, 'project_scope', side_effect=[ids, ids, frozenset()]):
+            self.publish(1, failure='全量升级期间项目范围变化')
+        self.assertFalse(self.cloud.events)
+
     def test_concurrent_edit_before_write(self):
         self.actor['instructions'] = '原说明'
 
