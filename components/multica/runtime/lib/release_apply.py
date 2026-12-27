@@ -452,6 +452,9 @@ class Rollout:
                     self.before.recheck(c, include_idle=True)
         else:
             self.before.recheck(c)
+            if self.check_projects_scope:
+                with stage(c, '复核原卡回读后的项目范围'):
+                    self.check_projects_scope(self, primary_checked=False)
 
     def confirm_plan(self):
         # 长盘点不能沿用第一次的清单。对照当前目录、角色、账本、入口以及配置前态。

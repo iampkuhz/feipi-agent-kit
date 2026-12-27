@@ -275,6 +275,21 @@ class Apply(unittest.TestCase):
         with patch.object(app, 'check_scope'), self.assertRaisesRegex(CommandError, '项目范围变化'):
             job.check(full=True)
 
+    def test_migration_readback_rechecks_projects_before_confirming_batch(self):
+        job = app.Rollout.__new__(app.Rollout)
+        job.client, job.projects, job.flows = Mock(progress=None), {}, {}
+        job.before = state.Window({'a': {}}, {'a': ({}, {'wake': {}})}, {}, 'same')
+
+        def check_profiles(current, *, primary_checked):
+            if current.client.called and not primary_checked:
+                raise CommandError('回读期间项目范围变化')
+
+        job.check_projects_scope = check_profiles
+        with patch.object(app, 'check_scope'), patch.object(state, 'active', return_value=job.before.states['a']), \
+                self.assertRaisesRegex(CommandError, '回读期间项目范围变化'):
+            job.check()
+        job.client.assert_called_once_with('issue', 'get', 'a')
+
     def test_package_checks_files_and_mounts_without_activity(self):
         job = app.Rollout.__new__(app.Rollout)
         item = dict(id='s', name='demo', enabled=True, description='旧说明')
