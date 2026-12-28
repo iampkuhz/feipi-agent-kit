@@ -224,14 +224,26 @@ def check_requirements_refresh(installed, version, source, target):
             '需求包版本或清单不在已核定的正向范围')
 
 
-def plan_skill(client, rows, change, source, state, refresh, *, preview=None):
+def check_same_version(change, prior):
+    plan = change.package_plan
+    before = plan.before
+    require(change.key != SCOPE, '需求定义包须递增版本')
+    if prior is not None:
+        require(isinstance(prior, dict) and prior.get('id') == before['id'], '原发布回执的对象不符')
+    if change.key == REQUIREMENTS:
+        check_requirements_refresh(change.installed, change.version, before['manifest'], plan.target)
+        return '需求管理包来源和目标摘要已核定'
+    require(prior is not None, '缺少原发布回执，请核对发布时使用的设备和 CLI profile')
+    require(prior == before, '原发布回执与线上修订或内容不符，请核对线上变更')
+    return '原发布回执匹配'
+
+
+def plan_skill(client, rows, change, source, state, full=False, *, preview=None):
     name = change.key
     local = local_package(change, source)
     target = manifest(local)
     pending = state['pending'].get(name)
-    explicit = refresh is True and name == PLATFORM
-    requirements = refresh == REQUIREMENTS and name == REQUIREMENTS
-    previous = {} if explicit or requirements or pending else state['skills']
+    previous = {} if full or pending else state['skills']
     row, receipt = resolve_skill(client, rows, name, previous, local=local, preview=preview)
     if pending:
         require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,
@@ -241,18 +253,16 @@ def plan_skill(client, rows, change, source, state, refresh, *, preview=None):
     difference = receipt.pop('difference', '') if receipt else ''
     change.package_plan = SkillPlan(client.server, client.workspace, receipt, target, len(local))
     change.assess(row, receipt['version'] if receipt else None)
-    if requirements:
-        check_requirements_refresh(change.installed, change.version, receipt['manifest'] if row else None, target)
     if pending:
         change.action, change.reason = '查回', '目标内容一致，仅补本地回执'
-    elif difference and change.installed == change.version:
-        if requirements:
-            change.action, change.reason = '升级', '同版需求管理包已核定的修订，' + difference
-        elif explicit:
-            change.action, change.reason = '升级', '同版平台操作包内容变化，' + difference
+    elif receipt and receipt['manifest'] != target and change.installed == change.version:
+        try:
+            reason = check_same_version(change, state['skills'].get(name))
+        except CommandError as error:
+            change.block(f'同版内容不符，{difference}，{error}')
         else:
-            hint = '请从已验主干运行 ./workbench multica apply 全量核对原发布回执' if name == PLATFORM else '请核对发布版本与来源'
-            change.block(f'同版内容不符，{difference}，{hint}')
+            change.action = '升级' if full else '同版更新'
+            change.reason = f'{reason}，仅随全量升级 · {difference}'
     elif difference and change.selectable:
         change.reason = difference
 
@@ -393,7 +403,7 @@ def apply_skills(client, changes, sources, path, state, *, transfer=None):
         if 'transfer' in pending:
             require(transfer and transfer.digest == pending['transfer'],
                     '原接管条件已变化，保留待查记录，勿重发')
-        require(plan and change.action != '受阻', f'工作区 Skill 未核实：{name}')
+        require(plan and change.action != '受阻' and not change.full_only, f'工作区 Skill 未核实：{name}')
         contents = local_package(change, sources[name])
         require(manifest(contents) == plan.target, f'{name} 在确认后发生变化，请重新预览')
         recheck_skill(client, change, rows, path, state)

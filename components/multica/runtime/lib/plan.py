@@ -33,6 +33,10 @@ class Change:
     def automatic(self):
         return self.action in ('新建', '升级', '查回')
 
+    @property
+    def full_only(self):
+        return self.action in ('同版更新', '随全量升级')
+
     def assess(self, current, installed, *, managed=True, archived=False):
         self.current, self.installed = current, installed
         if current is None:
@@ -70,7 +74,7 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow, workfl
         change = Change(key, key, versions[key])
         try:
             if sources is not None:
-                plan_skill(client, skill_rows, change, sources[key], previous, False)
+                plan_skill(client, skill_rows, change, sources[key], previous)
         except CommandError as error:
             change.block(str(error))
         return change
@@ -88,9 +92,14 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow, workfl
                 problem = concurrency_problem(current, maintainer_limit(desired))
                 if problem:
                     change.block(problem + '，保留现场设置')
-            missing = [name for name in desired['workspace_skills'] if skills[name].action == '受阻']
+            required = desired['workspace_skills']
+            missing = [name for name in required if skills[name].action == '受阻']
+            updates = [name for name in required if skills[name].full_only]
             if change.selectable and missing:
                 change.block(f'所需工作区 Skill 受阻：{", ".join(missing)}')
+            elif change.selectable and updates:
+                change.action = '随全量升级'
+                change.reason = f'依赖 Skill 同版更新：{", ".join(updates)}'
         except CommandError as error:
             change.block(str(error))
 
@@ -149,7 +158,7 @@ def choose_items(options, defaults, label, *, optional=()):
 
 
 def numbered_changes(changes):
-    ordered = sorted(changes.values(), key=lambda change: not change.selectable)
+    ordered = sorted(changes.values(), key=lambda c: (not c.selectable, not c.full_only))
     return enumerate(ordered, 1)
 
 
@@ -164,6 +173,8 @@ def choose_group(label, changes, *, runtime_name=None, optional=None):
             if change.automatic:
                 defaults.add(str(number))
         mark = 'x' if change.automatic else ' ' if change.selectable else '-'
+        if change.full_only:
+            mark = '↻'
         binding = ''
         if runtime_name:
             if change.current:
@@ -250,7 +261,7 @@ def choose_rebind(client, agents, *, repair=False):
     eligible = 0
     client.load_runtimes()
     for number, change in numbered_changes(agents):
-        if change.action == '受阻' or not change.current or (
+        if change.action == '受阻' or change.full_only or not change.current or (
                 change.current.get('archived_at') and not change.selected):
             continue
         if not change.selected and change.installed != change.version:

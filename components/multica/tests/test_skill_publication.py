@@ -702,6 +702,8 @@ class Publication(unittest.TestCase):
         self.run_apply(bind=False)
         (source / 'run.py').write_text('print(42)\n')
         self.run_apply()
+        with self.assertRaisesRegex(CommandError, '依赖操作包同版更新'):
+            self.run_apply(bind=False, flow=True)
         self.counts(1, 0)
         self.release_package(PLATFORM, source)
         self.counts(2, 0)

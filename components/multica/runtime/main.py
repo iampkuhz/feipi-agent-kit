@@ -147,9 +147,12 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     dependencies = {name for key, change in agent_changes.items() if change.selected
                     for name in roles[key]['workspace_skills']}
     platform = skills.get(PLATFORM)
-    if (chosen_flows or squad_change.selected) and (not platform or platform.action == '受阻'):
-        reason = platform.reason if platform else f'缺少 {PLATFORM} 声明，请核对 Kit 来源'
-        raise CommandError(f'所选流程或 Squad 依赖未核实的操作包。{reason}')
+    if chosen_flows or squad_change.selected:
+        if not platform or platform.action == '受阻':
+            reason = platform.reason if platform else f'缺少 {PLATFORM} 声明，请核对 Kit 来源'
+            raise CommandError(f'所选流程或 Squad 依赖未核实的操作包。{reason}')
+        if platform.full_only:
+            raise CommandError('所选流程或 Squad 依赖操作包同版更新，请在各组回车接受默认选择并保留执行机绑定')
     skill_refs = {key: change for key, change in skills.items() if change.selected or key in dependencies}
     for key in sorted(dependencies):
         change = skills[key]

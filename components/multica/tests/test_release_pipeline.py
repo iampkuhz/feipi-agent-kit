@@ -311,7 +311,15 @@ class Pipeline(unittest.TestCase):
         path, state = skills.skill_receipts(self.cloud)
         state['skills'][name], _ = skills.read_package(self.cloud, package)
         skills.save_skill_receipts(self.cloud, path, state)
-        self.assertIn('隔离回放通过', self.publish(5))
+        text = self.publish(5)
+        choices = text.split('工作区 Skill\n', 1)[1].split('Squad\n', 1)[0]
+        line, = (line for line in choices.splitlines() if name in line)
+        self.assertIn('同版更新', line)
+        self.assertIn('发布回执匹配', line)
+        self.assertIn('仅随全量升级', line)
+        self.assertNotIn('受阻', line)
+        self.assertNotIn('所需工作区 Skill 受阻', text)
+        self.assertIn('隔离回放通过', text)
         self.assertEqual(self.cloud.events[0], ('import', name))
 
     def test_new_agent_resolved_before_squad_and_workflow(self):

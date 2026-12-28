@@ -47,22 +47,15 @@ def local_revision():
 def plan_package(client, rows, name, source, version, state, preview=None):
     # 只复用本次组件清单从 Cloud 取得的实包，写前复核和验收仍重新取件。
     change = Change(name, name, version)
-    fresh = dict(state, skills={} if name != SCOPE else state['skills'])
-    plan_skill(client, rows, change, source, fresh, name == PLATFORM, preview=preview)
+    plan_skill(client, rows, change, source, state, full=True, preview=preview)
     plan = change.package_plan
     require(plan is not None, f'{name} 未取得发布清单')
+    require(change.action != '受阻', f'{name} {change.reason}')
     before = plan.before
     old = state['skills'].get(name)
     if before and change.action != '查回':
         require(not old or old['id'] == before['id'], f'{name} 原对象已更换')
         require(change.installed and change.installed <= version, f'{name} 不能识别版本或线上更新')
-        if before['manifest'] != plan.target and change.installed == version:
-            if name == REQUIREMENTS:
-                plan_skill(client, rows, change, source, state, REQUIREMENTS)
-            else:
-                require(name != SCOPE and old == before, f'{name} 同版差异没有匹配的历史发布回执')
-                change.action = '升级'
-    require(change.action != '受阻', f'{name} {change.reason}')
     change.selected = change.action != '跳过'
     return change
 
