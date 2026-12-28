@@ -10,7 +10,7 @@ from zipfile import ZipFile
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'runtime'))
 from lib.cli import CommandError
 from lib.plan import Change
-from lib.skills import PLATFORM, VERSION_PATH, apply_skills, manifest, package_contents, plan_skill
+from lib.skills import PLATFORM, VERSION_PATH, apply_skills, manifest, package_contents, plan_skill, read_package
 
 
 class Workspace:
@@ -50,12 +50,13 @@ class PlatformManifest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.receipt = Path(tmp.name) / 'saved.json'
         self.enterContext(patch('lib.skills.stage_skill', return_value=self.local))
+        self.prior, _ = read_package(self.cloud, self.cloud.row)
 
-    def plan(self, explicit=False, receipt=None):
+    def plan(self, full=False, receipt=None):
         change = Change(PLATFORM, PLATFORM, 16)
         previous = {PLATFORM: receipt} if receipt else {}
         plan_skill(self.cloud, [self.cloud.row], change, self.sources[PLATFORM],
-                   dict(skills=previous, pending={}), explicit)
+                   dict(skills=previous, pending={}), full=full)
         return change
 
     def apply(self, change):
@@ -64,32 +65,46 @@ class PlatformManifest(unittest.TestCase):
         apply_skills(self.cloud, {PLATFORM: change}, self.sources, self.receipt, state)
         return state['skills'][PLATFORM]
 
-    def test_default_exposes_same_version_delta_even_with_prior_receipt(self):
-        receipt = dict(self.cloud.row, version=16, manifest=manifest(self.cloud.files))
-        plan = self.plan(receipt=receipt)
-        self.assertEqual(plan.action, '受阻')
+    def test_trusted_preview_reserves_same_version_update_for_full_release(self):
+        plan = self.plan(receipt=self.prior)
+        self.assertEqual(plan.action, '同版更新')
+        self.assertFalse(plan.selectable)
         self.assertIn('差异 2 项', plan.reason)
-        self.assertIn('./workbench multica apply', plan.reason)
+        self.assertIn('原发布回执匹配', plan.reason)
+        with self.assertRaises(CommandError):
+            self.apply(plan)
         self.assertEqual(self.cloud.imports, 0)
-        plan = self.plan(explicit=True)
+        plan = self.plan(full=True, receipt=self.prior)
         self.assertEqual(plan.action, '升级')
         saved = self.apply(plan)
         self.assertEqual(self.cloud.imports, 1)
         self.assertEqual(saved['manifest'], manifest(self.local))
         self.assertEqual(self.plan(receipt=saved).action, '跳过')
-        self.assertEqual(self.plan(explicit=True).action, '跳过')
+        self.assertEqual(self.plan(full=True).action, '跳过')
+
+    def test_untrusted_preview_explains_which_receipt_check_failed(self):
+        for prior, reason in ((None, '缺少原发布回执'), (dict(self.prior, id='other'), '对象不符'),
+                              (dict(self.prior, updated_at='old'), '修订或内容不符'),
+                              (dict(self.prior, manifest='other'), '修订或内容不符')):
+            for full in (False, True):
+                with self.subTest(reason=reason, full=full):
+                    plan = self.plan(full=full, receipt=prior)
+                    self.assertEqual(plan.action, '受阻')
+                    self.assertIn(reason, plan.reason)
+                    self.assertNotIn('./workbench multica apply', plan.reason)
+        self.assertEqual(self.cloud.imports, 0)
 
     def test_cannot_drop_remote_files_even_on_version_upgrade(self):
         self.cloud.files['scripts/elsewhere.py'] = 'keep'
         for version in (16, 15):
             self.cloud.files[VERSION_PATH] = f'version: {version}\n'
             with self.subTest(version=version), self.assertRaisesRegex(CommandError, '独有文件'):
-                self.plan(explicit=True)
+                self.plan(full=True, receipt=self.prior)
         self.assertEqual(self.cloud.imports, 0)
 
     def test_either_manifest_drifting_after_confirmation_prevents_import(self):
         for files in (self.local, self.cloud.files):
-            plan = self.plan(explicit=True)
+            plan = self.plan(full=True, receipt=self.prior)
             with patch.dict(files, {'SKILL.md': files['SKILL.md'] + ' edited'}), self.assertRaisesRegex(CommandError, '重新预览'):
                 self.apply(plan)
         self.assertEqual(self.cloud.imports, 0)
@@ -98,7 +113,7 @@ class PlatformManifest(unittest.TestCase):
     def test_same_version_readback_mismatch_stops_without_success_receipt(self):
         self.cloud.corrupt = True
         with self.assertRaisesRegex(CommandError, '回读清单'):
-            self.apply(self.plan(explicit=True))
+            self.apply(self.plan(full=True, receipt=self.prior))
         self.assertEqual(self.cloud.imports, 1)
         saved = json.loads(self.receipt.read_text())
         self.assertFalse(saved['skills'])

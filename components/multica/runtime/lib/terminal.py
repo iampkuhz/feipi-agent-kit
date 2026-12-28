@@ -8,6 +8,8 @@ from unicodedata import category, east_asian_width
 ACTION_COLORS = {
     '新建': 36,
     '升级': 32,
+    '同版更新': 36,
+    '随全量升级': 36,
     '登记并升级': 32,
     '覆盖': 35,
     '查回': 35,

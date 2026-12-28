@@ -213,20 +213,25 @@ class Apply(unittest.TestCase):
         write.assert_called_once_with()
 
     def test_same_version_requires_trusted_receipt(self):
-        before = dict(id='original', manifest='old', revision=3)
-        def plan(client, rows, change, *args, preview=None):
-            change.installed = change.version
-            change.action = '受阻'
-            change.package_plan = SimpleNamespace(before=before, target='new')
-        with patch.object(app, 'plan_skill', plan):
+        from lib.skills import read_package
+        cloud = Mock(server='server', workspace='workspace')
+        row = dict(name='ops', id='original', workspace_id='workspace', updated_at='same', revision=3)
+        cloud.return_value = dict(row, content='原入口', files=[dict(path='agents/openai.yaml', content='version: 1')])
+        before, _ = read_package(cloud, row)
+
+        def plan(name, prior):
+            row['name'] = cloud.return_value['name'] = name
+            return app.plan_package(cloud, [row], name, None, 1, dict(skills={name: prior}, pending={}))
+
+        with patch('lib.skills.local_package', return_value={'SKILL.md': '新入口', 'agents/openai.yaml': 'version: 1'}):
             for prior in (None, dict(before, revision=2), dict(before, id='new')):
                 with self.assertRaises(CommandError):
-                    app.plan_package(None, [], 'ops', None, 1, dict(skills={'ops': prior}))
-            change = app.plan_package(None, [], 'ops', None, 1, dict(skills={'ops': before}))
+                    plan('ops', prior)
+            change = plan('ops', before)
             self.assertTrue(change.selected)
             self.assertEqual(change.action, '升级')
             with self.assertRaises(CommandError):
-                app.plan_package(None, [], app.SCOPE, None, 1, dict(skills={app.SCOPE: before}))
+                plan(app.SCOPE, before)
 
     def test_same_route_release_is_independent_of_tasks(self):
         general, engineering = dict(key='kit-general', version=2), dict(key='kit-engineering', version=8)

@@ -810,13 +810,10 @@ class MulticaCase(unittest.TestCase):
 
     def test_component_selection_does_not_overwrite_same_version_drift(self):
         name = 'feipi-multica-operations'
-        catalog = ROOT / 'components/multica/runtime/config/workspace-skills.json'
-        number = sorted(json.loads(catalog.read_text())).index(name) + 1
-        picks = f'{number}\nnone\nnone\nnone\ny\n'
-        self.install(stdin=picks)
+        self.install_operations()
         before = self.state()
         result = self.install(stdin='none\nnone\nnone\nnone\nn\n')
-        self.assertNotIn('同版平台操作包内容变化', result.stdout)
+        self.assertRegex(result.stdout, rf'跳过 +{name} · v\d+ · 版本相同，可复用')
         self.assertEqual(self.state(), before)
         for target in ('entry', 'file'):
             state = self.state()
@@ -828,8 +825,33 @@ class MulticaCase(unittest.TestCase):
                 row['files'][0]['content'] += '\nold'
             self.save(state)
             result = self.install(stdin='none\nnone\nnone\nnone\nn\n')
-            self.assertIn('同版内容不符', result.stdout)
+            self.assertRegex(result.stdout, rf'受阻 +{name} .*同版内容不符.*原发布回执与线上修订或内容不符')
             self.assertEqual(self.state()['skills'][name], row)
+
+    def test_component_preview_checks_receipt_before_showing_same_version_update(self):
+        sys.path.insert(0, str(ROOT / 'components/multica/runtime'))
+        self.addCleanup(sys.path.pop, 0)
+        from lib.skills import PLATFORM, VERSION_PATH, manifest, package_contents
+        self.install_operations()
+        state = self.state()
+        row = state['skills'][PLATFORM]
+        files = [f for f in row['files'] if f['path'] != VERSION_PATH]
+        for item in files[:10]:
+            item['content'] += '\n旧内容'
+        self.save(state)
+        path = self.directory / '.multica/profiles/desktop' / f'kit-skill-releases-{WORKSPACE}.json'
+        saved = json.loads(path.read_text())
+        saved['skills'][PLATFORM]['manifest'] = manifest(package_contents(row))
+        path.write_text(json.dumps(saved))
+
+        output = self.install(stdin='none\nnone\nnone\nnone\n').stdout
+        self.assertRegex(output, rf'\[↻\] 同版更新 +{PLATFORM} .*原发布回执匹配，仅随全量升级（需在用项目） .*差异 10 项')
+        self.assertIn('随全量升级', output.split('\nAgent\n')[1])
+        self.assertNotIn('受阻', output)
+        empty = self.install(stdin='\n' * 4, status=1)
+        self.assertIn('工作区没有在用项目，无法全量更新同版 Skill', empty.stderr)
+        self.assertEqual(self.state(), state)
+        self.assertEqual(json.loads(path.read_text()), saved)
 
     def test_apply_aligns_skill_choices_and_hides_ids_from_the_plan(self):
         initial = self.state()
@@ -872,6 +894,8 @@ class MulticaCase(unittest.TestCase):
             stdout.isatty.return_value = True
             self.assertEqual(action_line('跳过', '工作区 Skill · v1'), '\033[90m跳过  工作区 Skill · v1\033[0m')
             self.assertEqual(action_line('升级', 'v1 → v2'), '\033[32m升级  v1 → v2\033[0m')
+            self.assertEqual(action_line('同版更新', 'v18'), '\033[36m同版更新  v18\033[0m')
+            self.assertEqual(action_line('受阻', 'v18'), '\033[31m受阻  v18\033[0m')
             self.assertEqual(action_line('覆盖', '旧执行机 → 新执行机'), '\033[35m覆盖  旧执行机 → 新执行机\033[0m')
             with patch.dict(os.environ, {'NO_COLOR': '1'}):
                 self.assertEqual(action_line('覆盖', '新执行机'), '覆盖  新执行机')
