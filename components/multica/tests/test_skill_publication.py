@@ -715,6 +715,32 @@ class Publication(unittest.TestCase):
             self.release_package(PLATFORM, source)
         self.counts(2, 0)
 
+    def test_trusted_receipt_does_not_hide_agent_or_file_conflicts(self):
+        self.run_apply(bind=False)
+        role = dict(name='合成角色', version=2, workspace_skills=['demo'])
+        agent = dict(id=self.cloud.uid, name=role['name'], workspace_id=self.cloud.workspace, runtime_bound=True,
+                     description='[workbench agent key: role version: 1]')
+        squad = dict(key='squad', name='小队', version=1, id=None, members=[])
+
+        def inspect(**overrides):
+            self.cloud.agent = dict(agent, **overrides)
+            return main.inspect_workspace(self.cloud, {'role': role}, {'demo': 2}, self.state,
+                                          squad, [], sources=self.sources)[:2]
+
+        (self.sources['demo'] / 'run.py').write_text('print(42)\n')
+        self.assertEqual(inspect()[1]['role'].action, '随全量升级')
+        for fields, reason in ((dict(description='未登记'), '缺少 Kit 登记'),
+                               (dict(archived_at='old'), '归档'), (dict(enabled=False), '停用'),
+                               (dict(runtime_bound=False), '未绑定')):
+            change = inspect(**fields)[1]['role']
+            self.assertEqual(change.action, '受阻')
+            self.assertIn(reason, change.reason)
+        (self.sources['demo'] / 'empty').unlink()
+        change = inspect()[0]['demo']
+        self.assertEqual(change.action, '受阻')
+        self.assertIn('独有文件', change.reason)
+        self.counts(1, 0)
+
     def test_colliding_local_names_stop_before_import(self):
         (self.sources['demo'] / 'LICENSE-KIT.txt').write_text('另一个文件')
         self.run_apply()

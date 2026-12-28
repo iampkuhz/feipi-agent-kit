@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 from lib import maintenance_delivery
-from lib.agents import (agent_identity, apply_agents, description_with_release, encoded, prepare_agents, resolve_agent,
+from lib.agents import (apply_agents, description_with_release, encoded, prepare_agents, resolve_agent,
                         published_skills_match, runtime_skill_changes, skill_bindings)
 from lib.bindings import declarations, digest, require
 from lib.cli import CommandError
@@ -21,7 +21,7 @@ from lib.local_project import local_plan, install_plan, read_entry
 from lib.maintenance import release_lock
 from lib.maintenance_recovery import ACTIVE, WAIT_HISTORY
 from lib.maintenance_release import index, pinned, scope_pin, validate_flow
-from lib.plan import Change, read_selection
+from lib.plan import Change, check_role_upgrade, read_selection
 from lib.projects import projects as verify_projects
 from lib.release_display import ApplyProgress, Progress, color, skill_action
 from lib.release_reads import stage
@@ -61,12 +61,7 @@ def plan_package(client, rows, name, source, version, state, preview=None):
 
 
 def role_patch(key, role, row):
-    identity, version = agent_identity(row)
-    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 中登记')
-    require(version <= role['version'], '线上角色版本更高，不能降级')
-    require(not row.get('archived_at') and row.get('status') != 'disabled' and row.get('enabled') is not False,
-            '原角色已归档或停用，请先核对原角色')
-    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 中核对绑定')
+    check_role_upgrade(key, role, row)
     target = dict(row, description=description_with_release(role, row, key, role['version']))
     fields = ('instructions', 'max_concurrent_tasks', 'conversation_starters')
     for field in fields:

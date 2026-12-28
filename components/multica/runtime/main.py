@@ -94,6 +94,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     if defaults and default_agents:
         projects = project_scope(publisher, preview.client)
         empty_workspace = not projects
+        if empty_workspace and any(change.full_only for change in skills.values()):
+            raise CommandError('工作区没有在用项目，无法全量更新同版 Skill。请单独选择不依赖它的组件')
         if projects:
             # 全量升级依据原回执核对同版更新及其依赖，不套用手动选装的限制。
             rebind, sync = choose_rebind(client, agents)
@@ -152,7 +154,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
             reason = platform.reason if platform else f'缺少 {PLATFORM} 声明，请核对 Kit 来源'
             raise CommandError(f'所选流程或 Squad 依赖未核实的操作包。{reason}')
         if platform.full_only:
-            raise CommandError('所选流程或 Squad 依赖操作包同版更新，请在各组回车接受默认选择并保留执行机绑定')
+            raise CommandError('所选流程或 Squad 依赖操作包同版更新。工作区有在用项目时，请接受各组默认选择并保留执行机绑定')
     skill_refs = {key: change for key, change in skills.items() if change.selected or key in dependencies}
     for key in sorted(dependencies):
         change = skills[key]

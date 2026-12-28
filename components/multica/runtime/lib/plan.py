@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 
 from lib.agents import agent_identity, resolve_agent
+from lib.bindings import require
 from lib.cli import CommandError
 from lib.config import MAINTAINER, concurrency_problem, maintainer_limit
 from lib.release_reads import parallel
@@ -61,9 +62,18 @@ class Change:
         if not self.current:
             return f'v{self.version}'
         previous = f'v{self.installed}' if self.installed is not None else '未登记'
-        if self.action in ('升级', '登记并升级') and self.installed != self.version:
+        if self.action in ('升级', '登记并升级', '随全量升级') and self.installed != self.version:
             return f'{previous} → v{self.version}'
         return previous
+
+
+def check_role_upgrade(key, role, row):
+    identity, version = agent_identity(row)
+    require(identity == key and version, '同名角色缺少 Kit 登记或版本，请核实归属后在 apply 中登记')
+    require(version <= role['version'], '线上角色版本更高，不能降级')
+    require(not row.get('archived_at') and row.get('status') != 'disabled' and row.get('enabled') is not False,
+            '原角色已归档或停用，请先核对原角色')
+    require(row.get('runtime_bound'), '原角色未绑定执行机，请在 apply 中核对绑定')
 
 
 def inspect_workspace(client, roles, versions, previous, squad, workflow, workflow_rows=None, *,
@@ -98,6 +108,8 @@ def inspect_workspace(client, roles, versions, previous, squad, workflow, workfl
             if change.selectable and missing:
                 change.block(f'所需工作区 Skill 受阻：{", ".join(missing)}')
             elif change.selectable and updates:
+                if current:
+                    check_role_upgrade(key, desired, current)
                 change.action = '随全量升级'
                 change.reason = f'依赖 Skill 同版更新：{", ".join(updates)}'
         except CommandError as error:

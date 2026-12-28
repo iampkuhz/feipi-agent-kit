@@ -162,7 +162,9 @@ def resolve_skill(client, rows, name, previous, *, local=None, preview=None):
     receipt, remote = read_package(client, current, preview=preview)
     if local is not None and remote != local:
         extra = len(remote.keys() - local.keys())
-        require(name != PLATFORM or not extra, f'线上有 {extra} 个独有文件，禁止整包覆盖，请核对主干')
+        if extra and (name == PLATFORM or (name not in (SCOPE, REQUIREMENTS)
+                                           and receipt['version'] == skill_version(local[VERSION_PATH]))):
+            raise CommandError(f'线上有 {extra} 个独有文件，禁止整包覆盖，请核对主干')
         total = extra + sum(remote.get(k) != v for k, v in local.items())
         receipt['difference'] = f'文件 {len(remote)} → {len(local)}，差异 {total} 项'
     return current, receipt
@@ -262,7 +264,7 @@ def plan_skill(client, rows, change, source, state, full=False, *, preview=None)
             change.block(f'同版内容不符，{difference}，{error}')
         else:
             change.action = '升级' if full else '同版更新'
-            change.reason = f'{reason}，仅随全量升级 · {difference}'
+            change.reason = f'{reason}，仅随全量升级（需在用项目） · {difference}'
     elif difference and change.selectable:
         change.reason = difference
 

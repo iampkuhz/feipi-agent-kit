@@ -845,9 +845,11 @@ class MulticaCase(unittest.TestCase):
         path.write_text(json.dumps(saved))
 
         output = self.install(stdin='none\nnone\nnone\nnone\n').stdout
-        self.assertRegex(output, rf'\[↻\] 同版更新 +{PLATFORM} .*原发布回执匹配，仅随全量升级 .*差异 10 项')
+        self.assertRegex(output, rf'\[↻\] 同版更新 +{PLATFORM} .*原发布回执匹配，仅随全量升级（需在用项目） .*差异 10 项')
         self.assertIn('随全量升级', output.split('\nAgent\n')[1])
         self.assertNotIn('受阻', output)
+        empty = self.install(stdin='\n' * 4, status=1)
+        self.assertIn('工作区没有在用项目，无法全量更新同版 Skill', empty.stderr)
         self.assertEqual(self.state(), state)
         self.assertEqual(json.loads(path.read_text()), saved)
 
