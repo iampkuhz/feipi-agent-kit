@@ -23,6 +23,7 @@ allowed = [
 
 # 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
 forbidden = [
+  "feipi-writing-refine-text", # 阻止从尚未升级的执行机继承旧写作入口。
   # 保持本席为唯一工程模式入口，包括执行机上可能继承的同系列 Skill。
   "feitato-mode",
   "feitato-mode-analyst",
@@ -36,5 +37,5 @@ forbidden = [
   "feitato-compare-candidates", # 组织候选比较，由协调席安排专项。
   "feitato-create-verification-skill", # 新增项目验收入口，由实现席承接。
   "feitato-remove-ai-patterns", # 旧执行机可能仍有此入口，继续禁用。
-  "feipi-writing-refine-text", # 校订交付文稿。本席对候选保留独立验证。
+  "feipi-writing-compose-text", # 校订交付文稿。本席对候选保留独立验证。
 ]

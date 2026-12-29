@@ -4,7 +4,7 @@ allowed = [
   "feipi-interaction-review-output",
   "feipi-multica-operations",
   "feipi-skill-govern",
-  "feipi-writing-refine-text",
+  "feipi-writing-compose-text",
   "feitato-assess-blast-radius",
   "feitato-challenge-design-changes",
   "feitato-compare-candidates",

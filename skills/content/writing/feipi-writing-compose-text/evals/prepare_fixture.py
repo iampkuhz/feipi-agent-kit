@@ -10,6 +10,11 @@ ROOT = Path(__file__).resolve().parent
 
 def request(case):
     prompt = case["prompt"].encode("utf-8")
+    if "scenario_file" in case:
+        path = (ROOT / case["scenario_file"]).resolve()
+        if "input_file" in case or not path.is_relative_to(ROOT / "scenarios") or path.suffix != ".md":
+            raise ValueError("构造材料须单独放在 scenarios 目录中")
+        return prompt + b"\n\n" + path.read_bytes()
     if "input_file" not in case:
         return prompt
     path = (ROOT / case["input_file"]).resolve()

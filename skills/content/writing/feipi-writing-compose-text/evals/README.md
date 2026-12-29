@@ -1,4 +1,4 @@
-# 文本精炼评估数据
+# 写作与编辑评估数据
 
 本目录供 skill 维护与评估使用，不进入日常改写上下文，也不随 skill 安装。
 
@@ -35,6 +35,19 @@
 
 ## 数据与评估约定
 
+用 `scenario_file` 共用[模拟讨论](scenarios/release.md)。素材根据用户反馈的三个工程观点构造，细节为假设，未取用原文或生产记录。按下表独立出稿后再配对，别让上一题的答案影响下一题。
+
+| 固定条件 | 改变项 | 需要辨别的差异 |
+| --- | --- | --- |
+| 独立复核 | `analysis-lead-check` 与 `analysis-owner-check` 换读者 | 交付负责人关注共同遗漏，工具维护者还需要识别归并规则有没有丢信息 |
+| 角色、作者主张与材料 | `focus-prior-doubt` 与 `focus-prior-advanced` 只换读者已有认识和疑问 | 前者要解释为什么一致仍会漏项，后者已明白这一点，最关心怎样避免把正常合并判为遗漏 |
+| 公共工具维护者 | `analysis-owner-check` 与 `analysis-owner-essay` 换目的 | 复核举例从主线变为短对照或可省略。仅有共用日期格式，是否足以共享整个生成器？ |
+| 读者和决定 | `analysis-owner-essay` 与 `analysis-owner-document` 换名称 | 仍能判断共享范围，不被“技术文档”带去写操作步骤。另用 `analysis-operator` 确认需要时能照做 |
+
+`analysis-coverage` 检查指定保留的发现，`analysis-lost-claim` 和 `analysis-final-table` 分别检验识别与修复。另测读者可推断、作者立场不明、目的冲突和聊天回复。`focus-holdout` 首次只用于定稿复验，后续换用没参与调整的新材料。
+
+[分馆取书](scenarios/library.md)为虚构材料，链接仅作锚点，不需联网。`line-brief`、`line-lookup`、`line-review` 用同一素材检验领讲、查阅与只审阅。用 `line-evidence` 换到食堂排队，看遮住详情后是否还讲得出证据和限制。顺序见[阅读目的评估](rubric.md#阅读目的能否改变成稿)。用 `line-voice` 防止给叙事硬加提要，用 `line-handoff` 检查换编辑后能否保持同一重点。
+
 在写作 Skill 根运行 `python3 -IB evals/prepare_fixture.py kit-ci-parallel-reading`，可将 ID 换成任一已登记用例。标准输出只含请求及对应原文。把同一份输出分别交给两版的独立执行者，只提供相应的安装包，留到评估时再看判据。
 
 `reply-` 前缀用例是为自然回复独立构造的场景，使用构造素材。覆盖工作决定、共享背景、立场缺口、朋友吐槽、拒绝、正式关系、详细答复、风格样稿、自然祝贺、承诺边界、动机分析、无草稿拟稿、编辑备注和多问题答复。每例分别写明应包括与不应包括；保留礼貌、长回复、分点和已清楚原稿的反例，避免把“自然”变为统一短句风格。
@@ -45,4 +58,4 @@
 - 验收项默认检查正文；`scope: issue_list` 单独检查问题清单。清单引用原文中的黑话或空话用于定位，不代表正文未清理。识别是否准确、修复是否可靠分别审阅，不能用改写流畅掩盖误报或漏报。
 - 参考稿展示一种改法，不规定唯一结构、用词、长度。判定以信息和逻辑为准；参考稿与原文冲突时先修参考稿。
 - `reference_status: proposed` 表示拟定稿，允许执行并完成 AI 行为验收；若将来改为 `user_confirmed`，需要真实用户确认依据。AI 验收结果另行记录，不伪造用户认可。
-- `tests/run.sh` 检查数据完整性、来源锚点、快照哈希和文件引用，不判断语义质量。实际执行、逐项判定与报告方法见 [rubric.md](rubric.md)，运行产物写入仓库 `tmp/skill-evals/feipi-writing-refine-text/`。
+- `tests/run.sh` 检查数据完整性、来源锚点、快照哈希和文件引用，不判断语义质量。实际执行、逐项判定与报告方法见 [rubric.md](rubric.md)，运行产物写入仓库 `tmp/skill-evals/feipi-writing-compose-text/`。

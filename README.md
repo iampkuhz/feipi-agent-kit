@@ -59,7 +59,9 @@
 
 用 `$feitato-mode` 启用工程协作。工程原则和 TypeScript 实践随 Mode 安装，由 Agent 按任务读取。已有项目运行 `./workbench install feitato <项目目录>` 升级，安装器会移除已退役的受管入口。详见[原则索引](skills/feitato/feitato-mode/SKILL.md#原则索引)和[宿主配置规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)。
 
-原 `$feitato-remove-ai-patterns` 已并入写作 Skill。手动校订可用「用 `$feipi-writing-refine-text` 只校订这段话」。只安装 Feitato 时，项目套件自带同一份校订规则。
+写作 Skill 从 `feipi-writing-refine-text` 更名为 `feipi-writing-compose-text`。在原检出目录拉取主干后运行 `./workbench install skills`，更新受管副本并清理旧入口。单独选装不会清理旧名。使用 Feitato 的项目再从 Kit 根运行 `./workbench install feitato <项目路径>`。
+
+例如「用 `$feipi-writing-compose-text` 把讨论写给已经了解方案、但担心维护成本的负责人」。原 `$feitato-remove-ai-patterns` 已并入，限定措辞时可说「只校订这段话」。只安装 Feitato 时，项目套件自带同一份校订规则。
 
 | Skill | 用途 |
 |-------|------|
@@ -78,7 +80,7 @@
 | [feipi-plantuml-generate-diagram](skills/diagram/feipi-plantuml-generate-diagram/SKILL.md) | PlantUML 架构图、时序图、思维导图及通用作图唯一入口 |
 | [feipi-drawio-generate-diagram](skills/diagram/feipi-drawio-generate-diagram/SKILL.md) | draw.io 可编辑图表、Podman 本地渲染与图包校验 |
 | [feipi-techreport-ppt-skill](skills/content/presentations/feipi-techreport-ppt-skill/SKILL.md) | 技术报告 PPT 单页 |
-| [feipi-writing-refine-text](skills/content/writing/feipi-writing-refine-text/SKILL.md) | 根据材料撰写技术说明、汇报和周会提纲，拟自然回复，按需诊断或只校订中英文文稿 |
+| [feipi-writing-compose-text](skills/content/writing/feipi-writing-compose-text/SKILL.md) | 根据读者已有认识和写作目的，从讨论、要点或原稿撰写文章、技术说明与汇报，拟自然回复，按需审阅或仅校订 |
 | [feipi-interaction-review-output](skills/content/delivery/feipi-interaction-review-output/SKILL.md) | 审查手机与聊天渠道的展示、产物访问和用户操作；与文字精炼同级独立 |
 
 ## 许可
