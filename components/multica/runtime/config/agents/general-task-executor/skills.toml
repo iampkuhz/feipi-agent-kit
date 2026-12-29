@@ -3,7 +3,7 @@ inherit_runtime_skills = false
 
 allowed = [
   "feipi-multica-operations",
-  "feipi-writing-refine-text",
+  "feipi-writing-compose-text",
   "feipi-interaction-review-output",
   "feipi-mermaid-generate-diagram",
   "feitato-record-task-progress",

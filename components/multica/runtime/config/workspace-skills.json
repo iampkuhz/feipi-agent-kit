@@ -9,7 +9,7 @@
   "feipi-requirements-define-scope": "skills/collaboration/feipi-requirements-define-scope",
   "feipi-skill-govern": "skills/agent/skills/feipi-skill-govern",
   "feipi-video-read-url": "skills/media/video/feipi-video-read-url",
-  "feipi-writing-refine-text": "skills/content/writing/feipi-writing-refine-text",
+  "feipi-writing-compose-text": "skills/content/writing/feipi-writing-compose-text",
   "feitato-assess-blast-radius": "skills/feitato/feitato-assess-blast-radius",
   "feitato-challenge-design-changes": "skills/feitato/feitato-challenge-design-changes",
   "feitato-control-cli": "skills/feitato/feitato-control-cli",

@@ -12,4 +12,5 @@ feipi-plantuml-generate-sequence-diagram
 feipi-read-bilibili-video
 feipi-read-youtube-video
 feipi-summarize-video-url
+feipi-writing-refine-text
 feitato-remove-ai-patterns

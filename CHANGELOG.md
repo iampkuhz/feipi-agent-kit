@@ -2,13 +2,13 @@
 
 ## 2026-12-29
 
-- feipi-writing-refine-text v8：按读者任务组织文稿并整合中英文校订
-- feitato-mode v11：文稿复用写作校订规则并避免重复检查
-- feitato-teach-code v3：仅加载校订规则并保留缺失处理
-- feitato-assess-blast-radius v3：按授权选用写作校订规则
-- feitato-record-task-progress v2：沿用已接入的写作校订规则
-- feitato-capture-working-style v2：模式草案沿用写作校订规则
-- feitato-review-technical-docs v2：随项目分发写作包的校订规则
+- feipi-writing-compose-text v8：更名，按读者疑问和作者意图写作验收并整合校订
+- feitato-mode v11：复用新写作入口，避免重复校订
+- feitato-teach-code v3：新写作入口只校订，保留缺失处理
+- feitato-assess-blast-radius v3：按授权选用新写作入口校订
+- feitato-record-task-progress v2：沿用已接入的新写作入口校订
+- feitato-capture-working-style v2：模式草案沿用新写作入口校订
+- feitato-review-technical-docs v2：项目套件随新写作包分发校订规则
 - feipi-skill-govern v24：按实际收益决定增删规约并复验退化
 
 ## 2026-12-24

@@ -46,7 +46,7 @@
 
 `analysis-coverage` 检查指定保留的发现，`analysis-lost-claim` 和 `analysis-final-table` 分别检验识别与修复。另测读者可推断、作者立场不明、目的冲突和聊天回复。`focus-holdout` 首次只用于定稿复验，后续换用没参与调整的新材料。
 
-[分馆取书](scenarios/library.md)为虚构材料，链接仅作锚点，不需联网。`line-brief`、`line-lookup`、`line-review` 用同一素材检验领讲、查阅与只审阅。顺序见[阅读目的评估](rubric.md#阅读目的能否改变成稿)。用 `line-voice` 防止给叙事硬加提要，用 `line-handoff` 检查换编辑后能否保持同一重点。
+[分馆取书](scenarios/library.md)为虚构材料，链接仅作锚点，不需联网。`line-brief`、`line-lookup`、`line-review` 用同一素材检验领讲、查阅与只审阅。用 `line-evidence` 换到食堂排队，看遮住详情后是否还讲得出证据和限制。顺序见[阅读目的评估](rubric.md#阅读目的能否改变成稿)。用 `line-voice` 防止给叙事硬加提要，用 `line-handoff` 检查换编辑后能否保持同一重点。
 
 在写作 Skill 根运行 `python3 -IB evals/prepare_fixture.py kit-ci-parallel-reading`，可将 ID 换成任一已登记用例。标准输出只含请求及对应原文。把同一份输出分别交给两版的独立执行者，只提供相应的安装包，留到评估时再看判据。
 
@@ -58,4 +58,4 @@
 - 验收项默认检查正文；`scope: issue_list` 单独检查问题清单。清单引用原文中的黑话或空话用于定位，不代表正文未清理。识别是否准确、修复是否可靠分别审阅，不能用改写流畅掩盖误报或漏报。
 - 参考稿展示一种改法，不规定唯一结构、用词、长度。判定以信息和逻辑为准；参考稿与原文冲突时先修参考稿。
 - `reference_status: proposed` 表示拟定稿，允许执行并完成 AI 行为验收；若将来改为 `user_confirmed`，需要真实用户确认依据。AI 验收结果另行记录，不伪造用户认可。
-- `tests/run.sh` 检查数据完整性、来源锚点、快照哈希和文件引用，不判断语义质量。实际执行、逐项判定与报告方法见 [rubric.md](rubric.md)，运行产物写入仓库 `tmp/skill-evals/feipi-writing-refine-text/`。
+- `tests/run.sh` 检查数据完整性、来源锚点、快照哈希和文件引用，不判断语义质量。实际执行、逐项判定与报告方法见 [rubric.md](rubric.md)，运行产物写入仓库 `tmp/skill-evals/feipi-writing-compose-text/`。

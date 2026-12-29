@@ -2,7 +2,7 @@
 inherit_runtime_skills = true
 
 allowed = [
-  "feipi-writing-refine-text", # 撰写并校订面向用户的汇报、纪要和最终说明。
+  "feipi-writing-compose-text", # 撰写并校订面向用户的汇报、纪要和最终说明。
   "feipi-interaction-review-output", # 交付渠道或产物访问存在具体风险时使用。
   "feipi-multica-operations", # 核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。
   "feitato-mode-coordinator", # 本席显式读取的工程入口。
@@ -22,6 +22,7 @@ allowed = [
 
 # 按完整 Skill ID 禁用执行机清单中与本席职责冲突的能力。
 forbidden = [
+  "feipi-writing-refine-text", # 阻止从尚未升级的执行机继承旧写作入口。
   # 保持本席为唯一工程模式入口，包括执行机上可能继承的同系列 Skill。
   "feitato-mode",
   "feitato-mode-analyst",

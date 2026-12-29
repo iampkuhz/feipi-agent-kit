@@ -1,4 +1,4 @@
-# 写作与校订的维护
+# 写作与编辑的维护
 
 **按反馈修错，有证据才改运行规则。** 先找出读者答错的具体问题。记录原句、误读后果、已有规则和容易被误伤的相邻任务。一次性喜好只改当前稿。事实、授权或承诺失真立即处理，别等例行复查。
 
@@ -15,7 +15,9 @@
 
 ## 从失败回到用例
 
-- **扫读漏掉异常后果。** 跑 `kit-ci-parallel-reading`，分别核对标题与首句、全文和原文。再跑 `reading-unknown-relationships` 防止为了画图补造箭头，跑 `reading-brief-no-overdesign` 防止短消息套版式。
+- **事实正确，读者仍拿不准。** 用[同料配对题](../evals/README.md#数据与评估约定)区分是否选错任务、误判读者已有认识、只留做法丢了判断，或重排后解释消失。按最早出错的位置调一处，再比较。只改变提问方式就能写好时，先查选路和澄清条件。排版偏好按当次请求处理。
+
+- **显眼处看不出重点。** 配对跑 `line-brief` 与 `line-lookup`，遮住详情试讲或查找，区分缺少主线与已有判断被链接淹没。用 `kit-ci-parallel-reading` 检查异常后果，`reading-unknown-relationships` 防止补造箭头，`reading-brief-no-overdesign` 防止短消息套版式。
 - **提纲或交接有变化。** 对照 `weekly-discussion-outline` 和 `report-from-discussion`，复查直接交稿、只审阅和二次编辑交接。先诊断仍是通用动作，完整交接细则按需读取。
 - **校订有变化。** 原 `feitato-remove-ai-patterns` 已合入 [校订规则](../references/line-editing/guide.md)。保留编号便于追溯。停用按篇限制弱化词数量、机械替换术语和引语的做法。用 `remove-ai-patterns-bounded` 核原编号，`line-editing-preserve-qualifiers` 核两个独立条件。校订目录也随 `feitato-review-technical-docs` 实拷，需同步版本和安装测试。
 

@@ -93,6 +93,8 @@ class DirectTrial(unittest.TestCase):
         role = agent_configs('codex', directory='optional')['feitato']
         self.assertNotIn('feitato', agent_configs('codex'))
         self.assertEqual(len(role['workspace_skills']), 50)
+        self.assertIn('feipi-writing-compose-text', role['workspace_skills'])
+        self.assertNotIn('feipi-writing-refine-text', role['workspace_skills'])
         self.assertCountEqual(state['skills'], role['workspace_skills'])
         self.assertEqual(state['workflows'], self.initial['workflows'])
         self.assertEqual(state['squads'], {})

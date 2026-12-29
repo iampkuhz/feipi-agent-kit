@@ -1,0 +1,10 @@
+version: 8
+interface:
+  display_name: "写作与编辑"
+  short_description: "面向目标读者，从讨论和材料中提炼观点、组织内容、撰写或改进文稿。"
+  icon_small: "./assets/writing-refine-text.png"
+  icon_large: "./assets/writing-refine-text.png"
+  default_prompt: "用 $feipi-writing-compose-text 处理这些材料。先判断读者已经知道什么、关心什么，作者希望他读完明白什么。围绕这个目的组织内容，核对依据，直接交付成稿。按请求只审阅或只校订。"
+
+policy:
+  allow_implicit_invocation: true

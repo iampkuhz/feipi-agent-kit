@@ -27,17 +27,18 @@ GENERAL_EXECUTOR = 'General Task Executor'
 MAINTAINER = '项目维护员'
 MANAGER = 'Multica Requirements Manager'
 INTAKE_SKILLS = ['feipi-multica-manage-requirements', 'feipi-requirements-define-scope', 'feipi-multica-operations']
-ENGINEERING_VERSION = 10
+ENGINEERING_VERSION = 11
+GENERAL_VERSION = 4
 ENGINEERING_SKILL_ADDITIONS = {
-    'feitato-analyst': {'feipi-writing-refine-text', 'feipi-mermaid-generate-diagram', 'feipi-video-read-url'},
+    'feitato-analyst': {'feipi-writing-compose-text', 'feipi-mermaid-generate-diagram', 'feipi-video-read-url'},
     'feitato-implementer': {
         'feipi-mermaid-generate-diagram', 'feipi-drawio-generate-diagram', 'feipi-plantuml-generate-diagram',
-        'feipi-image-localize-text', 'feipi-skill-govern', 'feipi-writing-refine-text',
+        'feipi-image-localize-text', 'feipi-skill-govern', 'feipi-writing-compose-text',
     },
     'feitato-verifier': {'feipi-interaction-review-output', 'feipi-skill-govern'},
-    'feitato-coordinator': {'feipi-interaction-review-output', 'feipi-writing-refine-text'},
+    'feitato-coordinator': {'feipi-interaction-review-output', 'feipi-writing-compose-text'},
 }
-ENGINEERING_SKILL_EXCLUSIONS = {'feipi-techreport-ppt-skill', 'feipi-xiaohongshu-read-note'}
+ENGINEERING_SKILL_EXCLUSIONS = {'feipi-techreport-ppt-skill', 'feipi-xiaohongshu-read-note', 'feipi-writing-refine-text'}
 ROLE_MODES = {role: role.replace('feitato-', 'feitato-mode-') for role in ENGINEERING_SKILL_ADDITIONS}
 CONFIRM_NEW = '\n' * 4 + 'y\n'
 WORKER_CONTRACT = 'feitato-worker-contract'
@@ -62,7 +63,7 @@ ROLE_PRINCIPLES = {
 }
 GENERAL_SKILLS = (
     'feipi-multica-operations',
-    'feipi-writing-refine-text',
+    'feipi-writing-compose-text',
     'feipi-interaction-review-output',
     'feipi-mermaid-generate-diagram',
     'feitato-record-task-progress',
@@ -93,6 +94,8 @@ class MulticaCase(unittest.TestCase):
                                       {'provider': 'codex', 'root': 'provider', 'key': 'kit/structure',
                                        'name': 'feitato-design-code-structure', 'can_disable': True},
                                       {'provider': 'codex', 'root': 'universal', 'key': 'shared/writing',
+                                       'name': 'feipi-writing-compose-text', 'can_disable': True},
+                                      {'provider': 'codex', 'root': 'provider', 'key': 'legacy/writing',
                                        'name': 'feipi-writing-refine-text', 'can_disable': True},
                                       {'provider': 'codex', 'root': 'provider', 'key': 'shared/slides',
                                        'name': 'feipi-techreport-ppt-skill', 'can_disable': True},
@@ -167,7 +170,8 @@ class MulticaCase(unittest.TestCase):
         declared = json.loads((ROOT / 'components/multica/runtime/config/workspace-skills.json').read_text())
         self.assertCountEqual((item['name'] for item in first['skills'].values()), declared)
         self.assertNotIn('feitato-remove-ai-patterns', skills)
-        writing = {item['path']: item['content'] for item in skills['feipi-writing-refine-text']['files']}
+        self.assertNotIn('feipi-writing-refine-text', skills)
+        writing = {item['path']: item['content'] for item in skills['feipi-writing-compose-text']['files']}
         technical = {item['path']: item['content'] for item in skills['feitato-review-technical-docs']['files']}
         self.assertEqual(writing['references/line-editing/guide.md'], technical['line-editing/guide.md'])
         mode_ids = {skills[mode]['id'] for mode in ('feitato-mode', *ROLE_MODES.values())}
@@ -208,7 +212,7 @@ class MulticaCase(unittest.TestCase):
                 active = {f'${skill_name}' for skill_name, skill in skills.items() if skill['id'] in mounted}
                 self.assertLessEqual(calls, active, (mode, sorted(calls - active)))
                 self.assertLessEqual({f'${principle}' for principle in ROLE_PRINCIPLES[role]}, calls, mode)
-        excluded = {(root, key) for root in ('provider', 'universal') for key in ('shared/slides', 'shared/notes')}
+        excluded = {(root, key) for root in ('provider', 'universal') for key in ('shared/slides', 'shared/notes', 'legacy/writing')}
         parent_blocked = excluded | {(root, 'feitato-mode') for root in ('provider', 'universal')}
         analyst_blocked = parent_blocked | {(root, 'kit/structure') for root in ('provider', 'universal')}
         peer_mode = {(root, 'feitato-mode-analyst') for root in ('provider', 'universal')}
@@ -1161,7 +1165,7 @@ class MulticaCase(unittest.TestCase):
         self.assertEqual(set(upgraded['agents']), {AGENT})
         agent = upgraded['agents'][AGENT]
         self.assertEqual(agent['runtime_id'], SECOND_RUNTIME)
-        self.assertIn('[workbench agent key: general-task-executor version: 3]', agent['description'])
+        self.assertIn(f'[workbench agent key: general-task-executor version: {GENERAL_VERSION}]', agent['description'])
         self.assertEqual(len(agent['skills']), len(GENERAL_SKILLS))
 
         upgraded.update(expected_runtime=RUNTIME, admin_requests=[])
@@ -1169,7 +1173,7 @@ class MulticaCase(unittest.TestCase):
         output = self.install(stdin='none\nnone\nnone\nnone\n7\ny\n').stdout
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
-        self.assertRegex(current_group, rf'(?m)^  7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v3 · Runtime 旧执行机')
+        self.assertRegex(current_group, rf'(?m)^  7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v{GENERAL_VERSION} · Runtime 旧执行机')
         self.assertIn('可切换到', current_group)
         self.assertRegex(current_group, rf'7 +│ {GENERAL_EXECUTOR} +│ 旧执行机 +│ 新执行机')
         self.assertLess(current_group.index('新执行机'), current_group.index('选择要切换 Runtime'))
@@ -1189,7 +1193,7 @@ class MulticaCase(unittest.TestCase):
         initial['admin_requests'] = []
         initial['agents'][AGENT] = {
             'id': AGENT, 'name': GENERAL_EXECUTOR, 'workspace_id': WORKSPACE, 'runtime_id': RUNTIME,
-            'description': '[workbench agent key: general-task-executor version: 3]',
+            'description': f'[workbench agent key: general-task-executor version: {GENERAL_VERSION}]',
         }
         self.save(initial)
         output = self.install(stdin='none\nnone\nnone\nnone\nall\nn\n').stdout
@@ -1353,7 +1357,7 @@ class MulticaCase(unittest.TestCase):
             'inherit_runtime_skills': False, 'forbidden': [],
         })
         self.assertEqual(roles.pop('general-task-executor'), {
-            'version': 3,
+            'version': GENERAL_VERSION,
             'name': GENERAL_EXECUTOR,
             'workspace_skills': list(GENERAL_SKILLS),
             'inherit_runtime_skills': False,
@@ -1372,7 +1376,7 @@ class MulticaCase(unittest.TestCase):
             self.assertLessEqual({'feitato-mode', *ROLE_MODES.values()} - {ROLE_MODES[key]},
                                  set(role['forbidden']), key)
         self.assertEqual({role['version'] for role in roles.values()}, {ENGINEERING_VERSION})
-        self.assertLessEqual({'feipi-writing-refine-text', 'feitato-remove-ai-patterns'},
+        self.assertLessEqual({'feipi-writing-compose-text', 'feitato-remove-ai-patterns'},
                              set(roles['feitato-verifier']['forbidden']))
         self.assertEqual(self.state(), before)
 

@@ -1,6 +1,6 @@
 # 行为评估方法
 
-本文件只供维护时使用，不进入运行上下文。用例与必须保留的行为见 cases.json，实际输出和记录写到仓库 tmp/skill-evals/feipi-writing-refine-text/。
+本文件只供维护时使用，不进入运行上下文。用例与必须保留的行为见 cases.json，实际输出和记录写到仓库 tmp/skill-evals/feipi-writing-compose-text/。
 
 ## 执行
 
