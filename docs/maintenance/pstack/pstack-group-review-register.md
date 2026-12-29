@@ -107,7 +107,7 @@ Grok 专用操作界面已按用户指令从工作区撤下。固定上游仍为
 | [feitato-record-task-progress](../../../skills/feitato/feitato-record-task-progress/SKILL.md) | 保留通用脚本、模板、追加与接续语义 | 沿 Hillclimb 九列，必要时先加 start 并保持旧行。通用新六列表由真实脚本写 | 用户决定确需公开台账或授权其他供应商读轨迹时的范围 |
 | [feitato-reflect-session](../../../skills/feitato/feitato-reflect-session/SKILL.md) | 保留采纳、拒绝、待办与副本审批 | 把新回读义务、拒绝的已覆盖规则和可自动化待办分别列出。给真实拟议副本 | 用户决定同版修改和目标副本 |
 | [feitato-reframe-problem](../../../skills/feitato/feitato-reframe-problem/SKILL.md) | 保留独立术语、相邻领域与可核来源 | 区分重复建任务/同任务重复执行和持久化/读错版本，给可区分信号 | 缺来源时用户可补真实材料，不要求确认措辞 |
-| [feitato-remove-ai-patterns](../../../skills/feitato/feitato-remove-ai-patterns/SKILL.md) | 保留固定规则号和真实事实 | 保留 cache 和 2 reports。以实际动词写、删除没有事实的 showcasing 片段 | 通常无额外决定，用户给语气或信息约束时沿用 |
+| [feitato-remove-ai-patterns](https://github.com/iampkuhz/feipi-agent-kit/blob/1c6fd685343d6894aeed14da6529bb0ed0638809/skills/feitato/feitato-remove-ai-patterns/SKILL.md) | 保留固定规则号和真实事实 | 保留 cache 和 2 reports。以实际动词写、删除没有事实的 showcasing 片段 | 通常无额外决定，用户给语气或信息约束时沿用 |
 | [feitato-review-technical-docs](../../../skills/feitato/feitato-review-technical-docs/SKILL.md) | 保留技术文档分流与具体复核 | 教程给各步可见结果。PR 正文精要并对日志链接、计数给复生方法 | 用户决定何种文档用途和哪些专有证据可公开 |
 | [feitato-sharpen-task](../../../skills/feitato/feitato-sharpen-task/SKILL.md) | 保留同范围深化和可逆证据 | 重写提示，要求原始输入、持久化记录、可逆原型及独立判据 | 用户决定实验不能裁决的产品或偏好取舍 |
 

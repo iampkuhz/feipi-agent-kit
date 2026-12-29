@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "个人工作模式"
   short_description: "把用户明确要求保留的长期工作方式提炼成个人模式 Skill。用于创建或更新个人工作风格，不用于把单次任务或窄流程做成模式。"

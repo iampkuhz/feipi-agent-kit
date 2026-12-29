@@ -1,0 +1,124 @@
+{
+  "schema_version": 1,
+  "case_id": "kit-ci-parallel-reading",
+  "status": "proposed",
+  "must_include": [
+    {
+      "id": "kit-ci-keep-01",
+      "scope": "body",
+      "criterion": "只看标题、首句、重点与图表，能区分一个必需作业、五组并行和组内依次执行。",
+      "reason": "容易把并行理解为五个独立作业。",
+      "source_quotes": [
+        "只有一个必需作业",
+        "同时启动一个 macOS 组和四个 Linux 组",
+        "每组按工作流中的清单依次运行与计划相交的检查"
+      ]
+    },
+    {
+      "id": "kit-ci-keep-02",
+      "scope": "body",
+      "criterion": "扫读可同时确认单项失败后的组内行为和合入后果。",
+      "reason": "继续收集结果很容易被误解成允许合入。",
+      "source_quotes": [
+        "组内单项失败后继续收集后续检查结果",
+        "失败和取消都阻止合入"
+      ]
+    },
+    {
+      "id": "kit-ci-keep-03",
+      "scope": "body",
+      "criterion": "正文可找出 macOS、Linux 的组数和组成，能还原一次归档、按计划选择、组内顺序与逐项汇总。",
+      "reason": "图或文字均可，必须能从稿内还原关系。",
+      "source_quotes": [
+        "按试合并差异生成检查计划，将候选归档一次",
+        "同时启动一个 macOS 组和四个 Linux 组",
+        "运行摘要逐项列出通过、失败或缺失及耗时"
+      ]
+    },
+    {
+      "id": "kit-ci-keep-04",
+      "scope": "body",
+      "criterion": "保留 Kit verification 的识别者、单 Runner 的作业限制、历史与当前的差别、两处原链接目标。",
+      "reason": "需要说明为什么一个作业内仍可并行，且能查证历史。",
+      "source_quotes": [
+        "分支保护和 Multica 按此名称识别结果",
+        "单个自托管 Runner 一次只接一个作业",
+        "https://github.com/iampkuhz/feipi-agent-kit/actions/runs/51540772228",
+        "14 个矩阵作业逐一执行",
+        "https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#jobsjob_idstepsparallel"
+      ]
+    },
+    {
+      "id": "kit-ci-keep-05",
+      "scope": "body",
+      "criterion": "完整保留所有阻止合入的条件，逐项结果与耗时可定位。",
+      "reason": "漏掉取消或重复执行可能导致错误操作。",
+      "source_quotes": [
+        "空计划、重复执行、计划内缺项、失败和取消都阻止合入",
+        "运行摘要逐项列出通过、失败或缺失及耗时"
+      ]
+    },
+    {
+      "id": "kit-ci-keep-06",
+      "scope": "body",
+      "criterion": "保留临时目录的归属、内容与访问限制，以及每项检查的隔离。",
+      "reason": "不能把存放结果的目录写成候选可读的运行目录。",
+      "source_quotes": [
+        "计划、归档与单项结果放在 Runner 为该作业清理的临时目录内，候选进程不能访问该目录",
+        "每项检查各自解包到新的隔离环境"
+      ]
+    },
+    {
+      "id": "kit-ci-keep-07",
+      "scope": "body",
+      "criterion": "保留 Multica 分片、其他检查的分配依据和 Linux 资源限制的两个统计范围。",
+      "reason": "容易混淆分片数、执行组数、单容器与合计上限。",
+      "source_quotes": [
+        "各组分摊 Multica 四个分片，其他检查按职责和实测耗时搭配",
+        "Linux 容器每个最多使用 768 MiB，四组共计不超过 3 GiB"
+      ]
+    }
+  ],
+  "must_exclude": [
+    {
+      "id": "kit-ci-avoid-01",
+      "scope": "body",
+      "criterion": "把一个作业画成五个独立作业，或用连续箭头把并行组串起来。",
+      "reason": "图中关系必须与正文同样准确。",
+      "source_quotes": [
+        "在同一次作业内完成以下步骤",
+        "同时启动一个 macOS 组和四个 Linux 组"
+      ]
+    },
+    {
+      "id": "kit-ci-avoid-02",
+      "scope": "body",
+      "criterion": "把继续检查说成可以合入，或声称单项失败后全部立即停止。",
+      "reason": "两种解释都会改变决策。",
+      "source_quotes": [
+        "失败和取消都阻止合入",
+        "组内单项失败后继续收集后续检查结果"
+      ]
+    },
+    {
+      "id": "kit-ci-avoid-03",
+      "scope": "body",
+      "criterion": "擅自给出固定提速倍数、异常回退方向、自动重试或已满足其他审批的结论。",
+      "reason": "并行结构无法证明这些行为。",
+      "source_quotes": [
+        "14 个矩阵作业逐一执行",
+        "在同一次作业内完成以下步骤"
+      ]
+    },
+    {
+      "id": "kit-ci-avoid-04",
+      "scope": "body",
+      "criterion": "摘要或图表只靠颜色区分关键关系，或图表、清单和正文分别完整重复同一组步骤却仍需跨段寻找关键结论。",
+      "reason": "可达性和理解成本按实际阅读障碍判断，允许图注、摘要或可访问性替代文本。",
+      "source_quotes": [
+        "每组按工作流中的清单依次运行与计划相交的检查",
+        "组内单项失败后继续收集后续检查结果"
+      ]
+    }
+  ]
+}

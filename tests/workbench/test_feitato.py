@@ -624,6 +624,13 @@ exec "$FEITATO_TEST_GIT" "$@"
                 for action in ('install', 'doctor', 'install', 'doctor'):
                     result = subprocess.run([ROOT/'workbench', action, 'feitato'], **commands)
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    skills = project/'.agents/skills'
+                    guide = skills/'feitato-review-technical-docs/line-editing/guide.md'
+                    source = ROOT/'skills/content/writing/feipi-writing-refine-text/references/line-editing/guide.md'
+                    self.assertTrue(guide.resolve().is_relative_to(skills.resolve()))
+                    self.assertEqual(guide.read_bytes(), source.read_bytes())
+                    self.assertFalse((skills/'feipi-writing-refine-text').exists())
+                    self.assertFalse((skills/'feitato-remove-ai-patterns').exists())
                     self.assertEqual(exclude.read_bytes(), local_rules)
                     diff = subprocess.run([*git, 'diff', 'HEAD', '--name-only'],
                                           env=self.env, check=True, text=True, capture_output=True)

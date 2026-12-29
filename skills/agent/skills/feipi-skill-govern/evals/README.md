@@ -25,6 +25,10 @@ python3 skills/agent/skills/feipi-skill-govern/evals/prepare_fixture.py "$evalua
 
 这验证隔离环境的真实 Agent 治理及本地输入到用户产物链路，不代表远程通知服务、生产系统或所有未来请求均已验证。记录实际命令、Agent 回答、产物与审阅理由，输出保存在临时工作区。
 
+## 取舍与维护
+
+将 `cases.json` 中的 `one-off-preference`、`reject-lossy-shortcut`、`equivalent-rule-removal` 分别按原请求交给独立执行者。材料已在题内，只审方案。复核行动范围、删并后谁保障原要求，以及维持原版的理由。另用一次明确的长期偏好复测，防止把“可以不改”变成一概拒绝。对照实际读取记录，核查是否无关地加载了发布、迁入或命名细则。
+
 ## 其他案例
 
 同一准备器支持 `--case analyze-only` 和 `--case stale-handoff`，各使用一个新的空目录。前者执行前后对比文件树与内容，Agent 的答复只在会话中返回，不能要求它另存回复。后者检查旧绑定未被直接信任、当前四条输入重新进入报告，分页影响更新为五条，新增时区问题不丢失，旧记录保留为历史证据。评估者只收到各自 request.txt 和原始工作区，不提前看到这些判定标准。

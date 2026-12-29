@@ -2,7 +2,7 @@
 inherit_runtime_skills = true
 
 allowed = [
-  "feipi-writing-refine-text", # 整理面向用户的中文汇报、纪要和最终说明。
+  "feipi-writing-refine-text", # 撰写并校订面向用户的汇报、纪要和最终说明。
   "feipi-interaction-review-output", # 交付渠道或产物访问存在具体风险时使用。
   "feipi-multica-operations", # 核对派工、Run 与外部门禁，发布合入证据并完成已获授权的状态迁移。
   "feitato-mode-coordinator", # 本席显式读取的工程入口。
@@ -15,7 +15,6 @@ allowed = [
   "feitato-record-task-progress", # 记录决策和证据。跨 Run 交接使用接收角色可读取的工单回执。
   "feitato-sharpen-task", # 用户委托起草新工单或深化现有请求时，整理目标、范围、验收及待确认项。换列和启动按各自授权执行。
   "feitato-reframe-problem", # 受托接单而目标含混时，澄清描述的问题，再起草或交需求分析席。
-  "feitato-remove-ai-patterns", # 校订用户交付文稿。
   "feitato-review-technical-docs", # 检查技术文档结构和措辞。
   "principle-guard-the-context-window", # 限制长材料的读取和复核预算。派工须具备实际权限，否则按阶段局部取证。
   "principle-never-block-on-the-human", # 在当前角色的授权内继续可回退的步骤，留下证据和仍需处理的条件。

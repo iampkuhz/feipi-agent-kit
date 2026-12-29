@@ -1,5 +1,16 @@
 # 变更记录
 
+## 2026-12-29
+
+- feipi-writing-refine-text v8：按读者任务组织文稿并整合中英文校订
+- feitato-mode v11：文稿复用写作校订规则并避免重复检查
+- feitato-teach-code v3：仅加载校订规则并保留缺失处理
+- feitato-assess-blast-radius v3：按授权选用写作校订规则
+- feitato-record-task-progress v2：沿用已接入的写作校订规则
+- feitato-capture-working-style v2：模式草案沿用写作校订规则
+- feitato-review-technical-docs v2：随项目分发写作包的校订规则
+- feipi-skill-govern v24：按实际收益决定增删规约并复验退化
+
 ## 2026-12-24
 
 - feipi-video-read-url v34：B站独立音轨和按需画面自动切换可用线路

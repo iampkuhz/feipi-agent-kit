@@ -57,12 +57,14 @@
 
 ## Skills
 
-用 `$feitato-mode` 启用工程协作。工程原则和 TypeScript 实践随 Mode 安装，由 Agent 按任务读取。已有项目运行 `./workbench install feitato <项目目录>` 升级，安装器会移除这 25 个旧的受管入口。详见[原则索引](skills/feitato/feitato-mode/SKILL.md#原则索引)和[宿主配置规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)。
+用 `$feitato-mode` 启用工程协作。工程原则和 TypeScript 实践随 Mode 安装，由 Agent 按任务读取。已有项目运行 `./workbench install feitato <项目目录>` 升级，安装器会移除已退役的受管入口。详见[原则索引](skills/feitato/feitato-mode/SKILL.md#原则索引)和[宿主配置规范](skills/agent/skills/feipi-skill-govern/references/frontmatter-policy.md#调用策略与宿主适配)。
+
+原 `$feitato-remove-ai-patterns` 已并入写作 Skill。手动校订可用「用 `$feipi-writing-refine-text` 只校订这段话」。只安装 Feitato 时，项目套件自带同一份校订规则。
 
 | Skill | 用途 |
 |-------|------|
 | [feipi-health-maintain-family-records](skills/health/feipi-health-maintain-family-records/SKILL.md) | 家庭报告归档、健康事件、问题跟踪与按需监测；[双端使用与维护](docs/family-health-skill.md) |
-| [feipi-skill-govern](skills/agent/skills/feipi-skill-govern/SKILL.md) | Skill 创建、重构与审计；功能交付契约、主题归类、验收与源码维护资料隔离 |
+| [feipi-skill-govern](skills/agent/skills/feipi-skill-govern/SKILL.md) | 创建、重构或审计 Skill，判断规约增删，比较新旧行为并验证分发 |
 | [feitato-mode](skills/feitato/feitato-mode/SKILL.md) | 显式启用工程协作，按需分工、做最小改动并实测 |
 | [feitato-control-ui](skills/feitato/feitato-control-ui/SKILL.md) / [feitato-control-cli](skills/feitato/feitato-control-cli/SKILL.md) | 在获准的实际界面或交互终端验证行为，仅项目级显式启用 |
 | [feipi-requirements-define-scope](skills/collaboration/feipi-requirements-define-scope/SKILL.md) | 独立整理需求目标、验收、范围和变更，不依赖具体平台。 |
@@ -76,7 +78,7 @@
 | [feipi-plantuml-generate-diagram](skills/diagram/feipi-plantuml-generate-diagram/SKILL.md) | PlantUML 架构图、时序图、思维导图及通用作图唯一入口 |
 | [feipi-drawio-generate-diagram](skills/diagram/feipi-drawio-generate-diagram/SKILL.md) | draw.io 可编辑图表、Podman 本地渲染与图包校验 |
 | [feipi-techreport-ppt-skill](skills/content/presentations/feipi-techreport-ppt-skill/SKILL.md) | 技术报告 PPT 单页 |
-| [feipi-writing-refine-text](skills/content/writing/feipi-writing-refine-text/SKILL.md) | 精炼汇报和周会提纲，从对话拟自然回复，按需提供诊断 |
+| [feipi-writing-refine-text](skills/content/writing/feipi-writing-refine-text/SKILL.md) | 根据材料撰写技术说明、汇报和周会提纲，拟自然回复，按需诊断或只校订中英文文稿 |
 | [feipi-interaction-review-output](skills/content/delivery/feipi-interaction-review-output/SKILL.md) | 审查手机与聊天渠道的展示、产物访问和用户操作；与文字精炼同级独立 |
 
 ## 许可

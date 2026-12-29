@@ -1,10 +1,10 @@
-version: 7
+version: 8
 interface:
-  display_name: "中文文本去废话"
-  short_description: "精炼汇报、周会提纲和其他文稿，也可根据对话和要点拟自然回复。"
+  display_name: "写作与校订"
+  short_description: "从材料撰写可扫读的技术说明和汇报，精炼文稿、拟自然回复或只校订。"
   icon_small: "./assets/writing-refine-text.png"
   icon_large: "./assets/writing-refine-text.png"
-  default_prompt: "用 $feipi-writing-refine-text 处理这份文稿或对话。贴合阅读或回应目的，核对事实后直接给可用成稿。按请求提供诊断，交接二次编辑时附问题清单。"
+  default_prompt: "用 $feipi-writing-refine-text 处理这些材料。按读者需要组织信息，核对关键关系和事实后直接给可用成稿。按请求提供诊断，交接二次编辑时附问题清单。"
 
 policy:
   allow_implicit_invocation: true

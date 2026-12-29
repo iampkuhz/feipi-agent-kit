@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "source_kind": "local_document",
+  "source_project": "feipi-agent-kit",
+  "source_path": "docs/governance/kit-ci.md",
+  "document_date": "2026-12-24",
+  "captured_at": "2026-12-29T15:40:02+08:00",
+  "source_tracked": true,
+  "source_commit": "1c6fd685343d6894aeed14da6529bb0ed0638809",
+  "source_sha256": "1935ada515d41faeece44cddb89a37f0fcaab629b817063bcff7a0065040f234",
+  "input_sha256": "fffb9600a2ee28a1f3b09d03d814a997edf7a9f770ed5238a06880f8c239f25a",
+  "selection": {
+    "method": "verbatim_lines",
+    "start_line": 39,
+    "end_line": 45
+  },
+  "input_file": "input.md",
+  "reference_file": "reference.md",
+  "reference_status": "proposed",
+  "confirmation_evidence": null
+}

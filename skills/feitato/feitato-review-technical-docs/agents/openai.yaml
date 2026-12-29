@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "技术写作校订"
   short_description: "撰写或审阅文档、README、RFC、PR 描述和提交说明，按用途组织结构并校订句子。适用于明确调用。"
