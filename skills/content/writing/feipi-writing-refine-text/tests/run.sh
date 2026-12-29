@@ -59,7 +59,7 @@ document_count = 0
 criterion_ids = set()
 eval_root = root / "evals"
 prepare = [sys.executable, "-IB", str(eval_root / "prepare_fixture.py")]
-plain = next(case for case in cases if "input_file" not in case)
+plain = next(case for case in cases if not {"input_file", "scenario_file"}.intersection(case))
 assert subprocess.check_output([*prepare, plain["id"]]) == plain["prompt"].encode("utf-8")
 missing = subprocess.run([*prepare, ""], capture_output=True)
 assert missing.returncode and not missing.stdout, "不存在的用例不能交出材料"
@@ -80,6 +80,13 @@ for case in cases:
         assert isinstance(case[field], list) and case[field]
         assert all(isinstance(item, str) and item.strip() for item in case[field])
     file_fields = ("input_file", "reference_file", "expectations_file", "provenance_file")
+    if "scenario_file" in case:
+        assert not any(field in case for field in file_fields), f"构造材料混入真实快照：{case_id}"
+        scenario = eval_file(case["scenario_file"])
+        assert scenario.read_text(encoding="utf-8").strip()
+        expected_input = case["prompt"].encode("utf-8") + b"\n\n" + scenario.read_bytes()
+        assert subprocess.check_output([*prepare, case_id]) == expected_input, f"构造材料不符：{case_id}"
+        continue
     if not any(field in case for field in file_fields):
         continue
     paths = {field: eval_file(case[field]) for field in file_fields}

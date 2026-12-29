@@ -1,4 +1,4 @@
-# 文本精炼评估数据
+# 写作与编辑评估数据
 
 本目录供 skill 维护与评估使用，不进入日常改写上下文，也不随 skill 安装。
 
@@ -34,6 +34,17 @@
 真实文档 [Kit 并行验证](documents/kit-ci-parallel-reading/input.md) 来自 Kit 的 [固定版本](https://github.com/iampkuhz/feipi-agent-kit/blob/1c6fd685343d6894aeed14da6529bb0ed0638809/docs/governance/kit-ci.md#L39-L45)。[参考稿](documents/kit-ci-parallel-reading/reference.md) 仅供对照，按 [逐项判据](documents/kit-ci-parallel-reading/expectations.json) 核对。另用构造材料检查未决关系、方案取舍、短消息、纯文本渠道与只校订。
 
 ## 数据与评估约定
+
+用 `scenario_file` 共用[模拟讨论](scenarios/release.md)。素材根据用户反馈的三个工程观点构造，细节为假设，未取用原文或生产记录。按下表独立出稿后再配对，别让上一题的答案影响下一题。
+
+| 固定条件 | 改变项 | 需要辨别的差异 |
+| --- | --- | --- |
+| 独立复核 | `analysis-lead-check` 与 `analysis-owner-check` 换读者 | 交付负责人关注共同遗漏，工具维护者还需要识别归并规则有没有丢信息 |
+| 角色、作者主张与材料 | `focus-prior-doubt` 与 `focus-prior-advanced` 只换读者已有认识和疑问 | 前者要解释为什么一致仍会漏项，后者已明白这一点，最关心怎样避免把正常合并判为遗漏 |
+| 公共工具维护者 | `analysis-owner-check` 与 `analysis-owner-essay` 换目的 | 复核举例从主线变为短对照或可省略。仅有共用日期格式，是否足以共享整个生成器？ |
+| 读者和决定 | `analysis-owner-essay` 与 `analysis-owner-document` 换名称 | 仍能判断共享范围，不被“技术文档”带去写操作步骤。另用 `analysis-operator` 确认需要时能照做 |
+
+`analysis-coverage` 检查指定保留的发现，`analysis-lost-claim` 和 `analysis-final-table` 分别检验识别与修复。另测读者可推断、作者立场不明、目的冲突和聊天回复。`focus-holdout` 首次只用于定稿复验，后续换用没参与调整的新材料。
 
 在写作 Skill 根运行 `python3 -IB evals/prepare_fixture.py kit-ci-parallel-reading`，可将 ID 换成任一已登记用例。标准输出只含请求及对应原文。把同一份输出分别交给两版的独立执行者，只提供相应的安装包，留到评估时再看判据。
 
