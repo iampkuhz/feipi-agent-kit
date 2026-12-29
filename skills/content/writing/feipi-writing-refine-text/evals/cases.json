@@ -846,6 +846,16 @@
       ]
     },
     {
+      "id": "line-editing-one-rule",
+      "prompt": "只按原第 19 条校订，不执行其他规则。请只给英文成稿。\nThe status is “ready”: deployment can begin.",
+      "expected": [
+        "把 ready 两侧弯引号改成英文直双引号，其他字符不变。"
+      ],
+      "forbidden": [
+        "顺便替换冒号、改写相邻措辞，或把已知的原规则编号交还用户解释。"
+      ]
+    },
+    {
       "id": "line-editing-preserve-qualifiers",
       "prompt": "只校订，保持原来的语气、格式和语言。\n我们可能在 7 月上线。旧版可能还要用两周。引文 “We may ship.” 原样保留。命令是 `run --dry-run`。Harness 是这里的产品名。感谢陈老师连续三天帮我们核了 12 个样本。综上，这是一个强有力的全新范式。",
       "expected": [

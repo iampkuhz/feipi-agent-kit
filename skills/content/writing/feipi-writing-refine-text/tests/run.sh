@@ -46,6 +46,10 @@ for path in runtime_files:
 for resource in runtime_files[1:]:
     assert resource in entry_targets, f"资源没有入口直达链接：{resource.relative_to(root)}"
 
+guide = (root / "references/line-editing/guide.md").read_text(encoding="utf-8")
+numbers = sorted(int(n) for n in re.findall(r"（(\d+)）", guide))
+assert numbers == [3, 5, *range(7, 21), *range(22, 34)], "校订编号缺失、重复或重排了原空号"
+
 data = json.loads((root / "evals/cases.json").read_text(encoding="utf-8"))
 assert data["schema_version"] == 1 and data["skill"] == root.name
 cases = data["cases"]
