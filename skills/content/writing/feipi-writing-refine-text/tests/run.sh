@@ -8,9 +8,11 @@ SKILL_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 [[ -f "$SKILL_DIR/agents/openai.yaml" ]]
 [[ -x "$SCRIPT_DIR/run.sh" ]]
 
-! grep -Fq '{{' "$SKILL_DIR/SKILL.md" "$SKILL_DIR/agents/openai.yaml" "$SCRIPT_DIR/run.sh"
-! grep -En 'make[[:space:]]+(new|test|validate)|^##[[:space:]]*维护与回归' "$SKILL_DIR/SKILL.md"
-! grep -En '(^|[^A-Za-z])(tests|evals)/|scripts/test\.sh' "$SKILL_DIR/SKILL.md"
+if grep -Fn '{{' "$SKILL_DIR/SKILL.md" "$SKILL_DIR/agents/openai.yaml" ||
+   grep -En 'make[[:space:]]+(new|test|validate)|^##[[:space:]]*维护与回归' "$SKILL_DIR/SKILL.md" ||
+   grep -En '(^|[^A-Za-z])(tests|evals)/|scripts/test\.sh' "$SKILL_DIR/SKILL.md"; then
+    exit 1
+fi
 
 bash -n "$SCRIPT_DIR/run.sh"
 
@@ -20,6 +22,7 @@ import json
 import hashlib
 from pathlib import Path
 import re
+import subprocess
 import sys
 
 root = Path(sys.argv[1]).resolve()
@@ -27,10 +30,12 @@ runtime_files = [root / "SKILL.md", *sorted((root / "references").rglob("*.md"))
 entry_targets = set()
 for path in runtime_files:
     text = path.read_text(encoding="utf-8")
-    for target in re.findall(r"\]\(([^\s)]+)\)", text):
+    targets = [(path.parent, link) for link in re.findall(r"\]\(([^\s)]+)\)", text)]
+    targets += [(root, item) for item in re.findall(r"`(references/[^\s`]+\.md)`", text)]
+    for base, target in targets:
         if "://" in target or target.startswith("#"):
             continue
-        resolved = (path.parent / target.split("#", 1)[0]).resolve()
+        resolved = (base / target.split("#", 1)[0]).resolve()
         assert resolved.is_relative_to(root), f"资源链接越界：{target}"
         assert resolved.is_file(), f"缺少资源：{target}"
         if path == root / "SKILL.md":
@@ -49,6 +54,11 @@ ids = set()
 document_count = 0
 criterion_ids = set()
 eval_root = root / "evals"
+prepare = [sys.executable, "-IB", str(eval_root / "prepare_fixture.py")]
+plain = next(case for case in cases if "input_file" not in case)
+assert subprocess.check_output([*prepare, plain["id"]]) == plain["prompt"].encode("utf-8")
+missing = subprocess.run([*prepare, ""], capture_output=True)
+assert missing.returncode and not missing.stdout, "不存在的用例不能交出材料"
 
 def eval_file(relative):
     assert isinstance(relative, str) and relative, "样例路径不能为空"
@@ -71,6 +81,8 @@ for case in cases:
     paths = {field: eval_file(case[field]) for field in file_fields}
     assert len(set(paths.values())) == len(file_fields), f"输入与评估资料必须分离：{case_id}"
     raw = paths["input_file"].read_bytes()
+    expected_input = case["prompt"].encode("utf-8") + b"\n\n" + raw
+    assert subprocess.check_output([*prepare, case_id]) == expected_input, f"执行材料不符：{case_id}"
     original = raw.decode("utf-8")
     assert original.strip() and paths["reference_file"].read_text(encoding="utf-8").strip()
     provenance = json.loads(paths["provenance_file"].read_text(encoding="utf-8"))

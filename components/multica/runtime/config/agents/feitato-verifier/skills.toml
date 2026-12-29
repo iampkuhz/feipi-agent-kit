@@ -35,5 +35,6 @@ forbidden = [
   "feitato-design-code-structure", # 设计代码类型和模块边界，由实现席承接。
   "feitato-compare-candidates", # 组织候选比较，由协调席安排专项。
   "feitato-create-verification-skill", # 新增项目验收入口，由实现席承接。
-  "feitato-remove-ai-patterns", # 校订交付文稿。本席对候选保留独立验证。
+  "feitato-remove-ai-patterns", # 旧执行机可能仍有此入口，继续禁用。
+  "feipi-writing-refine-text", # 校订交付文稿。本席对候选保留独立验证。
 ]

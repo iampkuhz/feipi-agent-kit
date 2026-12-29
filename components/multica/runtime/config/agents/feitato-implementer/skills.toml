@@ -32,7 +32,7 @@ allowed = [
   "feitato-statechart", # 构建或维护 TLA+ 验证且具备已核实的 TLC 入口时，复跑模型并交接状态图和反例。
   "feitato-verify-benchmarks", # 仅当验收含性能指标或 benchmark 主张时，用同一口径测基线和候选，保存可供独立重跑的材料。
   "feitato-trace-design-rationale", # 要改动既有设计时，追溯相关提交和 PR，注明须保留的契约和证据。
-  "feitato-remove-ai-patterns", # 按需校订本席编写的文档和 PR 正文，保留技术条件和验证事实。
+  "feipi-writing-refine-text", # 按需校订本席编写的文档和 PR 正文，保留技术条件和验证事实。
   "feitato-review-technical-docs", # 任务涉及技术文档、README 或需要实质审读的 PR 正文时，按材料用途检查结构、操作和术语。
   "feitato-control-cli", # 通过已获准的命令行入口复现或验收行为，保留命令、输入和可观察输出。
   "feitato-control-ui", # 通过已获准的界面路径复现或验收行为，保留关键操作和可观察结果。

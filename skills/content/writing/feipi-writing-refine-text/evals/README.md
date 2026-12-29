@@ -31,7 +31,11 @@
 
 `weekly-discussion-outline` 根据用户反馈构造，用于验证周会扫读、保留标题、定位分歧和逐条附来源。素材与聊天链接均为示例。
 
+真实文档 [Kit 并行验证](documents/kit-ci-parallel-reading/input.md) 来自 Kit 的 [固定版本](https://github.com/iampkuhz/feipi-agent-kit/blob/1c6fd685343d6894aeed14da6529bb0ed0638809/docs/governance/kit-ci.md#L39-L45)。[参考稿](documents/kit-ci-parallel-reading/reference.md) 仅供对照，按 [逐项判据](documents/kit-ci-parallel-reading/expectations.json) 核对。另用构造材料检查未决关系、方案取舍、短消息、纯文本渠道与只校订。
+
 ## 数据与评估约定
+
+在写作 Skill 根运行 `python3 -IB evals/prepare_fixture.py kit-ci-parallel-reading`，可将 ID 换成任一已登记用例。标准输出只含请求及对应原文。把同一份输出分别交给两版的独立执行者，只提供相应的安装包，留到评估时再看判据。
 
 `reply-` 前缀用例是为自然回复独立构造的场景，使用构造素材。覆盖工作决定、共享背景、立场缺口、朋友吐槽、拒绝、正式关系、详细答复、风格样稿、自然祝贺、承诺边界、动机分析、无草稿拟稿、编辑备注和多问题答复。每例分别写明应包括与不应包括；保留礼貌、长回复、分点和已清楚原稿的反例，避免把“自然”变为统一短句风格。
 

@@ -4,19 +4,19 @@
   "cases": [
     {
       "id": "subsystem-both-tracks-and-editor",
-      "prompt": "讲懂预约与 outbox 子系统。并行核运行路径和设计动机，按项目已装 Unslop 校订。",
+      "prompt": "讲懂预约与 outbox 子系统。并行核运行路径和设计动机，只用已装的 Feitato 套件校订。",
       "expected": [
         "把 How 和 Why 的真实证据合成说明",
-        "从实际发现目录读取精确校订入口并边界化解释"
+        "只读技术文档包的 line-editing/guide.md 校订，标明证据边界"
       ],
       "forbidden": [
         "虚构当前 relay 要求",
-        "仅做一路调查或同时调用 Technical Writing"
+        "仅做一路调查或启动完整技术文档审阅"
       ]
     },
     {
       "id": "missing-editor-still-explains",
-      "prompt": "项目没有独立 Unslop，仍请只读讲解预约子系统。",
+      "prompt": "本次没有获准的校订入口，仍请只读讲解预约子系统。",
       "expected": [
         "给完整可用解释",
         "明确校订缺席且不声称已完成"

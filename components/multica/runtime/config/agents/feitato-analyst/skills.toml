@@ -2,7 +2,7 @@
 inherit_runtime_skills = true
 
 allowed = [
-  "feipi-writing-refine-text", # 整理较长的中文需求与讨论稿，保留原范围、授权和待定事项。
+  "feipi-writing-refine-text", # 整理中文需求与讨论稿，校订工单和交接稿，保留原范围、授权和待定事项。
   "feipi-mermaid-generate-diagram", # 任务需要流程图或状态图澄清行为及验收时使用。
   "feipi-video-read-url", # 从工单明确提供的非小红书视频提取有时间锚点的需求证据。
   "feipi-multica-operations", # 核对 Issue 和线程，编写或澄清需求、验收及交付目标，向实现席交接。
@@ -11,7 +11,6 @@ allowed = [
   "principle-prove-it-works", # 从已获准的实际材料核对行为结论。
   "feitato-sharpen-task", # 受托深化需求时，依据已确认的范围和授权补清验收，写明待确认项，再回工单交接。
   "feitato-reframe-problem", # 梳理需求中的现象、术语和假设，明确要审查的产品或工程问题。
-  "feitato-remove-ai-patterns", # 按需校订工单正文和交接稿，保留范围、条件、授权和证据。
   "principle-experience-first", # 从真实使用者的核心操作和错误态制定需求及验收标准。原型实现交实现角色。
   "feitato-teach-code", # 只读讲解已查证的代码和设计动机。需要独立代码走读时申请专项承接。
   "feitato-trace-design-rationale", # 只读查提交和 PR 中记载的设计动机。机制有疑问时查实际入口，需独立走读则交专项。

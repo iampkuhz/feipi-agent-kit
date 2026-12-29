@@ -1,4 +1,4 @@
-version: 1
+version: 2
 interface:
   display_name: "记录任务进展"
   short_description: "追加可复核的任务决定、证据和结果。"
