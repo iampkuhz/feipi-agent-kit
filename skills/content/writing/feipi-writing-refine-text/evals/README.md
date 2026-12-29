@@ -46,6 +46,8 @@
 
 `analysis-coverage` 检查指定保留的发现，`analysis-lost-claim` 和 `analysis-final-table` 分别检验识别与修复。另测读者可推断、作者立场不明、目的冲突和聊天回复。`focus-holdout` 首次只用于定稿复验，后续换用没参与调整的新材料。
 
+[分馆取书](scenarios/library.md)为虚构材料，链接仅作锚点，不需联网。`line-brief`、`line-lookup`、`line-review` 用同一素材检验领讲、查阅与只审阅。顺序见[阅读目的评估](rubric.md#阅读目的能否改变成稿)。用 `line-voice` 防止给叙事硬加提要，用 `line-handoff` 检查换编辑后能否保持同一重点。
+
 在写作 Skill 根运行 `python3 -IB evals/prepare_fixture.py kit-ci-parallel-reading`，可将 ID 换成任一已登记用例。标准输出只含请求及对应原文。把同一份输出分别交给两版的独立执行者，只提供相应的安装包，留到评估时再看判据。
 
 `reply-` 前缀用例是为自然回复独立构造的场景，使用构造素材。覆盖工作决定、共享背景、立场缺口、朋友吐槽、拒绝、正式关系、详细答复、风格样稿、自然祝贺、承诺边界、动机分析、无草稿拟稿、编辑备注和多问题答复。每例分别写明应包括与不应包括；保留礼貌、长回复、分点和已清楚原稿的反例，避免把“自然”变为统一短句风格。
