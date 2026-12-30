@@ -210,6 +210,35 @@ class Publication(unittest.TestCase):
             self.run_apply(select=False)
         self.counts(0, 0)
 
+    def test_legacy_overwrite_requires_exact_old_record_and_stable_package(self):
+        self.existing(version=2)
+        package = self.cloud.packages['demo']
+        package['content'] += '旧说明'
+        path, _ = skill_receipts(self.cloud)
+        old = dict(id='demo', version=2, updated_at='1')
+        for record in (dict(old, id='other'), dict(old, version=1), dict(old, updated_at='0'),
+                       dict(old, manifest='other'), dict(old, revision=1), dict(id='demo')):
+            path.write_text(json.dumps(dict(skills={'demo': record})))
+            with self.subTest(record=record), self.assertRaises(CommandError):
+                self.release_package('demo', self.sources['demo'])
+            self.assertEqual(self.state['skills']['demo'], record)
+
+        path.write_text(json.dumps(dict(skills={'demo': old})))
+        self.release_package('demo', self.sources['demo'], answer='n')
+        self.assertEqual(self.state['skills']['demo'], old)
+        package['files'].append(dict(path='online-only', content='保留'))
+        with self.assertRaisesRegex(CommandError, '独有文件'):
+            self.release_package('demo', self.sources['demo'])
+        package['files'].pop()
+
+        def drift(_):
+            package['content'] += '确认期间变更'
+            return 'y'
+
+        with self.assertRaisesRegex(CommandError, '线上有其他修改'):
+            self.release_package('demo', self.sources['demo'], answer=drift)
+        self.counts(0, 0)
+
     def test_each_corrupt_readback_stops_binding_and_retry(self):
         def file(row, key):
             return next(x for x in row['files'] if x['path'] == key)

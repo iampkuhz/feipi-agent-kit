@@ -236,6 +236,12 @@ def check_same_version(change, prior):
         check_requirements_refresh(change.installed, change.version, before['manifest'], plan.target)
         return '需求管理包来源和目标摘要已核定'
     require(prior is not None, '缺少原发布回执，请核对发布时使用的设备和 CLI profile')
+    # 旧工具只记这三项。缺损的新版记录不能退回旧规则，操作包仍须核对完整清单。
+    if prior.keys() == {'id', 'updated_at', 'version'}:
+        require(change.key != PLATFORM, '操作包缺少原发布清单，不能凭旧版安装记录覆盖')
+        require(type(prior['version']) is int and prior['version'] == before['version']
+                and prior['updated_at'] == before['updated_at'], '旧版安装记录与线上版本或更新时间不符')
+        return '旧版安装记录匹配，按仓库内容覆盖'
     require(prior == before, '原发布回执与线上修订或内容不符，请核对线上变更')
     return '原发布回执匹配'
 
