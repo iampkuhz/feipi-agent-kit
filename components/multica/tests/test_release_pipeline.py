@@ -322,6 +322,29 @@ class Pipeline(unittest.TestCase):
         self.assertIn('隔离回放通过', text)
         self.assertEqual(self.cloud.events[0], ('import', name))
 
+    def test_default_upgrade_replaces_legacy_skill_in_place_once(self):
+        name = 'feitato-control-cli'
+        self.cloud.show_revision = True
+        package = self.cloud.packages[name]
+        notice = next(item for item in package['files'] if item['path'] == 'THIRD-PARTY-NOTICES')
+        notice['content'] = '旧版声明'
+        before, _ = skills.read_package(self.cloud, package)
+        legacy = {k: before[k] for k in ('id', 'updated_at', 'version')}
+        path, _ = skills.skill_receipts(self.cloud)
+        path.write_text(json.dumps(dict(server=self.cloud.server, skills={name: legacy})))
+        agents = deepcopy(self.cloud.actors)
+
+        text = self.publish(1)
+        self.assertRegex(text, rf'同版更新 +{name} .*旧版安装记录匹配.*仅随全量升级')
+        self.assertEqual([e for e in self.cloud.events if e[0] != 'verify'], [('import', name)])
+        self.assertEqual(self.cloud.actors, agents)
+        saved = skills.skill_receipts(self.cloud)[1]['skills'][name]
+        self.assertEqual(saved['id'], before['id'])
+        self.assertEqual(saved['manifest'], skills.manifest(self.packages[name]))
+        self.assertEqual(saved['revision'], before['revision'] + 1)
+        self.cloud.events.clear()
+        self.assertIn('盘点无差异', self.publish(0))
+
     def test_new_agent_resolved_before_squad_and_workflow(self):
         self.missing_engineering()
         self.cloud.need_delivery = True

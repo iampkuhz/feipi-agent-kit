@@ -84,6 +84,7 @@ class PlatformManifest(unittest.TestCase):
 
     def test_untrusted_preview_explains_which_receipt_check_failed(self):
         for prior, reason in ((None, '缺少原发布回执'), (dict(self.prior, id='other'), '对象不符'),
+                              (dict(id='skill', updated_at='same', version=16), '操作包缺少原发布清单'),
                               (dict(self.prior, updated_at='old'), '修订或内容不符'),
                               (dict(self.prior, manifest='other'), '修订或内容不符')):
             for full in (False, True):
