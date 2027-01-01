@@ -8,11 +8,13 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from drive import Failure, catalog, login, share_url
 from tasks import task
+import folders
 
 
 def main():
-    parser = argparse.ArgumentParser(description='个人网盘检索及单个分享文件取回')
+    parser = argparse.ArgumentParser(description='百度网盘检索、目录整理和分享文件取回')
     actions = parser.add_subparsers(dest='action', required=True)
+    folders.register(actions)
     actions.add_parser('login').add_argument('--confirmed', action='store_true')
     search = actions.add_parser('search')
     search.add_argument('query')
@@ -32,6 +34,8 @@ def main():
         if name == 'cleanup':
             command.add_argument('--local', action='store_true')
     args = parser.parse_args()
+    if args.action == 'folder':
+        return folders.dispatch(args)
     if args.action == 'login':
         return login(args.confirmed)
     if args.action == 'search':

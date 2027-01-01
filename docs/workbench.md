@@ -31,7 +31,7 @@
 
 | 目的 | 命令 |
 | --- | --- |
-| 只给 Codex 安装[百度网盘找文件](../skills/life/feipi-baidupan-retrieve-files/SKILL.md)及 bdpan | `./workbench install skills --agent codex --skill feipi-baidupan-retrieve-files` |
+| 只给 Codex 安装[百度网盘检索与整理](../skills/life/feipi-baidupan-retrieve-files/SKILL.md)及 bdpan | `./workbench install skills --agent codex --skill feipi-baidupan-retrieve-files` |
 | 安装生活组 Skill 及其依赖 | `./workbench install skills --group life`，可追加 `--agent codex` |
 | 检查已选装 Skill 和依赖 | `./workbench doctor skills` |
 | 只装百度网盘 CLI | `./workbench install cli bdpan` |
@@ -45,6 +45,8 @@
 macOS 和 Linux 的 arm64、amd64 平台需要 Python 3.11+ 和 curl。工作台按[百度官方安装脚本](https://github.com/baidu-netdisk/bdpan-storage/blob/main/skills/baidu-drive/scripts/install.sh)的 SHA-256 校验安装器，在临时用户目录运行。默认由官方安装器选版，核对程序版本后切换 `~/.local/bin/bdpan`。指定已安装的健康版本会跳过下载。其他来源的同名入口会保留。
 
 安装和检查不登录网盘、不迁移授权，也不会安装第三方 Skill。新开对话后可请 Agent 检索个人文件、逐层浏览带提取码的分享，或选择一个文件转存并下载。首次使用按百度提示在本人浏览器授权。检索命中不代表能直接下载应用目录外的文件。分享文件通过 `/apps/bdpan/` 下独立目录中转，默认保留副本。清理只处理本任务核实过的副本。任务回执保存在用户的 `$XDG_STATE_HOME/feipi-baidupan`，默认位于 `~/.local/state/feipi-baidupan`。
+
+同一个 Skill 还支持[盘点与整理个人目录](../skills/life/feipi-baidupan-retrieve-files/references/folders.md)。此功能需单独准备 [bdp 和 BaiduPCS-Go](../skills/life/feipi-baidupan-retrieve-files/maintenance/README.md#可选目录依赖)，使用独立浏览器扫码会话。目录变更默认只预览。
 
 ### OpenCLI
 

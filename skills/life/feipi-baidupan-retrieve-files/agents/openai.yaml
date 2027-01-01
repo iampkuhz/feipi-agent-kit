@@ -1,10 +1,10 @@
-version: 1
+version: 2
 interface:
-  display_name: "百度网盘找文件"
-  short_description: "检索个人网盘，浏览分享目录，转存并下载选定的单个文件。"
+  display_name: "百度网盘检索与整理"
+  short_description: "检索和整理个人目录，浏览分享、转存并下载选定的单个文件。"
   icon_small: "./assets/cloud-download.png"
   icon_large: "./assets/cloud-download.png"
-  default_prompt: "请使用 $feipi-baidupan-retrieve-files 在百度网盘中找出我需要的文件。先列出候选的原名、路径、大小和匹配依据，说明查过哪些目录，等我选定后再转存或下载。"
+  default_prompt: "请使用 $feipi-baidupan-retrieve-files 处理我的百度网盘请求。先只读核对路径和范围，整理时给出预览，按授权执行并复查结果。"
 
 policy:
   allow_implicit_invocation: true
