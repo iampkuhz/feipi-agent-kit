@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2027-01-01
+
+- feipi-baidupan-retrieve-files v2：增加个人目录盘点、移动改名预览与回读
+
 ## 2026-12-29
 
 - feipi-writing-compose-text v8：更名，按读者疑问和作者意图写作验收并整合校订
