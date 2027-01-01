@@ -6,6 +6,7 @@ import json
 from pathlib import PurePosixPath
 import re
 import subprocess
+import tempfile
 import unicodedata
 
 from drive import Failure, fingerprint
@@ -31,9 +32,13 @@ def register(commands):
 
 def run(*command, timeout=60):
     try:
-        result = subprocess.run(command, capture_output=True, stdin=subprocess.DEVNULL, timeout=timeout)
-        if not result.returncode:
-            return result.stdout.decode()
+        # bdp 输出后立即退出，管道中的大清单可能只写出 64 KiB。普通文件使 Node 同步写完。
+        with tempfile.TemporaryFile() as output:
+            result = subprocess.run(command, stdout=output, stderr=subprocess.DEVNULL,
+                                    stdin=subprocess.DEVNULL, timeout=timeout)
+            if not result.returncode:
+                output.seek(0)
+                return output.read().decode()
     except FileNotFoundError:
         raise Failure(f'目录功能需要安装 {command[0]}，请核对 PATH') from None
     except (OSError, ValueError, subprocess.TimeoutExpired):
@@ -109,16 +114,18 @@ def media_dates(items):
     for name, _ in items:
         file = PurePosixPath(name)
         if file.suffix.lower() not in ('.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp',
-                                       '.gif', '.dng', '.mov', '.mp4', '.m4v', '.avi', '.3gp'):
+                                       '.gif', '.tif', '.tiff', '.dng', '.mov', '.mp4', '.m4v', '.avi', '.3gp'):
             continue
         media += 1
-        m = re.search(r'(?<!\d)((?:19|20)\d\d)[_./-]?(\d\d)[_./-]?(\d\d)(?!\d)', file.stem)
+        m = re.search(r'(?<!\d)((?:19|20)\d\d)[_.-]?(\d\d)[_.-]?(\d\d)'
+                      r'(?:(?:[01]\d|2[0-3])[0-5]\d[0-5]\d)?(?!\d)', file.stem)
         if m:
             try:
                 dates.append(date(*map(int, m.groups())).isoformat())
             except ValueError:
                 pass
-    return dict(media=media, dated=len(dates), first=min(dates, default=None), last=max(dates, default=None))
+    return dict(media=media, dated=len(dates), first=min(dates, default=None), last=max(dates, default=None),
+                by_year=dict(sorted(Counter(value[:4] for value in dates).items())))
 
 
 def scan(path):

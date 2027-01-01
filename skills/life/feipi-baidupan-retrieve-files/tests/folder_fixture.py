@@ -2,6 +2,8 @@
 """只在隔离的 HOME 里模拟网盘。"""
 
 import json
+import os
+import stat
 from pathlib import Path
 import sys
 
@@ -77,4 +79,9 @@ else:
                     planTruncated=mode == 'truncated', scannedFiles=len(rows))
     else:
         sys.exit(1)
-print(json.dumps(data))
+if mode == 'large' and cmd == 'organize':
+    data['padding'] = 'x' * 100000
+    payload = json.dumps(data)
+    print(payload if stat.S_ISREG(os.fstat(1).st_mode) else payload[:65536])
+else:
+    print(json.dumps(data))
