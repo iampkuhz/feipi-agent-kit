@@ -1,7 +1,8 @@
 {
-  "version": 3,
+  "version": 4,
   "previous_instructions": {
-    "2": "86ffae07e2f3afae1ac3f03aa08a189534902773594a3283e4f5db8eb05e3781"
+    "2": "86ffae07e2f3afae1ac3f03aa08a189534902773594a3283e4f5db8eb05e3781",
+    "3": "52c92ed4ee5d598bb20580c449dd6a30e3d3d5372c6b08ef4e1eb2d3a260f8a7"
   },
   "description": "独立承接工程任务，受邀时仅提供第二意见，按当前指派和授权确定职责。",
   "permission_mode": "private",
