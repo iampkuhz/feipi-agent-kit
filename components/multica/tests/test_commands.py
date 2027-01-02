@@ -1173,7 +1173,7 @@ class MulticaCase(unittest.TestCase):
         output = self.install(stdin='none\nnone\nnone\nnone\n7\ny\n').stdout
         self.assertIn('覆盖  Runtime 旧执行机 → 新执行机', output)
         current_group = output.split('\nAgent\n', 1)[1].split('发布计划\n', 1)[0]
-        self.assertRegex(current_group, rf'(?m)^  7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v{GENERAL_VERSION} · Runtime 旧执行机')
+        self.assertRegex(current_group, rf'(?m)^   7\. \[-\] 跳过 +{GENERAL_EXECUTOR} · v{GENERAL_VERSION} · Runtime 旧执行机')
         self.assertIn('可切换到', current_group)
         self.assertRegex(current_group, rf'7 +│ {GENERAL_EXECUTOR} +│ 旧执行机 +│ 新执行机')
         self.assertLess(current_group.index('新执行机'), current_group.index('选择要切换 Runtime'))

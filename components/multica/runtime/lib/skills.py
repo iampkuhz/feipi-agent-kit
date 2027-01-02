@@ -246,12 +246,12 @@ def check_same_version(change, prior):
     return '原发布回执匹配'
 
 
-def plan_skill(client, rows, change, source, state, full=False, *, preview=None):
+def plan_skill(client, rows, change, source, state, full=False, *, preview=None, read_contents=False):
     name = change.key
     local = local_package(change, source)
     target = manifest(local)
     pending = state['pending'].get(name)
-    previous = {} if full or pending else state['skills']
+    previous = {} if full or pending or read_contents else state['skills']
     row, receipt = resolve_skill(client, rows, name, previous, local=local, preview=preview)
     if pending:
         require(row and pending.get('id') in (None, row['id']) and pending['target'] == receipt['manifest'] == target,

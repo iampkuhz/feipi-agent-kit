@@ -87,7 +87,9 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     for label, changes in groups:
         accepted_default, _ = choose_group(label, changes)
         defaults = defaults and accepted_default
-    optional = {'feitato': 'Feitato（直派，补齐所需 Skill）', 'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）'}
+    optional = {'feitato': 'Feitato（直派，补齐所需 Skill）',
+                'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）',
+                'feitato-qoder': 'Feitato · Qoder（直派，复用 Feitato 指令和 Skill）'}
     default_agents, extras = choose_group('Agent', agents, runtime_name=client.runtime_name, optional=optional)
     rebind = None
     empty_workspace = False
@@ -173,10 +175,18 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     print_agent_plan(agent_changes, roles, rebind, targets, client.runtime_name)
     proxy = prepare_proxy(publisher, snapshot) if 'coordinator' in extras else None
     direct = direct_client = None
-    if 'feitato' in extras:
-        runtime = publisher.choose_runtime()
-        direct_client = publisher.for_runtime(runtime)
-        direct = prepare_feitato(direct_client, runtime, snapshot, sources, roles, path, previous, skill_refs)
+    direct_targets = {}
+    for key, provider in (('feitato', 'codex'), ('feitato-qoder', 'qoder')):
+        if key not in extras:
+            continue
+        runtime = publisher.choose_runtime(provider=provider)
+        target = publisher.for_runtime(runtime)
+        if direct_client and direct_client.config_path != target.config_path:
+            raise CommandError('直派执行机归属不同 CLI profile，请分别选装，避免混用 Skill 回执')
+        direct_client = target
+        direct_targets[provider] = runtime
+    if direct_targets:
+        direct = prepare_feitato(direct_client, direct_targets, snapshot, sources, roles, path, previous, skill_refs)
     if not (regular or proxy or direct):
         return
     agent_ids = {key: change.current['id'] for key, change in agents.items()

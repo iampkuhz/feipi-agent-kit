@@ -137,7 +137,7 @@ def multica(args, state):
         if state.pop('lost_skill_reply', False):
             sys.exit('已写入，回执丢失')
     elif args[:3] == ['agent', 'skills', 'set']:
-        agents[args[3]]['skills'] = [{'id': value, 'enabled': True}
+        agents[args[3]]['skills'] = [{'id': value, 'enabled': True, 'name': state['skills'][value]['name']}
                                    for value in args[4].split('=', 1)[1].split(',') if value]
         state['writes'].append(['skills', args[3]])
     elif command == ('issue', 'list'):
