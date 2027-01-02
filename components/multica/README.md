@@ -79,6 +79,8 @@
 
 ## 通用 Coordinator 的系统代理
 
+单独同步工程四席的上下文提示时，在 `./workbench multica apply` 中选上下文原则包（已是目标版可跳过），再选「Feitato 工程四席」。可同时选直派双端。仅在原席已启用同一包且指令恰好只缺该触发句时写入，保留角色版本、执行机和挂载。完整角色升级仍按全量计划验收。
+
 独立私有 Agent `Coordinator` 的配置保存在 Multica 工作区。多个项目复用同一 Agent 时共享它的启动参数。常规发布保留这个对象，工程四席的 [Kit Feitato Coordinator](runtime/config/agents/feitato-coordinator/agent.json) 和[直派 Feitato](runtime/config/optional/feitato/agent.json) 各自使用独立声明。
 
 在绑定该 Agent 的本机运行 `./workbench multica apply`，清空其他组的选择，在 Agent 清单中只选择私有 `Coordinator`，输入已授权的完整 Agent ID。核对工作区、Agent 和在线本机 Codex Runtime。多个 profile 连接同一工作区时，工具通过目标 Runtime 对应的连接更新和回读。

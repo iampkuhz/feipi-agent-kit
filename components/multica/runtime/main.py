@@ -89,7 +89,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         defaults = defaults and accepted_default
     optional = {'feitato': 'Feitato（直派，补齐所需 Skill）',
                 'coordinator': 'Coordinator（私有，更新 Codex 系统代理参数）',
-                'feitato-qoder': 'Feitato · Qoder（直派，复用 Feitato 指令和 Skill）'}
+                'feitato-qoder': 'Feitato · Qoder（直派，复用 Feitato 指令和 Skill）',
+                'context': 'Feitato 工程四席（仅补上下文原则触发句，保留整席版本与挂载）'}
     default_agents, extras = choose_group('Agent', agents, runtime_name=client.runtime_name, optional=optional)
     rebind = None
     empty_workspace = False
@@ -187,7 +188,16 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         direct_targets[provider] = runtime
     if direct_targets:
         direct = prepare_feitato(direct_client, direct_targets, snapshot, sources, roles, path, previous, skill_refs)
-    if not (regular or proxy or direct):
+    context = []
+    if 'context' in extras:
+        from lib.context_update import PRINCIPLE, preview_context, sync_context
+        if agent_changes or chosen_flows or squad_change.selected or proxy or set(skill_refs) - {PRINCIPLE}:
+            raise CommandError('工程四席指令同步只能搭配上下文包和直派双端')
+        context = preview_context(publisher, roles, agents, skills[PRINCIPLE])
+        if context:
+            skill_refs[PRINCIPLE] = skills[PRINCIPLE]
+            dependencies.add(PRINCIPLE)
+    if not (regular or proxy or direct or context):
         return
     agent_ids = {key: change.current['id'] for key, change in agents.items()
                  if change.current and (change.selected or not change.current.get('archived_at'))}
@@ -246,7 +256,7 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
     if agent_refs:
         recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
     shared = any(c.key == PLATFORM and c.current for c in skill_changes)
-    seats = any(key.startswith('feitato-') and change.current and change.selected
+    seats = bool(context) or any(key.startswith('feitato-') and change.current and change.selected
                 for key, change in agent_changes.items())
     if (shared or seats) and engineering.current and not engineering.selected:
         spec = next(item for item in workflow if item['key'] == 'kit-engineering')
@@ -315,6 +325,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
             lock_packages(locks, clients, required, recoveries)
         elif proxy:
             locks.enter_context(release_lock(publisher))
+        if context:
+            sync_context(publisher, context)
         if direct:
             direct.before_import()
         if proxy and (regular or direct):
@@ -333,6 +345,8 @@ def publish(client, roles, sources, versions, squad, workflow, *, started=None):
         if agent_refs and (skill_changes or direct):
             recheck_agents(client, roles, [agents[key] for key in sorted(agent_refs)])
         skill_ids = binding_ids(client, dependencies, confirmed, path, previous)
+        if context:
+            sync_context(publisher, context, write=True)
         agent_ids.update(apply_agents(client, roles, agent_changes, rebind, prepared, skill_ids, targets))
 
         if proxy:

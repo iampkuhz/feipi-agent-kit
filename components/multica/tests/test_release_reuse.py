@@ -143,3 +143,27 @@ class ReleaseReuse(unittest.TestCase):
         self.assertIn('全程总耗时 00:24', out.getvalue())
         self.assertEqual(save.call_args.args[1]['counts'], {'cli': 1})
         self.assertIsNone(client.progress)
+
+
+class AgentListDetail(unittest.TestCase):
+    def test_fill_only_omitted_instructions_and_keep_snapshot(self):
+        row = dict(id='a', workspace_id='w', updated_at='t', skills=[])
+        client = Mock(side_effect=[[row, dict(id='b', instructions=''), dict(id='c', archived_at='t')],
+                                   dict(row, instructions='actual', skills=['changed'])])
+        result = state.ReleaseClient(client)('agent', 'list', '--include-archived')
+        self.assertEqual(result[0], dict(row, instructions='actual'))
+        self.assertEqual(client.call_count, 2)
+        client.assert_called_with('agent', 'get', 'a')
+
+    def test_changed_detail_is_not_a_new_baseline(self):
+        row = dict(id='a', workspace_id='w', updated_at='t')
+        for difference in (dict(updated_at='u'), dict(id='b'), dict(workspace_id='x'), dict(instructions=None)):
+            detail = dict(row, instructions='actual') | difference
+            with self.assertRaisesRegex(CommandError, '角色详情'):
+                state.ReleaseClient(Mock(side_effect=[[row], detail]))('agent', 'list')
+
+    def test_menu_does_not_request_unselected_agent_details(self):
+        rows = [dict(id='a', name='unrelated')]
+        client = Mock(return_value=rows)
+        self.assertEqual(state.ComponentPreview(client)('agent', 'list'), rows)
+        client.assert_called_once_with('agent', 'list')

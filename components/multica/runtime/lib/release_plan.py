@@ -83,7 +83,17 @@ def new_role_runtime(client, runtimes, devices):
     return next(iter(candidates))
 
 
+def writing_plan(job, key, agent, installed):
+    from lib.feitato import writing_receipt
+    from lib.writing_upgrade import LEGACY_BY_ROLE, plan_writing_upgrade
+    old = {n: job.receipts['skills'].get(n) for n in LEGACY_BY_ROLE[key]}
+    observed = {n: writing_receipt(job.client, n, receipt) for n, receipt in old.items()}
+    return plan_writing_upgrade(key, agent, installed, old, observed)
+
+
 def shared_roles(job):
+    from lib.writing_upgrade import LEGACY_BY_ROLE
+    migrations = job.facts['writing'] = {}
     checks = job.checks
     devices, runtimes, catalog = checks.inventory
     policies = {}
@@ -110,7 +120,12 @@ def shared_roles(job):
                     f'{key} 权限或调用范围不符')
             problem = runtime_problem(agent, runtimes, devices, '', set())
             require(not problem, f'{key} 执行机异常，{problem}')
-            require(published_skills_match(agent, list(installed.values())) and all(
+            matches = published_skills_match(agent, list(installed.values()))
+            if not matches and not missing and key in LEGACY_BY_ROLE:
+                plan = writing_plan(job, key, agent, installed)
+                if plan:
+                    migrations[key] = dict(plan.replaced)
+            require((matches or key in migrations) and all(
                 catalog[uid]['name'] == name for name, uid in installed.items()),
                 f'{key} 技能绑定或启用状态不符')
             if missing:

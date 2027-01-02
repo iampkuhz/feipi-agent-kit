@@ -27,7 +27,7 @@ GENERAL_EXECUTOR = 'General Task Executor'
 MAINTAINER = '项目维护员'
 MANAGER = 'Multica Requirements Manager'
 INTAKE_SKILLS = ['feipi-multica-manage-requirements', 'feipi-requirements-define-scope', 'feipi-multica-operations']
-ENGINEERING_VERSION = 11
+ENGINEERING_VERSION = 12
 GENERAL_VERSION = 4
 ENGINEERING_SKILL_ADDITIONS = {
     'feitato-analyst': {'feipi-writing-compose-text', 'feipi-mermaid-generate-diagram', 'feipi-video-read-url'},
@@ -269,10 +269,15 @@ class MulticaCase(unittest.TestCase):
                 instructions = step['instructions']
                 skill_call = r'`\$([a-z0-9-]+)`'
                 role_calls = re.findall(skill_call, agent['instructions'])
-                self.assertEqual(role_calls, [WORKER_CONTRACT, ROLE_MODES[f'feitato-{role}'], task_skill['name']])
+                self.assertEqual(role_calls, [
+                    WORKER_CONTRACT,
+                    ROLE_MODES[f'feitato-{role}'],
+                    'principle-guard-the-context-window',
+                    task_skill['name'],
+                ])
                 self.assertIn('references/engineering-waits.md', agent['instructions'])
                 calls = list(re.finditer(skill_call, instructions))[:3]
-                self.assertEqual([call[1] for call in calls], role_calls)
+                self.assertEqual([call[1] for call in calls], [WORKER_CONTRACT, ROLE_MODES[f'feitato-{role}'], task_skill['name']])
                 worker_call, mode_call, task_call = calls
                 worker_read = instructions[worker_call.end():mode_call.start()]
                 mode_read = instructions[mode_call.end():task_call.start()]
