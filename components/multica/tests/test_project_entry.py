@@ -177,6 +177,23 @@ class EntryTests(unittest.TestCase):
         self.check(0, '本机入口 v1 一致')
         self.assertIn('未写入', self.install())
 
+    def test_isolated_identity_change_is_diagnostic_only(self):
+        self.isolate()
+        self.install()
+        before = self.entry.read_bytes()
+        work = self.repo.with_name('run')
+        work.rename(self.repo.with_name('previous-run'))
+        work.mkdir(mode=0o700)
+        self.check(1, '本机入口跳过', '资源 ID', '设备号', 'inode')
+        with self.assertRaisesRegex(CommandError, '设备号'):
+            self.install()
+        self.assertEqual(self.entry.read_bytes(), before)
+
+        # 即使目录也变了，其他头部字段有差异时不能归因于隔离标识。
+        self.entry.write_bytes(before.replace(b'"project": "alpha"', b'"project": "other"', 1))
+        text = self.check(1, '本机入口跳过', '不属于此项目')
+        self.assertNotIn('设备号', text)
+
     def test_recheck_mode_after_confirmation(self):
         self.install()
         self.entry.write_bytes(self.entry.read_bytes() + b'#\n')
