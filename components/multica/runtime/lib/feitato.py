@@ -47,7 +47,7 @@ def choose_name(client, name, runtime):
     return answer or name
 
 
-def read_agent(client, fields, *, upgrade=False):
+def read_agent(client, fields, *, legacy=False, previous=()):
     name = fields['name']
     matches = [row for row in client('agent', 'list', '--include-archived')
                if row['name'].casefold() == name.casefold()]
@@ -65,9 +65,11 @@ def read_agent(client, fields, *, upgrade=False):
             and not current['disabled_runtime_skills'], '同名 Agent 状态或额外配置不同，请另取名称')
     diff = [key for key, value in fields.items() if current.get(key) != value]
     diff.extend(k for k in ('custom_args', 'thinking_level', 'service_tier') if k not in fields and current.get(k))
-    if diff and upgrade and set(diff) == {'instructions', 'description'}:
-        if (current.get('description') == OLD_DESCRIPTION and
-                sha256(current['instructions'].strip().encode()).hexdigest() == OLD_INSTRUCTIONS):
+    if diff and isinstance(current.get('instructions'), str):
+        fingerprint = sha256(current['instructions'].strip().encode()).hexdigest()
+        if ((legacy and set(diff) == {'instructions', 'description'}
+             and current.get('description') == OLD_DESCRIPTION and fingerprint == OLD_INSTRUCTIONS)
+                or (diff == ['instructions'] and fingerprint in previous)):
             diff = []
     require(not diff, '同名 Agent 配置不同，请另取名称。差异字段：' + '、'.join(diff))
     if current.get('skills') is None:
@@ -165,10 +167,15 @@ class DirectTarget(NamedTuple):
     obsolete: tuple[str, dict] | None
     upgrade: bool
 
+    def installed_fields(self):
+        if not self.upgrade:
+            return self.fields
+        return {**self.fields, **{k: self.original[k] for k in ('description', 'instructions')}}
+
     def check(self, client):
         if self.obsolete:
             writing_receipt(client, *self.obsolete)
-        current = read_agent(client, self.fields, upgrade=self.upgrade)
+        current = read_agent(client, self.installed_fields())
         require(current == self.original, 'Agent 在确认后已变化，请重新预览')
 
     def apply(self, client, ids):
@@ -193,11 +200,12 @@ class DirectTarget(NamedTuple):
             client('agent', 'skills', 'add', agent_id,
                    '--skill-ids', ','.join(ids[name] for name in self.missing), output=False)
         if self.upgrade:
-            saved = read_agent(client, fields, upgrade=True)
+            saved = read_agent(client, self.installed_fields())
             require(saved and saved['id'] == agent_id and published_skills_match(saved, ids.values()),
                     '旧版挂载未核实，保留原指令')
-            client('agent', 'update', agent_id, '--description', fields['description'],
-                   '--instructions', fields['instructions'])
+            description = (['--description', fields['description']]
+                           if saved['description'] != fields['description'] else [])
+            client('agent', 'update', agent_id, *description, '--instructions', fields['instructions'])
         saved = read_agent(client, fields)
         require(saved and saved['id'] == agent_id and published_skills_match(saved, ids.values())
                 and not missing_bindings(saved, list(ids), ids), 'Feitato 挂载回读不符，请查回原对象')
@@ -212,11 +220,12 @@ def direct_target(client, role, runtime, reserved, known, receipts):
     fields = {key: value for key, value in role.items()
               if key in AGENT_FIELDS or key in ('instructions', 'permission_mode')}
     fields['runtime_id'] = runtime
-    original = read_agent(client, fields, upgrade=role['provider'] == 'codex')
+    original = read_agent(client, fields, legacy=role['provider'] == 'codex',
+                          previous=role.get('previous_instructions', {}).values())
     upgrade = bool(original and original['instructions'] != role['instructions'])
     names = role['workspace_skills']
     obsolete = None
-    if upgrade:
+    if upgrade and original['description'] == OLD_DESCRIPTION:
         old = [s['name'] for s in original['skills'] if s['name'] in OLD_WRITING]
         require(len(old) <= 1, '检测到多个旧写作包，保留原挂载')
         if old:

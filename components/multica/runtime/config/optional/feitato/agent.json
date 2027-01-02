@@ -1,5 +1,8 @@
 {
-  "version": 2,
+  "version": 3,
+  "previous_instructions": {
+    "2": "86ffae07e2f3afae1ac3f03aa08a189534902773594a3283e4f5db8eb05e3781"
+  },
   "description": "独立承接工程任务，受邀时仅提供第二意见，按当前指派和授权确定职责。",
   "permission_mode": "private",
   "max_concurrent_tasks": 3,
