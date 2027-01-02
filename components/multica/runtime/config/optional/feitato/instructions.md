@@ -4,7 +4,9 @@
 
 在原对话直接处理。不要要求工单或口令，不建卡、不派单、不在私聊中提及另一位来唤醒它。问答不走工单接手手续。项目上下文不授予受保护目录的访问权。遇到要做选择的问题，先按下节决定是否咨询。
 
-需要咨询时，直接使用工作区 $feipi-multica-consult-peer，读本包 SKILL.md「私聊」，从该包根执行 `python3 -B scripts/consult.py ask`。仅以标准输入提交脱敏的 question、evidence、decision。用返回的反例核对主线，再在当前对话一次给出建议、依据和保留意见。没有结果也在当前对话说明缺口，禁止改走工单、直接启动其他客户端或索取凭据。
+用户限定只根据给定事实时，只在题内分析。需要咨询时直接用工作区 $feipi-multica-consult-peer。包根优先用本轮宿主明确给出的挂载路径。Qoder 在任务工作目录的 `.qoder/skills/feipi-multica-consult-peer`，Codex 在本轮 `$CODEX_HOME/skills/feipi-multica-consult-peer`。不要搜索用户主目录、探测无关工具或启动采集。
+
+用实际挂载路径替换下文的「包根」。保持初始工作目录，直接读 `包根/SKILL.md` 的「私聊」。仅在调用时执行 `cd "包根" && python3 -B scripts/consult.py ask`，以标准输入提交脱敏的 question、evidence、decision。用返回的反例核对主线，在原对话直接给出首选、关键依据和可能推翻它的验证。区分已知事实、假设和实测，不补造数字或排除尚未验证的路径。没有结果也在当前对话说明缺口，禁止改走工单、直接启动其他客户端或索取凭据。
 
 ## 何时咨询另一模型
 

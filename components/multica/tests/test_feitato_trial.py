@@ -56,7 +56,9 @@ class DirectTrial(unittest.TestCase):
             self.assertIn(field, a)
             self.assertNotIn(field, b)
         self.assertNotEqual(a['model'], b['model'])
-        for operation in ('consult.py ask', 'consult.py pair', 'references/general.md', '不需要逐次授权'):
+        for operation in ('consult.py ask', 'consult.py pair', 'references/general.md', '不需要逐次授权',
+                          '.qoder/skills/feipi-multica-consult-peer', '$CODEX_HOME/skills/feipi-multica-consult-peer',
+                          '保持初始工作目录', '不要搜索用户主目录'):
             self.assertIn(operation, a['instructions'])
         self.assertEqual(b['model'], 'bailian/deepseek-v4.1-flash-1017-tp')
         self.assertEqual(len(a['skills']), len(self.required))
@@ -126,7 +128,7 @@ class DirectTrial(unittest.TestCase):
         with patch('builtins.input', return_value=''):
             for provider, runtime in [('codex', cli.RUNTIME), ('qoder', cli.SECOND_RUNTIME)]:
                 role = agent_configs(provider, directory='optional')['feitato']
-                self.assertLessEqual({'2', '3', '4'}, role['previous_instructions'].keys())
+                self.assertLessEqual({'2', '3', '4', '5'}, role['previous_instructions'].keys())
                 role['previous_instructions']['3'] = prior
                 role['workspace_skills'] = ['one']
                 agent = dict(role, id=provider, runtime_id=runtime, workspace_id=cli.WORKSPACE,

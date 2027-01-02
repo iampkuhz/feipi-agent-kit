@@ -101,6 +101,13 @@ def general(client, flows):
     return target['id']
 
 
+def wake_snapshot(wake):
+    # 条件检查自动更新两个调度时间。用户规则、版本、触发计数和其他类型的时间字段仍须完全一致。
+    if wake.get('kind') == 'event' and wake.get('condition'):
+        return digest({k: v for k, v in wake.items() if k not in ('next_fire_at', 'updated_at')})
+    return digest(wake)
+
+
 def protected_backlog(client, pid, previous):
     """旧指派只允许保留静止的 Backlog。核对其唤醒，绝不改派或豁免 project-run。"""
     waiting = []
@@ -113,7 +120,7 @@ def protected_backlog(client, pid, previous):
         wakes = client('issue', 'wakeup', 'list', iid) or []
         require(all(w['issue_id'] == iid and w['workspace_id'] == client.workspace for w in wakes),
                 '原卡的唤醒归属不明')
-        waiting.append((digest(row), sorted(digest(w) for w in wakes),
+        waiting.append((digest(row), sorted(wake_snapshot(w) for w in wakes),
                         sum(w.get('enabled') is not False for w in wakes)))
     return tuple(waiting)
 
