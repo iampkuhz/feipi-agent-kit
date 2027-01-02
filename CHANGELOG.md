@@ -2,6 +2,7 @@
 
 ## 2027-01-02
 
+- principle-guard-the-context-window v4：按问题补齐源码证据并说明回归范围
 - feipi-multica-consult-peer v1：让 Feitato 在同一台执行机核对互询对象，在私聊中用另一模型复核脱敏问题
 
 ## 2027-01-01

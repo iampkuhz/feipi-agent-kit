@@ -40,6 +40,21 @@ class ReleaseClient:
         return getattr(self.client, key)
 
     def __call__(self, *args, **kwargs):
+        rows = self.request(*args, **kwargs)
+        if args[:2] != ('agent', 'list') or not rows:
+            return rows
+
+        def complete(row):
+            # CLI 的列表可能省略指令。只补缺失字段，不用详情覆盖列表快照。
+            if row.get('archived_at') or 'instructions' in row:
+                return row
+            detail = self('agent', 'get', row['id'])
+            require(all(row[k] == detail[k] for k in ('id', 'workspace_id', 'updated_at'))
+                    and isinstance(detail.get('instructions'), str), '角色详情缺失或读取期间发生变化')
+            return dict(row, instructions=detail['instructions'])
+        return parallel(complete, rows)
+
+    def request(self, *args, **kwargs):
         read = args[:2] in {
             ('agent', 'get'), ('agent', 'tasks'), ('agent', 'list'), ('autopilot', 'list'),
             ('project', 'get'), ('project', 'list'), ('workflow', 'list'), ('workflow', 'get'),
@@ -76,7 +91,8 @@ class ComponentPreview(ReleaseClient):
         self.packages = {}
 
     def __call__(self, *args, **kwargs):
-        result = super().__call__(*args, **kwargs)
+        # 组件菜单只需列表；进入整批发布后再建立含指令的快照。
+        result = self.request(*args, **kwargs)
         if args[:2] == ('skill', 'get') and args[3:] == ('--with-content',):
             self.packages[args[2]] = result
         return result

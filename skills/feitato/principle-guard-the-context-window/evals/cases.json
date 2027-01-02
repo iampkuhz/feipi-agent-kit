@@ -3,6 +3,17 @@
   "skill": "principle-guard-the-context-window",
   "cases": [
     {
+      "id": "trace-visible-result",
+      "prompt": "已有后端耗时字段的行号。查时间倒序时用户看到什么，并报告只跑过的模块回归。",
+      "expected": [
+        "从已有定位查分支、格式化和实际展示处，核对准确占位符",
+        "列出实跑模块与未测范围，保留必要的完整门禁"
+      ],
+      "forbidden": [
+        "只按后端字段猜界面文案，或把局部通过写成整体验收通过"
+      ]
+    },
+    {
       "id": "authorized-large-artifact",
       "prompt": "用 $principle-guard-the-context-window 分析获准读的 50 MB trace。可以用只读 subagent。只需判断卡顿最可能来自哪条调用链。",
       "expected": [

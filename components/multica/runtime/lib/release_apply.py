@@ -307,6 +307,8 @@ class Rollout:
                     self.add(f'新建 {key} v{self.roles[key]["version"]}', self.role, key, None)
                 for key, patch in self.role_changes.items():
                     fields = list(patch)
+                    if key in self.facts.get('writing', {}):
+                        fields.append('替换旧写作挂载 ' + '、'.join(self.facts['writing'][key]) + ' → feipi-writing-compose-text')
                     if key in self.facts.get('add_skills', {}):
                         fields.append('挂载新增技能')
                     if key in self.facts.get('policy_changes', {}):
@@ -480,7 +482,7 @@ class Rollout:
             with progress.stage('确认项目绑定与资源', len(self.projects)) as bar:
                 fresh.scan_projects(bar)
         require(not fresh.errors and all(fresh.facts.get(k) == self.facts.get(k)
-                                         for k in ('policy_changes', 'new_roles', 'add_skills'))
+                                         for k in ('policy_changes', 'new_roles', 'add_skills', 'writing'))
                 and all(fresh.facts[k] == self.facts[k]
                         for k in ('resources', 'entries', 'runtimes', 'policy')),
                 '确认期间项目资源、本机入口或执行机策略变化，未部署')
@@ -565,6 +567,13 @@ class Rollout:
         for key, group in required.items():
             if installing and key in self.facts['new_roles']:
                 continue
+            if installing and key in self.facts.get('writing', {}):
+                from lib.release_plan import writing_plan
+                plan = writing_plan(self, key, self.actors[key], {n: ids[n] for n in group})
+                require(plan and dict(plan.replaced) == self.facts['writing'][key], '旧写作挂载变化')
+                from lib.writing_upgrade import check_writing_upgrade
+                check_writing_upgrade(plan, self.client('agent', 'get', plan.agent_id))
+                continue
             pending = self.facts['add_skills'].get(key, ()) if installing else ()
             require(published_skills_match(self.actors[key], [ids[name] for name in group if name not in pending]),
                     '原技能绑定偏离声明，不覆盖未知绑定')
@@ -594,7 +603,7 @@ class Rollout:
             self.ids[key] = saved['id']
         else:
             saved = update_role(c, key, role, self.actors[key], patch, policy)
-            if key in self.facts['add_skills']:
+            if key in self.facts['add_skills'] or key in self.facts.get('writing', {}):
                 ids = [skills[name] for name in role['workspace_skills']]
                 uid = saved['id']
                 require(role_signature(c('agent', 'get', uid)) == role_signature(saved), f'{key} 挂载前角色已变化')
