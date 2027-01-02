@@ -112,6 +112,8 @@ def multica(args, state):
         if command[1] == 'create':
             assert 'runtime_id' in options
             agents[agent_id] = {'id': agent_id, 'workspace_id': workspace}
+            if state.get('paired_owner'):
+                agents[agent_id].update(owner_id=state['paired_owner'], visibility='private', invocation_targets=[])
         agents[agent_id].update(options)
         state['writes'].append([command[1], agent_id])
         if state.get('interrupt_agent_update'):

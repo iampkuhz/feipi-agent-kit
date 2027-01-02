@@ -1,5 +1,9 @@
 # 变更记录
 
+## 2027-01-02
+
+- feipi-multica-consult-peer v1：让 Feitato 在同一台执行机核对互询对象，在私聊中用另一模型复核脱敏问题
+
 ## 2027-01-01
 
 - feipi-baidupan-retrieve-files v2：增加个人目录盘点、移动改名预览与回读

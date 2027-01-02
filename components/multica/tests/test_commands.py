@@ -1348,7 +1348,8 @@ class MulticaCase(unittest.TestCase):
         roles = self.declared_roles()
         allowed = {name for row in roles.values() for name in row['workspace_skills']}
         declared = json.loads((ROOT / 'components/multica/runtime/config/workspace-skills.json').read_text())
-        self.assertEqual(allowed, set(declared) - {'feitato-mode'})
+        self.assertEqual(allowed, set(declared) - {'feitato-mode', 'feipi-multica-consult-peer'})
+        self.assertNotIn('feipi-multica-consult-peer', allowed)
         self.assertEqual(roles.pop('project-maintainer'), {
             'name': MAINTAINER, 'version': 2, 'workspace_skills': ['feipi-multica-operations'],
             'inherit_runtime_skills': False, 'forbidden': []})

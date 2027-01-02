@@ -1,5 +1,7 @@
 # 在另一台 Mac 接单
 
+新的普通项目使用 [Feitato 双端](feitato-trial/README.md)。完成下方设备登录和 Kit 更新后，在目标机运行 `./workbench multica plan --feitato` 和 `./workbench multica apply --feitato`。新项目选择 General，工程四席继续使用原路由。只给原有独立试跑环境维护旧设备身份时才需要后面的设备试跑命令。
+
 已有工作区须已发布 [General](../runtime/config/workflows/general.json)、所选标准角色、对应的工作区 Skill 和可选的[工程流程](../runtime/config/workflows/engineering.json)。新设备使用 Python 3.11 及以上版本，安装并登录 Codex，独立连接官方 Cloud。无需复制凭据、旧 daemon 身份或项目目录。
 
 ## 登录和更新
@@ -12,17 +14,24 @@ multica setup
 multica runtime list
 ```
 
-首次用 `git clone https://github.com/iampkuhz/feipi-agent-kit.git` 取得 Kit。进入干净的 main 分支，以后更新先拉取主干，再运行同一设备维护程序。
+首次用 `git clone https://github.com/iampkuhz/feipi-agent-kit.git` 取得 Kit。进入干净的 main 分支，以后更新先拉取主干。
 
 ```sh
 cd feipi-agent-kit
 git pull --ff-only origin main
+./workbench multica plan --feitato
+./workbench multica apply --feitato
+```
+
+## 维护旧设备试跑身份
+
+```sh
 python3 -IB components/multica/maintenance/operate.py device
 ```
 
 按提示选择是否同时安装工程四席。预览列出目标设备和动作，确认写入时输入 `y`，回车取消。当前 daemon 的在线 Codex Runtime 已绑定全部标准角色时直接复用。绑定不完整、内容漂移或设备身份冲突时停下，核对输出中的对象再重试。
 
-## 选新项目做一次小任务
+### 核对旧试跑环境
 
 1. 在 Cloud 创建独立项目，选择 **General**，将负责人设成命令输出的 **General Task Executor · 设备标记**。试跑无需项目资源。旧项目继续使用原负责人。
 2. 新建一张卡，写入「仅根据以下合成材料整理纪要，交付到本卡，无需发消息或读写外部文件。会议 M-42 决定采用蓝色封面，林甲周五前交稿，下次会议时间待定。」放入 **Todo**，不要再手动启动。

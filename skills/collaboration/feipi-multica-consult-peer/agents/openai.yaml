@@ -1,0 +1,9 @@
+version: 1
+interface:
+  display_name: "Multica 第二意见"
+  short_description: "找到同一台机器上的另一模型，在私聊内独立复核工程取舍。"
+  default_prompt: "请使用 $feipi-multica-consult-peer 核对 Feitato 的配对。需要第二意见时按本次会话类型和授权处理。"
+  icon_small: "./assets/interaction-review-output.png"
+  icon_large: "./assets/interaction-review-output.png"
+policy:
+  allow_implicit_invocation: true

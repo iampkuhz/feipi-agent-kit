@@ -374,10 +374,12 @@ def main():
     parser = argparse.ArgumentParser(prog='./workbench multica', description='装配当前 Multica 工作区',
                                      allow_abbrev=False)
     actions = parser.add_subparsers(dest='action', required=True)
-    actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
-                       description='只读核对全部在用项目，列出待变更项和阻断项。')
-    actions.add_parser('apply', allow_abbrev=False, help='安装、升级组件或切换执行机，确认后写入并回读',
-                       description='选择要安装、升级的组件或要切换执行机的 Agent，核对变更后确认发布。')
+    plan = actions.add_parser('plan', allow_abbrev=False, help='按本地内容只读盘点和生成发布计划',
+                              description='只读核对全部在用项目，列出待变更项和阻断项。')
+    apply = actions.add_parser('apply', allow_abbrev=False, help='安装、升级组件或切换执行机，确认后写入并回读',
+                               description='选择要安装、升级的组件或要切换执行机的 Agent，核对变更后确认发布。')
+    for command in (plan, apply):
+        command.add_argument('--feitato', action='store_true', help='仅核对本机 Feitato 双端与可接入的 General 项目')
     args = parser.parse_args()
     try:
         snapshot = config_snapshot()
@@ -385,6 +387,11 @@ def main():
         workflow = workflow_config(roles)
         squad = squad_config(roles)
         sources = workspace_skill_sources(roles)
+        if args.feitato:
+            from lib.feitato_projects import configure
+            configure(Multica(purpose='本机 Feitato'), snapshot, roles, sources, workflow, lock_packages,
+                      write=args.action == 'apply')
+            return 0
         versions = skill_versions(sources)
         if args.action == 'plan':
             from lib.release_apply import inspect_plan

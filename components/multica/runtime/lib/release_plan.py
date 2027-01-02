@@ -54,7 +54,7 @@ def system_state(job):
     active = {r['key'] for r in rows if not r.get('archived_at')}
     require(all(s['status_key'] in active for f in job.flows.values() for s in f['steps']),
             '流程仍引用未启用状态')
-    require(not check_operators(job.projects, job.live_agents, job.flows, load_state(c).get('projects')),
+    require(not check_operators(c, job.projects, job.live_agents, job.flows, load_state(c).get('projects')),
             '独立运维角色的项目保护关系异常')
     archived = index(c, archive)
     require(not set(archived).intersection(job.projects), '归档范围与在用范围重叠')
@@ -154,9 +154,13 @@ def project_state(job, project, flow, resources):
                 if additions:
                     agents[uid]['skills'] = agents[uid]['skills'] + [dict(name=n, enabled=True) for n in additions]
         require(sid or PLATFORM in additions, '未取得负责人已挂载或同批新增的平台操作包')
-        role, _ = maintenance_route(job.client, project, flow, agents, job.checks,
-                                    templates, definition, (sid, ''), resources=resources)
+        role, local = maintenance_route(job.client, project, flow, agents, job.checks,
+                                        templates, definition, (sid, ''), resources=resources)
         require(role, '未确认 General 负责人')
+        if role == 'Feitato' and local:
+            from lib.local_project import local_plan
+            require(not local_plan(job.client, project, *local).difference(),
+                    '受保护副本入口与当前 Kit 不同，请先在执行机核对')
     else:
         tag = engineering_tag(flow, job.engineering)
         require(tag is not None, '未受管的流程')

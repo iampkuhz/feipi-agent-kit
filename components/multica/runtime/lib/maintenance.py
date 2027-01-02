@@ -26,6 +26,7 @@ class Reader:
 
     def __call__(self, *args):
         require(args[1] in ('get', 'runs', 'list')
+                or (len(args) == 4 and args[:3] == ('agent', 'skills', 'list'))
                 or args[:2] == ('issue', 'timeline') or args == ('daemon', 'status')
                 or args[:3] in (('issue', 'comment', 'list'), ('issue', 'wakeup', 'list'), ('issue', 'wakeup', 'runs'),
                                 ('project', 'workflow', 'get'),
