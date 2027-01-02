@@ -265,7 +265,9 @@ class FeitatoProjects(unittest.TestCase):
         c.resource(pid, c.daemon, 'private', 'in_place')
         c.history = [dict(workspace_id=c.workspace, project_id=pid, id=iid, status='backlog',
                           assignee_type='agent', assignee_id=prev)]
-        wake = dict(workspace_id=c.workspace, id=uid(), issue_id=iid, enabled=True, agent_id=prev)
+        wake = dict(workspace_id=c.workspace, id=uid(), issue_id=iid, enabled=True, agent_id=prev,
+                    kind='event', condition={'type': 'issue_state', 'state': 'done'},
+                    revision=1, fire_count=0, next_fire_at='t1', updated_at='t0')
         active, original = [], c.call
 
         def read(*args):
@@ -283,13 +285,22 @@ class FeitatoProjects(unittest.TestCase):
             with self.assertRaisesRegex(CommandError, '原卡'):
                 projects.apply_one(c, route, c.daemon)
             active.clear()
-            with patch.dict(wake, enabled=False), self.assertRaisesRegex(CommandError, '预览'):
-                projects.apply_one(c, route, c.daemon)
+            for change in (dict(enabled=False), dict(revision=2), dict(fire_count=1),
+                           dict(condition={'type': 'issue_state', 'state': 'blocked'})):
+                with self.subTest(change=change), patch.dict(wake, change), self.assertRaisesRegex(CommandError, '预览'):
+                    projects.apply_one(c, route, c.daemon)
             self.assertFalse(c.writes)
+            wake.update(next_fire_at='t3', updated_at='t2')
             projects.apply_one(c, route, c.daemon)
         self.assertEqual(c.writes, [('project', 'update', pid, '--lead', c.lead)])
         self.assertEqual(c.history[0]['assignee_id'], prev)
         self.assertTrue(wake['enabled'])
+
+    def test_schedule_change_is_not_a_condition_poll(self):
+        for wake in (dict(kind='event'), dict(kind='interval'), dict(kind='cron')):
+            with self.subTest(wake=wake):
+                self.assertNotEqual(projects.wake_snapshot(dict(wake, next_fire_at='t1')),
+                                    projects.wake_snapshot(dict(wake, next_fire_at='t2')))
 
     def test_migration_checks_history_and_protects_assigned_tasks(self):
         c = self.c
