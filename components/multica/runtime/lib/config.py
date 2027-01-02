@@ -89,8 +89,15 @@ def agent_configs(provider, *, directory='agents'):
     roles = {}
     for path in sorted((CONFIG / directory).glob('*/agent.json')):
         data = load_json(path)
+        previous = {}
         if directory == 'optional' and 'runtimes' in data:
             runtimes = data.pop('runtimes')
+            previous = data.pop('previous_instructions', {})
+            if (not isinstance(previous, dict) or type(data.get('version')) is not int
+                    or not all(re.fullmatch('[1-9][0-9]*', v) and int(v) < data['version']
+                               and isinstance(h, str) and re.fullmatch('[a-f0-9]{64}', h)
+                               for v, h in previous.items())):
+                raise CommandError(f'{path.parent.name} 的历史指令版本或指纹无效')
             overrides = {'name', 'model', 'custom_args', 'thinking_level', 'service_tier'}
             if (not isinstance(runtimes, dict) or not runtimes or 'provider' in data
                     or overrides.intersection(data)):
@@ -127,6 +134,8 @@ def agent_configs(provider, *, directory='agents'):
             raise CommandError(f'{role} 缺少角色指令')
         skills = load_skill_policy(path.with_name('skills.toml'))
         roles[role] = {**data, **skills, 'instructions': instructions}
+        if previous:
+            roles[role]['previous_instructions'] = previous
     if not roles:
         raise CommandError(f'没有为 {provider} 声明 Agent')
     if len({item['name'].casefold() for item in roles.values()}) != len(roles):

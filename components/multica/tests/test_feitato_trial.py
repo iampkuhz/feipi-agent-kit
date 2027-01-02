@@ -80,6 +80,56 @@ class DirectTrial(unittest.TestCase):
                 with self.assertRaisesRegex(feitato.CommandError, '运行时名称和模型'):
                     agent_configs('qoder', directory='optional')
 
+    def test_only_previous_shared_instructions_upgrade_both_providers(self):
+        self.add_qoder()
+        state = self.cli.state()
+        old = '本机已核验的共用指令'
+        prior = sha256(old.encode()).hexdigest()
+        ids = {'one': 'one-id'}
+        calls = []
+
+        def client(*cmd, output=True):
+            if cmd[:2] == ('agent', 'update'):
+                calls.append(cmd)
+            _, data = multica(['--profile', 'desktop', '--workspace-id', cli.WORKSPACE,
+                               *cmd, '--output', 'json'], state)
+            return deepcopy(data)
+
+        client.workspace = cli.WORKSPACE
+        with patch('builtins.input', return_value=''):
+            for provider, runtime in [('codex', cli.RUNTIME), ('qoder', cli.SECOND_RUNTIME)]:
+                role = agent_configs(provider, directory='optional')['feitato']
+                self.assertIn('2', role['previous_instructions'])
+                role.update(workspace_skills=['one'], previous_instructions={'2': prior})
+                agent = dict(role, id=provider, runtime_id=runtime, workspace_id=cli.WORKSPACE,
+                             instructions='用户自定义', skills=[dict(name='one', id='one-id', enabled=True)])
+                state['agents'][provider] = agent
+
+                def preview():
+                    return feitato.direct_target(client, role, runtime, set(), ids, {})
+
+                with self.assertRaisesRegex(ValueError, 'instructions'):
+                    preview()
+                agent['instructions'] = old
+                agent['model'] = 'other'
+                with self.assertRaisesRegex(ValueError, 'model'):
+                    preview()
+                agent['model'] = role['model']
+                preview().apply(client, ids)
+                self.assertEqual(calls[-1], ('agent', 'update', provider, '--instructions', role['instructions']))
+                self.assertEqual(agent['instructions'], role['instructions'])
+                self.assertFalse(preview().upgrade)
+        self.assertEqual(state['writes'], [['update', 'codex'], ['update', 'qoder']])
+
+    def test_upgrade_requires_valid_earlier_release(self):
+        path = CONFIG / 'optional/feitato/agent.json'
+        for versions in ({'2': '*'}, {'0': '1' * 64}, {'3': '2' * 64}, ['2']):
+            data = json.loads(path.read_text())
+            data.update(version=3, previous_instructions=versions)
+            with patch('lib.config.load_json', return_value=data), self.assertRaisesRegex(
+                    feitato.CommandError, '历史指令'):
+                agent_configs('codex', directory='optional')
+
     def test_only_verified_notice_difference_is_reusable(self):
         receipt = {'id': 'known', 'manifest': 'previous'}
         change = feitato.Change('one', 'one', 1)
