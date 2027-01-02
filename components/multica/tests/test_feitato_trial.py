@@ -99,8 +99,9 @@ class DirectTrial(unittest.TestCase):
         with patch('builtins.input', return_value=''):
             for provider, runtime in [('codex', cli.RUNTIME), ('qoder', cli.SECOND_RUNTIME)]:
                 role = agent_configs(provider, directory='optional')['feitato']
-                self.assertIn('2', role['previous_instructions'])
-                role.update(workspace_skills=['one'], previous_instructions={'2': prior})
+                self.assertLessEqual({'2', '3'}, role['previous_instructions'].keys())
+                role['previous_instructions']['3'] = prior
+                role['workspace_skills'] = ['one']
                 agent = dict(role, id=provider, runtime_id=runtime, workspace_id=cli.WORKSPACE,
                              instructions='用户自定义', skills=[dict(name='one', id='one-id', enabled=True)])
                 state['agents'][provider] = agent
