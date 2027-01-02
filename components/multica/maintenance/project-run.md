@@ -24,6 +24,24 @@ Multica 0.15.0 在 [local_directory](https://github.com/multica-ai/multica/blob/
 
 例子见 `tests/test_project_entry.py`。Multica CLI 0.15.0、Kit `f4100acb` 上用合成 Cloud v15 对照 Kit v16 时，旧核对在包差异处退出。现在安装前可见入口缺失，安装后可见入口一致，两次都因包差异返回非零。借鉴 [OpenAI 的隔离验证与可观测性实践](https://openai.com/index/harness-engineering/)，只在原命令展示实测结果。按 [Python 二进制读取](https://docs.python.org/3/library/pathlib.html#pathlib.Path.read_bytes)和 [S_IMODE](https://docs.python.org/3/library/stat.html#stat.S_IMODE) 区分内容与模式。入口一致只能证明当前安装符合预览，实际接手和交付仍需独立核验。
 
+## 隔离入口的绑定变化
+
+若计划提示「隔离入口的绑定已变化」，先保留原件。v2 的 `launch` 摘要包含资源 ID，以及 `run`、`repo` 和 `repo/.git` 各自的设备号和 inode。资源重建、同路径换目录、重新挂载后设备号变化都可能触发。摘要本身不能区分原因，也不能证明入口正文可信。
+
+1. 在原机核对工作区、项目、daemon、唯一资源的 ID 和路径、真实 Git 来源及交付记录。在项目副本的上级目录读取当前值，对照可信的安装记录或备份。Git 索引缓存的设备号只能辅助排查。来源或归属不明时停在这里。
+
+   ```sh
+   python3 -I - <<'PY'
+   import os
+   for path in ('run', 'repo', 'repo/.git'):
+       info = os.lstat(path)
+       print(path, info.st_dev, info.st_ino)
+   PY
+   ```
+
+2. 仅在确认仍是原绑定，且没有在途任务、残留进程、待核回执、未交付历史或本地改动时，核实 `run` 为空，将原入口移到本机私有备份目录。保留原回执和副本。换机或更换资源另按[单项目切换](#单项目切换)核实，禁止复制旧入口到另一台机器。
+3. 在 Kit 已验主干运行 `python3 -IB components/multica/maintenance/operate.py entry "项目全名"`，核对预览只安装该项目的 v2 入口。安装后重复同一命令应显示已是当前版本。Feitato 项目再运行 `./workbench multica plan --feitato` 核对负责人和入口。重装不授予原负责人执行权，也不代表任何业务命令已通过验收。
+
 ## 单项目切换
 
 直绑入口保留 v1。隔离入口写入 v2 标识，使旧操作包拒绝本地交付。需要本地交付时，先按发布门禁核对本轮操作包包含 v2 目录检查及结卡回归，不能仅看版本数字。两条结卡路径均须回查唯一 Run 与隔离资源。

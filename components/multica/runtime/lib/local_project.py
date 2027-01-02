@@ -60,7 +60,14 @@ def read_entry(target, headers=None):
         # 仅在核对归属时接受 CRLF。未知绑定不再读取正文，安装一致性仍逐字节比较。
         if headers:
             first = stream.readline(max(map(len, headers)) + 2)
-            if not first.endswith(b'\n') or first[:-1].removesuffix(b'\r') not in headers:
+            header = first.removesuffix(b'\n').removesuffix(b'\r')
+            if not first.endswith(b'\n') or header not in headers:
+                # 只细分报错。不能凭相同的路径、项目或 Git 来源接受新的目录对象。
+                launch = rb'"launch": "[0-9a-f]{64}"'
+                if (first.endswith(b'\n') and headers[0].startswith(b'# FeiPi project-run v2 ')
+                        and re.split(launch, header) == re.split(launch, headers[0])):
+                    raise CommandError('隔离入口的绑定已变化，请核对资源来源、资源 ID 和 '
+                                       'run、repo、.git 的设备号与 inode，保留旧入口')
                 raise CommandError('入口不属于此项目或仓库来源有变化，请先核对')
         else:
             first = b''
