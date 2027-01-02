@@ -1,4 +1,4 @@
-version: 3
+version: 4
 interface:
   display_name: "控制上下文用量"
   short_description: "处理大输出、长文件、重复读取或规划多路派工时，限定每阶段的范围和开销，将批量工作委派给获准的 subagent，主会话保留摘要和证据定位。"
