@@ -89,6 +89,25 @@ def agent_configs(provider, *, directory='agents'):
     roles = {}
     for path in sorted((CONFIG / directory).glob('*/agent.json')):
         data = load_json(path)
+        if directory == 'optional' and 'runtimes' in data:
+            runtimes = data.pop('runtimes')
+            overrides = {'name', 'model', 'custom_args', 'thinking_level', 'service_tier'}
+            if (not isinstance(runtimes, dict) or not runtimes or 'provider' in data
+                    or overrides.intersection(data)):
+                raise CommandError(f'{path.parent.name} 共用声明与运行时字段冲突')
+            names = set()
+            for backend, settings in runtimes.items():
+                allowed = overrides if backend == 'codex' else {'name', 'model'}
+                if (backend not in ('codex', 'qoder') or not isinstance(settings, dict)
+                        or not settings.keys() <= allowed
+                        or any(not isinstance(settings.get(k), str) or not settings[k].strip()
+                               or settings[k] != settings[k].strip() for k in ('name', 'model'))
+                        or settings['model'].casefold() == 'auto' or settings['name'].casefold() in names):
+                    raise CommandError(f'{path.parent.name} 的 {backend} 需要明确的运行时名称和模型')
+                names.add(settings['name'].casefold())
+            if provider not in runtimes:
+                continue
+            data = {**data, 'provider': provider, **runtimes[provider]}
         types = AGENT_FIELDS | POLICY_FIELDS | {'version': int}
         invalid = [key for key, value in data.items()
                    if key not in types or (value is not None and type(value) is not types[key])]

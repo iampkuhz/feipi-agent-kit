@@ -182,6 +182,7 @@ class Multica:
         self.use_connection(connection)
         self.runtime_labels = {}
         self.runtime_candidates = None
+        self.runtime_connections = {}
         self.runtime_lookup_error = None
         self.workspace_label = labels[index]
         if purpose:
@@ -197,7 +198,7 @@ class Multica:
         candidates, names = {}, {}
         workspace_command = self.command
         for connection in self.connections:
-            if not connection.runtime_ids.difference(candidates) and names:
+            if not connection.runtime_ids.difference(self.runtime_connections) and names:
                 continue
             self.command = connection.command
             try:
@@ -209,10 +210,12 @@ class Multica:
                 if row.get('workspace_id') != self.workspace:
                     continue
                 names.setdefault(row['id'], row.get('name') or '未命名执行机')
-                if (row['id'] in connection.runtime_ids and row.get('provider') == 'codex'
+                if (row['id'] in connection.runtime_ids and row.get('provider') in ('codex', 'qoder')
                         and row.get('runtime_mode') == 'local'
                         and row.get('status') == 'online'):
-                    candidates.setdefault(row['id'], connection)
+                    self.runtime_connections.setdefault(row['id'], (row['provider'], connection))
+                    if row['provider'] == 'codex':
+                        candidates.setdefault(row['id'], connection)
         self.command = workspace_command
         self.runtime_candidates = candidates
         totals = Counter(names.values())
@@ -232,15 +235,17 @@ class Multica:
             self.runtime_labels[runtime_id] = f'名称未取得的执行机（{unknown + 1}）'
         return self.runtime_labels[runtime_id]
 
-    def choose_runtime(self, *, agent=None, current=None):
+    def choose_runtime(self, *, agent=None, current=None, provider='codex'):
         self.load_runtimes()
-        if not self.runtime_candidates:
+        available = {uid: link for uid, (kind, link) in self.runtime_connections.items() if kind == provider}
+        label = {'codex': 'Codex', 'qoder': 'Qoder'}[provider]
+        if not available:
             if self.runtime_lookup_error is not None:
                 raise self.runtime_lookup_error
-            raise CommandError('当前 daemon 和所选工作区没有符合条件的在线本地 Codex runtime')
-        candidates = [key for key in self.runtime_candidates if key != current]
+            raise CommandError(f'当前 daemon 和所选工作区没有符合条件的在线本地 {label} runtime')
+        candidates = [key for key in available if key != current]
         if not candidates:
-            raise CommandError('没有其他可切换的本机 Codex Runtime')
+            raise CommandError(f'没有其他可切换的本机 {label} Runtime')
         labels = [self.runtime_name(runtime_id) for runtime_id in candidates]
         subject = agent or 'Agent'
         heading = (f'{agent} 当前 Runtime：{self.runtime_name(current)}' if agent
@@ -248,12 +253,12 @@ class Multica:
         index = choose_numbered(labels, heading=heading, prompt=f'选择 {subject} 的目标 Runtime',
                                 cancelled='未选择 Runtime，发布已取消')
         runtime_id = candidates[index]
-        connection = self.runtime_candidates[runtime_id]
+        connection = available[runtime_id]
         print(f'{subject} 目标 Runtime：{labels[index]} · CLI profile {connection.profile}')
         return runtime_id
 
     def for_runtime(self, runtime_id):
-        connection = (self.runtime_candidates or {}).get(runtime_id)
+        connection = self.runtime_connections.get(runtime_id, (None, None))[1]
         if connection is None:
             return self
         scoped = copy(self)

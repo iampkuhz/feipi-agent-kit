@@ -2,12 +2,17 @@ from copy import deepcopy
 import json
 import sys
 import unittest
+from hashlib import sha256
+from unittest.mock import patch
 
 import test_commands as cli
+from fixtures.native_cli import multica
 
 COMPONENT = cli.ROOT / 'components/multica'
 sys.path.insert(0, str(COMPONENT / 'runtime'))
-from lib.config import agent_configs
+from lib.config import CONFIG, agent_configs
+from lib import feitato
+from lib.skills import SkillPlan
 
 
 class DirectTrial(unittest.TestCase):
@@ -27,6 +32,141 @@ class DirectTrial(unittest.TestCase):
 
     def run_apply(self, answers='\ny\n', status=0):
         return self.cli.apply('apply', stdin='none\nnone\nnone\n8\n' + answers, status=status)
+
+    def add_qoder(self):
+        state = self.cli.state()
+        state['runtime_rows'].append(dict(state['runtime_rows'][0], id=cli.SECOND_RUNTIME,
+                                          name='Qoder', provider='qoder'))
+        state['daemon_workspaces'] = {'desktop': [{'id': cli.WORKSPACE, 'runtimes': [cli.RUNTIME, cli.SECOND_RUNTIME]}]}
+        state['expected_runtime_profiles'] = {cli.RUNTIME: 'desktop', cli.SECOND_RUNTIME: 'desktop'}
+        self.cli.save(state)
+
+    def test_pair_shares_instruction_and_one_import_with_separate_runtimes(self):
+        self.add_qoder()
+        selection = 'none\nnone\nnone\n8 10\n\n\n'
+        self.cli.apply('apply', stdin=selection + 'y\n')
+        state = self.cli.state()
+        a, b = sorted(state['agents'].values(), key=lambda item: item['name'])
+        self.assertEqual([a['runtime_id'], b['runtime_id']], [cli.RUNTIME, cli.SECOND_RUNTIME])
+        self.assertEqual(b['name'], 'Feitato · Qoder')
+        for field in ('instructions', 'description', 'max_concurrent_tasks', 'permission_mode', 'skills'):
+            self.assertEqual(a[field], b[field])
+        for field in ('custom_args', 'service_tier', 'thinking_level'):
+            self.assertIn(field, a)
+            self.assertNotIn(field, b)
+        self.assertNotEqual(a['model'], b['model'])
+        self.assertEqual(b['model'], 'bailian/deepseek-v4.1-flash-1017-tp')
+        self.assertEqual(len(a['skills']), 50)
+        self.assertEqual(sum(w[0] == 'import' for w in state['writes']), 50)
+        self.assertEqual(state['workflows'], self.initial['workflows'])
+        self.assertIn('无需写入', self.cli.apply('apply', stdin=selection).stdout)
+        self.assertEqual(self.cli.state()['writes'], state['writes'])
+
+    def test_pair_prevents_wrong_runtime_and_conflicting_names(self):
+        selection = 'none\nnone\nnone\n8 10\n'
+        self.assertIn('Qoder', self.cli.apply('apply', stdin=selection, status=1).stderr)
+        self.add_qoder()
+        result = self.cli.apply('apply', stdin=selection + '\nFeitato\n', status=1)
+        self.assertIn('已选用', result.stderr)
+        self.assertEqual(self.cli.state()['writes'], [])
+
+    def test_runtime_cannot_override_shared_policy_or_pass_codex_flags_to_qoder(self):
+        path = CONFIG / 'optional/feitato/agent.json'
+        for change in ({'permission_mode': 'public_to'}, {'instructions': '另一份规则'},
+                       {'name': 'Feitato'}, {'model': 'AUTO'}, {'custom_args': ['-c', 'x=y']}):
+            data = json.loads(path.read_text())
+            data['runtimes']['qoder'].update(change)
+            with self.subTest(change=change), patch('lib.config.load_json', return_value=data):
+                with self.assertRaisesRegex(feitato.CommandError, '运行时名称和模型'):
+                    agent_configs('qoder', directory='optional')
+
+    def test_only_verified_notice_difference_is_reusable(self):
+        receipt = {'id': 'known', 'manifest': 'previous'}
+        change = feitato.Change('one', 'one', 1)
+        change.action = '同版更新'
+        change.package_plan = SkillPlan('server', 'workspace', receipt, 'new', 2)
+        before = {'SKILL.md': 'body', 'THIRD-PARTY-NOTICES': 'old'}
+        after = {**before, 'THIRD-PARTY-NOTICES': 'new'}
+        with patch.object(feitato, 'read_package', return_value=(receipt, before)), \
+                patch.object(feitato, 'local_package', return_value=after):
+            self.assertTrue(feitato.only_notice_changed(None, change, None))
+            before['SKILL.md'] = 'other'
+            self.assertFalse(feitato.only_notice_changed(None, change, None))
+            before['SKILL.md'] = 'body'
+            change.action = '阻断'
+            self.assertFalse(feitato.only_notice_changed(None, change, None))
+
+    def test_upgrade_confirms_old_identity_and_changes_only_its_writing_binding(self):
+        for legacy in feitato.OLD_WRITING:
+            with self.subTest(legacy=legacy):
+                self.check_upgrade(legacy)
+        self.check_upgrade('feitato-remove-ai-patterns', unversioned=True)
+
+    def check_upgrade(self, legacy, unversioned=False):
+        role = agent_configs('codex', directory='optional')['feitato']
+        old = '仅用来核对的旧指令'
+        state = self.cli.state()
+        new = 'feipi-writing-compose-text'
+        role['workspace_skills'] = [new, 'unchanged']
+        ids = {new: 'new-id', 'unchanged': 'keep-id'}
+        state['skills'] = {uid: {'id': uid, 'name': name, 'updated_at': '1'} for name, uid in ids.items()}
+        state['skills']['old-id'] = dict(id='old-id', name=legacy, workspace_id=cli.WORKSPACE, updated_at='1',
+                                         content='旧包', files=[dict(path='agents/openai.yaml', content='version: 1')])
+        receipts = {legacy: dict(id='old-id', updated_at='1', version=1)}
+        if unversioned:
+            state['skills']['old-id']['files'] = []
+            receipts[legacy]['version'] = None
+            self.assertFalse(feitato.receipt_matches(receipts[legacy], receipts[legacy]))
+            receipts[legacy]['manifest'] = feitato.digest({'SKILL.md': '旧包'})
+        agent = dict(role, id=cli.AGENT, runtime_id=cli.RUNTIME, workspace_id=cli.WORKSPACE,
+                     description=feitato.OLD_DESCRIPTION, instructions=old,
+                     skills=[dict(name=legacy, id='old-id', enabled=True),
+                             dict(name='unchanged', id='keep-id', enabled=True)])
+        state['agents'][cli.AGENT] = agent
+
+        def client(*cmd, output=True):
+            _, data = multica(['--profile', 'desktop', '--workspace-id', cli.WORKSPACE,
+                               *cmd, '--output', 'json'], state)
+            return deepcopy(data)
+
+        client.workspace = cli.WORKSPACE
+        with patch('builtins.input', return_value=''), patch.object(
+                feitato, 'OLD_INSTRUCTIONS', sha256(old.encode()).hexdigest()):
+            def preview():
+                return feitato.direct_target(client, role, cli.RUNTIME, set(), ids, receipts)
+            receipts[legacy]['id'] = 'other'
+            with self.assertRaisesRegex(ValueError, '旧写作包'):
+                preview()
+            receipts[legacy]['id'] = 'old-id'
+            agent['skills'][0]['id'] = 'other'
+            with self.assertRaisesRegex(ValueError, '来源不同'):
+                preview()
+            agent['skills'][0]['id'] = 'old-id'
+            target = preview()
+            state['skills']['old-id']['content'] = '外部改动'
+            with self.assertRaisesRegex(ValueError, '旧写作包'):
+                target.apply(client, ids)
+            state['skills']['old-id']['content'] = '旧包'
+            agent['instructions'] = '有人在确认前改了指令'
+            with self.assertRaisesRegex(ValueError, '同名 Agent'):
+                target.apply(client, ids)
+            self.assertEqual(state['writes'], [])
+            agent['instructions'] = old
+            if unversioned:
+                check = feitato.published_skills_match
+                with patch.object(feitato, 'published_skills_match',
+                                  side_effect=lambda a, i: check(a, i) and 'old-id' in i):
+                    with self.assertRaisesRegex(ValueError, '保留原指令'):
+                        target.apply(client, ids)
+                self.assertEqual(agent['instructions'], old)
+                self.assertEqual(state['writes'], [['skills', cli.AGENT]])
+                target = preview()
+                self.assertIsNone(target.obsolete)
+            target.apply(client, ids)
+            self.assertEqual(state['writes'], [['skills', cli.AGENT], ['update', cli.AGENT]])
+            self.assertEqual(agent['instructions'], role['instructions'])
+            self.assertEqual({s['id'] for s in agent['skills']}, set(ids.values()))
+            self.assertEqual(agent['custom_args'], role['custom_args'])
 
     def test_direct_install_uses_runtime_profile_receipts(self):
         self.cli.add_profile('team')
