@@ -17,6 +17,7 @@ from lib.skills import SkillPlan
 
 class DirectTrial(unittest.TestCase):
     def setUp(self):
+        self.required = agent_configs('codex', directory='optional')['feitato']['workspace_skills']
         self.cli = cli.MulticaCase()
         self.addCleanup(self.cli.doCleanups)
         self.cli.setUp()
@@ -55,12 +56,38 @@ class DirectTrial(unittest.TestCase):
             self.assertIn(field, a)
             self.assertNotIn(field, b)
         self.assertNotEqual(a['model'], b['model'])
+        for operation in ('consult.py ask', 'consult.py pair', 'references/general.md', '不需要逐次授权'):
+            self.assertIn(operation, a['instructions'])
         self.assertEqual(b['model'], 'bailian/deepseek-v4.1-flash-1017-tp')
-        self.assertEqual(len(a['skills']), 50)
-        self.assertEqual(sum(w[0] == 'import' for w in state['writes']), 50)
+        self.assertEqual(len(a['skills']), len(self.required))
+        self.assertEqual(sum(w[0] == 'import' for w in state['writes']), len(self.required))
         self.assertEqual(state['workflows'], self.initial['workflows'])
         self.assertIn('无需写入', self.cli.apply('apply', stdin=selection).stdout)
         self.assertEqual(self.cli.state()['writes'], state['writes'])
+
+    def test_pair_wizard_preview_install_and_repeat_in_chat_only_workspace(self):
+        self.add_qoder()
+        state = self.cli.state()
+        state['paired_owner'] = 'owner'
+        for rt in state['runtime_rows']:
+            rt.update(daemon_id='machine', owner_id=state['paired_owner'])
+        for key, flow in state['workflows'].items():
+            flow.update(id=key, workspace_id=cli.WORKSPACE, description='')
+        self.cli.save(state)
+        model = agent_configs('qoder', directory='optional')['feitato']['model']
+        for name, text in [('codex', 'ok'), ('qodercli', f'Example ({model})')]:
+            script = self.cli.directory / name
+            script.write_text(f"#!/bin/sh\necho '{text}'\n")
+            script.chmod(0o700)
+        self.cli.apply('plan', '--feitato', stdin='')
+        self.cli.apply('apply', '--feitato', stdin='n\n')
+        self.assertFalse(self.cli.state()['writes'])
+        result = self.cli.apply('apply', '--feitato', stdin='y\n')
+        self.assertIn('Chat 可独立使用', result.stdout)
+        saved = self.cli.state()
+        self.assertEqual(len(saved['agents']), 2)
+        self.assertIn('无需写入', self.cli.apply('apply', '--feitato', stdin='').stdout)
+        self.assertEqual(self.cli.state()['writes'], saved['writes'])
 
     def test_pair_prevents_wrong_runtime_and_conflicting_names(self):
         selection = 'none\nnone\nnone\n8 10\n'
@@ -99,7 +126,7 @@ class DirectTrial(unittest.TestCase):
         with patch('builtins.input', return_value=''):
             for provider, runtime in [('codex', cli.RUNTIME), ('qoder', cli.SECOND_RUNTIME)]:
                 role = agent_configs(provider, directory='optional')['feitato']
-                self.assertLessEqual({'2', '3'}, role['previous_instructions'].keys())
+                self.assertLessEqual({'2', '3', '4'}, role['previous_instructions'].keys())
                 role['previous_instructions']['3'] = prior
                 role['workspace_skills'] = ['one']
                 agent = dict(role, id=provider, runtime_id=runtime, workspace_id=cli.WORKSPACE,
@@ -274,7 +301,7 @@ class DirectTrial(unittest.TestCase):
         imports = [name for action, name in state['writes'] if action == 'import']
         self.assertCountEqual(imports, state['skills'])
         self.assertEqual(len(state['agents']), 1)
-        self.assertEqual(len(next(iter(state['agents'].values()))['skills']), 50)
+        self.assertEqual(len(next(iter(state['agents'].values()))['skills']), len(self.required))
 
     def test_only_install_missing_then_repair_and_reuse(self):
         self.run_apply('\nn\n')
@@ -283,7 +310,8 @@ class DirectTrial(unittest.TestCase):
         state = self.cli.state()
         role = agent_configs('codex', directory='optional')['feitato']
         self.assertNotIn('feitato', agent_configs('codex'))
-        self.assertEqual(len(role['workspace_skills']), 50)
+        self.assertIn('feipi-multica-consult-peer', role['workspace_skills'])
+        self.assertIn('feipi-mermaid-generate-diagram', role['workspace_skills'])
         self.assertIn('feipi-writing-compose-text', role['workspace_skills'])
         self.assertNotIn('feipi-writing-refine-text', role['workspace_skills'])
         self.assertCountEqual(state['skills'], role['workspace_skills'])
@@ -299,7 +327,7 @@ class DirectTrial(unittest.TestCase):
                                                '-c', 'features.respect_system_proxy=true'])
         self.assertIn('$feitato-mode', agent['instructions'])
         self.assertCountEqual([s['name'] for s in agent['skills']], role['workspace_skills'])
-        self.assertEqual([w[0] for w in state['writes']], ['import'] * 50 + ['create', 'add-skills'])
+        self.assertEqual([w[0] for w in state['writes']], ['import'] * len(self.required) + ['create', 'add-skills'])
         removed = agent['skills'].pop()['name']
         del state['skills'][removed]
         agent['skills'].pop()

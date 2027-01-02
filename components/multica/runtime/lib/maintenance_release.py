@@ -105,6 +105,16 @@ def lead_for(client, project, agents, resources, runtimes):
     require(a and not project.get('archived_at') and project['lead_type'] == 'agent'
             and not a.get('archived_at'), '项目或负责人不适用')
     key, version = agent_identity(a)
+    from lib.feitato import peer_entry
+    if peer_entry(client, a):
+        # 接续核对仍使用当前任务身份。受保护目录的命令另经 project-run 核验。
+        from lib.feitato_pair import pair_for, resource_kind
+        daemon = runtimes[a['runtime_id']]['daemon_id']
+        rows = index(client, client('agent', 'list'))
+        pair = pair_for(client, daemon, a['owner_id'], rows, runtimes, client('skill', 'list'))
+        require(pair['codex']['id'] == a['id'] and resource_kind(client, project, resources, daemon)
+                not in ('missing', 'remote'), 'Feitato 负责人或执行目录与本机配对不符')
+        return a
     if key == 'general-task-executor':
         from lib.routes import executor
         executor(client, project, a, resources, 'daily' if resources else 'news')

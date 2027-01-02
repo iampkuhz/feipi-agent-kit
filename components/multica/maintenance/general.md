@@ -185,6 +185,8 @@ SQLite 文件只存异常指纹及已核实操作与 Run 的对应关系。两�
 
 ## 运维、日常和资讯
 
+新增项目和迁入统一负责人时使用[双端项目接入](feitato-trial/README.md#换机或接入一个新项目)。以下步骤只用于已登记专用角色的历史恢复。不要为已接入双端的项目重新配置旧负责人。
+
 以同一批次的 routes 固定项目，按 operations、daily、news 依次执行。填写 kind、project 和已核实的全部仓库验收证据。运行 python3 -IB components/multica/maintenance/operate.py routes plan "$request" 取得 expected，补入私有记录再用 apply 执行，使用 verify 回读。计划中的卡片和唤醒指纹含历史停点，出现变化停止。日常与资讯仅补空缺负责人。运维原身份只更新模板与版本。资讯核对暂停状态、触发器、指派与执行方式，不启用或补发。
 
 回退在私有记录追加 rollback 为真、成功的 receipt 和已核实的 side_effects_checked，重新 plan，用 routes rollback 恢复项目绑定。运维指令版本单独管理。完成全部试点与回退演练后才清理无项目引用的旧定义。

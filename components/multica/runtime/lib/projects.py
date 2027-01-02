@@ -5,6 +5,8 @@ from lib.bindings import (MAINTAINER, OPERATOR, SKILL, agent_fields, declaration
 from lib.cli import CommandError, select
 from lib.config import concurrency_problem, maintainer_limit
 from lib.engineering_check import READ_ERRORS, EngineeringCheck, engineering_tag, runtime_problem
+from lib.feitato import peer_entry
+from lib.feitato_pair import managed_route
 from lib.local_project import local_plan, local_resource, prepare
 from lib.maintenance_release import validate_flow
 from lib.project_display import checking, summary
@@ -95,6 +97,10 @@ def maintenance_route(client, p, flow, agents, checks, templates, definition, pa
             and not any(s.get('route_by_instructions') or s.get('new_status') for s in flow['steps'])
             and step_settings(flow['steps']) == step_settings(definition['steps']), '维护流程有差异')
     key, version = agent_identity(agent)
+    if peer_entry(client, agent):
+        if resources is None:
+            resources = client('project', 'resource', 'list', pid)
+        return managed_route(client, p, agent, agents, resources, checks, skill_id)
     if key not in (MAINTAINER, f'{OPERATOR}-{pid}', 'general-task-executor'):
         return None, None
     if resources is None:
@@ -169,7 +175,7 @@ def maintenance_row(client, p, flow, agents, checks, templates, definition, pack
     return result
 
 
-def check_operators(items, agents, flows, saved):
+def check_operators(client, items, agents, flows, saved):
     """全工作区查保护约束，按受影响的项目阻止后续探查。"""
     require(isinstance(saved, dict), '项目登记须按项目标识保存，无法核实保护范围')
     problems = {}
@@ -214,9 +220,11 @@ def check_operators(items, agents, flows, saved):
             continue
         pid = key.removeprefix(OPERATOR + '-')
         leads = led_by(aid)
-        if leads != {pid}:
-            reject({pid} | leads, '运维维护员须独立负责原运维项目')
         project = items.get(pid, {})
+        # 历史运行保留原运维身份。接入双端后，旧身份不能再负责其他项目或被新流程引用。
+        retired = not leads and peer_entry(client, agents.get(project.get('lead_id'), {}))
+        if leads != {pid} and not retired:
+            reject({pid} | leads, '运维维护员须独立负责原运维项目')
         actual = flows.get(project.get('workflow_id'))
         active = [(status, handler) for status, handler in handlers.get(project.get('workflow_id'), [])
                   if handler.get('type', 'none') != 'none']
@@ -229,7 +237,7 @@ def check_operators(items, agents, flows, saved):
             users = set(flow.get('project_ids') or [])
             users.update(p['id'] for p in items.values() if p.get('workflow_id') == flow['id']
                          or (flow['is_default'] and not p.get('workflow_id')))
-            if flow['is_default'] or users - {pid}:
+            if retired or flow['is_default'] or users - {pid}:
                 reject({pid} | users, '其他项目的流程引用了独立运维维护员')
     return problems
 
@@ -251,7 +259,7 @@ def projects(client, args, roles, engineering, versions, *, verify_squad=None, r
     else:
         agents = scoped(client, client('agent', 'list'))
         flows = scoped(client, client('workflow', 'list'))
-    unsafe = check_operators(items, agents, flows, load_state(client).get('projects'))
+    unsafe = check_operators(client, items, agents, flows, load_state(client).get('projects'))
     default = next((w for w in flows.values() if w['is_default']), None)
     package = None
     checks = EngineeringCheck(client, roles, engineering, versions)

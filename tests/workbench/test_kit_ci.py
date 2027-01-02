@@ -57,7 +57,8 @@ class Contract(unittest.TestCase):
         self.assertEqual(ci.select(['components/openclaw/scripts/bootstrap.sh']), ['governance', 'mac', 'openclaw'])
         paths = ['skills/media/video/feipi-video-read-url/scripts/video.py', 'tests/workbench/test_local_gate.py']
         self.assertCountEqual(ci.select(paths), ['governance', 'video', 'openclaw', 'gate', *ci.COMPONENTS])
-        for path in ('components/multica/runtime/main.py', ci.OPERATIONS + '/scripts/project.py'):
+        for path in ('components/multica/runtime/main.py', ci.OPERATIONS + '/scripts/project.py',
+                     'skills/collaboration/feipi-multica-consult-peer/scripts/consult.py'):
             self.assertCountEqual(ci.select([path]), ['governance', 'operations', *ci.COMPONENTS])
 
     def test_terminal_install_and_history_have_real_consumers(self):

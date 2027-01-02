@@ -1,11 +1,13 @@
 # Multica 工作区配置
 
-在 Kit 根目录使用下面两个命令，均无需附加参数。
+在 Kit 根目录运行。工程四席沿用原工程流程，其他项目用 [Feitato 双端与 General](maintenance/feitato-trial/README.md)。在任一端新建 Chat 直接提问，需要时由当前端咨询另一模型，结果回到原对话。
 
 | 命令 | 作用 |
 | --- | --- |
 | `./workbench multica plan` | 只读检查全部在用项目，显示待变更项。存在可处理差异时仍可通过。 |
 | `./workbench multica apply` | 直接选择要安装、升级的组件或要切换执行机的 Agent，核对变更并确认发布。 |
+| `./workbench multica plan --feitato` | 只读检查目标机双端和可接入的项目。 |
+| `./workbench multica apply --feitato` | 安装或复用本机双端，再选项目。只使用 Chat 时跳过项目选择。 |
 
 ## 生产发布验收
 
@@ -89,9 +91,9 @@
 
 本机只负责连接与执行。Kit 的 [General](runtime/config/workflows/general.json) 是唯一通用声明。[工程流程](runtime/config/workflows/engineering.json) 由四席依次处理，交付列显示为 Delivery。交付列只接受键 `delivery`，原有目录和历史由受管迁移单独核验。通用任务在原卡进入 In Review 验收。整理会议纪要时使用会议标识查重，按约定归档并读回，再在原卡结案。
 
-用 [路由声明](runtime/config/routes.json) 核对角色与资源，用 [自动化声明](runtime/config/automations.json) 监测既有暂停任务。私有项目清单和凭据留在工作区执行机。发布、异常恢复、巡检与回退见[操作手册](maintenance/general.md)。
+既有专用身份的历史接续保留[旧路由声明](runtime/config/routes.json)。用 [自动化声明](runtime/config/automations.json) 监测既有暂停任务。私有项目清单和凭据留在执行机。发布、异常恢复、巡检与回退见[操作手册](maintenance/general.md)。
 
-在另一台设备并用时看[独立试跑](maintenance/device.md)。按需加入工程四席。原设备角色继续处理原卡。
+在另一台设备并用时看[换机与接入项目](maintenance/feitato-trial/README.md#换机或接入一个新项目)。按需加入工程四席。原设备角色继续处理原卡。
 
 ## 跨项目受理需求
 

@@ -17,6 +17,14 @@ from lib.skills import (KIT, apply_skills, binding_ids, catalog_skill, local_pac
 OLD_INSTRUCTIONS = 'd963ab8dbe62045cd3dc4d1077f6ea2dd21d16dee473127e852082be31af984f'
 OLD_DESCRIPTION = '独立工程交付，按需调用 Codex 原生子代理，直接对受派工单负责。'
 OLD_WRITING = ('feitato-remove-ai-patterns', 'feipi-writing-refine-text')
+PEER = 'feipi-multica-consult-peer'
+
+
+def peer_entry(client, row):
+    skills = row.get('skills')
+    if skills is None and row.get('id'):
+        skills = client('agent', 'skills', 'list', row['id'])
+    return any(s.get('name') == PEER and s.get('enabled') is True for s in skills or [])
 
 
 def check_target(client, runtime_id, provider):
@@ -33,11 +41,23 @@ def check_target(client, runtime_id, provider):
             '请核对 Default 的状态和处理人，不能在有自动接力的流程上直派')
 
 
-def choose_name(client, name, runtime):
+def choose_name(client, name, runtime, *, paired=False):
     rows = client('agent', 'list', '--include-archived')
+    if paired:
+        # v4 尚未挂载第二意见包。保留同机同所有者改过名称的原入口，随后照常核验全字段与历史指纹。
+        rt = select(client('runtime', 'list'), runtime, ['id'], '本机 Runtime')
+        role = agent_configs(rt['provider'], directory='optional')['feitato']
+        matches = [a for a in rows if a.get('runtime_id') == runtime and not a.get('archived_at')
+                   and a.get('owner_id') == rt['owner_id']
+                   and (a.get('description') in (role['description'], OLD_DESCRIPTION) or peer_entry(client, a))]
+        require(len(matches) <= 1, '同一执行机有多个配对入口，请核对原对象')
+        if matches:
+            return matches[0]['name']
     if any(row['name'].casefold() == name.casefold() and
            (row.get('archived_at') or row.get('runtime_id') != runtime) for row in rows):
         name = f'{name} · {device_tag(runtime)}'
+    if paired:
+        return name
     try:
         answer = input(f'直派 Agent 名称（回车选 {name}，q 取消）：').strip()
     except (EOFError, KeyboardInterrupt):
@@ -54,6 +74,10 @@ def read_agent(client, fields, *, legacy=False, previous=()):
     if not matches:
         return None
     existing = select(matches, name, ['name'], '同名 Agent')
+    return inspect_agent(client, fields, existing, legacy=legacy, previous=previous)
+
+
+def inspect_agent(client, fields, existing, *, legacy=False, previous=()):
     require(not existing.get('archived_at') and existing['workspace_id'] == client.workspace,
             '同名 Agent 已归档或归属不符，请另取名称')
     current = client('agent', 'get', existing['id'])
@@ -158,6 +182,7 @@ class DirectInstall(NamedTuple):
     recoveries: set[str]
     before_import: Callable[[], None]
     install: Callable[[dict], None]
+    existing_lead: str | None
 
 
 class DirectTarget(NamedTuple):
@@ -209,19 +234,26 @@ class DirectTarget(NamedTuple):
         saved = read_agent(client, fields)
         require(saved and saved['id'] == agent_id and published_skills_match(saved, ids.values())
                 and not missing_bindings(saved, list(ids), ids), 'Feitato 挂载回读不符，请查回原对象')
-        print(f"已核对 {fields['name']} 和 {len(ids)} 个 Skill。可在 Default 项目直接指派。")
+        print(f"已核对 {fields['name']} 和 {len(ids)} 个 Skill。")
 
 
-def direct_target(client, role, runtime, reserved, known, receipts):
+def role_fields(role, runtime):
+    return {**{key: value for key, value in role.items()
+               if key in AGENT_FIELDS or key in ('instructions', 'permission_mode')}, 'runtime_id': runtime}
+
+
+def direct_target(client, role, runtime, reserved, known, receipts, *, paired=False):
     check_target(client, runtime, role['provider'])
-    role['name'] = choose_name(client, role['name'], runtime)
+    role['name'] = choose_name(client, role['name'], runtime, paired=paired)
     require(role['name'].casefold() not in reserved, '该名称已为常规角色保留或已选用，请另取直派名称')
     reserved.add(role['name'].casefold())
-    fields = {key: value for key, value in role.items()
-              if key in AGENT_FIELDS or key in ('instructions', 'permission_mode')}
-    fields['runtime_id'] = runtime
+    fields = role_fields(role, runtime)
     original = read_agent(client, fields, legacy=role['provider'] == 'codex',
                           previous=role.get('previous_instructions', {}).values())
+    if paired and original:
+        rt = select(client('runtime', 'list'), runtime, ['id'], '本机 Runtime')
+        require(original['owner_id'] == rt['owner_id'] and original['visibility'] == 'private'
+                and not original.get('invocation_targets'), '旧入口的所有者或权限范围不符')
     upgrade = bool(original and original['instructions'] != role['instructions'])
     names = role['workspace_skills']
     obsolete = None
@@ -244,7 +276,7 @@ def direct_target(client, role, runtime, reserved, known, receipts):
     return DirectTarget(fields, original, missing, obsolete, upgrade)
 
 
-def prepare_feitato(client, runtimes, snapshot, standard, managed_roles, path, state, skill_refs):
+def prepare_feitato(client, runtimes, snapshot, standard, managed_roles, path, state, skill_refs, *, paired=False):
     roles = {kind: agent_configs(kind, directory='optional')['feitato'] for kind in runtimes}
     names = next(iter(roles.values()))['workspace_skills']
     require(all(role['permission_mode'] == 'private' and role['inherit_runtime_skills']
@@ -261,7 +293,7 @@ def prepare_feitato(client, runtimes, snapshot, standard, managed_roles, path, s
     changes = {p.key: p for p in plans if p.selected}
     confirmed = {p.key: p.package_plan.before for p in plans if not p.selected}
     known = {p.key: p.current['id'] for p in plans if p.current}
-    targets = [direct_target(client, role, runtimes[kind], reserved, known, state['skills'])
+    targets = [direct_target(client, role, runtimes[kind], reserved, known, state['skills'], paired=paired)
                for kind, role in roles.items()]
     imports = {}
     for key, change in changes.items():
@@ -305,4 +337,5 @@ def prepare_feitato(client, runtimes, snapshot, standard, managed_roles, path, s
             target.apply(client, ids)
 
     recoveries = {key for key, change in imports.items() if change.action == '查回'}
-    return DirectInstall(set(names), recoveries, before_import, install)
+    lead = next(((target.original or {}).get('id') for kind, target in zip(roles, targets) if kind == 'codex'), None)
+    return DirectInstall(set(names), recoveries, before_import, install, lead)

@@ -2,6 +2,8 @@ inherit_runtime_skills = true
 
 allowed = [
   "feipi-interaction-review-output",
+  "feipi-mermaid-generate-diagram",
+  "feipi-multica-consult-peer",
   "feipi-multica-operations",
   "feipi-skill-govern",
   "feipi-writing-compose-text",
